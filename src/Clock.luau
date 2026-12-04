@@ -1,26 +1,69 @@
 --!strict
+--!optimize 2
 --[[
 Shared clock for timers, frame callbacks, and deterministic stepping in tests.
 Defaults to live mode in Roblox (`os.clock()`, `workspace:GetServerTimeNow()`, `task.*`, `RunService`) and manual mode
 outside Roblox (`Clock.manual(false)` opts into live mode outside Roblox).
 
 ```luau
-local Clock = Flux.Clock
+const Clock = Flux.Clock
 Clock.manual(true)
 Clock.delay(1, function() print("one second later") end)
 Clock.step(1) -- advances 1 second in 1/60s frames
 ```
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
 ]]
 
-local IS_ROBLOX = game ~= nil
+const IS_ROBLOX, EPOCH, EPSILON, DRAIN_LIMIT, osClock = game ~= nil, 1767225600, 1e-9, 10000, os.clock
 
+--[[
+Frame phase passed to `Flux.Clock.connect`: `"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+]]
 export type Phase = "PreRender" | "RenderStepped" | "Heartbeat"
 
-local EPOCH = 1767225600 -- 2026-01-01T00:00:00Z
-local EPSILON = 1e-9
-local DRAIN_LIMIT = 10000
+--[[
+Single-slot timer handle created by `Flux.Clock.slot()`. Cancels prior pending callbacks on reschedule and on
+owning-scope cleanup.
 
-local osClock = os.clock
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+]]
+export type Slot = {
+	--[[
+	Cancels any pending callback in this slot and defers `fn(...)` to the end of the frame.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+	]]
+	read defer: <A...>(fn: (A...) -> ...unknown, A...) -> (),
+	--[[
+	Cancels any pending callback in this slot and schedules `fn(...)` after `seconds`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+	]]
+	read delay: <A...>(seconds: number, fn: (A...) -> ...unknown, A...) -> (),
+	--[[
+	Cancels any pending callback currently scheduled in this slot.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+	]]
+	read cancel: () -> (),
+	--[[
+	Returns `true` while a scheduled callback is still pending in this slot.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+	]]
+	read active: () -> boolean,
+	--[[
+	Cancels any pending callback in this slot. Alias for `cancel` so slots satisfy `Cleanable`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+	]]
+	read Destroy: (self: unknown) -> (),
+}
+
+--- @ignore
 type TaskLib = {
 	spawn: (...any) -> thread,
 	delay: (number?, any, ...any) -> thread,
@@ -28,152 +71,96 @@ type TaskLib = {
 	defer: (any, ...any) -> thread,
 	cancel: (thread) -> (),
 }
-local engineTask: TaskLib? = task :: any
-local RunService: any = nil
-if IS_ROBLOX then
-	local getService: (DataModel, string) -> Instance = game.GetService
-	local ok, svc = pcall(getService, game, "RunService")
-	if ok then
-		RunService = svc
-	end
-end
-
-local manual = not IS_ROBLOX
-local virtualNow = 0
 
 --- @ignore
-type Timer = {
-	due: number,
-	seq: number,
-	thread: thread,
-	start: number?,
-	args: { any }?,
-	cancelled: boolean?,
-}
+type Subscriber = { fn: (dt: number) -> (), active: boolean, live: boolean, conn: RBXScriptConnection? }
 
---- @ignore
-type Deferred = {
-	thread: thread,
-	args: { any }?,
-	cancelled: boolean?,
-}
-
-local heap: { Timer } = {}
-local seq = 0
-local timerOf: { [thread]: Timer } = {}
-
-local queue: { Deferred } = {}
-local head, tail = 1, 0
-local deferredOf: { [thread]: Deferred } = {}
-
-type Subscriber = {
-	fn: (dt: number) -> (),
-	active: boolean,
-	live: boolean,
-	conn: RBXScriptConnection?,
-}
-
-local render: { Subscriber } = {}
-local heartbeat: { Subscriber } = {}
-local stepping = false
-
-local frameHook: ((dt: number) -> ())? = nil
+const engineTask: TaskLib? = task :: any
+const RunService: any = if IS_ROBLOX then (select(2, pcall(game.GetService :: any, game, "RunService"))) else nil
+local manual, virtualNow, heapSize, seq, qHead, qTail, stepping, resetGen = not IS_ROBLOX, 0, 0, 0, 1, 0, false, 0
+local manualHook: ((boolean) -> ())?, frameHook: ((number) -> ())?, getOwnerHook: (() -> any)?, cleanupHook: ((any) -> ())? =
+	nil, nil, nil, nil
 local report: (...any) -> () = if IS_ROBLOX then warn else print
+const heapDue: { number }, heapSeq: { number }, heapItem: { any } = {}, {}, {}
+const timerOf: { [thread]: number }, deferredOf: { [thread]: number }, q: { any } = {}, {}, {}
+const render: { Subscriber }, heartbeat: { Subscriber }, frameScratch: { Subscriber } = {}, {}, {}
 
-local function before(a: Timer, b: Timer): boolean
-	return a.due < b.due or (a.due == b.due and a.seq < b.seq)
+const function toThread(fnOrThread: any): thread
+	return if type(fnOrThread) == "thread" then fnOrThread else coroutine.create(fnOrThread)
 end
-
-local function push(timer: Timer)
-	local index = #heap + 1
-	heap[index] = timer
-	while index > 1 do
-		local parent = index // 2
-		if not before(heap[index], heap[parent]) then
+@native
+const function pushTimer(due: number, s: number, item: any)
+	heapSize += 1
+	local i = heapSize
+	while i > 1 do
+		const p = i // 2
+		const pDue = heapDue[p]
+		if due > pDue or (due == pDue and s >= heapSeq[p]) then
 			break
 		end
-		heap[index], heap[parent] = heap[parent], heap[index]
-		index = parent
+		heapDue[i], heapSeq[i], heapItem[i], i = pDue, heapSeq[p], heapItem[p], p
 	end
+	heapDue[i], heapSeq[i], heapItem[i] = due, s, item
 end
-
-local function pop(): Timer
-	local top = heap[1]
-	local last = table.remove(heap) :: Timer
-	local size = #heap
-	if size > 0 then
-		heap[1] = last
-		local index = 1
-		while true do
-			local left, right, smallest = index * 2, index * 2 + 1, index
-			if left <= size and before(heap[left], heap[smallest]) then
-				smallest = left
-			end
-			if right <= size and before(heap[right], heap[smallest]) then
-				smallest = right
-			end
-			if smallest == index then
-				break
-			end
-			heap[index], heap[smallest] = heap[smallest], heap[index]
-			index = smallest
+@native
+const function popTimer(): (number, number, any)
+	const due, s, item, n = heapDue[1], heapSeq[1], heapItem[1], heapSize
+	heapSize = n - 1
+	if n == 1 then
+		heapItem[1] = nil
+		return due, s, item
+	end
+	const lDue, lSeq, lItem, size = heapDue[n], heapSeq[n], heapItem[n], n - 1
+	heapItem[n] = nil
+	local i = 1
+	while true do
+		const l = i * 2
+		if l > size then
+			break
 		end
+		const r = l + 1
+		const sm = if r <= size
+				and (heapDue[r] < heapDue[l] or (heapDue[r] == heapDue[l] and heapSeq[r] < heapSeq[l]))
+			then r
+			else l
+		const sDue, sSeq = heapDue[sm], heapSeq[sm]
+		if lDue < sDue or (lDue == sDue and lSeq <= sSeq) then
+			break
+		end
+		heapDue[i], heapSeq[i], heapItem[i], i = sDue, sSeq, heapItem[sm], sm
 	end
-	return top
+	heapDue[i], heapSeq[i], heapItem[i] = lDue, lSeq, lItem
+	return due, s, item
 end
-
-local function resume(thread: thread, ...: any)
+const function resume(thread: thread, ...: any)
 	if coroutine.status(thread) ~= "suspended" then
 		return
-	end
-	if (IS_ROBLOX or not manual) and engineTask ~= nil and engineTask.spawn ~= nil then
+	elseif (IS_ROBLOX or not manual) and engineTask ~= nil and engineTask.spawn ~= nil then
 		engineTask.spawn(thread, ...)
 		return
 	end
-	local ok, err = coroutine.resume(thread, ...)
+	const ok, err = coroutine.resume(thread, ...)
 	if not ok then
 		report(debug.traceback(thread, `[Flux] Clock: error in a resumed thread: {err}`))
 	end
 end
-
-local function resumeArgs(thread: thread, args: any)
-	if args then
-		resume(thread, table.unpack(args, 1, args.n))
+const function resumeArgs(th: thread, args: any)
+	if args ~= nil then
+		resume(th, table.unpack(args, 1, args.n))
 	else
-		resume(thread)
+		resume(th)
 	end
 end
-
-local function toThread(fnOrThread: any): thread
-	return if type(fnOrThread) == "thread" then fnOrThread else coroutine.create(fnOrThread)
+const function scheduleTimer(seconds: number?, thread: thread, start: number?, args: any)
+	deferredOf[thread], seq = nil, seq + 1
+	timerOf[thread] = seq
+	pushTimer(virtualNow + (if seconds ~= nil and seconds == seconds and seconds > 0 then seconds else 0), seq, {
+		thread,
+		start,
+		args,
+	})
 end
-
-local function scheduleTimer(seconds: number?, thread: thread, start: number?, args: { any }?)
-	local prior = timerOf[thread]
-	if prior then
-		prior.cancelled = true
-		prior.args = nil
-	end
-	local priorDef = deferredOf[thread]
-	if priorDef then
-		priorDef.cancelled = true
-		priorDef.args = nil
-		deferredOf[thread] = nil
-	end
-	local waitSec = if seconds ~= nil and seconds == seconds and seconds > 0 then seconds else 0
-	seq += 1
-	local timer: Timer = {
-		due = virtualNow + waitSec,
-		seq = seq,
-		thread = thread,
-		start = start,
-		args = args,
-	}
-	timerOf[thread] = timer
-	push(timer)
-end
-
-local function canWait(): boolean
+const function canWait(): boolean
 	if not coroutine.isyieldable() then
 		return false
 	elseif IS_ROBLOX then
@@ -181,140 +168,120 @@ local function canWait(): boolean
 	end
 	local level, bottom = 2, nil
 	while true do
-		local fn = debug.info(level, "f")
+		const fn = debug.info(level, "f")
 		if fn == nil then
 			break
 		end
-		bottom = fn
-		level += 1
+		bottom, level = fn, level + 1
 	end
 	if bottom == nil or debug.info(bottom, "s") == "[C]" then
 		return true
 	end
-	local params, vararg = debug.info(bottom, "a")
+	const params, vararg = debug.info(bottom, "a")
 	return not (debug.info(bottom, "l") <= 1 and params == 0 and vararg)
 end
 
-local Clock = {}
+--[[
+Shared time source for timers, frame callbacks, and deterministic test stepping (`Flux.Clock`).
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
+]]
+const Clock = {}
 
 --[[
-Seconds on a monotonic clock, for measuring intervals: `os.clock()` in a game, virtual time on a manual clock.
+Returns monotonic time in seconds for measuring intervals: `os.clock()` in live mode, or virtual time on a manual clock.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
+@native
 function Clock.now(): number
 	return if manual then virtualNow else osClock()
 end
 
 --[[
-Unix time in seconds, for dates and countdowns shared between players: `workspace:GetServerTimeNow()` in a game,
-`2026-01-01T00:00:00Z + now()` on a manual clock.
+Returns Unix time in seconds for timestamps shared across players: `workspace:GetServerTimeNow()` in Roblox,
+`os.time()` outside Roblox, or `2026-01-01T00:00:00Z + now()` on a manual clock.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.wall(): number
-	if manual then
-		return EPOCH + virtualNow
-	end
-	return if IS_ROBLOX and workspace ~= nil then workspace:GetServerTimeNow() else os.time()
-end
-
-local function pack(...: any): { any }?
-	if select("#", ...) == 0 then
-		return nil
-	end
-	local packed: { any } = table.pack(...)
-	return packed
+	return if manual
+		then EPOCH + virtualNow
+		elseif IS_ROBLOX and workspace ~= nil then workspace:GetServerTimeNow()
+		else os.time()
 end
 
 --[[
-Runs `fn(...)` (or resumes a thread) after `seconds`, like `task.delay`. Returns the thread, for `cancel`.
+Runs `fn(...)` (or resumes a thread) after `seconds`, like `task.delay`. Returns the scheduled thread for `cancel`.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
-function Clock.delay<A...>(seconds: number?, fn: ((A...) -> ...any) | thread, ...: A...): thread
+function Clock.delay<A...>(seconds: number?, fn: ((A...) -> ...unknown) | thread, ...: A...): thread
 	if not manual then
-		if engineTask == nil or engineTask.delay == nil then
-			error("Clock.delay requires a task scheduler or Clock.manual(true)", 2)
-		end
+		assert(
+			engineTask ~= nil and engineTask.delay ~= nil,
+			"Clock.delay requires a task scheduler or Clock.manual(true)"
+		)
 		return engineTask.delay(seconds, fn, ...)
 	end
-	local thread = toThread(fn)
-	scheduleTimer(seconds, thread, nil, pack(...))
-	return thread
+	const th = toThread(fn)
+	scheduleTimer(seconds, th, nil, if select("#", ...) == 0 then nil else (table.pack :: any)(...))
+	return th
 end
 
 --[[
-Yields the running thread for `seconds` (default: one frame), like `task.wait`, and returns the time it waited. On a
-manual clock it waits for a `step` to pass the deadline, so it needs a coroutine to yield.
+Yields the running thread for `seconds` (default one frame), like `task.wait`, and returns the elapsed wait time.
+On a manual clock, `wait` suspends until `step` passes the deadline and requires a yieldable coroutine.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.wait(seconds: number?): number
 	if not manual then
-		if engineTask == nil or engineTask.wait == nil then
-			error("Clock.wait requires a task scheduler or Clock.manual(true)", 2)
-		end
+		assert(
+			engineTask ~= nil and engineTask.wait ~= nil,
+			"Clock.wait requires a task scheduler or Clock.manual(true)"
+		)
 		return engineTask.wait(seconds)
 	end
-	local thread = coroutine.running()
-	if not canWait() then
-		error("Clock.wait on a manual clock needs a yieldable coroutine; run it in a thread a step can resume", 2)
-	end
-	scheduleTimer(seconds, thread, virtualNow, nil)
+	assert(canWait(), "Clock.wait on a manual clock needs a yieldable coroutine; run it in a thread a step can resume")
+	scheduleTimer(seconds, coroutine.running(), virtualNow, nil)
 	return coroutine.yield()
 end
 
 --[[
-Runs `fn(...)` (or resumes a thread) once the current work finishes, like `task.defer`. On a manual clock it waits for
-`drain()` (which every `step` frame calls). Returns the thread, for `cancel`.
+Runs `fn(...)` (or resumes a thread) once current work finishes, like `task.defer`. On a manual clock it waits for
+`drain()` (called by every `step` frame). Returns the scheduled thread for `cancel`.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
-function Clock.defer<A...>(fn: ((A...) -> ...any) | thread, ...: A...): thread
+function Clock.defer<A...>(fn: ((A...) -> ...unknown) | thread, ...: A...): thread
 	if not manual then
 		if engineTask ~= nil and engineTask.defer ~= nil then
 			return engineTask.defer(fn, ...)
 		end
-		local thread = toThread(fn)
-		resume(thread, ...)
-		return thread
+		const th = toThread(fn)
+		resume(th, ...)
+		return th
 	end
-	local thread = toThread(fn)
-	local prior = deferredOf[thread]
-	if prior then
-		prior.cancelled = true
-		prior.args = nil
-	end
-	local priorTimer = timerOf[thread]
-	if priorTimer then
-		priorTimer.cancelled = true
-		priorTimer.args = nil
-		timerOf[thread] = nil
-	end
-	local entry: Deferred = { thread = thread, args = pack(...) }
-	deferredOf[thread] = entry
-	tail += 1
-	queue[tail] = entry
-	return thread
+	const th = toThread(fn)
+	timerOf[th], seq = nil, seq + 1
+	deferredOf[th] = seq
+	q[qTail + 1], q[qTail + 2], q[qTail + 3], qTail =
+		seq, th, if select("#", ...) == 0 then nil else (table.pack :: any)(...), qTail + 3
+	return th
 end
 
 --[[
-Cancels a thread from `delay`, `defer` or a `wait`, like `task.cancel`.
+Cancels a pending thread from `delay`, `defer`, or `wait`, like `task.cancel`.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.cancel(thread: thread)
-	if not manual then
-		if engineTask ~= nil and engineTask.cancel ~= nil then
-			engineTask.cancel(thread)
-		elseif coroutine.status(thread) == "suspended" then
-			coroutine.close(thread)
-		end
-		return
+	if manual then
+		timerOf[thread], deferredOf[thread] = nil, nil
 	end
-	local timer = timerOf[thread]
-	if timer then
-		timer.cancelled = true
-		timer.args = nil
-		timerOf[thread] = nil
-	end
-	local entry = deferredOf[thread]
-	if entry then
-		entry.cancelled = true
-		entry.args = nil
-		deferredOf[thread] = nil
-	end
-	if IS_ROBLOX and engineTask ~= nil and engineTask.cancel ~= nil then
-		if coroutine.status(thread) == "suspended" then
+	if (not manual or IS_ROBLOX) and engineTask ~= nil and engineTask.cancel ~= nil then
+		if not manual or coroutine.status(thread) == "suspended" then
 			engineTask.cancel(thread)
 		end
 	elseif coroutine.status(thread) == "suspended" then
@@ -323,182 +290,221 @@ function Clock.cancel(thread: thread)
 end
 
 --[[
-Calls `fn(dt)` every frame at `phase` ("PreRender", "RenderStepped" or "Heartbeat"). Returns a function that
-disconnects it. A manual clock calls it from `step` instead of the engine's frames.
+Calls `fn(dt)` every frame at `phase` (`"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`) and returns a disconnect
+function. A manual clock invokes subscribers from `step` instead of engine frames.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.connect(phase: Phase, fn: (dt: number) -> ()): () -> ()
-	local list = if phase == "Heartbeat"
+	const list = if phase == "Heartbeat"
 		then heartbeat
 		elseif phase == "PreRender" or phase == "RenderStepped" then render
 		else error(`Clock.connect: unknown phase "{phase}" (PreRender, RenderStepped or Heartbeat)`, 2)
-	if not manual then
-		if RunService == nil then
-			error("Clock.connect requires Roblox RunService or Clock.manual(true)", 2)
-		end
-		local entry: Subscriber = {
-			fn = fn,
-			active = true,
-			live = true,
-			conn = nil,
-		}
-		entry.conn = RunService[phase]:Connect(function(dt: number)
+	const live = not manual
+	assert(not live or RunService ~= nil, "Clock.connect requires Roblox RunService or Clock.manual(true)")
+	const entry: Subscriber = { fn = fn, active = true, live = live, conn = nil }
+	entry.conn = if live
+		then RunService[phase]:Connect(function(dt: number)
 			if not manual and entry.active then
 				fn(dt)
 			end
 		end)
-		table.insert(list, entry)
-		return function()
-			if not entry.active then
-				return
-			end
-			entry.active = false
-			if entry.conn ~= nil then
-				entry.conn:Disconnect()
-				entry.conn = nil
-			end
-			local index = table.find(list, entry)
-			if index then
-				table.remove(list, index)
-			end
-		end
-	end
-	local entry: Subscriber = {
-		fn = fn,
-		active = true,
-		live = false,
-		conn = nil,
-	}
-	table.insert(list, entry)
+		else nil
+	list[#list + 1] = entry
 	return function()
 		if not entry.active then
 			return
 		end
 		entry.active = false
-		local index = table.find(list, entry)
-		if index then
-			table.remove(list, index)
+		if entry.conn ~= nil then
+			entry.conn:Disconnect()
+			entry.conn = nil
+		end
+		const idx = table.find(list, entry)
+		if idx then
+			table.remove(list, idx)
 		end
 	end
 end
 
 --[[
+Creates a single-slot timer handle over `Clock.defer` and `Clock.delay`. Scheduling a new callback cancels any
+previous pending thread, and owning-scope cleanup cancels pending work automatically.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
+]]
+function Clock.slot(): Slot
+	local current: thread?, gen, firedGen = nil, 0, -1
+	const function cancel()
+		const p = current
+		current, gen = nil, gen + 1
+		if p ~= nil and p ~= coroutine.running() and coroutine.status(p) == "suspended" then
+			Clock.cancel(p)
+		end
+	end
+	const function runSlot(myGen: number, fn: (...any) -> ...any, ...: any)
+		firedGen, current = myGen, if gen == myGen then nil else current
+		fn(...)
+	end
+	const function schedule(isDelay: boolean, seconds: number?, fn: (...any) -> ...any, ...: any)
+		cancel()
+		const myGen = gen
+		const s = if isDelay
+			then Clock.delay(seconds, runSlot, myGen, fn, ...)
+			else Clock.defer(runSlot, myGen, fn, ...)
+		current = if firedGen ~= myGen and gen == myGen then s else current
+	end
+	if getOwnerHook ~= nil and getOwnerHook() ~= nil and cleanupHook ~= nil then
+		cleanupHook(cancel)
+	end
+	return table.freeze({
+		defer = function<A...>(fn: (A...) -> ...any, ...: A...)
+			schedule(false, nil, fn :: any, ...)
+		end,
+		delay = function<A...>(seconds: number, fn: (A...) -> ...any, ...: A...)
+			schedule(true, seconds, fn :: any, ...)
+		end,
+		cancel = cancel,
+		Destroy = cancel,
+		active = function(): boolean
+			const alive = current ~= nil
+				and not (manual and timerOf[current] == nil and deferredOf[current] == nil)
+				and coroutine.status(current) == "suspended"
+			current = if alive then current else nil
+			return alive
+		end,
+	})
+end
+--[[
 Toggles manual clock mode for deterministic tests (defaults to `false` live mode in Roblox and `true` outside Roblox).
 Disabling manual mode clears pending tasks via `Clock.reset()`.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#virtual-time-with-flux-clock)
 ]]
 function Clock.manual(on: boolean)
 	if on == manual then
 		return
-	end
-	if on then
-		virtualNow = math.max(virtualNow, osClock())
-		manual = true
+	elseif on then
+		virtualNow, manual = math.max(virtualNow, osClock()), true
 	else
 		Clock.reset()
 		manual = false
 	end
+	if manualHook ~= nil then
+		manualHook(manual)
+	end
 end
 
 --[[
-Tests only: whether the clock is manual.
+Returns `true` when the clock is in manual mode (tests only).
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.isManual(): boolean
 	return manual
 end
 
 --[[
-Tests only: runs deferred work until none is left, including work it defers in turn. Errors after 10000 calls, when
-deferred work keeps deferring more.
+Runs deferred work until none remains, including callbacks deferred during execution (tests only).
+Errors after 10,000 calls if deferred work never settles.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.drain()
 	local count = 0
-	while head <= tail do
+	while qHead <= qTail do
 		count += 1
 		if count > DRAIN_LIMIT then
-			table.clear(queue)
+			table.clear(q)
 			table.clear(deferredOf)
-			head, tail = 1, 0
+			qHead, qTail = 1, 0
 			error(`Clock.drain: deferred work did not settle after {DRAIN_LIMIT} calls`, 2)
 		end
-		local entry = queue[head]
-		queue[head] = nil
-		head += 1
-		if not entry.cancelled then
-			if deferredOf[entry.thread] == entry then
-				deferredOf[entry.thread] = nil
-			end
-			resumeArgs(entry.thread, entry.args)
+		const s, th, args = q[qHead], q[qHead + 1], q[qHead + 2]
+		q[qHead + 1], q[qHead + 2], qHead = nil, nil, qHead + 3
+		if deferredOf[th] == s then
+			deferredOf[th] = nil
+			resumeArgs(th, args)
 		end
 	end
-	head, tail = 1, 0
+	qHead, qTail = 1, 0
 end
-
-local function runFrame(dt: number)
-	local last = seq
-	local tol = math.max(EPSILON, math.abs(virtualNow) * 1e-12)
-	local deferredNext: { Timer }? = nil
-	while heap[1] ~= nil and heap[1].due <= virtualNow + tol do
-		local timer = pop()
-		if timer.cancelled then
-			continue
-		end
-		if timer.seq > last then
-			if deferredNext == nil then
-				deferredNext = { timer }
-			else
-				table.insert(deferredNext :: { Timer }, timer)
-			end
-			continue
-		end
-		if timerOf[timer.thread] == timer then
-			timerOf[timer.thread] = nil
-		end
-		if timer.start then
-			resume(timer.thread, virtualNow - timer.start)
-		else
-			resumeArgs(timer.thread, timer.args)
-		end
+const function runSubscribers(list: { Subscriber }, dt: number, gen: number): boolean
+	const n = #list
+	if n == 0 then
+		return true
 	end
-	if deferredNext ~= nil then
-		for _, timer in deferredNext do
-			if not timer.cancelled then
-				push(timer)
+	table.move(list, 1, n, 1, frameScratch)
+	for i = 1, n do
+		const sub = frameScratch[i]
+		frameScratch[i] = nil :: any
+		if sub.active then
+			sub.fn(dt)
+			if resetGen ~= gen or not manual then
+				for j = i + 1, n do
+					frameScratch[j] = nil :: any
+				end
+				return false
 			end
 		end
 	end
 	Clock.drain()
-	if #render > 0 then
-		for _, subscriber in table.clone(render) do
-			if subscriber.active then
-				subscriber.fn(dt)
+	return resetGen == gen and manual
+end
+const function runFrame(dt: number)
+	const gen, last, tol = resetGen, seq, math.max(EPSILON, math.abs(virtualNow) * 1e-12)
+	local defBuf: { any }?, defN = nil, 0
+	while heapSize > 0 and heapDue[1] <= virtualNow + tol do
+		const due, s, item = popTimer()
+		const th = item[1]
+		if timerOf[th] ~= s then
+			continue
+		elseif s > last then
+			const buf = defBuf or {}
+			defBuf, buf[defN + 1], buf[defN + 2], buf[defN + 3], defN = buf, due, s, item, defN + 3
+			continue
+		end
+		timerOf[th] = nil
+		if item[2] then
+			resume(th, virtualNow - item[2])
+		else
+			resumeArgs(th, item[3])
+		end
+		if resetGen ~= gen or not manual then
+			return
+		end
+	end
+	if defBuf ~= nil then
+		for i = 1, defN, 3 do
+			if timerOf[defBuf[i + 2][1]] == defBuf[i + 1] then
+				pushTimer(defBuf[i], defBuf[i + 1], defBuf[i + 2])
 			end
 		end
-		Clock.drain()
 	end
-	if frameHook then
+	Clock.drain()
+	if resetGen ~= gen or not manual or not runSubscribers(render, dt, gen) then
+		return
+	elseif frameHook then
 		frameHook(dt)
-		Clock.drain()
-	end
-	if #heartbeat > 0 then
-		for _, subscriber in table.clone(heartbeat) do
-			if subscriber.active then
-				subscriber.fn(dt)
-			end
+		if resetGen ~= gen or not manual then
+			return
 		end
 		Clock.drain()
+	end
+	if resetGen == gen and manual then
+		runSubscribers(heartbeat, dt, gen)
 	end
 end
-
 --[[
-Tests only: advances a manual clock by `seconds`, in frames of at most `frameLength` seconds (default 1/60). `step(0)`
-runs one frame of zero length: due timers, subscribers, a Flux step and the deferred work.
+Advances a manual clock by `seconds` in frames of at most `frameLength` seconds (default `1 / 60`) (tests only).
+Calling `step(0)` runs one zero-length frame: due timers, frame subscribers, a Flux frame step, and deferred work.
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#virtual-time-with-flux-clock)
 ]]
 function Clock.step(seconds: number, frameLength: number?)
-	if not manual then
-		error("Clock.step needs a manual clock; call Clock.manual(true) first", 2)
-	elseif stepping then
-		error("Clock.step cannot be called re-entrantly", 2)
-	end
-	local length = if frameLength == nil then 1 / 60 else frameLength
+	assert(manual, "Clock.step needs a manual clock; call Clock.manual(true) first")
+	assert(not stepping, "Clock.step cannot be called re-entrantly")
+	const length = if frameLength == nil then 1 / 60 else frameLength
 	assert(
 		type(seconds) == "number" and seconds >= 0 and seconds < math.huge,
 		"Clock.step: seconds must be a finite non-negative number"
@@ -507,18 +513,15 @@ function Clock.step(seconds: number, frameLength: number?)
 		type(length) == "number" and length > 0 and length < math.huge,
 		"Clock.step: the frame length must be a finite positive number"
 	)
-	local start = virtualNow
-	local frames = math.max(math.ceil(seconds / length - EPSILON), 1)
+	const start, frames = virtualNow, math.max(math.ceil(seconds / length - EPSILON), 1)
 	stepping = true
-	local ok, err = (pcall :: (any) -> (boolean, any))(function()
-		for index = 1, frames do
+	const ok, err = (pcall :: (...any) -> (boolean, any))(function()
+		for i = 1, frames do
 			if not manual then
 				break
 			end
-			local target = if index == frames then start + seconds else start + index * length
-			local dt = if index < frames then length else math.max(seconds - (frames - 1) * length, 0)
-			virtualNow = target
-			runFrame(dt)
+			virtualNow = if i == frames then start + seconds else start + i * length
+			runFrame(if i < frames then length else math.max(seconds - (frames - 1) * length, 0))
 		end
 	end)
 	stepping = false
@@ -526,56 +529,65 @@ function Clock.step(seconds: number, frameLength: number?)
 		error(err, 0)
 	end
 end
-
-local function pruneManualSubscribers(list: { Subscriber })
-	local writeIdx = 1
-	for readIdx = 1, #list do
-		local entry = list[readIdx]
-		if entry.live and entry.active then
-			if writeIdx ~= readIdx then
-				list[writeIdx] = entry
-			end
-			writeIdx += 1
-		else
-			entry.active = false
-		end
-	end
-	for i = writeIdx, #list do
-		list[i] = nil
-	end
-end
-
 --[[
-Tests only: drops every pending timer, `wait`, deferred call and manual subscriber. `now` keeps its value.
+Drops every pending timer, `wait`, deferred call, and manual frame subscriber while keeping `now()` unchanged (tests only).
+
+[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.reset()
-	table.clear(heap)
-	table.clear(timerOf)
-	table.clear(queue)
-	table.clear(deferredOf)
-	head, tail = 1, 0
-	pruneManualSubscribers(render)
-	pruneManualSubscribers(heartbeat)
-end
-
--- Internal, not part of `Flux.Clock`: init.luau installs the Flux frame step, Compat routes errors through its `warn`
--- and runs its headless `task.spawn` through `resume`.
---- @ignore
-Clock._internal = table.freeze({
-	setFrame = function(fn: ((dt: number) -> ())?)
-		frameHook = fn
-	end,
-	setReport = function(fn: (message: string) -> ())
-		report = fn
-	end,
-	spawn = function(fnOrThread: any, ...: any): thread
-		if (IS_ROBLOX or not manual) and engineTask ~= nil and engineTask.spawn ~= nil then
-			return engineTask.spawn(fnOrThread, ...)
+	resetGen += 1
+	const running = coroutine.running()
+	for _, map in { timerOf, deferredOf } do
+		for th in map do
+			if th ~= running and coroutine.status(th) == "suspended" then
+				const _okClose = pcall(coroutine.close, th)
+			end
 		end
-		local thread = toThread(fnOrThread)
-		resume(thread, ...)
-		return thread
-	end,
+		table.clear(map)
+	end
+	for i = 1, heapSize do
+		heapItem[i] = nil
+	end
+	heapSize, qHead, qTail = 0, 1, 0
+	table.clear(q)
+	for _, list in { render, heartbeat } do
+		local w = 1
+		for r = 1, #list do
+			const e = list[r]
+			if e.live and e.active then
+				list[w], w = e, w + 1
+			else
+				e.active = false
+			end
+		end
+		for i = w, #list do
+			list[i] = nil :: any
+		end
+	end
+end
+return table.freeze({
+	Clock = table.freeze(Clock),
+	--- @ignore
+	_internal = table.freeze({
+		setFrame = function(fn: ((dt: number) -> ())?)
+			frameHook = fn
+		end,
+		setManualHook = function(fn: ((isManual: boolean) -> ())?)
+			manualHook = fn
+		end,
+		setReport = function(fn: (message: string) -> ())
+			report = fn
+		end,
+		setOwnerHooks = function(g: () -> any, c: (obj: any) -> ())
+			getOwnerHook, cleanupHook = g, c
+		end,
+		spawn = function(fnOrThread: any, ...: any): thread
+			if (IS_ROBLOX or not manual) and engineTask ~= nil and engineTask.spawn ~= nil then
+				return engineTask.spawn(fnOrThread, ...)
+			end
+			const th = toThread(fnOrThread)
+			resume(th, ...)
+			return th
+		end,
+	}),
 })
-
-return table.freeze(Clock)

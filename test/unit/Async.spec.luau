@@ -1,24 +1,24 @@
 --!nonstrict
-local env = if game ~= nil
+const env = if game ~= nil
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
-local Flux, sert = env.Flux, env.sert
+const Flux, sert = env.Flux, env.sert
 
-local test = sert.test
-local expect = sert
-local new = Flux
-local flush = Flux.flush
-local Async = Flux.async
-local untrackFn = Flux.untrack
+const test = sert.test
+const expect = sert
+const new = Flux
+const flush = Flux.flush
+const Async = Flux.async
+const untrackFn = Flux.untrack
 
 test("async · source change re-triggers; the fetcher's own reads are untracked", function()
 	-- dependencies arrive only through the SOURCE; nothing the (untracked) fetcher
 	-- reads becomes a dependency, avoiding the "which reads happened pre-yield?" trap
-	local src = new(1)
-	local other = new(10)
+	const src = new(1)
+	const other = new(10)
 	local fetchRuns = 0
 	local fetchThread
-	local a = Async(src, function(v)
+	const a = Async(src, function(v)
 		fetchRuns += 1
 		fetchThread = coroutine.running()
 		coroutine.yield()
@@ -40,9 +40,9 @@ test("async · source change re-triggers; the fetcher's own reads are untracked"
 end)
 
 test("async · fetcher erroring synchronously sets error; source change recovers", function()
-	local gate = new(1)
+	const gate = new(1)
 	local fetchRuns = 0
-	local a = Async(gate, function(g)
+	const a = Async(gate, function(g)
 		fetchRuns += 1
 		if g == 1 then
 			error("sync fetch failure")
@@ -62,10 +62,10 @@ test("async · fetcher erroring synchronously sets error; source change recovers
 end)
 
 test("async · mutate sets data without fetching and drops in-flight fetch", function()
-	local source = new(1)
+	const source = new(1)
 	local fetchRuns = 0
 	local fetchThread
-	local a = Async(source, function(v)
+	const a = Async(source, function(v)
 		fetchRuns += 1
 		fetchThread = coroutine.running()
 		coroutine.yield()
@@ -83,10 +83,10 @@ test("async · mutate sets data without fetching and drops in-flight fetch", fun
 end)
 
 test("async · refetch re-runs with the live source value, a node's or a function's, flushed or not", function()
-	local source = new(5)
+	const source = new(5)
 	local fetchRuns = 0
-	local seen = {}
-	local a = Async(source, function(v)
+	const seen = {}
+	const a = Async(source, function(v)
 		fetchRuns += 1
 		seen[fetchRuns] = v
 		return v * 2
@@ -101,7 +101,7 @@ test("async · refetch re-runs with the live source value, a node's or a functio
 	expect(seen[fetchRuns] == 7, "refetch reads the live source value, not the flushed one")
 	a:Destroy()
 
-	local fromFn = Async(function()
+	const fromFn = Async(function()
 		return source:get() * 2
 	end, function(v)
 		table.insert(seen, v)
@@ -116,8 +116,8 @@ end)
 
 test("async · refetch, mutate and an in-flight fetch after Destroy are safe no-ops", function()
 	local fetches = 0
-	local source = new(1)
-	local a = Async(source, function(v)
+	const source = new(1)
+	const a = Async(source, function(v)
 		fetches += 1
 		return v
 	end)
@@ -138,25 +138,25 @@ test("async · refetch, mutate and an in-flight fetch after Destroy are safe no-
 	-- destroy() must bump the race guard, else the suspended fetcher resumes, passes
 	-- the `currentId == _fetchId` check, and writes to now-nil state nodes (crash)
 	local resumeThread
-	local parked = Async(function()
+	const parked = Async(function()
 		resumeThread = coroutine.running()
 		coroutine.yield() -- in-flight: resolves only after Destroy
 		return 7
 	end, nil)
 	flush() -- effect runs, spawns the fetcher, which yields
 	parked:Destroy()
-	local ok = coroutine.resume(resumeThread)
+	const ok = coroutine.resume(resumeThread)
 	expect(ok == true, "an in-flight fetcher resolving after Destroy does not error")
 end)
 
 test("async · refetch leaves its caller's tracking alone: an effect, a scope body, untrack(fn)", function()
-	local source = new(1)
-	local a = Async(source, function(v)
+	const source = new(1)
+	const a = Async(source, function(v)
 		return v
 	end)
 	flush()
 	local outerRuns = 0
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		outerRuns += 1
 		a:refetch() -- must not capture `source` as a dep of `e`
 	end)
@@ -169,16 +169,16 @@ test("async · refetch leaves its caller's tracking alone: an effect, a scope bo
 	e:Destroy()
 
 	local seen
-	local root = Flux.scope(function()
+	const root = Flux.scope(function()
 		a:refetch()
-		seen = Flux.isReactive()
+		seen = Flux.isTracking()
 	end)
 	expect(seen == false, "refetch() did not switch tracking on in a scope body")
 	root:Destroy()
 
-	local dep = new(1)
+	const dep = new(1)
 	local runs = 0
-	local inner = Flux.effect(function()
+	const inner = Flux.effect(function()
 		runs += 1
 		untrackFn(function()
 			a:refetch()
@@ -197,10 +197,10 @@ test("async · latest in-flight wins; stale resolution discarded", function()
 	-- hold two in-flight fetches at once (each parks on yield) and choose the resume
 	-- order. Resuming the OLDER one LAST must not clobber the newer: runFetcher's
 	-- `currentId == self._fetchId` guard drops the stale write.
-	local src = new(1)
-	local threads = {} -- threads[inputValue] = parked coroutine
+	const src = new(1)
+	const threads = {} -- threads[inputValue] = parked coroutine
 	local fetchRuns = 0
-	local a = Async(src, function(v)
+	const a = Async(src, function(v)
 		fetchRuns += 1
 		threads[v] = coroutine.running()
 		coroutine.yield()
@@ -235,7 +235,7 @@ test("async · state and loading: unresolved → pending → ready → refreshin
 	-- unresolved/pending until the first real fetch completes, then ready/refreshing after
 	local fetchThread
 	local result = 42
-	local a = Async(function()
+	const a = Async(function()
 		fetchThread = coroutine.running()
 		coroutine.yield()
 		return result
@@ -264,7 +264,7 @@ test("async · retry after a never-resolved error is pending, not refreshing", f
 	-- the first fetch errors before ever resolving, so a refetch shows pending
 	-- (no prior value) rather than refreshing
 	local fetchThread, first = nil, true
-	local a = Async(function()
+	const a = Async(function()
 		fetchThread = coroutine.running()
 		coroutine.yield()
 		if first then
@@ -286,9 +286,9 @@ end)
 
 test("async · a falsy source gates the fetch until it turns truthy", function()
 	-- nil/false source = "not ready": the fetcher is skipped and state stays unresolved
-	local gate = new(nil :: any)
+	const gate = new(nil :: any)
 	local runs = 0
-	local a = Async(gate, function(g)
+	const a = Async(gate, function(g)
 		runs += 1
 		return g * 100
 	end, "init")
@@ -310,7 +310,7 @@ end)
 
 test("async · fetcher receives the previous value and the refetching payload", function()
 	local seen, fetchThread = {}, nil
-	local a = Async(function(_input, previous, refetching)
+	const a = Async(function(_input, previous, refetching)
 		seen[#seen + 1] = { value = previous, refetching = refetching }
 		fetchThread = coroutine.running()
 		coroutine.yield()
@@ -330,12 +330,12 @@ end)
 test("async · fetchers yielding on the scheduler resolve and fail", function()
 	-- Fetchers yield a frame (Flux.Clock.wait: virtual headless), not a set time, and both run at once; env.frames
 	-- steps frames until the results are in.
-	local wait = Flux.Clock.wait
-	local res = Flux.async(function()
+	const wait = Flux.Clock.wait
+	const res = Flux.async(function()
 		wait()
 		return 42
 	end, 0)
-	local failing = Flux.async(function()
+	const failing = Flux.async(function()
 		wait()
 		error("boom")
 	end)
@@ -355,9 +355,9 @@ test("async · fetchers yielding on the scheduler resolve and fail", function()
 end)
 
 test("gate · gating the source off drops an in-flight fetch", function()
-	local gate = new(1)
+	const gate = new(1)
 	local fetchThread
-	local a = Async(gate, function(v)
+	const a = Async(gate, function(v)
 		fetchThread = coroutine.running()
 		coroutine.yield() -- park the fetch in flight
 		return v * 100
@@ -375,8 +375,8 @@ test("gate · gating the source off drops an in-flight fetch", function()
 end)
 
 test("gate · gating off after an error clears the error", function()
-	local gate = new(1)
-	local a = Async(gate, function()
+	const gate = new(1)
+	const a = Async(gate, function()
 		error("boom")
 	end, "x")
 	flush() -- the synchronous fetcher throws
@@ -390,9 +390,9 @@ test("gate · gating off after an error clears the error", function()
 end)
 
 local pendingAsyncState: any = nil
-local asyncLifecycleSpec = {
+const asyncLifecycleSpec = {
 	init = function()
-		local state = {
+		const state = {
 			requestSeq = 0,
 			activeSeq = nil :: number?,
 			inFlight = {} :: { [number]: { seq: number, input: any, settled: boolean } },
@@ -414,10 +414,10 @@ local asyncLifecycleSpec = {
 		return state
 	end,
 	setup = function()
-		local state = pendingAsyncState
+		const state = pendingAsyncState
 		pendingAsyncState = nil
-		local source = Flux.signal(1 :: any)
-		local sut: any = {
+		const source = Flux.signal(1 :: any)
+		const sut: any = {
 			state = state,
 			source = source,
 			threads = {} :: { [number]: thread },
@@ -427,7 +427,7 @@ local asyncLifecycleSpec = {
 		sut.scope = Flux.scope(function()
 			sut.node = Async(source, function(v)
 				state.requestSeq += 1
-				local mySeq = state.requestSeq
+				const mySeq = state.requestSeq
 				state.activeSeq = mySeq
 				state.inFlight[mySeq] = {
 					seq = mySeq,
@@ -435,7 +435,7 @@ local asyncLifecycleSpec = {
 					settled = false,
 				}
 				sut.threads[mySeq] = coroutine.running()
-				local ok, payload = coroutine.yield()
+				const ok, payload = coroutine.yield()
 				if not ok then
 					error(payload, 0)
 				end
@@ -458,7 +458,7 @@ local asyncLifecycleSpec = {
 		end
 		table.clear(sut.threads)
 		env.reset()
-		local idleErr = env.idle(Flux)
+		const idleErr = env.idle(Flux)
 		if idleErr ~= nil then
 			error(idleErr, 0)
 		end
@@ -469,8 +469,8 @@ local asyncLifecycleSpec = {
 				return g:int(1, 8)
 			end,
 			run = function(sut, val)
-				local state = sut.state
-				local beforeSeq = state.requestSeq
+				const state = sut.state
+				const beforeSeq = state.requestSeq
 				sut.source(val)
 				flush()
 				return state.requestSeq > beforeSeq
@@ -491,8 +491,8 @@ local asyncLifecycleSpec = {
 				return g:bool()
 			end,
 			run = function(sut, gatedOff)
-				local state = sut.state
-				local beforeSeq = state.requestSeq
+				const state = sut.state
+				const beforeSeq = state.requestSeq
 				if gatedOff then
 					sut.source(false)
 				else
@@ -518,8 +518,8 @@ local asyncLifecycleSpec = {
 		},
 		Refetch = {
 			run = function(sut)
-				local state = sut.state
-				local beforeSeq = state.requestSeq
+				const state = sut.state
+				const beforeSeq = state.requestSeq
 				sut.node:refetch("manual")
 				return state.requestSeq > beforeSeq
 			end,
@@ -552,7 +552,7 @@ local asyncLifecycleSpec = {
 		},
 		ResolveInFlight = {
 			gen = function(state, g)
-				local pending: { number } = {}
+				const pending: { number } = {}
 				for seq, entry in state.inFlight do
 					if not entry.settled then
 						table.insert(pending, seq)
@@ -565,17 +565,17 @@ local asyncLifecycleSpec = {
 				return g:pick(pending)
 			end,
 			run = function(sut, seq)
-				local state = sut.state
+				const state = sut.state
 				if seq == 0 then
 					return
 				end
-				local entry = state.inFlight[seq]
+				const entry = state.inFlight[seq]
 				entry.settled = true
-				local th = sut.threads[seq]
-				local payload = `res-{seq}-{entry.input}`
-				local isStale = state.destroyed or state.activeSeq ~= seq
-				local wasMutatedAfter = state.mutatedAtSeq >= seq and state.activeSeq == nil
-				local beforeVal = if not state.destroyed then sut.node.data:peek() else nil
+				const th = sut.threads[seq]
+				const payload = `res-{seq}-{entry.input}`
+				const isStale = state.destroyed or state.activeSeq ~= seq
+				const wasMutatedAfter = state.mutatedAtSeq >= seq and state.activeSeq == nil
+				const beforeVal = if not state.destroyed then sut.node.data:peek() else nil
 				if th ~= nil and coroutine.status(th) == "suspended" then
 					coroutine.resume(th, true, payload)
 				end
@@ -608,7 +608,7 @@ local asyncLifecycleSpec = {
 		},
 		RejectInFlight = {
 			gen = function(state, g)
-				local pending: { number } = {}
+				const pending: { number } = {}
 				for seq, entry in state.inFlight do
 					if not entry.settled then
 						table.insert(pending, seq)
@@ -621,17 +621,17 @@ local asyncLifecycleSpec = {
 				return g:pick(pending)
 			end,
 			run = function(sut, seq)
-				local state = sut.state
+				const state = sut.state
 				if seq == 0 then
 					return
 				end
-				local entry = state.inFlight[seq]
+				const entry = state.inFlight[seq]
 				entry.settled = true
-				local th = sut.threads[seq]
-				local errMsg = `err-{seq}`
-				local isStale = state.destroyed or state.activeSeq ~= seq
-				local wasMutatedAfter = state.mutatedAtSeq >= seq and state.activeSeq == nil
-				local beforeState = if not state.destroyed then sut.node.state:peek() else nil
+				const th = sut.threads[seq]
+				const errMsg = `err-{seq}`
+				const isStale = state.destroyed or state.activeSeq ~= seq
+				const wasMutatedAfter = state.mutatedAtSeq >= seq and state.activeSeq == nil
+				const beforeState = if not state.destroyed then sut.node.state:peek() else nil
 				if th ~= nil and coroutine.status(th) == "suspended" then
 					coroutine.resume(th, false, errMsg)
 				end
@@ -663,7 +663,7 @@ local asyncLifecycleSpec = {
 		Destroy = {
 			weight = 1,
 			run = function(sut)
-				local state = sut.state
+				const state = sut.state
 				if not state.destroyed then
 					state.snapshotAtDestroy = {
 						status = sut.node.state:peek(),
@@ -694,10 +694,17 @@ local asyncLifecycleSpec = {
 		end,
 		lifecycleMatchesReference = function(state, sut)
 			if state.destroyed then
-				expect(sut.node._effect == nil, "destroyed Async node cleared its internal effect")
+				expect(
+					sut.node._effect == nil
+						and sut.node.data:peek() == nil
+						and sut.node.error:peek() == nil
+						and sut.node.loading:peek() == nil
+						and sut.node.state:peek() == nil,
+					"destroyed Async node cleared its internal effect and returns nil on node reads"
+				)
 				return
 			end
-			local expectedLoading = state.activeSeq ~= nil
+			const expectedLoading = state.activeSeq ~= nil
 			expect.eq(sut.node.state:peek(), state.status, "Async.state matches reference status")
 			expect.eq(sut.node.loading:peek(), expectedLoading, "Async.loading matches reference activeSeq")
 			expect.eq(sut.node.data:peek(), state.value, "Async.data matches reference value")
@@ -716,9 +723,9 @@ sert.model(
 )
 
 test("async · overlapping fetches never overwrite a later mutate or resolve after Destroy", function()
-	local src = Flux.signal(1)
-	local parked: { thread } = {}
-	local a = Async(src, function(v)
+	const src = Flux.signal(1)
+	const parked: { thread } = {}
+	const a = Async(src, function(v)
 		table.insert(parked, coroutine.running())
 		return coroutine.yield() or v
 	end, "init")
@@ -733,9 +740,9 @@ test("async · overlapping fetches never overwrite a later mutate or resolve aft
 	expect(a.data() == "manual" and a.loading() == false, "neither overlapping fetch overwrites manual mutate")
 	a:Destroy()
 
-	local src2 = Flux.signal(1)
-	local parked2: { thread } = {}
-	local b = Async(src2, function(v)
+	const src2 = Flux.signal(1)
+	const parked2: { thread } = {}
+	const b = Async(src2, function(v)
 		table.insert(parked2, coroutine.running())
 		return coroutine.yield() or v
 	end, "init")
@@ -746,12 +753,15 @@ test("async · overlapping fetches never overwrite a later mutate or resolve aft
 	b:Destroy()
 	coroutine.resume(parked2[1], "after-destroy-1")
 	coroutine.resume(parked2[2], "after-destroy-2")
-	expect(b._effect == nil and b.data == nil, "neither overlapping fetch mutates state after Destroy")
+	expect(
+		b._effect == nil and b.data() == nil and b.error() == nil and b.loading() == nil and b.state() == nil,
+		"neither overlapping fetch mutates state after Destroy"
+	)
 end)
 
 test("async · mutate(nil) clears data and resets loading and error state", function()
-	local src = new("key")
-	local resource = Async(src, function(v)
+	const src = new("key")
+	const resource = Async(src, function(v)
 		return `val:{v}`
 	end, "seed")
 	flush()
@@ -766,11 +776,11 @@ test("async · mutate(nil) clears data and resets loading and error state", func
 end)
 
 test("async · pre-flush refetch and mutate skip duplicate flush run (including NaN inputs)", function()
-	local nan = 0 / 0
-	local src1 = new(nan)
+	const nan = 0 / 0
+	const src1 = new(nan)
 	local runs1 = 0
 	local lastRef: any = nil
-	local a1 = Async(src1, function(_v, _prev, refetching)
+	const a1 = Async(src1, function(_v, _prev, refetching)
 		runs1 += 1
 		lastRef = refetching
 		return "done"
@@ -790,9 +800,9 @@ test("async · pre-flush refetch and mutate skip duplicate flush run (including 
 	a1:Destroy()
 	src1:Destroy()
 
-	local src2 = new(10)
+	const src2 = new(10)
 	local runs2 = 0
-	local a2 = Async(src2, function(v)
+	const a2 = Async(src2, function(v)
 		runs2 += 1
 		return v * 2
 	end)
@@ -805,4 +815,71 @@ test("async · pre-flush refetch and mutate skip duplicate flush run (including 
 	)
 	a2:Destroy()
 	src2:Destroy()
+end)
+
+test("async · re-entrant Destroy inside onDestroy is a safe no-op", function()
+	const src = new(1)
+	const a = Async(src, function(v)
+		return v
+	end)
+	local destroyCalls = 0
+	a.state:onDestroy(function()
+		destroyCalls += 1
+		a:Destroy()
+	end)
+	a:Destroy()
+	a:Destroy()
+	expect(destroyCalls == 1 and a._effect == nil, "re-entrant Destroy clears once without indexing nil")
+	src:Destroy()
+end)
+
+test("async · post-Destroy node reads return nil and refetch/mutate/in-flight fetches stay no-ops", function()
+	const src = new(1)
+	const parked: { thread } = {}
+	local calls = 0
+	const res = Async(src, function(v)
+		calls += 1
+		if v == 2 then
+			table.insert(parked, coroutine.running())
+			return coroutine.yield()
+		end
+		return `ok:{v}`
+	end, "init")
+	flush()
+	expect(
+		res.data() == "ok:1" and res.state() == "ready" and res.loading() == false and res.error() == nil,
+		"initial fetch resolves"
+	)
+
+	src(2)
+	flush()
+	expect(#parked == 1 and res.loading() == true and res.state() == "refreshing", "second fetch parked in flight")
+
+	res:Destroy()
+
+	expect(res.data() == nil, "res.data() returns nil after Destroy")
+	expect(res.error() == nil, "res.error() returns nil after Destroy")
+	expect(res.loading() == nil, "res.loading() returns nil after Destroy")
+	expect(res.state() == nil, "res.state() returns nil after Destroy")
+	expect(
+		res.data:peek() == nil and res.error:peek() == nil and res.loading:peek() == nil and res.state:peek() == nil,
+		"peek() on destroyed Async nodes returns nil"
+	)
+
+	res:refetch("after-destroy")
+	res:mutate("mutated-after-destroy")
+	expect(calls == 2, "post-Destroy refetch does not invoke fetcher")
+	expect(
+		res.data() == nil and res.error() == nil and res.loading() == nil and res.state() == nil,
+		"post-Destroy refetch and mutate remain no-ops"
+	)
+
+	const ok = coroutine.resume(parked[1], "late-payload")
+	expect(ok == true, "in-flight fetch resumes cleanly after Destroy")
+	expect(
+		res.data() == nil and res.error() == nil and res.loading() == nil and res.state() == nil,
+		"in-flight fetch remains discarded after Destroy"
+	)
+
+	src:Destroy()
 end)

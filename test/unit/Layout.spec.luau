@@ -1,24 +1,24 @@
 --!nonstrict
-local env = if game ~= nil
+const env = if game ~= nil
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
-local Flux, sert = env.Flux, env.sert
+const Flux, sert = env.Flux, env.sert
 
-local test = sert.test
-local expect = sert
-local flush = Flux.flush
-local Color3 = env.Color3
-local ColorSequence = env.ColorSequence
-local NumberSequence = env.NumberSequence
-local Enum = env.Enum
-local UDim = env.UDim
-local UDim2 = env.UDim2
-local Vector2 = env.Vector2
+const test = sert.test
+const expect = sert
+const flush = Flux.flush
+const Color3 = env.Color3
+const ColorSequence = env.ColorSequence
+const NumberSequence = env.NumberSequence
+const Enum = env.Enum
+const UDim = env.UDim
+const UDim2 = env.UDim2
+const Vector2 = env.Vector2
 
 test("layout · padding (number, table, struct node)", function()
-	local insets = Flux({ top = 10, bottom = 0, left = 5, right = 5 })
+	const insets = Flux({ top = 10, bottom = 0, left = 5, right = 5 })
 	local all, sided, bound
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		all = Flux.padding(8)
 		sided = Flux.padding({ x = 16, top = 4 })
 		bound = Flux.padding(insets)
@@ -46,7 +46,7 @@ end)
 
 test("layout · list maps friendly strings, gap & sets SortOrder explicitly", function()
 	local l, l2
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		l = Flux.list({ gap = 12, direction = "x", align = "center" })
 		-- justify is the main axis (horizontal here); raw enums go through the
 		-- axis-pinned horizontalAlign/verticalAlign.
@@ -63,10 +63,10 @@ test("layout · list maps friendly strings, gap & sets SortOrder explicitly", fu
 	expect(l2.VerticalAlignment == Enum.VerticalAlignment.Top, "verticalAlign accepts a raw Enum")
 
 	-- Set by the helper itself, not the per-class defaults: an engine-default UIListLayout sorts by Name.
-	local wereDefaultsOn = Flux.Flags.defaults
+	const wereDefaultsOn = Flux.Flags.defaults
 	Flux.Flags.defaults = false
 	local bare, grid
-	local s2 = Flux.scope(function()
+	const s2 = Flux.scope(function()
 		bare = Flux.list({ direction = "y" })
 		grid = Flux.grid({ cell = 32 })
 	end)
@@ -80,7 +80,7 @@ end)
 
 test("layout · grid and aspectRatio", function()
 	local g, ar
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		g = Flux.grid({ cell = Vector2.new(80, 80), gap = 4, fill = "y", maxCells = 3 })
 		ar = Flux.aspectRatio(1.6, "scale", "height")
 	end)
@@ -99,9 +99,9 @@ test("layout · grid and aspectRatio", function()
 end)
 
 test("layout · corner and stroke", function()
-	local radius = Flux(4)
+	const radius = Flux(4)
 	local c, defaulted, st, inner
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		c = Flux.corner(radius)
 		defaulted = Flux.corner()
 		st = Flux.stroke({ thickness = 2, color = Color3.new(1, 0, 0), mode = "border", joins = "miter" })
@@ -123,8 +123,20 @@ test("layout · corner and stroke", function()
 	expect(inner.BorderStrokePosition == Enum.BorderStrokePosition.Inner, "stroke position friendly string")
 	expect(inner.BorderOffset == UDim.new(0, -1), "stroke offset in pixels")
 
+	const sizingMode = Flux("scaled")
+	local sized
+	const s3 = Flux.scope(function()
+		sized = Flux.stroke({ sizing = sizingMode })
+	end)
+	flush()
+	expect(sized.StrokeSizingMode == Enum.StrokeSizingMode.ScaledSize, "stroke sizing friendly string")
+	sizingMode("fixed")
+	flush()
+	expect(sized.StrokeSizingMode == Enum.StrokeSizingMode.FixedSize, "stroke sizing tracks reactively")
+	s3:Destroy()
+
 	local sides
-	local s2 = Flux.scope(function()
+	const s2 = Flux.scope(function()
 		sides = Flux.corner({ top = radius, bottomLeft = 2 })
 	end)
 	flush()
@@ -133,7 +145,7 @@ test("layout · corner and stroke", function()
 		"a side names two corners"
 	)
 	expect(sides.BottomLeftRadius == UDim.new(0, 2), "a corner on its own")
-	expect(sides.BottomRightRadius == UDim.new(0, 8), "an unnamed corner keeps the engine default")
+	expect(sides.BottomRightRadius == UDim.new(0, 0), "an unnamed corner defaults to zero")
 	radius(6)
 	flush()
 	expect(sides.TopLeftRadius == UDim.new(0, 6), "per-corner radii track")
@@ -142,9 +154,9 @@ test("layout · corner and stroke", function()
 end)
 
 test("layout · flex defaults to fill and accepts reactive modes", function()
-	local mode = Flux("shrink")
+	const mode = Flux("shrink")
 	local fill, reactive
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		fill = Flux.flex()
 		reactive = Flux.flex(mode)
 	end)
@@ -173,7 +185,7 @@ end)
 
 test("layout · list flex distribution strings and lineAlign", function()
 	local l
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		l = Flux.list({ direction = "x", justify = "evenly", align = "stretch", wraps = true, lineAlign = "center" })
 	end)
 	expect(l.HorizontalFlex == Enum.UIFlexAlignment.SpaceEvenly, "justify evenly → main-axis flex")
@@ -184,9 +196,9 @@ test("layout · list flex distribution strings and lineAlign", function()
 end)
 
 test("layout · fully reactive list: direction re-routes align/justify", function()
-	local dir = Flux("x")
+	const dir = Flux("x")
 	local l
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		l = Flux.list({ direction = dir, align = "center", justify = "between" })
 	end)
 	flush()
@@ -205,10 +217,10 @@ test("layout · fully reactive list: direction re-routes align/justify", functio
 end)
 
 test("layout · reactive enum props (aspectType, grid fill)", function()
-	local at = Flux("fit")
-	local fill = Flux("x")
+	const at = Flux("fit")
+	const fill = Flux("x")
 	local ar, g
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		ar = Flux.aspectRatio(1, at)
 		g = Flux.grid({ fill = fill })
 	end)
@@ -224,9 +236,9 @@ test("layout · reactive enum props (aspectType, grid fill)", function()
 end)
 
 test("layout · a reactive pinned override that yields nil falls through to routing", function()
-	local pin = Flux.signal(nil)
+	const pin = Flux.signal(nil)
 	local l
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		l = Flux.list({ direction = "x", horizontalAlign = pin, justify = "end" })
 	end)
 	flush()
@@ -241,10 +253,10 @@ test("layout · a reactive pinned override that yields nil falls through to rout
 end)
 
 test("layout · padding follows a source that changes shape or starts empty", function()
-	local compact = Flux(true)
-	local late = Flux.signal(nil)
+	const compact = Flux(true)
+	const late = Flux.signal(nil)
 	local pad, lazy
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		pad = Flux.padding(function()
 			return if compact() then { top = 8 } else 4
 		end)
@@ -266,9 +278,9 @@ test("layout · padding follows a source that changes shape or starts empty", fu
 end)
 
 test("layout · a gap function binds reactively", function()
-	local inset = Flux(10)
+	const inset = Flux(10)
 	local l
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		l = Flux.list({
 			gap = function()
 				return inset() // 2
@@ -285,7 +297,7 @@ end)
 
 test("layout · UDim lengths pass through untouched (scale preserved)", function()
 	local pad, l
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		pad = Flux.padding(UDim.new(0.5, 4))
 		l = Flux.list({ gap = UDim.new(0.1, 0) })
 	end)
@@ -296,8 +308,8 @@ end)
 
 test("layout · unknown friendly strings warn and leave engine defaults", function()
 	local l, fx, ar, s
-	local direction = env.fresh("diagonal")
-	local warned = env.warnings(function()
+	const direction = env.fresh("diagonal")
+	const warned = env.warnings(function()
 		s = Flux.scope(function()
 			l = Flux.list({ direction = direction })
 			fx = Flux.flex("bogus")
@@ -319,7 +331,7 @@ test("layout · an instance built inside a scope is destroyed with the scope", f
 	-- (Destroying fires deferred, so assert the synchronous signal: a destroyed instance's
 	-- Parent is locked and re-parenting it errors.)
 	local pad
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		pad = Flux.padding(8)
 	end)
 	expect(pad:IsA("UIPadding"), "instance created inside the scope")
@@ -330,9 +342,9 @@ test("layout · an instance built inside a scope is destroyed with the scope", f
 end)
 
 test("layout · gradient converts colors and transparencies", function()
-	local stops = Flux({ Color3.new(1, 0, 0), Color3.new(0, 0, 1) })
+	const stops = Flux({ Color3.new(1, 0, 0), Color3.new(0, 0, 1) })
 	local solid, ramp, passthrough
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		solid = Flux.gradient({ color = Color3.new(1, 0, 0), transparency = 0.5, rotation = 90 })
 		ramp = Flux.gradient({
 			color = stops,
@@ -348,9 +360,9 @@ test("layout · gradient converts colors and transparencies", function()
 	expect(solid.Color == ColorSequence.new(Color3.new(1, 0, 0)), "a Color3 becomes a solid sequence")
 	expect(solid.Transparency == NumberSequence.new(0.5) and solid.Rotation == 90, "number transparency and rotation")
 
-	local colors = ramp.Color.Keypoints
+	const colors = ramp.Color.Keypoints
 	expect(#colors == 2 and colors[2].Time == 1 and colors[2].Value == Color3.new(0, 0, 1), "color stops spread evenly")
-	local alphas = ramp.Transparency.Keypoints
+	const alphas = ramp.Transparency.Keypoints
 	expect(#alphas == 3 and alphas[2].Time == 0.5 and alphas[3].Value == 1, "number stops spread evenly")
 	expect(ramp.Offset == Vector2.new(0.1, 0) and ramp.Enabled == false, "offset and enabled map through")
 	expect(passthrough.Color == ColorSequence.new(Color3.new(0, 1, 0)), "a ColorSequence passes through")
@@ -358,13 +370,30 @@ test("layout · gradient converts colors and transparencies", function()
 	stops({ Color3.new(0, 1, 0), Color3.new(1, 1, 1), Color3.new(0, 0, 0) })
 	flush()
 	expect(#ramp.Color.Keypoints == 3, "a reactive stop array re-spreads")
+
+	const gradType = Flux("conical")
+	const tileMode = Flux("repeat")
+	const radialGrad = Flux.gradient({
+		type = gradType,
+		scale = 0.75,
+		tileMode = tileMode,
+	})
+	flush()
+	expect(radialGrad.Type == Enum.GradientType.Conical, "gradient type conical maps through")
+	expect(radialGrad.Scale == 0.75, "gradient scale maps through")
+	expect(radialGrad.TileMode == Enum.GradientTileMode.Repeat, "gradient tileMode repeat maps through")
+	gradType("radial")
+	tileMode("mirror")
+	flush()
+	expect(radialGrad.Type == Enum.GradientType.Radial, "gradient type tracks reactively")
+	expect(radialGrad.TileMode == Enum.GradientTileMode.Mirror, "gradient tileMode tracks reactively")
 	s:Destroy()
 end)
 
 test("layout · sizeConstraint and textSizeConstraint", function()
-	local maxWidth = Flux(256)
+	const maxWidth = Flux(256)
 	local capped, boxed, free, text
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		capped = Flux.sizeConstraint({ maxWidth = maxWidth })
 		boxed = Flux.sizeConstraint({ min = Vector2.new(10, 20), max = Vector2.new(300, 200), minHeight = 40 })
 		free = Flux.sizeConstraint()
@@ -386,9 +415,9 @@ test("layout · sizeConstraint and textSizeConstraint", function()
 end)
 
 test("layout · reactive padding supports x and y axis shorthands", function()
-	local insets = Flux.signal({ x = 12, y = 8 } :: any)
+	const insets = Flux.signal({ x = 12, y = 8 } :: any)
 	local pad
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		pad = Flux.padding(insets)
 	end)
 	flush()
@@ -409,11 +438,11 @@ test("layout · reactive padding supports x and y axis shorthands", function()
 end)
 
 test("layout · sert.roblox.Layout geometry, visibility, clipping and settle on Flux layout tree", function()
-	local RobloxLayout = sert.roblox.Layout
-	local width = Flux(180)
-	local gap = Flux(8)
+	const RobloxLayout = sert.roblox.Layout
+	const width = Flux(180)
+	const gap = Flux(8)
 	local screen, panel, rowA, rowB, listConstraint, padConstraint
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		rowA = Flux.new("Frame")({
 			Name = "RowA",
 			LayoutOrder = 1,
@@ -447,7 +476,7 @@ test("layout · sert.roblox.Layout geometry, visibility, clipping and settle on 
 	end)
 	flush()
 
-	local frames = RobloxLayout.settle(panel, {
+	const frames = RobloxLayout.settle(panel, {
 		maxFrames = 10,
 		stableFrames = 2,
 	})
@@ -455,7 +484,7 @@ test("layout · sert.roblox.Layout geometry, visibility, clipping and settle on 
 	expect.eq(RobloxLayout.geometry.visible(panel), true, "panel is visible under enabled ScreenGui")
 	expect.eq(RobloxLayout.geometry.visible(rowA), true, "rowA is visible inside panel")
 
-	local rA = RobloxLayout.geometry.rect(rowA)
+	const rA = RobloxLayout.geometry.rect(rowA)
 	expect.eq(rA.w, 180, "rowA initial width matches reactive signal")
 	expect.eq(rA.h, 32, "rowA height matches UDim2")
 	expect.eq(rA.x == 32 and rA.y == 42 and rA.w == 180 and rA.h == 32, true, "rect matches padded offset and size")
@@ -482,12 +511,12 @@ end)
 sert.roblox.Layout.matrix(
 	"layout · vstack and hstack with padding, flex, sizeConstraint and aspectRatio",
 	function(container, preset)
-		local viewport = preset.size
-		local hostParent, cleanHost = env.mountUi(container, viewport)
-		local cardW = math.min(viewport.X - 24, 480)
-		local cardH = math.min(viewport.Y - 24, 320)
+		const viewport = preset.size
+		const hostParent, cleanHost = env.mountUi(container, viewport)
+		const cardW = math.min(viewport.X - 24, 480)
+		const cardH = math.min(viewport.Y - 24, 320)
 		local root: Frame
-		local scope = Flux.scope(function()
+		const scope = Flux.scope(function()
 			root = Flux.new("Frame")({
 				Name = "Card",
 				Parent = hostParent,
@@ -572,15 +601,15 @@ sert.roblox.Layout.matrix(
 	{
 		audit = { textOverflow = not env.IS_ROBLOX },
 		check = function(root)
-			local RobloxLayout = sert.roblox.Layout
+			const RobloxLayout = sert.roblox.Layout
 			RobloxLayout.fitsParent(root :: GuiObject)
-			local header = root:FindFirstChild("Header") :: Frame
-			local row1 = root:FindFirstChild("BodyRow1") :: Frame
-			local row2 = root:FindFirstChild("BodyRow2") :: Frame
-			local icon = header:FindFirstChild("Icon") :: Frame
-			local title = header:FindFirstChild("Title") :: TextLabel
-			local spacer = header:FindFirstChild("Spacer") :: Frame
-			local badge = header:FindFirstChild("Badge") :: TextLabel
+			const header = root:FindFirstChild("Header") :: Frame
+			const row1 = root:FindFirstChild("BodyRow1") :: Frame
+			const row2 = root:FindFirstChild("BodyRow2") :: Frame
+			const icon = header:FindFirstChild("Icon") :: Frame
+			const title = header:FindFirstChild("Title") :: TextLabel
+			const spacer = header:FindFirstChild("Spacer") :: Frame
+			const badge = header:FindFirstChild("Badge") :: TextLabel
 
 			RobloxLayout.aligned({ header, row1, row2 }, "left")
 			env.expectSpacing({ header, row1, row2 }, "Y", 8)
@@ -602,15 +631,15 @@ local lastGridState: {
 sert.roblox.Layout.matrix(
 	"layout · grid and scrolling frame with AutomaticCanvasSize and reactive gap",
 	function(container, preset)
-		local viewport = preset.size
-		local hostParent, cleanHost = env.mountUi(container, viewport)
-		local gapSig = Flux.signal(6)
-		local cellSig = Flux.signal(Vector2.new(72, 44))
+		const viewport = preset.size
+		const hostParent, cleanHost = env.mountUi(container, viewport)
+		const gapSig = Flux.signal(6)
+		const cellSig = Flux.signal(Vector2.new(72, 44))
 		local scroll: ScrollingFrame
 		local gridInst: UIGridLayout
-		local scope = Flux.scope(function()
+		const scope = Flux.scope(function()
 			gridInst = Flux.grid({ cell = cellSig, gap = gapSig, fill = "x" })
-			local cells: { any } = {
+			const cells: { any } = {
 				Name = "GridScroll",
 				Parent = hostParent,
 				Position = UDim2.fromOffset(10, 10),
@@ -659,10 +688,10 @@ sert.roblox.Layout.matrix(
 	{
 		audit = { textOverflow = not env.IS_ROBLOX },
 		check = function(root, vp)
-			local RobloxLayout = sert.roblox.Layout
-			local checkText = not env.IS_ROBLOX
+			const RobloxLayout = sert.roblox.Layout
+			const checkText = not env.IS_ROBLOX
 			RobloxLayout.fitsParent(root :: GuiObject)
-			local gridInst = lastGridState.gridInst
+			const gridInst = lastGridState.gridInst
 			expect(gridInst.AbsoluteContentSize.Y > 0, "UIGridLayout computes non-zero AbsoluteContentSize.Y")
 			if not env.IS_ROBLOX or (root :: ScrollingFrame).AbsoluteCanvasSize.Y > 0 then
 				expect(
@@ -671,8 +700,8 @@ sert.roblox.Layout.matrix(
 				)
 			end
 
-			local gapSig = lastGridState.gapSig
-			local cellSig = lastGridState.cellSig
+			const gapSig = lastGridState.gapSig
+			const cellSig = lastGridState.cellSig
 			gapSig:set(10)
 			cellSig:set(Vector2.new(80, 52))
 			flush()
@@ -682,11 +711,11 @@ sert.roblox.Layout.matrix(
 )
 
 test("layout · AutomaticSize, UIScale, TextBounds and RobloxLayout.audit checks", function()
-	local RobloxLayout = sert.roblox.Layout
+	const RobloxLayout = sert.roblox.Layout
 	local screen, rootFrame, badge, autoBox, scaledPanel, scaledChild
-	local labelText = Flux.signal("Ready")
-	local scaleFactor = Flux.signal(1)
-	local s = Flux.scope(function()
+	const labelText = Flux.signal("Ready")
+	const scaleFactor = Flux.signal(1)
+	const s = Flux.scope(function()
 		badge = Flux.new("TextLabel")({
 			Name = "Badge",
 			LayoutOrder = 1,
@@ -738,7 +767,7 @@ test("layout · AutomaticSize, UIScale, TextBounds and RobloxLayout.audit checks
 	-- AutoBox has padding 8 on each side (16 total) + children (width 120, heights 24 + 6 + 20 = 50) -> 136 x 66
 	sert.near(autoBox.AbsoluteSize.X, 136, 1, "AutomaticSize.XY computes width from children + padding")
 	sert.near(autoBox.AbsoluteSize.Y, 66, 1, "AutomaticSize.XY computes height from UIListLayout + padding")
-	local hasTextMetrics = not env.IS_ROBLOX or badge.TextBounds.X > 0
+	const hasTextMetrics = not env.IS_ROBLOX or badge.TextBounds.X > 0
 	if hasTextMetrics then
 		expect.eq(badge.TextFits, true, "short text fits inside 120x24 TextLabel")
 		expect(badge.TextBounds.X > 0 and badge.TextBounds.Y > 0, "TextBounds are non-zero for non-empty text")
@@ -765,13 +794,13 @@ test("layout · AutomaticSize, UIScale, TextBounds and RobloxLayout.audit checks
 	flush()
 end)
 
-local ctest = sert.test.client
+const ctest = sert.test.client
 ctest("layout · sert.roblox.Layout.settle, geometry and Flicker.steady verify non-flickering list layout", function()
-	local RobloxLayout = sert.roblox.Layout
-	local Flicker = sert.roblox.Flicker
-	local gap = Flux(8)
+	const RobloxLayout = sert.roblox.Layout
+	const Flicker = sert.roblox.Flicker
+	const gap = Flux(8)
 	local gui, container, first, second, third
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		first = Flux.new("Frame")({
 			Name = "First",
 			LayoutOrder = 1,
@@ -798,7 +827,7 @@ ctest("layout · sert.roblox.Layout.settle, geometry and Flicker.steady verify n
 			first,
 			second,
 		})
-		local player = game:GetService("Players").LocalPlayer
+		const player = game:GetService("Players").LocalPlayer
 		gui = Flux.new("ScreenGui")({
 			Parent = if player then player:WaitForChild("PlayerGui") else workspace,
 			DisplayOrder = 1000,
@@ -812,9 +841,9 @@ ctest("layout · sert.roblox.Layout.settle, geometry and Flicker.steady verify n
 	expect.eq(RobloxLayout.geometry.visible(second), true, "second item is visible")
 	expect.eq(RobloxLayout.geometry.visible(third), true, "third item is visible")
 
-	local r1 = RobloxLayout.geometry.rect(first)
-	local r2 = RobloxLayout.geometry.rect(second)
-	local r3 = RobloxLayout.geometry.rect(third)
+	const r1 = RobloxLayout.geometry.rect(first)
+	const r2 = RobloxLayout.geometry.rect(second)
+	const r3 = RobloxLayout.geometry.rect(third)
 	expect(r1.y < r2.y and r2.y < r3.y and r1.w == 120, "children lay out in LayoutOrder vertically")
 
 	gap(14)
@@ -826,13 +855,13 @@ ctest("layout · sert.roblox.Layout.settle, geometry and Flicker.steady verify n
 end)
 
 test("layout · flex accepts nil, number, preset, config, or reactive node; scale creates UIScale", function()
-	local mode = Flux.signal(2 :: any)
-	local fill = Flux.signal(true)
-	local scaleVal = Flux.signal(1.25)
+	const mode = Flux.signal(2 :: any)
+	const fill = Flux.signal(true)
+	const scaleVal = Flux.signal(1.25)
 
 	local flexDefault, flexNum, flexCustom, flexCfg, flexGrowCfg, flexSig, flexFn
 	local scaleDefault, scaleNum, scaleDyn
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		flexDefault = Flux.flex()
 		flexNum = Flux.flex(2)
 		flexCustom = Flux.flex("custom")
@@ -901,13 +930,13 @@ test("layout · flex accepts nil, number, preset, config, or reactive node; scal
 end)
 
 test("layout · flex resolves unknown mode in static or reactive config with grow to Custom", function()
-	local staticBad = env.fresh("bogusFlexStatic")
-	local dynBad = env.fresh("bogusFlexDyn")
-	local modeSig = Flux.signal(dynBad :: any)
-	local noGrowSig = Flux.signal(env.fresh("bogusFlexNoGrow") :: any)
+	const staticBad = env.fresh("bogusFlexStatic")
+	const dynBad = env.fresh("bogusFlexDyn")
+	const modeSig = Flux.signal(dynBad :: any)
+	const noGrowSig = Flux.signal(env.fresh("bogusFlexNoGrow") :: any)
 
 	local fxStatic, fxDyn, fxNoGrow, sc
-	local warned = env.warnings(function()
+	const warned = env.warnings(function()
 		sc = Flux.scope(function()
 			fxStatic = Flux.flex({ mode = staticBad, grow = 2 })
 			fxDyn = Flux.flex({ mode = modeSig, grow = 2 })
@@ -933,18 +962,18 @@ test("layout · flex resolves unknown mode in static or reactive config with gro
 end)
 
 test("layout · reactive FlexConfig, nil reactive fallbacks, and sequence keypoint passthrough", function()
-	local ColorSequenceKeypoint = env.Compat.ColorSequenceKeypoint
-	local NumberSequenceKeypoint = env.Compat.NumberSequenceKeypoint
+	const ColorSequenceKeypoint = env.Compat.ColorSequenceKeypoint
+	const NumberSequenceKeypoint = env.Compat.NumberSequenceKeypoint
 
-	local modeSig = Flux.signal("custom" :: any)
-	local growSig = Flux.signal(3 :: any)
-	local shrinkSig = Flux.signal(1 :: any)
-	local cornerSig = Flux.signal(12 :: any)
-	local gapSig = Flux.signal(10 :: any)
-	local gridGapSig = Flux.signal(Vector2.new(8, 8) :: any)
+	const modeSig = Flux.signal("custom" :: any)
+	const growSig = Flux.signal(3 :: any)
+	const shrinkSig = Flux.signal(1 :: any)
+	const cornerSig = Flux.signal(12 :: any)
+	const gapSig = Flux.signal(10 :: any)
+	const gridGapSig = Flux.signal(Vector2.new(8, 8) :: any)
 
 	local flexItem, cornerInst, listInst, gridInst, gradInst
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		flexItem = Flux.flex({ mode = modeSig, grow = growSig, shrink = shrinkSig })
 		cornerInst = Flux.corner(cornerSig)
 		listInst = Flux.list({ gap = gapSig })
@@ -999,7 +1028,7 @@ test(
 	"layout · grid Q6 axis routing, corner fallbacks, stroke offset nil reset, and dynamic flex/gradient paths",
 	function()
 		-- 1. Q6: Layout.grid routes justify to fill axis and align to cross axis (static + reactive)
-		local gx = Flux.grid({
+		const gx = Flux.grid({
 			fill = "x",
 			justify = "end",
 			align = "start",
@@ -1010,7 +1039,7 @@ test(
 			"grid fill='x' maps justify->HorizontalAlignment and align->VerticalAlignment"
 		)
 
-		local gy = Flux.grid({
+		const gy = Flux.grid({
 			fill = "y",
 			justify = "end",
 			align = "start",
@@ -1021,16 +1050,16 @@ test(
 			"grid fill='y' maps justify->VerticalAlignment and align->HorizontalAlignment"
 		)
 
-		local fillSig = Flux.signal("x" :: any)
-		local alignSig = Flux.signal("start" :: any)
-		local justifySig = Flux.signal("end" :: any)
-		local maxSig = Flux.signal(3 :: any)
-		local wrapsSig = Flux.signal(true)
-		local offsetSig = Flux.signal(6 :: any)
-		local vCorner = Flux.signal(nil :: any)
-		local hCorner = Flux.signal(10 :: any)
-		local rCorner = Flux.signal(nil :: any)
-		local flexSrc = Flux.signal({
+		const fillSig = Flux.signal("x" :: any)
+		const alignSig = Flux.signal("start" :: any)
+		const justifySig = Flux.signal("end" :: any)
+		const maxSig = Flux.signal(3 :: any)
+		const wrapsSig = Flux.signal(true)
+		const offsetSig = Flux.signal(6 :: any)
+		const vCorner = Flux.signal(nil :: any)
+		const hCorner = Flux.signal(10 :: any)
+		const rCorner = Flux.signal(nil :: any)
+		const flexSrc = Flux.signal({
 			mode = "not-a-mode",
 			grow = 2,
 			shrink = 0.5,
@@ -1039,7 +1068,7 @@ test(
 
 		local dynGrid, dynList, dynStroke, dynFlex, gradOneKp
 		local cornerParent: any = nil
-		local sc = Flux.scope(function()
+		const sc = Flux.scope(function()
 			dynGrid = Flux.grid({
 				fill = fillSig,
 				align = alignSig,
@@ -1143,7 +1172,7 @@ test(
 	"layout · padding bottom, corner horizontal fallthrough, grid invalid/empty fill, and dynamic flex shapes",
 	function()
 		-- 1. Padding bottom + y shorthand
-		local pad = Flux.padding({ bottom = 12, y = 4 })
+		const pad = Flux.padding({ bottom = 12, y = 4 })
 		expect(
 			pad.PaddingBottom == UDim.new(0, 12) and pad.PaddingTop == UDim.new(0, 4),
 			"padding resolves explicit bottom and y axis fallback"
@@ -1151,12 +1180,12 @@ test(
 		pad:Destroy()
 
 		-- 2. Reactive corner side fallthrough: topLeft -> top -> horizontal -> radius -> 8
-		local tl = Flux.signal(20 :: any)
-		local vert = Flux.signal(16 :: any)
-		local horiz = Flux.signal(12 :: any)
-		local rad = Flux.signal(4 :: any)
-		local corner = Flux.corner({ topLeft = tl, top = vert, left = horiz, radius = rad })
-		local radius = Flux.property(corner, "TopLeftRadius")
+		const tl = Flux.signal(20 :: any)
+		const vert = Flux.signal(16 :: any)
+		const horiz = Flux.signal(12 :: any)
+		const rad = Flux.signal(4 :: any)
+		const corner = Flux.corner({ topLeft = tl, top = vert, left = horiz, radius = rad })
+		const radius = Flux.property(corner, "TopLeftRadius")
 		expect(radius:get() == UDim.new(0, 20), "corner uses specific corner first")
 		tl:set(nil)
 		vert:set(nil)
@@ -1167,7 +1196,7 @@ test(
 		expect(radius:get() == UDim.new(0, 4), "corner falls through nil horizontal to radius")
 		rad:set(nil)
 		flush()
-		expect(radius:get() == UDim.new(0, 8), "corner falls back to default 8 when all nil")
+		expect(radius:get() == UDim.new(0, 0), "corner falls back to default 0 when all nil")
 		radius:Destroy()
 		corner:Destroy()
 		tl:Destroy()
@@ -1176,12 +1205,12 @@ test(
 		rad:Destroy()
 
 		-- 3. Grid empty config, invalid fill fallback, and reactive fill cleanup with scope
-		local emptyGrid = Flux.grid({})
+		const emptyGrid = Flux.grid({})
 		expect(emptyGrid.FillDirection == Enum.FillDirection.Horizontal, "empty grid uses defaults")
 		emptyGrid:Destroy()
 
-		local fillWarned = env.warnings(function()
-			local badGrid = Flux.grid({ fill = "diagonal" :: any, align = "center" })
+		const fillWarned = env.warnings(function()
+			const badGrid = Flux.grid({ fill = "diagonal" :: any, align = "center" })
 			expect(
 				badGrid.FillDirection == Enum.FillDirection.Horizontal
 					and badGrid.VerticalAlignment == Enum.VerticalAlignment.Center,
@@ -1193,8 +1222,8 @@ test(
 
 		local scopedGrid: any = nil
 		local fillReads = 0
-		local sigFill = Flux.signal("y")
-		local gridScope = Flux.scope(function()
+		const sigFill = Flux.signal("y")
+		const gridScope = Flux.scope(function()
 			scopedGrid = Flux.grid({
 				fill = function()
 					fillReads += 1
@@ -1208,7 +1237,7 @@ test(
 			fillReads >= 1 and scopedGrid.VerticalAlignment == Enum.VerticalAlignment.Bottom,
 			"reactive fill routes axis"
 		)
-		local beforeDestroy = fillReads
+		const beforeDestroy = fillReads
 		gridScope:Destroy()
 		sigFill:set("x")
 		flush()
@@ -1216,8 +1245,8 @@ test(
 		sigFill:Destroy()
 
 		-- 4. Dynamic flex switching across mode, shrink, lineAlign, EnumItem, and number
-		local flexCfg = Flux.signal({ mode = "grow", shrink = 3, lineAlign = "end" } :: any)
-		local flex = Flux.flex(flexCfg)
+		const flexCfg = Flux.signal({ mode = "grow", shrink = 3, lineAlign = "end" } :: any)
+		const flex = Flux.flex(flexCfg)
 		flush()
 		expect(
 			flex.FlexMode == Enum.UIFlexMode.Grow
@@ -1250,3 +1279,314 @@ test(
 		flexCfg:Destroy()
 	end
 )
+
+test("Flux.shadow creates and binds UIShadow shape/text/inset options", function()
+	const sh = Flux.shadow({
+		blurRadius = 6,
+		color = Color3.new(0, 0, 0),
+		transparency = 0.25,
+		offset = Vector2.new(1, 3),
+		spread = 2,
+		mode = "text",
+		inset = true,
+		showBehindParent = false,
+		zIndex = 2,
+		enabled = true,
+	})
+	expect(sh:IsA("UIShadow"), "Flux.shadow creates a UIShadow")
+	expect.eq(sh.BlurRadius, UDim.new(0, 6), "shadow blurRadius number converts to UDim")
+	expect.eq(sh.Offset, UDim2.fromOffset(1, 3), "shadow offset Vector2 converts to UDim2")
+	expect.eq(sh.Spread, UDim2.fromOffset(2, 2), "shadow spread number converts to UDim2")
+	expect.eq(sh.Transparency, 0.25, "shadow transparency applied")
+	expect.eq(sh.Inset, true, "shadow inset applied")
+	expect.eq(sh.ShowBehindParent, false, "shadow showBehindParent applied")
+	expect.eq(sh.ZIndex, 2, "shadow zIndex applied")
+	expect.eq(sh.Enabled, true, "shadow enabled applied")
+	if (Enum :: any).ApplyShadowMode ~= nil then
+		expect.eq(sh.Mode, (Enum :: any).ApplyShadowMode.Text, "shadow mode='text' resolves Enum.ApplyShadowMode.Text")
+	end
+	sh:Destroy()
+
+	const blurSig = Flux.signal(2)
+	const modeSig = Flux.signal("shape" :: "shape" | "text")
+	const reactiveShadow = Flux.shadow({
+		blurRadius = blurSig,
+		mode = modeSig,
+	})
+	expect.eq(reactiveShadow.BlurRadius, UDim.new(0, 2), "reactive blur initializes")
+	blurSig:set(10)
+	modeSig:set("text")
+	flush()
+	expect.eq(reactiveShadow.BlurRadius, UDim.new(0, 10), "reactive blur updates")
+	if (Enum :: any).ApplyShadowMode ~= nil then
+		expect.eq(reactiveShadow.Mode, (Enum :: any).ApplyShadowMode.Text, "reactive mode updates")
+	end
+
+	-- Default empty config
+	const defaultShadow = Flux.shadow()
+	expect.eq(defaultShadow.BlurRadius, UDim.new(0, 0), "default shadow blurRadius is 0")
+	expect.eq(defaultShadow.Offset, UDim2.new(), "default shadow offset is 0")
+	defaultShadow:Destroy()
+	reactiveShadow:Destroy()
+	blurSig:Destroy()
+	modeSig:Destroy()
+end)
+
+test(
+	"layout · nil-config defaults, reactive nil fallbacks, static corner precedence, gradient arrays, and y-only sizeConstraint",
+	function()
+		-- 1. Calling config-based helpers with nil config uses EMPTY defaults safely
+		const nilStroke = Flux.stroke()
+		const nilList = Flux.list()
+		const nilGrid = Flux.grid()
+		const nilGrad = Flux.gradient()
+		const nilSize = Flux.sizeConstraint()
+		const nilTextSize = Flux.textSizeConstraint()
+		const nilShadow = Flux.shadow()
+		expect(nilStroke:IsA("UIStroke"), "stroke() with nil config creates UIStroke")
+		expect(
+			nilList:IsA("UIListLayout") and nilList.SortOrder == Enum.SortOrder.LayoutOrder,
+			"list() with nil config creates UIListLayout sorted by LayoutOrder"
+		)
+		expect(
+			nilGrid:IsA("UIGridLayout") and nilGrid.SortOrder == Enum.SortOrder.LayoutOrder,
+			"grid() with nil config creates UIGridLayout sorted by LayoutOrder"
+		)
+		expect(nilGrad:IsA("UIGradient"), "gradient() with nil config creates UIGradient")
+		expect(nilSize:IsA("UISizeConstraint"), "sizeConstraint() with nil config creates UISizeConstraint")
+		expect(
+			nilTextSize:IsA("UITextSizeConstraint"),
+			"textSizeConstraint() with nil config creates UITextSizeConstraint"
+		)
+		expect(nilShadow:IsA("UIShadow"), "shadow() with nil config creates UIShadow")
+		nilStroke:Destroy()
+		nilList:Destroy()
+		nilGrid:Destroy()
+		nilGrad:Destroy()
+		nilSize:Destroy()
+		nilTextSize:Destroy()
+		nilShadow:Destroy()
+
+		-- 2. Reactive props transitioning from non-nil to nil restore exact default constants
+		const gapSig = Flux.signal(12 :: any)
+		const padSig = Flux.signal(10 :: any)
+		const offSig = Flux.signal(Vector2.new(4, 5) :: any)
+		const radSig = Flux.signal(16 :: any)
+		const cellSig = Flux.signal(40 :: any)
+		const gridGapSig = Flux.signal(12 :: any)
+
+		const rList = Flux.list({ gap = gapSig })
+		const rPad = Flux.padding(padSig)
+		const rShadow = Flux.shadow({ offset = offSig })
+		const rCorner = Flux.corner(radSig)
+		const rGrid = Flux.grid({ cell = cellSig, gap = gridGapSig })
+		flush()
+
+		expect.eq(rList.Padding, UDim.new(0, 12), "reactive list gap initializes")
+		expect.eq(rPad.PaddingTop, UDim.new(0, 10), "reactive padding initializes")
+		expect.eq(rShadow.Offset, UDim2.fromOffset(4, 5), "reactive shadow offset initializes")
+		expect.eq(rCorner.CornerRadius, UDim.new(0, 16), "reactive corner radius initializes")
+		expect.eq(rGrid.CellSize, UDim2.fromOffset(40, 40), "reactive grid cell initializes")
+		expect.eq(rGrid.CellPadding, UDim2.fromOffset(12, 12), "reactive grid gap initializes")
+
+		gapSig:set(nil)
+		padSig:set(nil)
+		offSig:set(nil)
+		radSig:set(nil)
+		cellSig:set(nil)
+		gridGapSig:set(nil)
+		flush()
+
+		expect.eq(rList.Padding, UDim.new(0, 0), "reactive list gap resets to ZERO_UDIM on nil")
+		expect.eq(rPad.PaddingTop, UDim.new(0, 0), "reactive padding resets to ZERO_UDIM on nil")
+		expect.eq(rShadow.Offset, UDim2.new(0, 0, 0, 0), "reactive shadow offset resets to ZERO_UDIM2 on nil")
+		expect.eq(rCorner.CornerRadius, UDim.new(0, 8), "reactive corner radius resets to DEFAULT_CORNER on nil")
+		expect.eq(rGrid.CellSize, UDim2.fromOffset(100, 100), "reactive grid cell resets to DEFAULT_CELL_SIZE on nil")
+		expect.eq(rGrid.CellPadding, UDim2.fromOffset(5, 5), "reactive grid gap resets to DEFAULT_CELL_PADDING on nil")
+
+		rList:Destroy()
+		rPad:Destroy()
+		rShadow:Destroy()
+		rCorner:Destroy()
+		rGrid:Destroy()
+		gapSig:Destroy()
+		padSig:Destroy()
+		offSig:Destroy()
+		radSig:Destroy()
+		cellSig:Destroy()
+		gridGapSig:Destroy()
+
+		-- 3. Static per-corner precedence: corner -> vertical -> horizontal -> radius
+		const staticCorner = Flux.corner({ top = 12, left = 6, radius = 4 })
+		expect.eq(staticCorner.TopLeftRadius, UDim.new(0, 12), "static vertical wins over horizontal and radius")
+		expect.eq(staticCorner.TopRightRadius, UDim.new(0, 12), "static vertical applies to both top corners")
+		expect.eq(staticCorner.BottomLeftRadius, UDim.new(0, 6), "static horizontal wins over radius")
+		expect.eq(staticCorner.BottomRightRadius, UDim.new(0, 4), "static radius applies as fallback")
+		staticCorner:Destroy()
+
+		const explicitCorner = Flux.corner({ topLeft = 20, top = 12, left = 6, radius = 4 })
+		expect.eq(explicitCorner.TopLeftRadius, UDim.new(0, 20), "static explicit corner wins over side/radius")
+		explicitCorner:Destroy()
+
+		-- 4. Gradient single-stop arrays and empty-table fallbacks
+		const singleGrad = Flux.gradient({
+			color = { Color3.new(1, 0, 0) },
+			transparency = { 0.5 },
+		})
+		expect.eq(
+			singleGrad.Color.Keypoints[1].Value,
+			Color3.new(1, 0, 0),
+			"single-element color array builds sequence"
+		)
+		sert.near(
+			singleGrad.Transparency.Keypoints[1].Value,
+			0.5,
+			1e-4,
+			"single-element transparency array builds sequence"
+		)
+		singleGrad:Destroy()
+
+		const emptyGrad = Flux.gradient({
+			color = {},
+			transparency = {},
+		})
+		expect(
+			#emptyGrad.Color.Keypoints >= 2 and emptyGrad.Color.Keypoints[1].Value == Color3.new(1, 1, 1),
+			"empty color table falls back to solid white ColorSequence"
+		)
+		expect(
+			#emptyGrad.Transparency.Keypoints >= 2 and emptyGrad.Transparency.Keypoints[1].Value == 0,
+			"empty transparency table falls back to 0 NumberSequence"
+		)
+		emptyGrad:Destroy()
+
+		-- 5. sizeConstraint with only y bounds (minHeight / maxHeight)
+		const yBounds = Flux.sizeConstraint({ minHeight = 50, maxHeight = 200 })
+		expect.eq(yBounds.MinSize, Vector2.new(0, 50), "minHeight-only sets MinSize with x fallback 0")
+		expect.eq(yBounds.MaxSize, Vector2.new(math.huge, 200), "maxHeight-only sets MaxSize with x fallback math.huge")
+		yBounds:Destroy()
+	end
+)
+
+test("layout · list flex EnumItems, pinned-only alignment, reactive nil fallbacks, and __CLEAN ownership", function()
+	-- 1. Raw Enum.UIFlexAlignment values route to HorizontalFlex/VerticalFlex
+	const staticFlex = Flux.list({
+		direction = "x",
+		justify = Enum.UIFlexAlignment.SpaceBetween,
+	})
+	expect.eq(
+		staticFlex.HorizontalFlex,
+		Enum.UIFlexAlignment.SpaceBetween,
+		"raw Enum.UIFlexAlignment routes to HorizontalFlex"
+	)
+	expect.eq(
+		staticFlex.HorizontalAlignment,
+		Enum.HorizontalAlignment.Left,
+		"flex justify keeps HorizontalAlignment at start"
+	)
+	staticFlex:Destroy()
+
+	const flexSig = Flux.signal(Enum.UIFlexAlignment.SpaceEvenly :: any)
+	const reactiveFlex = Flux.list({ direction = "x", justify = flexSig })
+	flush()
+	expect.eq(
+		reactiveFlex.HorizontalFlex,
+		Enum.UIFlexAlignment.SpaceEvenly,
+		"reactive raw Enum.UIFlexAlignment routes to HorizontalFlex"
+	)
+	expect.eq(
+		reactiveFlex.HorizontalAlignment,
+		Enum.HorizontalAlignment.Left,
+		"reactive flex alignment keeps start alignment"
+	)
+	flexSig:set("end")
+	flush()
+	expect.eq(reactiveFlex.HorizontalFlex, Enum.UIFlexAlignment.None, "switching away from flex clears HorizontalFlex")
+	expect.eq(reactiveFlex.HorizontalAlignment, Enum.HorizontalAlignment.Right, "switching to 'end' sets Right")
+	reactiveFlex:Destroy()
+	flexSig:Destroy()
+
+	-- 2. Pinned-only horizontalAlign/verticalAlign without align or justify
+	const pinnedOnly = Flux.list({ horizontalAlign = "center", verticalAlign = "end" })
+	expect.eq(pinnedOnly.HorizontalAlignment, Enum.HorizontalAlignment.Center, "pinned-only horizontalAlign applies")
+	expect.eq(pinnedOnly.VerticalAlignment, Enum.VerticalAlignment.Bottom, "pinned-only verticalAlign applies")
+	pinnedOnly:Destroy()
+
+	-- 3. Reactive list justify and direction nil fallbacks
+	const dirSig = Flux.signal("x" :: any)
+	const justSig = Flux.signal("end" :: any)
+	const fallList = Flux.list({ direction = dirSig, justify = justSig })
+	flush()
+	expect.eq(fallList.FillDirection, Enum.FillDirection.Horizontal, "reactive list direction starts horizontal")
+	expect.eq(fallList.HorizontalAlignment, Enum.HorizontalAlignment.Right, "reactive list justify starts Right")
+	justSig:set(nil)
+	flush()
+	expect.eq(
+		fallList.HorizontalAlignment,
+		Enum.HorizontalAlignment.Left,
+		"reactive list justify nil falls back to map.start"
+	)
+	dirSig:set(nil)
+	flush()
+	expect.eq(fallList.FillDirection, Enum.FillDirection.Vertical, "reactive list direction nil falls back to Vertical")
+	fallList:Destroy()
+	dirSig:Destroy()
+	justSig:Destroy()
+
+	-- 4. Caller-owned signal passed to Flux.padding is NOT destroyed when UIPadding is destroyed
+	const ownedPadSig = Flux.signal(8)
+	const ownedPad = Flux.padding(ownedPadSig)
+	flush()
+	expect.eq(ownedPad.PaddingTop, UDim.new(0, 8), "signal-backed padding applies")
+	ownedPad:Destroy()
+	expect.eq(ownedPadSig:get(), 8, "destroying padding leaves caller-owned signal intact")
+	ownedPadSig:set(16)
+	expect.eq(ownedPadSig:get(), 16, "caller-owned signal remains writable after padding destroy")
+	ownedPadSig:Destroy()
+
+	-- 5. Function-backed padding cleans its internal computed via __CLEAN on scope teardown
+	local scopedPad: any = nil
+	local padReads = 0
+	const padSrc = Flux.signal(6)
+	const padScope = Flux.scope(function()
+		scopedPad = Flux.padding(function()
+			padReads += 1
+			return padSrc:get()
+		end)
+	end)
+	flush()
+	expect(padReads >= 1 and scopedPad.PaddingTop == UDim.new(0, 6), "function-backed padding tracks source")
+	const padReadsBefore = padReads
+	padScope:Destroy()
+	padSrc:set(14)
+	flush()
+	expect.eq(padReads, padReadsBefore, "destroying padding scope cleans internal source computed")
+	scopedPad:Destroy()
+	padSrc:Destroy()
+
+	-- 6. Function-backed list direction cleans its internal computed via __CLEAN on scope teardown
+	local scopedList: any = nil
+	local dirReads = 0
+	const dirSrc = Flux.signal("x")
+	const listScope = Flux.scope(function()
+		scopedList = Flux.list({
+			direction = function()
+				dirReads += 1
+				return dirSrc:get()
+			end,
+			justify = "end",
+		})
+	end)
+	flush()
+	expect(
+		dirReads >= 1 and scopedList.HorizontalAlignment == Enum.HorizontalAlignment.Right,
+		"function-backed list direction routes axis"
+	)
+	const dirReadsBefore = dirReads
+	listScope:Destroy()
+	dirSrc:set("y")
+	flush()
+	expect.eq(dirReads, dirReadsBefore, "destroying list scope cleans internal direction computed")
+	scopedList:Destroy()
+	dirSrc:Destroy()
+end)

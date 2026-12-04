@@ -15,19 +15,21 @@ assert(
 	"standalone smoke suite must run with zero Roblox globals"
 )
 
-local Flux = require("../src")
+const Flux = require("../src")
+assert(type(Flux.Compat) == "table" and table.isfrozen(Flux.Compat) and Flux.Compat.isRoblox == false)
+assert(Flux.Compat.typeof(123) == "number" and (Flux.Compat :: any).setWarnHook == nil)
 
-local function expectError(fn: () -> (), pattern: string, label: string)
-	local ok, err = pcall(fn)
+const function expectError(fn: () -> (), pattern: string, label: string)
+	const ok, err = pcall(fn)
 	assert(not ok and string.find(tostring(err), pattern, 1, true) ~= nil, `{label}: got {err}`)
 end
-local function callWith(fn: any, ...: any): () -> ()
-	local args = { ... }
+const function callWith(fn: any, ...: any): () -> ()
+	const args = { ... }
 	return function()
 		fn(table.unpack(args))
 	end
 end
-local function ret(v: any)
+const function ret(v: any)
 	return function()
 		return v
 	end
@@ -36,7 +38,7 @@ end
 -- Clock defaults to manual outside Roblox and supports opting into live mode.
 local Clock, trace, waited = Flux.Clock, {}, false
 assert(Clock.isManual() == true and type(Clock.now()) == "number" and type(Clock.wall()) == "number")
-local disconnectHb = Clock.connect("Heartbeat", function(dt)
+const disconnectHb = Clock.connect("Heartbeat", function(dt)
 	table.insert(trace, `hb:{dt}`)
 end)
 Clock.delay(0.1, function()
@@ -67,9 +69,9 @@ expectError(callWith(Clock.wait, 0.01), "requires a task scheduler", "live wait"
 Clock.manual(true)
 
 -- Core reactive graph, stores, control flow, and async.
-local cleanupScope = Flux.scope(function()
+const cleanupScope = Flux.scope(function()
 	local count, seen = Flux.signal(1), 0
-	local doubled = Flux.computed(function()
+	const doubled = Flux.computed(function()
 		return count() * 2
 	end)
 	Flux.effect(function()
@@ -82,7 +84,7 @@ local cleanupScope = Flux.scope(function()
 	Flux.flush()
 	assert(seen == 8 and doubled() == 8)
 
-	local ctx = Flux.context("fallback")
+	const ctx = Flux.context("fallback")
 	assert(ctx:get() == "fallback" and ctx:provide("scoped", function()
 		return ctx:get()
 	end) == "scoped")
@@ -90,28 +92,28 @@ local cleanupScope = Flux.scope(function()
 		return error("boom")
 	end, ret("off"))() == "off")
 
-	local st = Flux.store({ items = { "a", "b" }, nested = { n = 10 } })
-	local sum = Flux.computed(function()
+	const st = Flux.store({ items = { "a", "b" }, nested = { n = 10 } })
+	const sum = Flux.computed(function()
 		return st.nested.n + #st.items
 	end)
 	st.nested.n = 20
 	assert(sum() == 22)
 
-	local flag, arr = Flux.signal(true), Flux.signal({ "x", "y" })
-	local shown = Flux.show(flag, ret("on"), ret("off"))
-	local picked = Flux.switch(flag :: any)({ [true] = ret("ok") })
-	local vals = Flux.forValue(arr, function(_i, v)
+	const flag, arr = Flux.signal(true), Flux.signal({ "x", "y" })
+	const shown = Flux.show(flag, ret("on"), ret("off"))
+	const picked = Flux.switch(flag :: any)({ [true] = ret("ok") })
+	const vals = Flux.forValue(arr, function(_i, v)
 		return string.upper(v)
 	end)
-	local idxs = Flux.forIndex(arr, function(i, v)
+	const idxs = Flux.forIndex(arr, function(i, v)
 		return `{i}={v}`
 	end)
-	local keys = Flux.forKey(arr, function(v)
+	const keys = Flux.forKey(arr, function(v)
 		return v
 	end, function(i, v)
 		return `{v}:{i}`
 	end)
-	local sel = Flux.selector(Flux.signal("x"))
+	const sel = Flux.selector(Flux.signal("x"))
 	Flux.flush()
 	assert(
 		shown() == "on"
@@ -123,17 +125,17 @@ local cleanupScope = Flux.scope(function()
 	)
 	flag(false)
 	Flux.flush()
-	local res = Flux.async(ret("ok"))
+	const res = Flux.async(ret("ok"))
 	Flux.flush()
 	assert(shown() == "off" and picked() == nil and res.data() == "ok" and res.state() == "ready" and not res.loading())
 end)
 cleanupScope:Destroy()
 
 -- Pure-Luau motion, Oklab vectors, and Responsive defaults.
-local motionScope = Flux.scope(function()
-	local nSpring = Flux.spring(0, 4, 1)
+const motionScope = Flux.scope(function()
+	const nSpring = Flux.spring(0, 4, 1)
 	nSpring(10)
-	local vTween = Flux.tween(vector.create(0, 0, 0), { Time = 0.2, EasingStyle = "Linear" })
+	const vTween = Flux.tween(vector.create(0, 0, 0), { Time = 0.2, EasingStyle = "Linear" })
 	vTween(vector.create(10, 20, 30))
 	Clock.step(0.1)
 	assert(nSpring() > 0 and vTween().x > 0 and vTween().x < 10)
@@ -142,8 +144,8 @@ local motionScope = Flux.scope(function()
 end)
 motionScope:Destroy()
 
-local Oklab, lab: any = Flux.Color.Oklab, vector.create(0.5, 0.1, -0.05)
-local lighter = Oklab.lighten(lab, 0.2)
+const Oklab, lab: any = Flux.Color.Oklab, vector.create(0.5, 0.1, -0.05)
+const lighter = Oklab.lighten(lab, 0.2)
 assert(lighter.X > 0.69 and Oklab.saturate(lab, 0.1).Y ~= lab.Y and Oklab.rotateHue(lab, 90).Z ~= lab.Z)
 assert(Oklab.grayscale(lab).Y == 0 and math.abs(Oklab.mix(lab, lighter, 0.5).X - 0.6) < 1e-5)
 assert(Flux.Responsive.viewport:get().X == 1920 and Flux.Responsive.scale:get() == 1)
@@ -157,31 +159,86 @@ expectError(function()
 	Flux.edit({} :: any)({})
 end, "requires a Roblox environment", "Flux.edit")
 expectError(function()
-	local _ = Flux.Sync.server
-end, "Flux.Sync needs Roblox", "Flux.Sync.server")
+	Flux.Sync("server", 0)
+end, "Flux.Sync needs Roblox", "Flux.Sync(key)")
 expectError(function()
-	local _ = Flux.Sync.client
-end, "Flux.Sync needs Roblox", "Flux.Sync.client")
+	const _ = Flux.Sync.ready
+end, "Flux.Sync needs Roblox", "Flux.Sync.ready")
 for _, name in
 	string.split(
-		"padding,corner,stroke,aspectRatio,list,grid,flex,scale,gradient,sizeConstraint,textSizeConstraint",
+		"padding,corner,stroke,aspectRatio,list,grid,flex,scale,gradient,sizeConstraint,textSizeConstraint,shadow",
 		","
 	)
 do
 	expectError(callWith((Flux :: any)[name]), "requires a Roblox environment", `Flux.{name}`)
 end
-for _, name in string.split("pointIn,sunk,covered,hover,press,selected,focused", ",") do
-	expectError(callWith((Flux.Interact :: any)[name]), "requires a Roblox environment", `Flux.Interact.{name}`)
+expectError(function()
+	Flux.here()
+end, "must be called inside a reactive", "Flux.here() outside owner")
+local hereRan = 0
+local hereFn: ((() -> ...any) -> ...any)? = nil
+const hereScope = Flux.scope(function()
+	hereFn = Flux.here()
+	Flux.cleanup(function()
+		hereRan += 1
+	end)
+end)
+assert(hereFn ~= nil)
+hereFn(function()
+	Flux.cleanup(function()
+		hereRan += 10
+	end)
+end)
+hereScope:Destroy()
+assert(hereRan == 11, "Flux.here() attaches cleanups to its captured owning scope")
+
+-- Clock.slot():Destroy(), splitOwn, takeChildren, and merge in standalone Luau
+local slotFired = 0
+const slot = Flux.Clock.slot()
+slot.delay(1, function()
+	slotFired += 1
+end)
+assert(slot.active(), "Clock.slot() active before Destroy")
+slot:Destroy()
+assert(not slot.active(), "Clock.slot():Destroy() cancels scheduled timer")
+Flux.Clock.step(2)
+assert(slotFired == 0, "destroyed Clock.slot() timer never fires")
+
+const OWN_SCHEMA = Flux.own({ gap = Flux.prop(8), label = Flux.prop() :: string? })
+const splitOwnOut, splitOwnRest = Flux.splitOwn({ label = "Hi", extra = 42 } :: any, OWN_SCHEMA)
+assert(
+	splitOwnOut.gap == 8 and splitOwnOut.label == "Hi" and splitOwnRest.extra == 42,
+	"Flux.splitOwn works standalone"
+)
+
+const childSig = Flux.signal("child")
+const actionFn = function() end
+const takenKids, takenRest = Flux.takeChildren({ childSig, actionFn, Name = "Card" })
+assert(
+	#takenKids == 1 and takenKids[1] == childSig and takenRest.Name == "Card" and takenRest[2] == actionFn,
+	"Flux.takeChildren filters standalone"
+)
+
+const merged = Flux.merge({ a = 1, b = 2 }, { b = 20, c = 3 })
+assert(table.isfrozen(merged) and merged.a == 1 and merged.b == 20 and merged.c == 3, "Flux.merge snapshots standalone")
+const function expectColorCallerError(fn: () -> (), label: string)
+	const ok, err = pcall(fn)
+	assert(not ok, `expected error for {label}`)
+	const text = tostring(err)
+	assert(string.find(text, "Flux.Color requires Roblox Color3", 1, true) ~= nil, `{label}: {text}`)
+	assert(string.find(text, "Color.luau", 1, true) == nil, `{label} blamed Color.luau instead of caller: {text}`)
 end
-local fakeColor: any = vector.create(0.5, 0.5, 0.5)
+
+assert((Flux.Compat :: any).Color3 == nil)
+const fakeColor: any = vector.create(0.5, 0.5, 0.5)
 for _, name in string.split("luminance,readable,contrast", ",") do
-	expectError(callWith((Flux.Color :: any)[name], fakeColor, fakeColor), "Flux.Color requires Roblox Color3", name)
+	expectColorCallerError(callWith((Flux.Color :: any)[name], fakeColor, fakeColor), name)
 end
-expectError(callWith(Flux.Color.lighten, fakeColor, 0.1), "Flux.Color requires Roblox Color3", "Color.lighten")
+expectColorCallerError(callWith(Flux.Color.lighten, fakeColor, 0.1), "Color.lighten")
 for _, name in string.split("fromLinear,toLinear", ",") do
-	expectError(callWith((Flux.Color.sRGB :: any)[name], fakeColor), "Flux.Color requires Roblox Color3", `sRGB.{name}`)
-	expectError(callWith((Oklab :: any)[name], lab), "Flux.Color requires Roblox Color3", `Oklab.{name}`)
+	expectColorCallerError(callWith((Flux.Color.sRGB :: any)[name], fakeColor), `sRGB.{name}`)
+	expectColorCallerError(callWith((Oklab :: any)[name], lab), `Oklab.{name}`)
 end
-expectError(callWith(Oklab.fromRGB, fakeColor), "Flux.Color requires Roblox Color3", "Oklab.fromRGB")
-expectError(callWith(Oklab.toRGB, lab), "Flux.Color requires Roblox Color3", "Oklab.toRGB")
+expectColorCallerError(callWith(Oklab.fromRGB, fakeColor), "Oklab.fromRGB")
+expectColorCallerError(callWith(Oklab.toRGB, lab), "Oklab.toRGB")
 print("standalone ok")

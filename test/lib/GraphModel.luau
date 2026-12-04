@@ -1,7 +1,7 @@
 --!nonstrict
-local env = require("./env")
+const env = require("./env")
 
-local GraphModel = {}
+const GraphModel = {}
 
 export type Options = {
 	faults: boolean?, -- fault injection: a fault signal makes bodies throw after their reads
@@ -12,45 +12,45 @@ export type Options = {
 }
 
 GraphModel.RERUN_LIMIT = 100
-local RUNAWAY = 1000 -- runs of one node within one top-level op that count as a hang
-local FALLBACK = 7 -- Flux.safe's fallback
+const RUNAWAY = 1000 -- runs of one node within one top-level op that count as a hang
+const FALLBACK = 7 -- Flux.safe's fallback
 
-local Fault = {
+const Fault = {
 	__tostring = function(fault)
 		return `[GraphModel] injected fault {fault.fault}`
 	end,
 }
 
-local function modEq(a: any, b: any): boolean
+const function modEq(a: any, b: any): boolean
 	if type(a) == "number" and type(b) == "number" then
 		return a % 10 == b % 10
 	end
 	return a == b
 end
 
-local function rawEq(a: any, b: any): boolean
+const function rawEq(a: any, b: any): boolean
 	return a == b
 end
 
-local function norm(v: any): number
+const function norm(v: any): number
 	return if type(v) == "number" then v % 10 else 0
 end
 
 --------------------------------------------------------------------------------------------------------------------
 -- Generator
 
-local TRACKED = { get = true, read = true, pcallRaw = true, getter = true }
+const TRACKED = { get = true, read = true, pcallRaw = true, getter = true }
 
 type Def = { kind: string, level: number, closure: { [number]: boolean }, dead: boolean, owner: number? }
 
-local function closureOfBody(defs: { Def }, body: any): ({ [number]: boolean }, number)
+const function closureOfBody(defs: { Def }, body: any): ({ [number]: boolean }, number)
 	local set, level = {}, -1
-	local function add(id: number)
+	const function add(id: number)
 		if set[id] then
 			return
 		end
 		set[id] = true
-		local def = defs[id]
+		const def = defs[id]
 		if def.kind == "signal" then
 			level = math.max(level, def.level)
 		end
@@ -71,13 +71,13 @@ local function closureOfBody(defs: { Def }, body: any): ({ [number]: boolean }, 
 	return set, level
 end
 
-local function newGenerator(g: any, options: Options)
-	local tiny = g.size < 8
-	local maxDepth = if tiny then 1 else 3
-	local st = { defs = {} :: { Def }, loopDone = false, written = {} }
+const function newGenerator(g: any, options: Options)
+	const tiny = g.size < 8
+	const maxDepth = if tiny then 1 else 3
+	const st = { defs = {} :: { Def }, loopDone = false, written = {} }
 
-	local function ids(filter: (Def) -> boolean): { number }
-		local list = {}
+	const function ids(filter: (Def) -> boolean): { number }
+		const list = {}
 		for id, def in st.defs do
 			if filter(def) then
 				table.insert(list, id)
@@ -86,14 +86,14 @@ local function newGenerator(g: any, options: Options)
 		table.sort(list)
 		return list
 	end
-	local function readables()
+	const function readables()
 		return ids(function(def)
 			return def.kind == "signal" or def.kind == "computed"
 		end)
 	end
-	local function pool(owner: number?, encl: { number }?): { number }
-		local chain = {}
-		local function walk(id: number?)
+	const function pool(owner: number?, encl: { number }?): { number }
+		const chain = {}
+		const function walk(id: number?)
 			while id do
 				chain[id] = true
 				id = st.defs[id].owner
@@ -103,7 +103,7 @@ local function newGenerator(g: any, options: Options)
 		for _, id in encl or {} do
 			walk(id)
 		end
-		local list = {}
+		const list = {}
 		for _, id in readables() do
 			local ok = not chain[id]
 			if ok then
@@ -120,25 +120,25 @@ local function newGenerator(g: any, options: Options)
 		end
 		return list
 	end
-	local function with(encl: { number }, id: number?): { number }
-		local list = table.clone(encl)
+	const function with(encl: { number }, id: number?): { number }
+		const list = table.clone(encl)
 		if id then
 			table.insert(list, id)
 		end
 		return list
 	end
-	local function signals()
+	const function signals()
 		return ids(function(def)
 			return def.kind == "signal"
 		end)
 	end
 
-	local function define(kind: string, level: number, closure, owner: number?): number
+	const function define(kind: string, level: number, closure, owner: number?): number
 		table.insert(st.defs, { kind = kind, level = level, closure = closure or {}, dead = false, owner = owner })
 		return #st.defs
 	end
 
-	local function readMode(): string
+	const function readMode(): string
 		if options.trackedOnly then
 			return if options.solid then g:pick({ "get", "read", "getter" }) else g:pick({ "get", "read" })
 		elseif tiny then
@@ -152,7 +152,6 @@ local function newGenerator(g: any, options: Options)
 				{ 1, "peek" },
 				{ 1, "raw" },
 				{ 1, "rawGetter" },
-				{ 1, "bare" },
 				{ 2, "pcallRaw" },
 			})
 		end
@@ -163,17 +162,16 @@ local function newGenerator(g: any, options: Options)
 			{ 1, "peek" },
 			{ 1, "raw" },
 			{ 1, "rawGetter" },
-			{ 1, "bare" },
 			{ 3, "pcallRaw" },
 		})
 	end
 
-	local function genBody(kind: string, ctxKnown: boolean, child: boolean, owner: number?): any
-		local body = { reads = {} }
-		local pool = pool(owner)
-		local count = if tiny then 1 else g:int(1, 3)
+	const function genBody(kind: string, ctxKnown: boolean, child: boolean, owner: number?): any
+		const body = { reads = {} }
+		const pool = pool(owner)
+		const count = if tiny then 1 else g:int(1, 3)
 		for i = 1, count do
-			local read = { id = g:pick(pool), mode = if kind == "on" then "get" else readMode() }
+			const read = { id = g:pick(pool), mode = if kind == "on" then "get" else readMode() }
 			if kind == "on" then
 				read.dep = i == 1 or options.trackedOnly or g:bool(0.5)
 				if not read.dep then
@@ -184,7 +182,7 @@ local function newGenerator(g: any, options: Options)
 			end
 			body.reads[i] = read
 		end
-		local pCleanup = if options.teardown then 0.6 else 0.35
+		const pCleanup = if options.teardown then 0.6 else 0.35
 		if g:bool(pCleanup) then
 			body.cleanup = {}
 			if not tiny and g:bool(0.3) then
@@ -210,12 +208,12 @@ local function newGenerator(g: any, options: Options)
 			if not tiny and g:bool(0.1) then
 				body.flush = true
 			end
-			local _, level = closureOfBody(st.defs, body)
+			const _, level = closureOfBody(st.defs, body)
 			local targets = ids(function(def)
 				return def.kind == "signal" and def.level > level
 			end)
 			if options.trackedOnly then
-				local free = {}
+				const free = {}
 				for _, id in targets do
 					if not st.written[id] then
 						table.insert(free, id)
@@ -233,10 +231,10 @@ local function newGenerator(g: any, options: Options)
 
 	local genOps
 
-	local function genOp(depth: number, ctxKnown: boolean, owner: number?, encl: { number }): any
-		local nRead, nSig = #pool(owner), #signals()
-		local teardown = options.teardown
-		local kind = g:weighted({
+	const function genOp(depth: number, ctxKnown: boolean, owner: number?, encl: { number }): any
+		const nRead, nSig = #pool(owner), #signals()
+		const teardown = options.teardown
+		const kind = g:weighted({
 			{ if nRead == 0 then 10 else 3, "signal" },
 			{ if nRead > 0 then 3 else 0, "computed" },
 			{ if nRead > 0 then 3 else 0, "effect" },
@@ -254,11 +252,11 @@ local function newGenerator(g: any, options: Options)
 			{ if depth == 0 and not st.loopDone then 3 else 0, "loop" },
 		})
 		if kind == "signal" then
-			local value, eqMod = g:int(0, if tiny then 1 else 9), not tiny and g:bool(0.25)
-			local level = if tiny then 0 else g:int(0, 3)
-			local id = define("signal", level, nil, nil)
+			const value, eqMod = g:int(0, if tiny then 1 else 9), not tiny and g:bool(0.25)
+			const level = if tiny then 0 else g:int(0, 3)
+			const id = define("signal", level, nil, nil)
 			st.defs[id].closure = {}
-			local solid = if options.solid then g:bool(0.5) else nil
+			const solid = if options.solid then g:bool(0.5) else nil
 			return {
 				op = "signal",
 				id = id,
@@ -269,12 +267,12 @@ local function newGenerator(g: any, options: Options)
 				solid = solid or nil,
 			}
 		elseif kind == "computed" then
-			local variant = if tiny then "computed" else g:weighted({ { 6, "computed" }, { 1, "safe" }, { 1, "on" } })
-			local body = genBody(variant, ctxKnown, false, owner)
-			local eqMod = not tiny and g:bool(0.25)
-			local closure, level = closureOfBody(st.defs, body)
-			local id = define("computed", level, closure, owner)
-			local solid = if options.solid and variant == "computed" and body.child == nil then g:bool(0.5) else nil
+			const variant = if tiny then "computed" else g:weighted({ { 6, "computed" }, { 1, "safe" }, { 1, "on" } })
+			const body = genBody(variant, ctxKnown, false, owner)
+			const eqMod = not tiny and g:bool(0.25)
+			const closure, level = closureOfBody(st.defs, body)
+			const id = define("computed", level, closure, owner)
+			const solid = if options.solid and variant == "computed" and body.child == nil then g:bool(0.5) else nil
 			return {
 				op = "computed",
 				id = id,
@@ -285,10 +283,10 @@ local function newGenerator(g: any, options: Options)
 				solid = solid or nil,
 			}
 		elseif kind == "effect" then
-			local body = genBody("effect", ctxKnown, false, owner)
-			local closure, level = closureOfBody(st.defs, body)
-			local id = define("effect", level, closure, owner)
-			local solid = if options.solid and body.child == nil then g:bool(0.5) else nil
+			const body = genBody("effect", ctxKnown, false, owner)
+			const closure, level = closureOfBody(st.defs, body)
+			const id = define("effect", level, closure, owner)
+			const solid = if options.solid and body.child == nil then g:bool(0.5) else nil
 			return {
 				op = "effect",
 				id = id,
@@ -297,20 +295,20 @@ local function newGenerator(g: any, options: Options)
 				solid = solid or nil,
 			}
 		elseif kind == "converge" then
-			local target = g:pick(signals())
-			local body = { reads = { { id = target, mode = "get" } }, write = { id = target, cap = g:int(1, 5) } }
-			local extra = pool(owner)
+			const target = g:pick(signals())
+			const body = { reads = { { id = target, mode = "get" } }, write = { id = target, cap = g:int(1, 5) } }
+			const extra = pool(owner)
 			if #extra > 0 and g:bool(0.4) then
 				table.insert(body.reads, { id = g:pick(extra), mode = readMode() })
 			end
 			if g:bool(0.3) then
 				body.cleanup = {}
 			end
-			local closure, level = closureOfBody(st.defs, body)
-			local id = define("effect", level, closure, owner)
+			const closure, level = closureOfBody(st.defs, body)
+			const id = define("effect", level, closure, owner)
 			return { op = "effect", id = id, body = body }
 		elseif kind == "set" or kind == "force" then
-			local viaSetter = if options.solid then g:bool(0.5) else nil
+			const viaSetter = if options.solid then g:bool(0.5) else nil
 			return {
 				op = kind,
 				id = g:pick(signals()),
@@ -320,24 +318,24 @@ local function newGenerator(g: any, options: Options)
 		elseif kind == "update" then
 			return { op = "update", id = g:pick(signals()) }
 		elseif kind == "read" then
-			local modes = if options.solid then { "get", "peek", "raw", "getter" } else { "get", "peek", "raw" }
+			const modes = if options.solid then { "get", "peek", "raw", "getter" } else { "get", "peek", "raw" }
 			return {
 				op = "read",
 				id = g:pick(readables()),
 				mode = if tiny then "peek" else g:pick(modes),
 			}
 		elseif kind == "scope" then
-			local id = define("scope", -1, nil, owner)
-			local ops = genOps(depth + 1, ctxKnown, id, with(encl, id))
+			const id = define("scope", -1, nil, owner)
+			const ops = genOps(depth + 1, ctxKnown, id, with(encl, id))
 			return { op = "scope", id = id, ops = ops, cleanup = g:bool(0.4) or nil }
 		elseif kind == "provide" then
-			local value = g:int(1, 9)
+			const value = g:int(1, 9)
 			return { op = "provide", value = value, ops = genOps(depth + 1, true, owner, encl) }
 		elseif kind == "withOwner" then
-			local owners = ids(function(def)
+			const owners = ids(function(def)
 				return def.kind == "scope" or def.kind == "computed" or def.kind == "effect"
 			end)
-			local target = if #owners > 0 and g:bool(0.8) then g:pick(owners) else nil
+			const target = if #owners > 0 and g:bool(0.8) then g:pick(owners) else nil
 			return {
 				op = "withOwner",
 				target = target,
@@ -345,25 +343,25 @@ local function newGenerator(g: any, options: Options)
 				ops = genOps(depth + 1, ctxKnown, target, with(encl, target)),
 			}
 		elseif kind == "destroy" then
-			local id = g:int(1, #st.defs)
+			const id = g:int(1, #st.defs)
 			st.defs[id].dead = true
 			return { op = "destroy", id = id }
 		elseif kind == "flush" then
-			local arg = if depth == 0 and g:bool(0.5) then 0.016 else nil
+			const arg = if depth == 0 and g:bool(0.5) then 0.016 else nil
 			return { op = "flush", arg = arg }
 		elseif kind == "fault" then
 			return { op = "fault", value = g:int(0, if tiny then 1 else 2) }
 		elseif kind == "loop" then
 			st.loopDone = true
-			local signalId = define("signal", 4, nil, nil)
-			local id = define("effect", 4, { [signalId] = true }, owner)
+			const signalId = define("signal", 4, nil, nil)
+			const id = define("effect", 4, { [signalId] = true }, owner)
 			return { op = "loop", signal = signalId, id = id, cleanup = g:bool(0.5) or nil }
 		end
 		error(`unknown op kind {kind}`)
 	end
 
 	function genOps(depth: number, ctxKnown: boolean, owner: number?, encl: { number }): { any }
-		local max = if depth == 0 then g.size else (if tiny then 1 else 3)
+		const max = if depth == 0 then g.size else (if tiny then 1 else 3)
 		return g:list(function()
 			return genOp(depth, ctxKnown, owner, encl)
 		end, 1, max)
@@ -375,10 +373,10 @@ end
 local format
 
 function GraphModel.generate(g: any, options: Options?): any
-	local opts = options or {}
-	local genOps = newGenerator(g, opts)
-	local ops = genOps(0, false, nil, {})
-	local program = { ops = ops }
+	const opts = options or {}
+	const genOps = newGenerator(g, opts)
+	const ops = genOps(0, false, nil, {})
+	const program = { ops = ops }
 	for _, op in ops do
 		g:note("%s", format(op))
 	end
@@ -388,13 +386,13 @@ end
 function format(value: any): string
 	if type(value) == "table" then
 		if #value > 0 or next(value) == nil then
-			local parts = {}
+			const parts = {}
 			for _, item in value do
 				table.insert(parts, format(item))
 			end
 			return "{ " .. table.concat(parts, ", ") .. " }"
 		end
-		local keys = {}
+		const keys = {}
 		for key in value do
 			table.insert(keys, key)
 		end
@@ -406,7 +404,7 @@ function format(value: any): string
 			end
 			return tostring(a) < tostring(b)
 		end)
-		local parts = {}
+		const parts = {}
 		for _, key in keys do
 			table.insert(parts, `{key} = {format(value[key])}`)
 		end
@@ -422,10 +420,10 @@ GraphModel.format = format
 --------------------------------------------------------------------------------------------------------------------
 -- Model
 
-local Model = {}
+const Model = {}
 Model.__index = Model
 
-local PREFIX = {
+const PREFIX = {
 	signal = "s",
 	computed = "c",
 	safe = "f",
@@ -436,7 +434,7 @@ local PREFIX = {
 	loop = "l",
 }
 
-local READERS = {
+const READERS = {
 	get = function(_, node)
 		return node:get()
 	end,
@@ -471,12 +469,6 @@ local READERS = {
 			return node:get()
 		end)
 	end,
-	bare = function(Flux, node)
-		Flux.untrack()
-		local value = node:get()
-		Flux.retrack()
-		return value
-	end,
 	pcallRaw = function(Flux, node)
 		pcall(Flux.raw, function()
 			node:get()
@@ -486,12 +478,12 @@ local READERS = {
 	end,
 }
 
-local function isComputed(rec: any): boolean
+const function isComputed(rec: any): boolean
 	return rec.kind == "computed" or rec.kind == "safe" or rec.kind == "on"
 end
 
 function Model.new(Flux: any, options: Options)
-	local self = setmetatable({}, Model)
+	const self = setmetatable({}, Model)
 	self.Flux = Flux
 	self.options = options
 	self.lazy = options.lazy ~= false
@@ -522,14 +514,14 @@ function Model:fail(message: string)
 end
 
 function Model:raise(where: string)
-	local first = self.fails[1]
+	const first = self.fails[1]
 	if first then
 		error(`{first}\n   (at {where}; {#self.fails} violation(s))`, 0)
 	end
 end
 
 function Model:newRec(kind: string, id: any, owner: any): any
-	local rec = {
+	const rec = {
 		kind = kind,
 		id = id,
 		owner = owner,
@@ -551,8 +543,8 @@ function Model:newRec(kind: string, id: any, owner: any): any
 end
 
 function Model:setClosure(rec: any, body: any)
-	local list, set = {}, {}
-	local function add(target: any)
+	const list, set = {}, {}
+	const function add(target: any)
 		if set[target] then
 			return
 		end
@@ -591,7 +583,7 @@ function Model:changed(rec: any)
 end
 
 function Model:token(owner: any, kind: string, checkOld: boolean): any
-	local token = { owner = owner, kind = kind, fired = 0, checkOld = checkOld }
+	const token = { owner = owner, kind = kind, fired = 0, checkOld = checkOld }
 	token.name = `{kind} of {owner.name}`
 	table.insert(self.tokens, token)
 	return token
@@ -616,14 +608,14 @@ function Model:expectFired(token: any, destroyed: boolean, old: any, why: string
 		self:fail(`{token.name} got destroyed = {token.destroyed} at {why}, expected {destroyed}`)
 	end
 	if token.checkOld and not self:tainted(token.owner, true) then
-		local eq = if token.owner.eqMod then modEq else rawEq
+		const eq = if token.owner.eqMod then modEq else rawEq
 		if not eq(token.old, old) then
 			self:fail(`{token.name} got old value {token.old} at {why}, expected {old}`)
 		end
 	end
 end
 
-local function subtreeMaxSeq(rec: any, acc: number): number
+const function subtreeMaxSeq(rec: any, acc: number): number
 	for _, token in rec.tokens do
 		acc = math.max(acc, token.seq or 0)
 	end
@@ -649,12 +641,12 @@ function Model:checkOrder(rec: any, children: { any }, tokens: { any }, why: str
 	end
 end
 
-local function untrackedCause(rec: any): boolean
-	local seen = {}
+const function untrackedCause(rec: any): boolean
+	const seen = {}
 	while rec and not seen[rec] do
 		seen[rec] = true
-		local cur = rec.cur
-		local cause = cur and not cur.ok and cur.cause
+		const cur = rec.cur
+		const cause = cur and not cur.ok and cur.cause
 		if not cause or cause.fault then
 			return false
 		elseif not cause.tracked then
@@ -669,10 +661,10 @@ function Model:flushSafe()
 	if #self.pendingSafe == 0 then
 		return
 	end
-	local pending = self.pendingSafe
+	const pending = self.pendingSafe
 	self.pendingSafe = {}
 	for _, entry in pending do
-		local why = `{entry.rec.name}'s fallback`
+		const why = `{entry.rec.name}'s fallback`
 		for _, child in entry.children do
 			self:kill(child, why)
 		end
@@ -690,7 +682,7 @@ function Model:kill(rec: any, why: string)
 	end
 	rec.alive = false
 	self.kills += 1
-	local children, tokens = rec.children, rec.tokens
+	const children, tokens = rec.children, rec.tokens
 	for _, child in children do
 		self:kill(child, why)
 	end
@@ -756,7 +748,7 @@ function Model:beginRun(rec: any)
 		self:fail(`{rec.name} ran while nothing read it (not lazy)`)
 	end
 
-	local prev = rec.cur
+	const prev = rec.cur
 	if prev and prev.ok and not rec.ctxTaint then
 		local justified = false
 		for _, read in prev.reads do
@@ -770,7 +762,7 @@ function Model:beginRun(rec: any)
 		end
 	end
 
-	local children, tokens = rec.children, rec.tokens
+	const children, tokens = rec.children, rec.tokens
 	for _, child in children do
 		self:kill(child, `{rec.name}'s re-run`)
 	end
@@ -783,7 +775,7 @@ function Model:beginRun(rec: any)
 end
 
 function Model:endRun(rec: any, ok: boolean, result: any)
-	local cur = rec.cur
+	const cur = rec.cur
 	if rec.kind == "safe" and not ok then
 		table.insert(self.pendingSafe, {
 			rec = rec,
@@ -799,7 +791,7 @@ function Model:endRun(rec: any, ok: boolean, result: any)
 	end
 	cur.ok = ok
 	if ok then
-		local eq = if rec.eqMod then modEq else rawEq
+		const eq = if rec.eqMod then modEq else rawEq
 		if rec.lastOk ~= true or not eq(rec.held, result) then
 			self:changed(rec)
 			rec.held = result
@@ -813,12 +805,12 @@ function Model:endRun(rec: any, ok: boolean, result: any)
 end
 
 function Model:readIn(rec: any, target: any, mode: string): any
-	local stack = self.stack
+	const stack = self.stack
 	table.insert(stack, target)
-	local ok, value = pcall(READERS[mode], self.Flux, target.node)
+	const ok, value = pcall(READERS[mode], self.Flux, target.node)
 	table.remove(stack)
 	self:flushSafe()
-	local cur = rec.cur
+	const cur = rec.cur
 	if not ok then
 		cur.cause = { rec = target, tracked = TRACKED[mode] == true }
 		table.insert(cur.reads, { rec = target, tracked = TRACKED[mode] == true, epoch = self.epoch, failed = true })
@@ -832,15 +824,15 @@ function Model:write(target: any, value: any, mode: string, useSetter: boolean?)
 	if not target.alive then
 		return
 	end
-	local node = target.node
+	const node = target.node
 	if mode == "update" then
 		node:update()
 		self:changed(target)
 		return
 	end
-	local eq = if target.eqMod then modEq else rawEq
-	local changing = mode == "force" or not eq(target.value, value)
-	local setFn = if useSetter and not rawget(node, "_solid") then self.Flux.setter(node) else nil
+	const eq = if target.eqMod then modEq else rawEq
+	const changing = mode == "force" or not eq(target.value, value)
+	const setFn = if useSetter and not rawget(node, "_solid") then self.Flux.setter(node) else nil
 	if mode == "force" then
 		if setFn then
 			setFn(value, true)
@@ -861,15 +853,15 @@ function Model:write(target: any, value: any, mode: string, useSetter: boolean?)
 end
 
 function Model:bodyFn(rec: any): (any) -> any
-	local Flux = self.Flux
-	local body = rec.body
+	const Flux = self.Flux
+	const body = rec.body
 
-	local function finish(total: number, raws: { any }): number
+	const function finish(total: number, raws: { any }): number
 		if body.ctx then
 			total += norm(self.ctx:get())
 		end
 		if body.dispose then
-			local target = self.recs[body.dispose]
+			const target = self.recs[body.dispose]
 			Flux.dispose(function()
 				target.node:get()
 			end)
@@ -878,15 +870,15 @@ function Model:bodyFn(rec: any): (any) -> any
 			Flux.flush()
 		end
 		if body.fault then
-			local fault = self:readIn(rec, self.F, "get")
+			const fault = self:readIn(rec, self.F, "get")
 			if norm(fault) ~= 0 then
 				rec.cur.cause = { fault = true, tracked = true }
 				error(setmetatable({ fault = fault }, Fault), 0)
 			end
 		end
-		local write = body.write
+		const write = body.write
 		if write then
-			local target = self.recs[write.id]
+			const target = self.recs[write.id]
 			local value
 			if write.cap then
 				value = math.min((raws[1] or 0) + 1, write.cap)
@@ -906,10 +898,10 @@ function Model:bodyFn(rec: any): (any) -> any
 		return total
 	end
 
-	local function start()
+	const function start()
 		if body.cleanup then
-			local token = self:token(rec, "cleanup", not rec.solid)
-			local readId = body.cleanup.read
+			const token = self:token(rec, "cleanup", not rec.solid)
+			const readId = body.cleanup.read
 			Flux.cleanup(function(old, destroyed)
 				self:fire(token, old, destroyed)
 				if readId then
@@ -920,19 +912,19 @@ function Model:bodyFn(rec: any): (any) -> any
 		end
 	end
 
-	local function child(): number
-		local spec = body.child
+	const function child(): number
+		const spec = body.child
 		if not spec then
 			return 0
 		end
 		self.dynamic += 1
-		local kid = self:newRec(spec.kind, `k{self.dynamic}<{rec.name}`, rec)
+		const kid = self:newRec(spec.kind, `k{self.dynamic}<{rec.name}`, rec)
 		kid.dynamic = true
 		kid.body = spec.body
 		self:setClosure(kid, spec.body)
-		local fn = self:bodyFn(kid)
+		const fn = self:bodyFn(kid)
 		kid.node = if spec.kind == "effect" then Flux.effect(fn) else Flux.computed(fn)
-		local token = self:token(kid, "onDestroy", true)
+		const token = self:token(kid, "onDestroy", true)
 		kid.node:onDestroy(function(old)
 			self:fire(token, old, true)
 		end)
@@ -945,9 +937,9 @@ function Model:bodyFn(rec: any): (any) -> any
 
 	local inner
 	if rec.kind == "on" then
-		local deps, extras = {}, {}
+		const deps, extras = {}, {}
 		for _, read in body.reads do
-			local target = self.recs[read.id]
+			const target = self.recs[read.id]
 			if read.dep then
 				table.insert(deps, function()
 					return self:readIn(rec, target, "get")
@@ -961,7 +953,7 @@ function Model:bodyFn(rec: any): (any) -> any
 				return self:readIn(rec, self.F, "get")
 			end)
 		end
-		local onFn = Flux.on(deps, function(input)
+		const onFn = Flux.on(deps, function(input)
 			local total = 0
 			for i = 1, #input do
 				if body.fault and i == #input then
@@ -990,11 +982,11 @@ function Model:bodyFn(rec: any): (any) -> any
 			start()
 			local vals, raws, total = {}, {}, 0
 			for i, read in body.reads do
-				local cond = read.cond
+				const cond = read.cond
 				if cond and (vals[cond.at] == nil or vals[cond.at] % 2 ~= cond.k) then
 					continue
 				end
-				local value = self:readIn(rec, self.recs[read.id], read.mode)
+				const value = self:readIn(rec, self.recs[read.id], read.mode)
 				raws[i] = value
 				vals[i] = norm(value)
 				total += vals[i]
@@ -1009,7 +1001,7 @@ function Model:bodyFn(rec: any): (any) -> any
 			return 0
 		end
 		self:beginRun(rec)
-		local ok, result = pcall(inner, prev)
+		const ok, result = pcall(inner, prev)
 		self:endRun(rec, ok, result)
 		self:reap(rec, `the end of {rec.name}'s run, after its death`)
 		if not ok then
@@ -1019,8 +1011,8 @@ function Model:bodyFn(rec: any): (any) -> any
 	end
 end
 
-local TAINT = { taint = true }
-local ERR = { err = true }
+const TAINT = { taint = true }
+const ERR = { err = true }
 
 function Model:ref(rec: any, memo: any): any
 	if not rec.alive then
@@ -1046,7 +1038,7 @@ function Model:ref(rec: any, memo: any): any
 end
 
 function Model:cached(rec: any, memo: any): any
-	local last = rec.cur
+	const last = rec.cur
 	if last and not last.ok and untrackedCause(rec) then
 		return TAINT
 	elseif last == nil or not last.ok or rec.lastOk ~= true then
@@ -1054,17 +1046,17 @@ function Model:cached(rec: any, memo: any): any
 	end
 	for _, read in last.reads do
 		if read.tracked then
-			local target = read.rec
+			const target = read.rec
 			if not target.alive then
 				return TAINT
 			elseif target.lastChange > read.epoch then
 				return nil
 			elseif target.kind ~= "signal" then
-				local now = self:ref(target, memo)
+				const now = self:ref(target, memo)
 				if now.taint then
 					return TAINT
 				end
-				local eq = if target.eqMod then modEq else rawEq
+				const eq = if target.eqMod then modEq else rawEq
 				if now.err or target.lastOk ~= true or not eq(target.held, now.v) then
 					return nil
 				end
@@ -1080,11 +1072,11 @@ function Model:evalBody(rec: any, body: any, memo: any): any
 	end
 	local vals, total = {}, 0
 	for i, read in body.reads do
-		local cond = read.cond
+		const cond = read.cond
 		if cond and (vals[cond.at] == nil or vals[cond.at] % 2 ~= cond.k) then
 			continue
 		end
-		local result = self:ref(self.recs[read.id], memo)
+		const result = self:ref(self.recs[read.id], memo)
 		if result.taint or result.err then
 			return result
 		end
@@ -1092,7 +1084,7 @@ function Model:evalBody(rec: any, body: any, memo: any): any
 		total += vals[i]
 	end
 	if body.child and body.child.kind == "computed" then
-		local result = self:evalBody({ closure = {}, alive = true }, body.child.body, memo)
+		const result = self:evalBody({ closure = {}, alive = true }, body.child.body, memo)
 		if result.taint or result.err then
 			return result
 		end
@@ -1108,10 +1100,10 @@ function Model:evalBody(rec: any, body: any, memo: any): any
 end
 
 function Model:checkRead(rec: any, mode: string, memo: any)
-	local Flux = self.Flux
-	local kills = self.kills
+	const Flux = self.Flux
+	const kills = self.kills
 	table.insert(self.stack, rec)
-	local ok, value = pcall(READERS[mode], Flux, rec.node)
+	const ok, value = pcall(READERS[mode], Flux, rec.node)
 	table.remove(self.stack)
 	self:flushSafe()
 	if memo and self.kills ~= kills then
@@ -1123,7 +1115,7 @@ function Model:checkRead(rec: any, mode: string, memo: any)
 		end
 		return
 	end
-	local ref = self:ref(rec, memo)
+	const ref = self:ref(rec, memo)
 	if ref.taint then
 		return
 	elseif ref.err then
@@ -1138,7 +1130,7 @@ function Model:checkRead(rec: any, mode: string, memo: any)
 end
 
 function Model:idle(where: string)
-	local message = env.idle(self.Flux, {
+	const message = env.idle(self.Flux, {
 		contexts = { { context = self.ctx, default = 0 } },
 	})
 	self:flushSafe()
@@ -1149,10 +1141,10 @@ function Model:idle(where: string)
 end
 
 function Model:quiescent(where: string)
-	local Flux = self.Flux
-	local execs = self.execs
+	const Flux = self.Flux
+	const execs = self.execs
 	self.flushing = true
-	local drained = env.drained(Flux)
+	const drained = env.drained(Flux)
 	self.flushing = false
 	self:flushSafe()
 	if drained then
@@ -1161,10 +1153,10 @@ function Model:quiescent(where: string)
 	if self.execs ~= execs then
 		self:fail(`{self.execs - execs} reaction run(s) were still pending after a flush`)
 	end
-	local memo = {}
+	const memo = {}
 	for _, rec in self.all do
 		if rec.kind == "effect" and rec.alive and not self:tainted(rec) then
-			local last = rec.cur
+			const last = rec.cur
 			if last == nil then
 				self:fail(`{rec.name} never ran though it is alive after a flush`)
 			elseif last.ok then
@@ -1176,7 +1168,7 @@ function Model:quiescent(where: string)
 				end
 				for _, read in last.reads do
 					if read.tracked and not failing then
-						local ref = self:ref(read.rec, memo)
+						const ref = self:ref(read.rec, memo)
 						if not ref.taint and norm(ref.v) ~= read.v then
 							self:fail(
 								`{rec.name} last saw {read.rec.name} = {read.v}, but it is {norm(ref.v)} (missed update)`
@@ -1185,7 +1177,7 @@ function Model:quiescent(where: string)
 					end
 				end
 			else
-				local cause = last.cause
+				const cause = last.cause
 				if cause == nil then
 					self:fail(`{rec.name} failed with an unexpected error: {tostring(last.err)}`)
 				elseif cause.fault then
@@ -1193,7 +1185,7 @@ function Model:quiescent(where: string)
 						self:fail(`{rec.name} failed on a fault that has been cleared (did not recover)`)
 					end
 				elseif cause.tracked and not cause.rec.dynamic and not untrackedCause(cause.rec) then
-					local ref = self:ref(cause.rec, memo)
+					const ref = self:ref(cause.rec, memo)
 					if not ref.taint and not ref.err then
 						self:fail(`{rec.name} failed reading {cause.rec.name}, which has recovered (did not recover)`)
 					end
@@ -1209,13 +1201,13 @@ function Model:quiescent(where: string)
 	self:raise(where)
 end
 
-local function makeSolidSignalAdapter(Flux: any, value: any, eq: any): any
+const function makeSolidSignalAdapter(Flux: any, value: any, eq: any): any
 	local get, set
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		get, set = Flux.createSignal(value, eq)
 	end)
 	local dead = false
-	local function getWrapped()
+	const function getWrapped()
 		if dead then
 			return nil
 		end
@@ -1250,9 +1242,9 @@ local function makeSolidSignalAdapter(Flux: any, value: any, eq: any): any
 	}
 end
 
-local function makeSolidMemoAdapter(Flux: any, fn: any, eq: any): any
+const function makeSolidMemoAdapter(Flux: any, fn: any, eq: any): any
 	local get
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		get = Flux.createMemo(fn, eq)
 	end)
 	return {
@@ -1270,8 +1262,8 @@ local function makeSolidMemoAdapter(Flux: any, fn: any, eq: any): any
 	}
 end
 
-local function makeSolidEffectAdapter(Flux: any, fn: any): any
-	local scope = Flux.scope(function()
+const function makeSolidEffectAdapter(Flux: any, fn: any): any
+	const scope = Flux.scope(function()
 		Flux.createEffect(fn)
 	end)
 	return {
@@ -1283,19 +1275,15 @@ local function makeSolidEffectAdapter(Flux: any, fn: any): any
 end
 
 function Model:create(op: any, kind: string): any
-	local Flux = self.Flux
-	local rec = self:newRec(kind, op.id, if kind == "signal" then nil else self.curOwner)
+	const Flux = self.Flux
+	const rec = self:newRec(kind, op.id, if kind == "signal" then nil else self.curOwner)
 	self.recs[op.id] = rec
 	rec.ctx = self.ctxVal
 	rec.solid = op.solid == true
 	if kind == "signal" then
 		rec.value, rec.held, rec.eqMod = op.value, op.value, op.eqMod
-		local eq = if op.eqMod then modEq else nil
-		if op.solid then
-			rec.node = makeSolidSignalAdapter(Flux, op.value, eq)
-		else
-			rec.node = Flux.signal(op.value, eq)
-		end
+		const eq = if op.eqMod then modEq else nil
+		rec.node = if rec.solid then makeSolidSignalAdapter(Flux, op.value, eq) else Flux.signal(op.value, eq)
 	else
 		rec.body = op.body
 		rec.eqMod = op.eqMod
@@ -1303,29 +1291,19 @@ function Model:create(op: any, kind: string): any
 			rec.ctxTaint = true
 		end
 		self:setClosure(rec, op.body)
-		local fn = self:bodyFn(rec)
-		local eq = if op.eqMod then modEq else nil
+		const fn = self:bodyFn(rec)
+		const eq = if op.eqMod then modEq else nil
 		if kind == "effect" then
-			if op.solid and self.curOwner == nil then
-				rec.node = makeSolidEffectAdapter(Flux, fn)
-			else
-				rec.solid = false
-				rec.node = Flux.effect(fn)
-			end
+			rec.node = if rec.solid then makeSolidEffectAdapter(Flux, fn) else Flux.effect(fn)
 		elseif kind == "safe" then
 			rec.node = Flux.safe(fn, FALLBACK, eq)
 			self:flushSafe()
 		else
-			if op.solid and self.curOwner == nil then
-				rec.node = makeSolidMemoAdapter(Flux, fn, eq)
-			else
-				rec.solid = false
-				rec.node = Flux.computed(fn, eq)
-			end
+			rec.node = if rec.solid then makeSolidMemoAdapter(Flux, fn, eq) else Flux.computed(fn, eq)
 		end
 	end
 	if op.onDestroy then
-		local token = self:token(rec, "onDestroy", kind ~= "scope")
+		const token = self:token(rec, "onDestroy", kind ~= "scope")
 		rec.node:onDestroy(function(old)
 			self:fire(token, old, true)
 		end)
@@ -1335,8 +1313,8 @@ function Model:create(op: any, kind: string): any
 end
 
 function Model:block(ops: { any }, depth: number)
-	local Flux = self.Flux
-	local owner = Flux.getOwner()
+	const Flux = self.Flux
+	const owner = Flux.getOwner()
 	for _, op in ops do
 		self:exec(op, depth)
 		if Flux.getOwner() ~= owner then
@@ -1346,8 +1324,8 @@ function Model:block(ops: { any }, depth: number)
 end
 
 function Model:exec(op: any, depth: number)
-	local Flux = self.Flux
-	local kind = op.op
+	const Flux = self.Flux
+	const kind = op.op
 	if kind == "signal" then
 		self:create(op, "signal")
 	elseif kind == "computed" then
@@ -1356,24 +1334,24 @@ function Model:exec(op: any, depth: number)
 		self:create(op, "effect")
 	elseif kind == "loop" then
 		self:create({ id = op.signal, value = 0 }, "signal")
-		local body = { reads = { { id = op.signal, mode = "get" } }, write = { id = op.signal, loop = true } }
+		const body = { reads = { { id = op.signal, mode = "get" } }, write = { id = op.signal, loop = true } }
 		if op.cleanup then
 			body.cleanup = {}
 		end
-		local rec = self:create({ id = op.id, body = body }, "effect")
+		const rec = self:create({ id = op.id, body = body }, "effect")
 		rec.loop = true
 		self.loopRec = rec
 	elseif kind == "scope" then
-		local rec = self:newRec("scope", op.id, self.curOwner)
+		const rec = self:newRec("scope", op.id, self.curOwner)
 		self.recs[op.id] = rec
 		rec.ctx = self.ctxVal
-		local saved = self.curOwner
+		const saved = self.curOwner
 		rec.node = Flux.scope(function(node)
 			rec.node = node
 			self.curOwner = rec
 			self:block(op.ops, depth + 1)
 			if op.cleanup then
-				local token = self:token(rec, "cleanup", false)
+				const token = self:token(rec, "cleanup", false)
 				Flux.cleanup(function(old, destroyed)
 					self:fire(token, old, destroyed)
 				end)
@@ -1383,7 +1361,7 @@ function Model:exec(op: any, depth: number)
 		self.curOwner = saved
 		self:reap(rec, `the end of {rec.name}'s body, after its death`)
 	elseif kind == "withOwner" then
-		local target = if op.target then self.recs[op.target] else nil
+		const target = if op.target then self.recs[op.target] else nil
 		local arg, ownerRec, root = nil, nil, nil
 		if target and target.alive and not target.solid then
 			arg, ownerRec = target.node, target
@@ -1393,7 +1371,7 @@ function Model:exec(op: any, depth: number)
 			root = self:newRec("root", `r{self.dynamic}`, nil)
 			ownerRec = root
 		end
-		local savedOwner, savedCtx = self.curOwner, self.ctxVal
+		const savedOwner, savedCtx = self.curOwner, self.ctxVal
 		self.curOwner = ownerRec
 		if ownerRec == target and target and target.ctx ~= nil then
 			self.ctxVal = target.ctx
@@ -1401,7 +1379,7 @@ function Model:exec(op: any, depth: number)
 		Flux.withOwner(arg, function()
 			self:block(op.ops, depth + 1)
 			if op.cleanup and ownerRec then
-				local token = self:token(ownerRec, "cleanup", ownerRec ~= root and ownerRec.kind ~= "scope")
+				const token = self:token(ownerRec, "cleanup", ownerRec ~= root and ownerRec.kind ~= "scope")
 				Flux.cleanup(function(old, destroyed)
 					self:fire(token, old, destroyed)
 				end)
@@ -1415,7 +1393,7 @@ function Model:exec(op: any, depth: number)
 			self:reap(ownerRec, `the end of withOwner({ownerRec.name}), after its death`)
 		end
 	elseif kind == "provide" then
-		local saved = self.ctxVal
+		const saved = self.ctxVal
 		self.ctxVal = op.value
 		self.ctx:provide(op.value, function()
 			self:block(op.ops, depth + 1)
@@ -1431,14 +1409,14 @@ function Model:exec(op: any, depth: number)
 	elseif kind == "read" then
 		self:checkRead(self.recs[op.id], op.mode)
 	elseif kind == "destroy" then
-		local rec = self.recs[op.id]
+		const rec = self.recs[op.id]
 		rec.node:Destroy()
 		self:kill(rec, `destroy {rec.name}`)
 	elseif kind == "flush" then
 		for _, rec in self.all do
 			rec.flushRuns = 0
 		end
-		local wasFlushing = self.flushing
+		const wasFlushing = self.flushing
 		self.flushing = true
 		if op.arg ~= nil then
 			Flux.flush(op.arg)
@@ -1447,9 +1425,9 @@ function Model:exec(op: any, depth: number)
 		end
 		self.flushing = wasFlushing
 		self:flushSafe()
-		local loop = self.loopRec
+		const loop = self.loopRec
 		if loop and loop.alive and loop.flushRuns > 1 then
-			local limit = GraphModel.RERUN_LIMIT + 2
+			const limit = GraphModel.RERUN_LIMIT + 2
 			if loop.flushRuns > limit then
 				self:fail(`{loop.name} ran {loop.flushRuns} times in one flush; the loop guard allows {limit}`)
 			end
@@ -1461,10 +1439,10 @@ function Model:exec(op: any, depth: number)
 end
 
 function Model:snapshot(): string
-	local memos = { [false] = {}, [true] = {} }
-	local function tainted(rec: any, writer: boolean?): boolean
-		local memo = memos[writer == true]
-		local known = memo[rec]
+	const memos = { [false] = {}, [true] = {} }
+	const function tainted(rec: any, writer: boolean?): boolean
+		const memo = memos[writer == true]
+		const known = memo[rec]
 		if known ~= nil then
 			return known
 		end
@@ -1481,7 +1459,7 @@ function Model:snapshot(): string
 		memo[rec] = result
 		return result
 	end
-	local parts = {}
+	const parts = {}
 	for _, rec in self.all do
 		if rec.dynamic or rec.kind == "root" then
 			continue
@@ -1492,13 +1470,13 @@ function Model:snapshot(): string
 				text ..= `={norm(rec.value)}`
 			elseif isComputed(rec) then
 				table.insert(self.stack, rec)
-				local ok, value = pcall(rec.node.peek, rec.node)
+				const ok, value = pcall(rec.node.peek, rec.node)
 				table.remove(self.stack)
 				self:flushSafe()
 				text ..= if ok then `={norm(value)}` else "=error"
 			elseif rec.kind == "effect" and rec.cur then
 				if rec.cur.ok then
-					local seen = {}
+					const seen = {}
 					for _, read in rec.cur.reads do
 						if read.tracked then
 							table.insert(seen, `{if read.rec.dynamic then "child" else read.rec.name}={read.v}`)
@@ -1517,7 +1495,7 @@ end
 
 function Model:teardown()
 	for index = #self.all, 1, -1 do
-		local rec = self.all[index]
+		const rec = self.all[index]
 		if not rec.dynamic and rec.kind ~= "root" and rec.alive and rec.node then
 			rec.node:Destroy()
 			self:kill(rec, `final destroy of {rec.name}`)
@@ -1535,16 +1513,16 @@ function Model:teardown()
 end
 
 function GraphModel.run(Flux: any, program: any, options: Options?): string
-	local opts = options or {}
-	local model = Model.new(Flux, opts)
-	local ok, result = pcall(function()
+	const opts = options or {}
+	const model = Model.new(Flux, opts)
+	const ok, result = pcall(function()
 		model:idle("start")
 		for index, op in program.ops do
 			for _, rec in model.all do
 				rec.burst = 0
 			end
 			model:exec(op, 0)
-			local where = `op {index} ({op.op})`
+			const where = `op {index} ({op.op})`
 			model:idle(where)
 			if op.op == "flush" then
 				model:quiescent(where)
@@ -1555,7 +1533,7 @@ function GraphModel.run(Flux: any, program: any, options: Options?): string
 		end
 		model:exec({ op = "flush" }, 0)
 		model:quiescent("the final flush")
-		local snapshot = model:snapshot()
+		const snapshot = model:snapshot()
 		model:teardown()
 		model:idle("teardown")
 		return snapshot
@@ -1563,7 +1541,7 @@ function GraphModel.run(Flux: any, program: any, options: Options?): string
 	model.closed = true
 	if not ok then
 		for index = #model.all, 1, -1 do
-			local rec = model.all[index]
+			const rec = model.all[index]
 			if rec.node then
 				pcall(rec.node.Destroy, rec.node)
 			end

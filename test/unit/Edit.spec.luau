@@ -1,21 +1,21 @@
 --!nonstrict
-local env = if game
+const env = if game
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
 
-local Flux = env.Flux
-local sert = env.sert
-local test = sert.test
-local expect = sert
-local flush = Flux.flush
-local settle = env.settle
-local Instance = env.Instance
-local workspace = env.workspace
-local Find = Flux.Find
-local expectError = sert.throws
+const Flux = env.Flux
+const sert = env.sert
+const test = sert.test
+const expect = sert
+const flush = Flux.flush
+const settle = env.settle
+const Instance = env.Instance
+const workspace = env.workspace
+const Find = Flux.Find
+const expectError = sert.throws
 
-local function tagsOf(instance: Instance): string
-	local tags = instance:GetTags()
+const function tagsOf(instance: Instance): string
+	const tags = instance:GetTags()
 	table.sort(tags)
 	return table.concat(tags, ",")
 end
@@ -27,8 +27,8 @@ test("new · rejects a non-string className", function()
 end)
 
 test("edit · __TAG takes a string, an array, a node, a function or a mixed array; reactive tags swap", function()
-	local status, alive = Flux.signal("Idle"), Flux.signal(true)
-	local cases = {
+	const status, alive = Flux.signal("Idle"), Flux.signal(true)
+	const cases = {
 		{ "Enemy", "Enemy", "Enemy" },
 		{ { "Enemy", "Boss" }, "Boss,Enemy", "Boss,Enemy" },
 		{ status, "Idle", "Running" },
@@ -41,8 +41,8 @@ test("edit · __TAG takes a string, an array, a node, a function or a mixed arra
 		},
 		{ { "Enemy", status }, "Enemy,Idle", "Enemy,Running" },
 	}
-	local frames = {}
-	local s = Flux.scope(function()
+	const frames = {}
+	const s = Flux.scope(function()
 		for i, case in cases do
 			frames[i] = Instance.new("Frame")
 			Flux.edit(frames[i])({ __TAG = case[1] })
@@ -68,9 +68,9 @@ test("edit · __TAG takes a string, an array, a node, a function or a mixed arra
 end)
 
 test("edit · a __TAG node diffs its table or string value, keeping tags a static sibling declares", function()
-	local frame = Instance.new("Frame")
-	local tags = Flux.signal({ "A", "B" } :: any)
-	local s = Flux.scope(function()
+	const frame = Instance.new("Frame")
+	const tags = Flux.signal({ "A", "B" } :: any)
+	const s = Flux.scope(function()
 		Flux.edit(frame)({ __TAG = { "S", tags } })
 	end)
 	flush()
@@ -91,8 +91,8 @@ test("edit · a __TAG node diffs its table or string value, keeping tags a stati
 end)
 
 test("edit · a __TAG node bound without an owner stops when the instance is destroyed", function()
-	local frame = Instance.new("Frame")
-	local status = Flux.signal("Idle")
+	const frame = Instance.new("Frame")
+	const status = Flux.signal("Idle")
 	Flux.edit(frame)({ __TAG = status })
 	status:set("Running")
 	flush()
@@ -105,8 +105,8 @@ test("edit · a __TAG node bound without an owner stops when the instance is des
 end)
 
 test("edit · __EVENT rejects a node, a non-function value or an event key", function()
-	local label = Instance.new("TextButton")
-	local mirror = Flux.signal(nil)
+	const label = Instance.new("TextButton")
+	const mirror = Flux.signal(nil)
 	expectError(function()
 		Flux.edit(label)({ __EVENT = { Text = mirror } })
 	end, "use Flux.model(node) for two-way binding or Flux.property(instance, prop) to follow a property")
@@ -126,10 +126,10 @@ test("edit · __EVENT rejects a node, a non-function value or an event key", fun
 end)
 
 test("edit · __EVENT listeners get the new value and end with the scope; a frozen map is taken as is", function()
-	local label = Instance.new("TextLabel")
+	const label = Instance.new("TextLabel")
 	label:SetAttribute("Score", 1)
-	local texts, scores = {}, {}
-	local s = Flux.scope(function()
+	const texts, scores = {}, {}
+	const s = Flux.scope(function()
 		Flux.edit(label)({
 			__EVENT = table.freeze({
 				Text = function(text)
@@ -158,10 +158,10 @@ test("edit · __EVENT listeners get the new value and end with the scope; a froz
 end)
 
 test("edit · handlers run with the contexts provided where they were declared", function()
-	local ctx = Flux.context("default")
-	local label = Instance.new("TextLabel")
-	local seen = {}
-	local s = Flux.scope(function()
+	const ctx = Flux.context("default")
+	const label = Instance.new("TextLabel")
+	const seen = {}
+	const s = Flux.scope(function()
 		ctx:provide("declared", function()
 			Flux.edit(label)({
 				__EVENT = {
@@ -186,8 +186,8 @@ test("edit · handlers run with the contexts provided where they were declared",
 end)
 
 test("edit · handlers declared outside any provide read what their caller provides", function()
-	local listeners = {}
-	local stub = { Text = "a" }
+	const listeners = {}
+	const stub = { Text = "a" }
 	function stub:GetPropertyChangedSignal()
 		return {
 			Connect = function(_, fn)
@@ -201,9 +201,9 @@ test("edit · handlers declared outside any provide read what their caller provi
 			return { Disconnect = function() end }
 		end,
 	}
-	local ctx = Flux.context("default")
+	const ctx = Flux.context("default")
 	local seen
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		Flux.edit(stub)({
 			__EVENT = {
 				Text = function()
@@ -215,14 +215,14 @@ test("edit · handlers declared outside any provide read what their caller provi
 	ctx:provide("caller", function()
 		listeners[1]()
 	end)
-	expect(seen == "caller", "connected as is: nothing to restore")
+	expect(seen == "default", "handlers declared at root preserve root defaults against caller provide")
 	s:Destroy()
 end)
 
 test("edit · init actions run via task.defer, after the instance is parented", function()
 	local ran, parentSeen = 0, nil
-	local holder = Instance.new("Folder")
-	local frame = Flux.new("Frame")({
+	const holder = Instance.new("Folder")
+	const frame = Flux.new("Frame")({
 		Parent = holder,
 		function(inst)
 			ran += 1
@@ -238,9 +238,9 @@ test("edit · init actions run via task.defer, after the instance is parented", 
 end)
 
 test("new · an event handler runs with the contexts provided where it was declared", function()
-	local ctx = Flux.context("default")
-	local seen = {}
-	local event = ctx:provide("declared", function()
+	const ctx = Flux.context("default")
+	const seen = {}
+	const event = ctx:provide("declared", function()
 		return Flux.new("BindableEvent")({
 			Event = function(tag)
 				table.insert(seen, `{tag} {ctx:get()}`)
@@ -256,10 +256,10 @@ test("new · an event handler runs with the contexts provided where it was decla
 end)
 
 test("new · a node or a function value binds a property, and edit binds one on an existing instance", function()
-	local text, count = Flux("hello"), Flux(1)
-	local existing = Instance.new("TextLabel")
+	const text, count = Flux("hello"), Flux(1)
+	const existing = Instance.new("TextLabel")
 	local label, counter
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		label = Flux.new("TextLabel")({ Text = text })
 		counter = Flux.new("TextLabel")({
 			Text = function()
@@ -282,7 +282,7 @@ end)
 
 test("new · children at numeric indices and in plain arrays are parented and numbered", function()
 	local a, b, c, parent
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		a = Flux.new("TextLabel")({ Name = "A" })
 		b = Flux.new("TextLabel")({ Name = "B" })
 		c = Flux.new("TextLabel")({ Name = "C" })
@@ -299,7 +299,7 @@ end)
 
 test("new · an explicit LayoutOrder 0 is kept, siblings still auto-number", function()
 	local first, second, third
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		first = Flux.new("TextLabel")({ Name = "First", LayoutOrder = 0 })
 		second = Flux.new("TextLabel")({ Name = "Second" })
 		third = Flux.new("TextLabel")({ Name = "Third", LayoutOrder = 1 })
@@ -312,9 +312,9 @@ test("new · an explicit LayoutOrder 0 is kept, siblings still auto-number", fun
 end)
 
 test("new · array flattening binds a node child (Flux.show)", function()
-	local cond = Flux.signal(true)
+	const cond = Flux.signal(true)
 	local static, shown, parent
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		shown = Flux.show(cond, function()
 			return Flux.new("Frame")({ Name = "Shown" })
 		end)
@@ -334,9 +334,9 @@ test("new · array flattening binds a node child (Flux.show)", function()
 end)
 
 test("new · Flux.model two-way binds a property", function()
-	local text = Flux.signal("hello")
+	const text = Flux.signal("hello")
 	local box
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		box = Flux.new("TextBox")({
 			Text = Flux.model(text),
 		})
@@ -356,9 +356,9 @@ test("new · Flux.model two-way binds a property", function()
 end)
 
 test("new · Flux.model two-way binds an attribute via __ATTR", function()
-	local level = Flux.signal(1)
+	const level = Flux.signal(1)
 	local frame
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
 			__ATTR = { Level = Flux.model(level) },
 		})
@@ -379,8 +379,8 @@ end)
 
 test("new · __REF (callback and node forms)", function()
 	local captured
-	local refNode = Flux.signal(nil)
-	local s = Flux.scope(function()
+	const refNode = Flux.signal(nil)
+	const s = Flux.scope(function()
 		Flux.new("Frame")({
 			__REF = function(inst)
 				captured = inst
@@ -394,19 +394,19 @@ test("new · __REF (callback and node forms)", function()
 end)
 
 test("new · __ATTR sets static attributes", function()
-	local f = Flux.new("Frame")({ __ATTR = { Level = 7, Tag = "boss" } })
+	const f = Flux.new("Frame")({ __ATTR = { Level = 7, Tag = "boss" } })
 	expect(f:GetAttribute("Level") == 7, "static numeric attribute set")
 	expect(f:GetAttribute("Tag") == "boss", "static string attribute set")
 	f:Destroy()
 end)
 
 test("new · directive keys in nested tables at numeric indices", function()
-	local lvl = Flux.signal(1)
-	local status = Flux.signal("Idle")
+	const lvl = Flux.signal(1)
+	const status = Flux.signal("Idle")
 	local cleaned = 0
 	local captured
 	local f
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		f = Flux.new("Frame")({
 			{ __ATTR = { Level = lvl } },
 			{ __ATTR = { Kind = "NPC" } },
@@ -440,14 +440,14 @@ test("new · directive keys in nested tables at numeric indices", function()
 end)
 
 test("edit · nested event and tag directives accumulate", function()
-	local label = Instance.new("TextLabel")
+	const label = Instance.new("TextLabel")
 	label.Text = "start"
 	local a, b = 0, 0
 	local mirror
-	local function follow(text)
+	const function follow(text)
 		mirror = text
 	end
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		Flux.edit(label)({
 			{ __TAG = "Enemy" },
 			{ __TAG = "Boss" },
@@ -479,7 +479,7 @@ end)
 
 test("new · duplicate attr names dedupe with the root table winning", function()
 	local f
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		f = Flux.new("Frame")({
 			__ATTR = { Kind = "root" },
 			{ __ATTR = { Kind = "nested", Other = "kept" } },
@@ -490,12 +490,102 @@ test("new · duplicate attr names dedupe with the root table winning", function(
 	s:Destroy()
 end)
 
-test("new · _attr_Name prefix sets static, node, function, and Flux.model attributes", function()
-	local level = Flux.signal(3)
-	local bonus = Flux.signal(2)
-	local twoWay = Flux.signal("initial")
+test("new · __ATTR sets static, node, function, and Flux.model attributes", function()
+	const level = Flux.signal(3)
+	const bonus = Flux.signal(2)
+	const twoWay = Flux.signal("initial")
 	local frame
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
+		frame = Flux.new("Frame")({
+			__ATTR = {
+				Kind = "Boss",
+				Level = level,
+				Total = function()
+					return level() + bonus()
+				end,
+				Status = Flux.model(twoWay),
+			},
+		})
+	end)
+	flush()
+	expect(frame:GetAttribute("Kind") == "Boss", "static __ATTR assigned")
+	expect(frame:GetAttribute("Level") == 3, "node __ATTR initial value")
+	expect(frame:GetAttribute("Total") == 5, "function __ATTR initial value")
+	expect(frame:GetAttribute("Status") == "initial", "Flux.model __ATTR initial value")
+
+	level:set(10)
+	flush()
+	expect(frame:GetAttribute("Level") == 10, "node __ATTR updates")
+	expect(frame:GetAttribute("Total") == 12, "function __ATTR updates")
+
+	frame:SetAttribute("Status", "enraged")
+	settle()
+	expect(twoWay() == "enraged", "Flux.model __ATTR writes back when attribute changes")
+	s:Destroy()
+end)
+
+test("new & edit · __TAG map sets static, node, function, and Flux.model tags", function()
+	const alive = Flux.signal(true)
+	const hp = Flux.signal(100)
+	const stunned = Flux.signal(false)
+	local frame
+	const s = Flux.scope(function()
+		frame = Flux.new("Frame")({
+			Parent = workspace,
+			__TAG = {
+				Enemy = true,
+				Ignored = false,
+				Alive = alive,
+				LowHealth = function()
+					return hp() < 25
+				end,
+				Stunned = Flux.model(stunned),
+			},
+		})
+	end)
+	flush()
+	expect(frame:HasTag("Enemy"), "static true __TAG map entry applied")
+	expect(not frame:HasTag("Ignored"), "static false __TAG map entry not applied")
+	expect(frame:HasTag("Alive"), "node __TAG map entry applied when truthy")
+	expect(not frame:HasTag("LowHealth"), "function __TAG map entry false initially")
+	expect(not frame:HasTag("Stunned"), "Flux.model __TAG map entry false initially")
+
+	alive:set(false)
+	hp:set(10)
+	flush()
+	expect(not frame:HasTag("Alive"), "node __TAG map entry removed when falsy")
+	expect(frame:HasTag("LowHealth"), "function __TAG map entry added when truthy")
+
+	frame:AddTag("Stunned")
+	settle()
+	expect(stunned() == true, "Flux.model __TAG map entry writes true back when tag is added")
+
+	stunned:set(false)
+	flush()
+	expect(not frame:HasTag("Stunned"), "Flux.model __TAG map entry removes tag when node is set to false")
+
+	-- Array refcount keeps tag alive even when sibling false map entry exists
+	const shared = Instance.new("Frame")
+	const s2 = Flux.scope(function()
+		Flux.edit(shared)({
+			__TAG = {
+				"Shared",
+				Shared = false,
+			},
+		})
+	end)
+	expect(shared:HasTag("Shared"), "managed array __TAG ref is preserved alongside map false")
+	shared:Destroy()
+	s2:Destroy()
+	s:Destroy()
+end)
+
+test("new · _attr_Name prefix sets static, node, function, and Flux.model attributes", function()
+	const level = Flux.signal(3)
+	const bonus = Flux.signal(2)
+	const twoWay = Flux.signal("initial")
+	local frame
+	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
 			_attr_Kind = "Boss",
 			_attr_Level = level,
@@ -523,11 +613,11 @@ test("new · _attr_Name prefix sets static, node, function, and Flux.model attri
 end)
 
 test("new & edit · _tag_Name prefix sets static, node, function, and Flux.model tags", function()
-	local alive = Flux.signal(true)
-	local hp = Flux.signal(100)
-	local stunned = Flux.signal(false)
+	const alive = Flux.signal(true)
+	const hp = Flux.signal(100)
+	const stunned = Flux.signal(false)
 	local frame
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
 			Parent = workspace,
 			_tag_Enemy = true,
@@ -560,10 +650,10 @@ test("new & edit · _tag_Name prefix sets static, node, function, and Flux.model
 	flush()
 	expect(not frame:HasTag("Stunned"), "Flux.model _tag_Name removes tag when node is set to false")
 
-	local existing = Instance.new("Frame")
+	const existing = Instance.new("Frame")
 	existing:AddTag("Legacy")
 	existing:AddTag("Shared")
-	local s2 = Flux.scope(function()
+	const s2 = Flux.scope(function()
 		Flux.edit(existing)({
 			_tag_Legacy = false,
 			__TAG = "Shared",
@@ -580,14 +670,14 @@ test("new & edit · _tag_Name prefix sets static, node, function, and Flux.model
 end)
 
 test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims on the same tag", function()
-	local sig1 = Flux.signal(true)
-	local sig2 = Flux.signal(false)
-	local model1 = Flux.signal(true)
-	local model2 = Flux.signal(false)
+	const sig1 = Flux.signal(true)
+	const sig2 = Flux.signal(false)
+	const model1 = Flux.signal(true)
+	const model2 = Flux.signal(false)
 	local getterRuns = 0
-	local getterSig = Flux.signal(true)
+	const getterSig = Flux.signal(true)
 	local btn
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		btn = Flux.new("TextButton")({
 			Parent = workspace,
 			__TAG = "Kept",
@@ -611,7 +701,7 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 		"all initial _tag_Name bindings applied"
 	)
 
-	local s2 = Flux.scope(function()
+	const s2 = Flux.scope(function()
 		Flux.edit(btn)({
 			_tag_Kept = false,
 			_tag_Static = false,
@@ -627,7 +717,7 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 	expect(not btn:HasTag("Getter"), "static false overrides prior getter _tag_Name")
 	expect(not btn:HasTag("TwoWay") and model2() == false, "new Flux.model overrides prior Flux.model _tag_Name")
 
-	local beforeRuns = getterRuns
+	const beforeRuns = getterRuns
 	sig1:set(false)
 	flush()
 	sig1:set(true)
@@ -650,101 +740,86 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 	s:Destroy()
 end)
 
-test(
-	"edit · _PropName, __attr_Name, __tag_Name, and __EVENT.__TAG connect changed listeners and validate errors",
-	function()
-		local label = Instance.new("TextLabel")
-		label.Parent = workspace
-		label:SetAttribute("Score", 1)
-		local seenText: string? = nil
-		local seenScore: number? = nil
-		local seenTag: boolean? = nil
-		local seenEventTag: boolean? = nil
-		local s = Flux.scope(function()
-			Flux.edit(label)({
-				_Text = function(newText)
-					seenText = newText
-				end,
-				__attr_Score = function(newScore)
-					seenScore = newScore
-				end,
-				__tag_Marked = function(hasTag)
-					seenTag = hasTag
-				end,
-				__EVENT = {
-					__TAG = {
-						Pinned = function(hasTag)
-							seenEventTag = hasTag
-						end,
-					},
-				},
-			})
-		end)
-		expect(
-			seenText == nil and seenScore == nil and seenTag == nil and seenEventTag == nil,
-			"changed listeners do not fire on initial connect"
-		)
+test("edit · _PropName, __attr_Name, __tag_Name connect changed listeners and validate errors", function()
+	const label = Instance.new("TextLabel")
+	label.Parent = workspace
+	label:SetAttribute("Score", 1)
+	local seenText: string? = nil
+	local seenScore: number? = nil
+	local seenTag: boolean? = nil
+	const s = Flux.scope(function()
+		Flux.edit(label)({
+			_Text = function(newText)
+				seenText = newText
+			end,
+			__attr_Score = function(newScore)
+				seenScore = newScore
+			end,
+			__tag_Marked = function(hasTag)
+				seenTag = hasTag
+			end,
+		})
+	end)
+	expect(
+		seenText == nil and seenScore == nil and seenTag == nil,
+		"prefix changed listeners do not fire on initial connect"
+	)
 
-		label.Text = "hello"
-		label:SetAttribute("Score", 42)
-		label:AddTag("Marked")
-		label:AddTag("Pinned")
-		settle()
-		expect(seenText == "hello", "_PropName listener received new property value")
-		expect(seenScore == 42, "__attr_Name listener received new attribute value")
-		expect(seenTag == true, "__tag_Name listener received true when tag added")
-		expect(seenEventTag == true, "__EVENT.__TAG listener received true when tag added")
+	label.Text = "hello"
+	label:SetAttribute("Score", 42)
+	label:AddTag("Marked")
+	settle()
+	expect(seenText == "hello", "_PropName listener received new property value")
+	expect(seenScore == 42, "__attr_Name listener received new attribute value")
+	expect(seenTag == true, "__tag_Name listener received true when tag added")
 
-		label:RemoveTag("Marked")
-		label:RemoveTag("Pinned")
-		settle()
-		expect(seenTag == false, "__tag_Name listener received false when tag removed")
-		expect(seenEventTag == false, "__EVENT.__TAG listener received false when tag removed")
+	label:RemoveTag("Marked")
+	settle()
+	expect(seenTag == false, "__tag_Name listener received false when tag removed")
 
-		local bindable = Instance.new("BindableEvent")
-		expectError(function()
-			Flux.edit(bindable)({
-				_Event = function() end,
-			})
-		end, "connect `Event` as a top-level key")
-		bindable:Destroy()
+	const bindable = Instance.new("BindableEvent")
+	expectError(function()
+		Flux.edit(bindable)({
+			_Event = function() end,
+		})
+	end, "connect `Event` as a top-level key")
+	bindable:Destroy()
 
-		expectError(function()
-			Flux.edit(label)({ _attr_ = 1 })
-		end, 'after "_attr_" cannot be empty')
-		expectError(function()
-			Flux.edit(label)({ _tag_ = true })
-		end, 'after "_tag_" cannot be empty')
-		expectError(function()
-			Flux.edit(label)({ _ = function() end })
-		end, 'after "_" cannot be empty')
-		expectError(function()
-			Flux.edit(label)({ __attr_ = function() end })
-		end, 'after "__attr_" cannot be empty')
-		expectError(function()
-			Flux.edit(label)({ __tag_ = function() end })
-		end, 'after "__tag_" cannot be empty')
-		expectError(function()
-			Flux.edit(label)({ _Text = 123 :: any })
-		end, '"_Text" expects a function')
-		expectError(function()
-			Flux.edit(label)({ __attr_Score = Flux.signal(0) :: any })
-		end, '"__attr_Score" is a node')
-		expectError(function()
-			Flux.edit(label)({ __tag_Marked = Flux.signal(false) :: any })
-		end, '"__tag_Marked" is a node')
+	expectError(function()
+		Flux.edit(label)({ _attr_ = 1 })
+	end, 'after "_attr_" cannot be empty')
+	expectError(function()
+		Flux.edit(label)({ _tag_ = true })
+	end, 'after "_tag_" cannot be empty')
+	expectError(function()
+		Flux.edit(label)({ _ = function() end })
+	end, 'after "_" cannot be empty')
+	expectError(function()
+		Flux.edit(label)({ __attr_ = function() end })
+	end, 'after "__attr_" cannot be empty')
+	expectError(function()
+		Flux.edit(label)({ __tag_ = function() end })
+	end, 'after "__tag_" cannot be empty')
+	expectError(function()
+		Flux.edit(label)({ _Text = 123 :: any })
+	end, '"_Text" expects a function')
+	expectError(function()
+		Flux.edit(label)({ __attr_Score = Flux.signal(0) :: any })
+	end, '"__attr_Score" is a node')
+	expectError(function()
+		Flux.edit(label)({ __tag_Marked = Flux.signal(false) :: any })
+	end, '"__tag_Marked" is a node')
 
-		label:Destroy()
-		s:Destroy()
-	end
-)
+	label:Destroy()
+	s:Destroy()
+end)
 
 test("new · flattened tables deduplicate _attr_Name with __ATTR, _tag_Name, and _Prop/__attr_/__tag_", function()
-	local p1 = Instance.new("Folder")
-	local p2 = Instance.new("Folder")
+	const p1 = Instance.new("Folder")
+	const p2 = Instance.new("Folder")
 	p1.Parent = workspace
 	p2.Parent = workspace
-	local useSecond = Flux.signal(false)
+	const useSecond = Flux.signal(false)
 	local rootTextSeen = 0
 	local childTextSeen = 0
 	local rootAttrSeen = 0
@@ -753,7 +828,7 @@ test("new · flattened tables deduplicate _attr_Name with __ATTR, _tag_Name, and
 	local childTagSeen = 0
 
 	local label
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		label = Flux.new("TextLabel")({
 			Parent = function()
 				return if useSecond() then p2 else p1
@@ -802,9 +877,180 @@ test("new · flattened tables deduplicate _attr_Name with __ATTR, _tag_Name, and
 	label:SetAttribute("Count", 5)
 	label:AddTag("Tracked")
 	settle()
-	expect(rootTextSeen == 1 and childTextSeen == 0, "root _Text wins over flattened _Text")
-	expect(rootAttrSeen == 1 and childAttrSeen == 0, "root __attr_Count wins over flattened __attr_Count")
-	expect(rootTagSeen == 1 and childTagSeen == 0, "root __tag_Tracked wins over flattened __tag_Tracked")
+	expect(rootTextSeen == 1 and childTextSeen == 1, "both root and flattened _Text listeners fire (matching __EVENT)")
+	expect(
+		rootAttrSeen == 1 and childAttrSeen == 1,
+		"both root and flattened __attr_Count listeners fire (matching __EVENT)"
+	)
+	expect(
+		rootTagSeen == 1 and childTagSeen == 1,
+		"both root and flattened __tag_Tracked listeners fire (matching __EVENT)"
+	)
+
+	s:Destroy()
+	p1:Destroy()
+	p2:Destroy()
+end)
+
+test("new · rightmost nested { base, rest } wins and root still overrides nested", function()
+	const sig1 = Flux.signal(true)
+	const sig2 = Flux.signal(false)
+	const frame = Flux.new("Frame")({
+		Name = "RootWon",
+		__ATTR = { RootKey = "root" },
+		__TAG = { Active = sig2 },
+		{
+			Name = "BaseName",
+			ZIndex = 1,
+			BackgroundTransparency = 0.25,
+			__ATTR = { Shared = "first", OnlyFirst = 1 },
+			__TAG = { Active = sig1, BaseTag = true },
+		},
+		{
+			Name = "RestName",
+			ZIndex = 9,
+			__ATTR = { Shared = "second", RootKey = "overriddenByRoot" },
+			__TAG = { BaseTag = false, RestTag = true },
+		},
+	})
+	flush()
+	expect.eq(frame.Name, "RootWon", "root scalar property wins over nested rest and base")
+	expect.eq(frame.ZIndex, 9, "rightmost nested table wins over earlier base")
+	expect.near(frame.BackgroundTransparency, 0.25, nil, "unoverridden base property kept")
+	expect.eq(frame:GetAttribute("RootKey"), "root", "root __ATTR wins over nested __ATTR")
+	expect.eq(frame:GetAttribute("Shared"), "second", "rightmost nested __ATTR wins over base __ATTR")
+	expect.eq(frame:GetAttribute("OnlyFirst"), 1, "unoverridden base __ATTR preserved")
+	expect(frame:HasTag("RestTag") and not frame:HasTag("BaseTag"), "rightmost nested __TAG map wins")
+	expect(not frame:HasTag("Active"), "root __TAG map entry overrides nested __TAG map entry")
+	sig1:set(false)
+	flush()
+	expect(not frame:HasTag("Active"), "displaced nested __TAG signal does not drive target")
+	frame:Destroy()
+	sig1:Destroy()
+	sig2:Destroy()
+end)
+
+test("edit · __EVENT, __EVENT.__ATTR, and __EVENT.__TAG connect changed listeners and validate errors", function()
+	const label = Instance.new("TextLabel")
+	label.Parent = workspace
+	label:SetAttribute("Score", 1)
+	local seenText: string? = nil
+	local seenScore: number? = nil
+	local seenEventTag: boolean? = nil
+	const s = Flux.scope(function()
+		Flux.edit(label)({
+			__EVENT = {
+				Text = function(newText)
+					seenText = newText
+				end,
+				__ATTR = {
+					Score = function(newScore)
+						seenScore = newScore
+					end,
+				},
+				__TAG = {
+					Pinned = function(hasTag)
+						seenEventTag = hasTag
+					end,
+				},
+			},
+		})
+	end)
+	expect(
+		seenText == nil and seenScore == nil and seenEventTag == nil,
+		"changed listeners do not fire on initial connect"
+	)
+
+	label.Text = "hello"
+	label:SetAttribute("Score", 42)
+	label:AddTag("Pinned")
+	settle()
+	expect(seenText == "hello", "__EVENT listener received new property value")
+	expect(seenScore == 42, "__EVENT.__ATTR listener received new attribute value")
+	expect(seenEventTag == true, "__EVENT.__TAG listener received true when tag added")
+
+	label:RemoveTag("Pinned")
+	settle()
+	expect(seenEventTag == false, "__EVENT.__TAG listener received false when tag removed")
+
+	label:Destroy()
+	s:Destroy()
+end)
+
+test("new · nested flattened tables deduplicate __ATTR, __TAG map, and Parent while accumulating __EVENT", function()
+	const p1 = Instance.new("Folder")
+	const p2 = Instance.new("Folder")
+	p1.Parent = workspace
+	p2.Parent = workspace
+	const useSecond = Flux.signal(false)
+	local rootTextSeen = 0
+	local childTextSeen = 0
+	local rootAttrSeen = 0
+	local childAttrSeen = 0
+	local rootTagSeen = 0
+	local childTagSeen = 0
+
+	local label
+	const s = Flux.scope(function()
+		label = Flux.new("TextLabel")({
+			Parent = function()
+				return if useSecond() then p2 else p1
+			end,
+			__ATTR = { A = "root-attr", B = "root-table" },
+			__TAG = { Boss = true },
+			__EVENT = {
+				Text = function()
+					rootTextSeen += 1
+				end,
+				__ATTR = {
+					Count = function()
+						rootAttrSeen += 1
+					end,
+				},
+				__TAG = {
+					Tracked = function()
+						rootTagSeen += 1
+					end,
+				},
+			},
+			{
+				__ATTR = { A = "child-attr", B = "child-attr-b", C = "child-only" },
+				__TAG = { Boss = false },
+				__EVENT = {
+					Text = function()
+						childTextSeen += 1
+					end,
+					__ATTR = {
+						Count = function()
+							childAttrSeen += 1
+						end,
+					},
+					__TAG = {
+						Tracked = function()
+							childTagSeen += 1
+						end,
+					},
+				},
+			},
+		})
+	end)
+	flush()
+	expect(label:GetAttribute("A") == "root-attr", "root __ATTR.A wins over flattened __ATTR.A")
+	expect(label:GetAttribute("B") == "root-table", "root __ATTR.B wins over flattened __ATTR.B")
+	expect(label:GetAttribute("C") == "child-only", "unseen flattened __ATTR.C is applied")
+	expect(label:HasTag("Boss"), "root __TAG.Boss wins over flattened __TAG.Boss")
+	expect(label.Parent == p1, "initial Parent getter mounted under p1")
+	useSecond:set(true)
+	flush()
+	expect(label.Parent == p2, "Parent getter updated parent to p2")
+
+	label.Text = "changed"
+	label:SetAttribute("Count", 5)
+	label:AddTag("Tracked")
+	settle()
+	expect(rootTextSeen == 1 and childTextSeen == 1, "both root and flattened __EVENT.Text listeners fire")
+	expect(rootAttrSeen == 1 and childAttrSeen == 1, "both root and flattened __EVENT.__ATTR.Count listeners fire")
+	expect(rootTagSeen == 1 and childTagSeen == 1, "both root and flattened __EVENT.__TAG.Tracked listeners fire")
 
 	s:Destroy()
 	p1:Destroy()
@@ -813,7 +1059,7 @@ end)
 
 test("new · defaults applied and toggleable via Flux.Flags", function()
 	local btn
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		btn = Flux.new("ImageButton")({})
 	end)
 	expect(btn.BorderSizePixel == 0, "class defaults applied when Flags.defaults is true")
@@ -821,13 +1067,13 @@ test("new · defaults applied and toggleable via Flux.Flags", function()
 	s:Destroy()
 	Flux.Flags.defaults = false
 	local btn2, btn3
-	local s2 = Flux.scope(function()
+	const s2 = Flux.scope(function()
 		btn2 = Flux.new("ImageButton")({})
 		btn3 = Flux.new("TextButton")({ AutoButtonColor = true })
 	end)
-	local borderWithoutDefaults = btn2.BorderSizePixel
-	local autoColorWithoutDefaults = btn2.AutoButtonColor
-	local autoColorOverridden = btn3.AutoButtonColor
+	const borderWithoutDefaults = btn2.BorderSizePixel
+	const autoColorWithoutDefaults = btn2.AutoButtonColor
+	const autoColorOverridden = btn3.AutoButtonColor
 	s2:Destroy()
 	expect(borderWithoutDefaults == 1, "no class defaults applied when Flags.defaults is false")
 	expect(autoColorWithoutDefaults == true, "AutoButtonColor keeps engine default when Flags.defaults is false")
@@ -835,14 +1081,14 @@ test("new · defaults applied and toggleable via Flux.Flags", function()
 end)
 
 test("edit · __CLEAN runs once on an immediate destroy, owned or not; a node Parent keeps following", function()
-	local screen = Instance.new("ScreenGui")
-	local parentFrame = Instance.new("Frame")
+	const screen = Instance.new("ScreenGui")
+	const parentFrame = Instance.new("Frame")
 	parentFrame.Parent = screen
-	local parentNode = Flux.signal(parentFrame)
+	const parentNode = Flux.signal(parentFrame)
 	for _, owned in { false, true } do
 		local cleaned = 0
-		local child = Instance.new("Frame")
-		local function build()
+		const child = Instance.new("Frame")
+		const function build()
 			Flux.edit(child)({
 				Parent = parentNode,
 				__CLEAN = {
@@ -852,7 +1098,7 @@ test("edit · __CLEAN runs once on an immediate destroy, owned or not; a node Pa
 				},
 			})
 		end
-		local s = if owned then Flux.scope(build) else build()
+		const s = if owned then Flux.scope(build) else build()
 		expect(child.Parent == parentFrame, `node-driven Parent applied (owned: {owned})`)
 		child:Destroy()
 		settle()
@@ -863,9 +1109,9 @@ test("edit · __CLEAN runs once on an immediate destroy, owned or not; a node Pa
 		end
 	end
 
-	local child2 = Instance.new("Frame")
+	const child2 = Instance.new("Frame")
 	Flux.edit(child2)({ Parent = parentNode })
-	local otherParent = Instance.new("Frame")
+	const otherParent = Instance.new("Frame")
 	otherParent.Parent = screen
 	parentNode:set(otherParent)
 	flush()
@@ -873,14 +1119,14 @@ test("edit · __CLEAN runs once on an immediate destroy, owned or not; a node Pa
 	screen:Destroy()
 end)
 
-local TAG_POOL = { { "A" }, { "B" }, { "A", "B" }, { "B", "C" }, {} }
+const TAG_POOL = { { "A" }, { "B" }, { "A", "B" }, { "B", "C" }, {} }
 
-local function syncEditChildren(sut: any, mountedIds: { number })
+const function syncEditChildren(sut: any, mountedIds: { number })
 	for _, c in sut.pool do
 		c.Parent = nil
 		c.LayoutOrder = 0
 	end
-	local list = {}
+	const list = {}
 	for _, id in mountedIds do
 		table.insert(list, sut.pool[id])
 	end
@@ -893,7 +1139,7 @@ sert.model(
 	"edit · dynamic DOM hierarchy, reactive properties, attributes, tags and two-way models stay synchronized",
 	{
 		init = function()
-			local state = {
+			const state = {
 				mounted = {} :: { number },
 				expectedText = "t0",
 				expectedAttr = 1,
@@ -904,28 +1150,27 @@ sert.model(
 			return state
 		end,
 		setup = function()
-			local state = pendingEditState
+			const state = pendingEditState
 			pendingEditState = nil
-			local textSig = Flux.signal("t0")
-			local attrSig = Flux.signal(1)
-			local tagBool = Flux.signal(false)
-			local tagSet = Flux.signal({ "A" } :: any)
-			local childrenSig = Flux.signal({} :: { any })
+			const textSig = Flux.signal("t0")
+			const attrSig = Flux.signal(1)
+			const tagBool = Flux.signal(false)
+			const tagSet = Flux.signal({ "A" } :: any)
+			const childrenSig = Flux.signal({} :: { any })
 
-			local pool = {
+			const pool = {
 				Flux.new("Frame")({ Name = "EditChild1" }),
 				Flux.new("Frame")({ Name = "EditChild2" }),
 				Flux.new("Frame")({ Name = "EditChild3" }),
 			}
 
 			local box, propText, propAttr, propFlag
-			local scope = Flux.scope(function()
+			const scope = Flux.scope(function()
 				box = Flux.new("TextBox")({
 					Parent = workspace,
 					Text = Flux.model(textSig),
-					_attr_Score = Flux.model(attrSig),
-					_tag_Flag = Flux.model(tagBool),
-					__TAG = { "Static", tagSet },
+					__ATTR = { Score = Flux.model(attrSig) },
+					__TAG = { "Static", tagSet, Flag = Flux.model(tagBool) },
 					childrenSig,
 				})
 				propText = Flux.property(box, "Text")
@@ -966,11 +1211,11 @@ sert.model(
 					return g:int(1, 3)
 				end,
 				run = function(sut, id)
-					local state = sut.state
+					const state = sut.state
 					if table.find(state.mounted, id) ~= nil then
 						return
 					end
-					local nextIds = table.clone(state.mounted)
+					const nextIds = table.clone(state.mounted)
 					table.insert(nextIds, id)
 					syncEditChildren(sut, nextIds)
 				end,
@@ -986,17 +1231,17 @@ sert.model(
 					return g:int(1, 3)
 				end,
 				run = function(sut, id)
-					local state = sut.state
-					local idx = table.find(state.mounted, id)
+					const state = sut.state
+					const idx = table.find(state.mounted, id)
 					if idx == nil then
 						return
 					end
-					local nextIds = table.clone(state.mounted)
+					const nextIds = table.clone(state.mounted)
 					table.remove(nextIds, idx)
 					syncEditChildren(sut, nextIds)
 				end,
 				next = function(state, id)
-					local idx = table.find(state.mounted, id)
+					const idx = table.find(state.mounted, id)
 					if idx ~= nil then
 						table.remove(state.mounted, idx)
 					end
@@ -1005,11 +1250,11 @@ sert.model(
 			ReorderChildren = {
 				weight = 2,
 				run = function(sut)
-					local state = sut.state
+					const state = sut.state
 					if #state.mounted < 2 then
 						return
 					end
-					local nextIds = {}
+					const nextIds = {}
 					for i = #state.mounted, 1, -1 do
 						table.insert(nextIds, state.mounted[i])
 					end
@@ -1019,7 +1264,7 @@ sert.model(
 					if #state.mounted < 2 then
 						return
 					end
-					local rev = {}
+					const rev = {}
 					for i = #state.mounted, 1, -1 do
 						table.insert(rev, state.mounted[i])
 					end
@@ -1113,7 +1358,7 @@ sert.model(
 				expect(sut.box:HasTag("Static"), "Static tag is never lost")
 			end,
 			childrenOrderSynchronized = function(state, sut)
-				local children = sut.box:GetChildren()
+				const children = sut.box:GetChildren()
 				sert.eq(#children, #state.mounted, "mounted child count")
 				for idx, id in state.mounted do
 					sert.eq(children[idx], sut.pool[id], `GetChildren()[{idx}]`)
@@ -1135,7 +1380,7 @@ sert.model(
 				sert.eq(sut.tagBool:peek(), state.expectedFlag, "tagBool")
 				sert.eq(sut.propFlag:peek(), state.expectedFlag, "propFlag")
 				for _, t in { "A", "B", "C" } do
-					local inSet = table.find(state.expectedSet, t) ~= nil
+					const inSet = table.find(state.expectedSet, t) ~= nil
 					sert.eq(sut.box:HasTag(t), inSet, `tag {t}`)
 				end
 			end,
@@ -1149,10 +1394,10 @@ sert.model(
 )
 
 test("edit · a later edit replaces a property's binding instead of stacking it", function()
-	local first = Flux.signal(1)
-	local second = Flux.signal(0.5)
+	const first = Flux.signal(1)
+	const second = Flux.signal(0.5)
 	local frame
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({ BackgroundTransparency = first })
 	end)
 	flush()
@@ -1184,7 +1429,7 @@ test("edit · a later edit replaces a property's binding instead of stacking it"
 	flush()
 	expect.near(frame.BackgroundTransparency, 0.2, nil, "getter override applied")
 	Flux.edit(frame)({ BackgroundTransparency = 0.9 })
-	local runsAtOverride = getterRuns
+	const runsAtOverride = getterRuns
 	second:set(0.1)
 	flush()
 	expect.near(frame.BackgroundTransparency, 0.9, nil, "static override replaced the getter")
@@ -1194,18 +1439,18 @@ test("edit · a later edit replaces a property's binding instead of stacking it"
 end)
 
 test("edit · attribute and Parent overrides replace their bindings", function()
-	local score = Flux.signal(1)
-	local p1 = Instance.new("Folder")
-	local p2 = Instance.new("Folder")
-	local parent = Flux.signal(p1)
+	const score = Flux.signal(1)
+	const p1 = Instance.new("Folder")
+	const p2 = Instance.new("Folder")
+	const parent = Flux.signal(p1)
 	local frame
-	local s = Flux.scope(function()
-		frame = Flux.new("Frame")({ _attr_Score = score, Parent = parent })
+	const s = Flux.scope(function()
+		frame = Flux.new("Frame")({ __ATTR = { Score = score }, Parent = parent })
 	end)
 	flush()
 	expect(frame:GetAttribute("Score") == 1 and frame.Parent == p1, "initial attribute and Parent bound")
 
-	Flux.edit(frame)({ _attr_Score = 7, Parent = p2 })
+	Flux.edit(frame)({ __ATTR = { Score = 7 }, Parent = p2 })
 	score:set(2)
 	parent:set(p1)
 	flush()
@@ -1218,13 +1463,13 @@ test("edit · attribute and Parent overrides replace their bindings", function()
 end)
 
 test("edit · a replaced binding's original cleanup stays safe to run", function()
-	local first = Flux.signal("a")
-	local second = Flux.signal("b")
-	local label = Instance.new("TextLabel")
-	local s1 = Flux.scope(function()
+	const first = Flux.signal("a")
+	const second = Flux.signal("b")
+	const label = Instance.new("TextLabel")
+	const s1 = Flux.scope(function()
 		Flux.edit(label)({ Text = first })
 	end)
-	local s2 = Flux.scope(function()
+	const s2 = Flux.scope(function()
 		Flux.edit(label)({ Text = second })
 	end)
 	flush()
@@ -1243,16 +1488,16 @@ end)
 
 -- Find ----------------------------------------------------------------------------------------------------------------
 
-local function make(class: string, name: string, parent: Instance?): Instance
-	local inst = Instance.new(class)
+const function make(class: string, name: string, parent: Instance?): Instance
+	const inst = Instance.new(class)
 	inst.Name = name
 	inst.Parent = parent
 	return inst
 end
 
 test("find.parent · a selector miss warns without erroring", function()
-	local orphan = Instance.new("Folder")
-	local warned = env.warnings(function()
+	const orphan = Instance.new("Folder")
+	const warned = env.warnings(function()
 		Flux.edit(orphan)({ Find.Parent()({ Name = "target" }) })
 	end)
 	expect.eq(warned[1], "[Flux] Instance expected for a Find selector, got nil", "a miss warns")
@@ -1260,12 +1505,12 @@ test("find.parent · a selector miss warns without erroring", function()
 	orphan:Destroy()
 end)
 
-local walkPath = Find.Path("")({})[2]
+const walkPath = Find.Path("")({})[2]
 
 test("find.path · walks dot-separated child names", function()
-	local root = make("Folder", "Root")
-	local a = make("Folder", "A", root)
-	local b = make("Folder", "B", a)
+	const root = make("Folder", "Root")
+	const a = make("Folder", "A", root)
+	const b = make("Folder", "B", a)
 	make("Folder", "Decoy", root)
 
 	expect(walkPath(root, "A.B") == b, "descends two named segments")
@@ -1276,9 +1521,9 @@ test("find.path · walks dot-separated child names", function()
 end)
 
 test("find.path · Parent and ^ segments climb, empty segments are skipped", function()
-	local root = make("Folder", "Root")
-	local a = make("Folder", "A", root)
-	local b = make("Folder", "B", a)
+	const root = make("Folder", "Root")
+	const a = make("Folder", "A", root)
+	const b = make("Folder", "B", a)
 
 	expect(walkPath(b, "Parent") == a, "'Parent' climbs one level")
 	expect(walkPath(b, "^.^") == root, "'^' chains climb multiple levels")
@@ -1290,17 +1535,17 @@ test("find.path · Parent and ^ segments climb, empty segments are skipped", fun
 end)
 
 test("find · each selector resolves its target through Flux.edit and applies props to it alone", function()
-	local screen = make("ScreenGui", "Grand")
-	local mid = make("Folder", "Mid", screen)
-	local a = make("Frame", "A", mid)
-	local b = make("Frame", "B", a)
-	local label = make("TextLabel", "Label", mid)
-	local button = make("TextButton", "Button", mid)
-	local boxed1, boxed2 = make("Frame", "Boxed", mid), make("Frame", "Boxed", mid)
-	local unboxed = make("Frame", "Unboxed", mid)
-	local guis = { a, b, label, button, boxed1, boxed2, unboxed } :: { any }
+	const screen = make("ScreenGui", "Grand")
+	const mid = make("Folder", "Mid", screen)
+	const a = make("Frame", "A", mid)
+	const b = make("Frame", "B", a)
+	const label = make("TextLabel", "Label", mid)
+	const button = make("TextButton", "Button", mid)
+	const boxed1, boxed2 = make("Frame", "Boxed", mid), make("Frame", "Boxed", mid)
+	const unboxed = make("Frame", "Unboxed", mid)
+	const guis = { a, b, label, button, boxed1, boxed2, unboxed } :: { any }
 
-	local cases = {
+	const cases = {
 		{ "Child", Find.Child("A"), mid, { a } },
 		{ "ChildClass", Find.ChildClass("TextLabel"), mid, { label } },
 		{ "ChildIsA", Find.ChildIsA("GuiButton"), mid, { button } },
@@ -1311,10 +1556,10 @@ test("find · each selector resolves its target through Flux.edit and applies pr
 		{ "Query", Find.Query("#Boxed"), mid, { boxed1, boxed2 } },
 	}
 	for i, case in cases do
-		local name, selector, from, targets = case[1], case[2], case[3], case[4]
+		const name, selector, from, targets = case[1], case[2], case[3], case[4]
 		Flux.edit(from)({ selector({ LayoutOrder = i }) })
 		for _, gui in guis do
-			local hit = table.find(targets, gui) ~= nil
+			const hit = table.find(targets, gui) ~= nil
 			expect((gui.LayoutOrder == i) == hit, `{name}: {gui.Name} {if hit then "applied" else "untouched"}`)
 		end
 	end
@@ -1334,13 +1579,13 @@ end)
 -- Split ---------------------------------------------------------------------------------------------------------------
 
 test("split · separates named keys from everything else", function()
-	local size = Flux("md")
-	local child = {}
-	local event = {}
-	local function onClick() end
-	local input = { variant = "filled", size = size, onClick = onClick, Name = "Save", [1] = child, __EVENT = event }
+	const size = Flux("md")
+	const child = {}
+	const event = {}
+	const function onClick() end
+	const input = { variant = "filled", size = size, onClick = onClick, Name = "Save", [1] = child, __EVENT = event }
 
-	local own, rest = Flux.split(input, { "variant", "size", "onClick" })
+	const own, rest = Flux.split(input, { "variant", "size", "onClick" })
 	expect(own.variant == "filled" and own.size == size and own.onClick == onClick, "named keys move by reference")
 	expect(own.Name == nil and own[1] == nil, "nothing else lands in the named group")
 	expect(
@@ -1352,8 +1597,8 @@ test("split · separates named keys from everything else", function()
 end)
 
 test("split · takes schemas and several groups, first group wins", function()
-	local DEFAULTS = { label = "", disabled = false }
-	local style, own, rest = Flux.split(
+	const DEFAULTS = { label = "", disabled = false }
+	const style, own, rest = Flux.split(
 		{ label = "Row", color = "red", disabled = true, Name = "Item" },
 		{ "color", "label" },
 		DEFAULTS
@@ -1364,35 +1609,35 @@ test("split · takes schemas and several groups, first group wins", function()
 end)
 
 test("split · a nil props table yields empty groups", function()
-	local own, rest = Flux.split(nil, { "a" })
+	const own, rest = Flux.split(nil, { "a" })
 	expect(next(own) == nil and next(rest) == nil, "both tables are empty")
-	local onlyRest = Flux.split({ a = 1 })
+	const onlyRest = Flux.split({ a = 1 })
 	expect(onlyRest.a == 1, "with no groups, everything is the rest")
 end)
 
 test("prop and own · schema freezing, merging, and schema-driven split", function()
-	local SINGLE = Flux.own({
+	const SINGLE = Flux.own({
 		label = Flux.prop() :: string,
 		disabled = Flux.prop() :: boolean?,
 	})
 	expect(SINGLE.label == true and SINGLE.disabled == true and table.isfrozen(SINGLE), "1-arg own freezes schema")
 
-	local EXT = Flux.own(SINGLE, {
+	const EXT = Flux.own(SINGLE, {
 		searchable = Flux.prop() :: boolean?,
 	})
 	expect(EXT.label == true and EXT.disabled == true and EXT.searchable == true, "own merges schema keys")
 	expect(table.isfrozen(EXT), "own freezes the merged schema")
 
-	local own, rest = Flux.split({ label = "Find", searchable = true, Name = "SearchBox" }, EXT)
+	const own, rest = Flux.split({ label = "Find", searchable = true, Name = "SearchBox" }, EXT)
 	expect(own.label == "Find" and own.searchable == true and own.Name == nil, "schema keys split into own")
 	expect(rest.Name == "SearchBox" and rest.label == nil and rest.searchable == nil, "remaining keys land in rest")
 end)
 
 test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF post-children ordering", function()
-	local orderNode = Flux.signal(0)
-	local c1 = Flux.new("Frame")({ Name = "C1", LayoutOrder = orderNode })
-	local c2 = Flux.new("Frame")({ Name = "C2" })
-	local parent = Flux.new("Frame")({ c1, c2 })
+	const orderNode = Flux.signal(0)
+	const c1 = Flux.new("Frame")({ Name = "C1", LayoutOrder = orderNode })
+	const c2 = Flux.new("Frame")({ Name = "C2" })
+	const parent = Flux.new("Frame")({ c1, c2 })
 	flush()
 	expect(
 		c1.LayoutOrder == 0 and c2.LayoutOrder == 1,
@@ -1400,10 +1645,10 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 	)
 	parent:Destroy()
 
-	local modelOrder = Flux.signal(0)
-	local m1 = Flux.new("Frame")({ Name = "M1", LayoutOrder = Flux.model(modelOrder) })
-	local m2 = Flux.new("Frame")({ Name = "M2" })
-	local parent2 = Flux.new("Frame")({ m1, m2 })
+	const modelOrder = Flux.signal(0)
+	const m1 = Flux.new("Frame")({ Name = "M1", LayoutOrder = Flux.model(modelOrder) })
+	const m2 = Flux.new("Frame")({ Name = "M2" })
+	const parent2 = Flux.new("Frame")({ m1, m2 })
 	flush()
 	expect(m1.LayoutOrder == 0 and m2.LayoutOrder == 1, "Flux.model LayoutOrder=0 is pinned and not overwritten")
 	parent2:Destroy()
@@ -1411,12 +1656,12 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 	local refSawChild = false
 	local foundChild = false
 	local refCleaned = false
-	local host = Flux.new("Frame")({
+	const host = Flux.new("Frame")({
 		[10] = Flux.new("TextLabel")({ Name = "Second" }),
 		[2] = Flux.new("TextLabel")({ Name = "Target", Text = "Initial" }),
 		[5] = Flux.Find.Child("Target")({ Text = "Hydrated" }),
 		__REF = function(inst: Instance)
-			local target = inst:FindFirstChild("Target") :: TextLabel?
+			const target = inst:FindFirstChild("Target") :: TextLabel?
 			refSawChild = target ~= nil
 			foundChild = target ~= nil and target.Text == "Hydrated"
 			return function()
@@ -1433,10 +1678,10 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 	host:Destroy()
 	expect(refCleaned, "__REF cleanup function runs on Destroy")
 
-	local auto1 = Flux.new("Frame")({ BackgroundTransparency = 0 })
-	local auto2 = Flux.new("Frame")({ BackgroundTransparency = Flux.signal(0.5) })
-	local auto3 = Flux.new("Frame")({ Visible = Flux.model(Flux.signal(true)) })
-	local autoHost = Flux.new("Frame")({ auto1, auto2, auto3 })
+	const auto1 = Flux.new("Frame")({ BackgroundTransparency = 0 })
+	const auto2 = Flux.new("Frame")({ BackgroundTransparency = Flux.signal(0.5) })
+	const auto3 = Flux.new("Frame")({ Visible = Flux.model(Flux.signal(true)) })
+	const autoHost = Flux.new("Frame")({ auto1, auto2, auto3 })
 	flush()
 	expect(
 		auto1.LayoutOrder == 1 and auto2.LayoutOrder == 2 and auto3.LayoutOrder == 3,
@@ -1444,17 +1689,17 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 	)
 	autoHost:Destroy()
 
-	local preTagged = Instance.new("Folder")
-	local tagSig = Flux.signal(1 :: any)
-	Flux.edit(preTagged)({ _tag_Preexisting = Flux.model(tagSig) })
-	expect(tagSig:peek() == true, "_tag_Name model normalizes initial HasTag boolean")
+	const preTagged = Instance.new("Folder")
+	const tagSig = Flux.signal(1 :: any)
+	Flux.edit(preTagged)({ __TAG = { Preexisting = Flux.model(tagSig) } })
+	expect(tagSig:peek() == true, "map __TAG model normalizes initial HasTag boolean")
 	preTagged:Destroy()
 
-	local childA = Instance.new("Frame")
-	local childB = Instance.new("Frame")
-	local childC = Instance.new("Frame")
-	local dynChildren = Flux.signal({ childA, childB } :: any)
-	local dynHost = Flux.new("Frame")({ dynChildren })
+	const childA = Instance.new("Frame")
+	const childB = Instance.new("Frame")
+	const childC = Instance.new("Frame")
+	const dynChildren = Flux.signal({ childA, childB } :: any)
+	const dynHost = Flux.new("Frame")({ dynChildren })
 	flush()
 	expect(childA.Parent == dynHost and childB.Parent == dynHost, "initial 2 children mounted")
 	dynChildren:set({ childA, childC })
@@ -1476,9 +1721,9 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 end)
 
 test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, and invalid numeric keys", function()
-	local scroll = Flux.new("ScrollingFrame")({})
-	local box = Flux.new("TextBox")({})
-	local label = Flux.new("TextLabel")({})
+	const scroll = Flux.new("ScrollingFrame")({})
+	const box = Flux.new("TextBox")({})
+	const label = Flux.new("TextLabel")({})
 	expect(scroll.ScrollBarImageColor3 == Color3.new(0, 0, 0), "ScrollingFrame default ScrollBarImageColor3")
 	expect(box.ClearTextOnFocus == false and box.Text == "", "TextBox default ClearTextOnFocus and empty Text")
 	expect(label.Text == "" and label.TextColor3 == Color3.new(0, 0, 0), "TextLabel default Text and TextColor3")
@@ -1488,7 +1733,7 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 
 	-- Instance created inside Flux.scope is destroyed when scope tears down
 	local scopedFrame: Frame = nil :: any
-	local sc = Flux.scope(function()
+	const sc = Flux.scope(function()
 		scopedFrame = Flux.new("Frame")({ Parent = workspace })
 	end)
 	expect(scopedFrame.Parent == workspace, "scoped Frame mounted")
@@ -1496,14 +1741,14 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	expect(scopedFrame.Parent == nil, "scope teardown destroys created Instance")
 
 	-- Replacing reactive Parent with static Parent releases reactive Parent binding
-	local folderA = Instance.new("Folder")
-	local folderB = Instance.new("Folder")
-	local folderC = Instance.new("Folder")
+	const folderA = Instance.new("Folder")
+	const folderB = Instance.new("Folder")
+	const folderC = Instance.new("Folder")
 	folderA.Parent = workspace
 	folderB.Parent = workspace
 	folderC.Parent = workspace
-	local parentSig = Flux.signal(folderA :: Instance?)
-	local movable = Flux.new("Frame")({ Parent = parentSig })
+	const parentSig = Flux.signal(folderA :: Instance?)
+	const movable = Flux.new("Frame")({ Parent = parentSig })
 	expect(movable.Parent == folderA, "initial reactive Parent")
 	Flux.edit(movable)({ Parent = folderB })
 	parentSig:set(folderC)
@@ -1515,8 +1760,8 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	folderC:Destroy()
 
 	-- Replacing Flux.model binding with static property releases model binding
-	local modelSig = Flux.signal("initial")
-	local inputBox = Flux.new("TextBox")({ Parent = workspace, Text = Flux.model(modelSig) })
+	const modelSig = Flux.signal("initial")
+	const inputBox = Flux.new("TextBox")({ Parent = workspace, Text = Flux.model(modelSig) })
 	Flux.edit(inputBox)({ Text = "locked" })
 	inputBox.Text = "userTyped"
 	settle()
@@ -1524,8 +1769,6 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	modelSig:set("fromSignal")
 	flush()
 	expect(inputBox.Text == "userTyped", "static edit releases prior two-way Flux.model writer")
-
-	-- Property change listener starting with `_A` (not `_attr_`) connects property Changed, not attribute
 	local activeChanges = 0
 	Flux.edit(inputBox)({
 		_Active = function()
@@ -1538,10 +1781,10 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	inputBox:Destroy()
 
 	-- Multi-source tag refcounting across 3 sources
-	local tagHost = Flux.new("Folder")({ Parent = workspace })
-	local t1 = Flux.signal(true)
-	local t2 = Flux.signal(true)
-	local t3 = Flux.signal(true)
+	const tagHost = Flux.new("Folder")({ Parent = workspace })
+	const t1 = Flux.signal(true)
+	const t2 = Flux.signal(true)
+	const t3 = Flux.signal(true)
 	Flux.edit(tagHost)({
 		__TAG = { Flux.pick(t1, "SharedTag", nil), Flux.pick(t2, "SharedTag", nil), Flux.pick(t3, "SharedTag", nil) },
 	})
@@ -1564,21 +1807,23 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 			and Flux.Defaults.TextBox.Text == "",
 		"Flux.Defaults populates guiBase and textBase overrides"
 	)
-	local dynSig = Flux.signal(true)
+	const dynSig = Flux.signal(true)
 	local dynFolder: Folder = nil :: any
-	local dynScope = Flux.scope(function()
+	const dynScope = Flux.scope(function()
 		dynFolder = Flux.new("Folder")({
-			_tag_DynTag = function()
-				return dynSig()
-			end,
 			__TAG = {
+				DynTag = function()
+					return dynSig()
+				end,
 				function()
 					return if dynSig() then "ArrTag" else nil
 				end,
 			},
-			_attr_DynNum = function()
-				return if dynSig() then 10 else 20
-			end,
+			__ATTR = {
+				DynNum = function()
+					return if dynSig() then 10 else 20
+				end,
+			},
 		})
 	end)
 	expect(
@@ -1590,14 +1835,12 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	flush()
 	expect(
 		dynFolder:HasTag("DynTag") and dynFolder:HasTag("ArrTag") and dynFolder:GetAttribute("DynNum") == 10,
-		"scope teardown stops reactive tag and attr effects from reacting to later signal writes"
+		"scope teardown stops reactive tag and attr effects while leaving last applied tags in place"
 	)
-	Flux.edit(dynFolder)({ _tag_DynTag = false })
-	expect(not dynFolder:HasTag("DynTag"), "later static _tag_ edit releases claimed tag")
 	dynFolder:Destroy()
 
 	-- Non-integer numeric key is not treated as an integer child key
-	local fracOk = pcall(function()
+	const fracOk = pcall(function()
 		Flux.edit(tagHost)({ [1.5] = "invalid" :: any })
 	end)
 	expect(not fracOk, "fractional numeric key falls through instead of acting as child index")
@@ -1616,14 +1859,14 @@ test(
 			end, 123 :: any)
 		end, "Flux.mount expects an Instance target")
 
-		local target = Instance.new("Folder")
+		const target = Instance.new("Folder")
 		target.Name = "MountTarget"
-		local tick = Flux.signal(0)
+		const tick = Flux.signal(0)
 		local runs, cleanups = 0, 0
-		local rawChild = Instance.new("Folder")
+		const rawChild = Instance.new("Folder")
 		rawChild.Name = "RawChild"
 
-		local unmount = Flux.mount(function()
+		const unmount = Flux.mount(function()
 			Flux.effect(function()
 				tick()
 				runs += 1
@@ -1658,9 +1901,9 @@ test(
 		target:Destroy()
 
 		-- Target destruction automatically unmounts
-		local autoTarget = Instance.new("Folder")
+		const autoTarget = Instance.new("Folder")
 		local autoRuns, autoCleanups = 0, 0
-		local autoSig = Flux.signal(1)
+		const autoSig = Flux.signal(1)
 		Flux.mount(function()
 			Flux.effect(function()
 				autoSig()
@@ -1678,11 +1921,11 @@ test(
 		expect(autoCleanups == 1 and autoRuns == 1, "destroying target automatically unmounts scope and stops effects")
 
 		-- Mounting with nil target mounts returned nested/top-level portals
-		local overlay = Instance.new("Folder")
+		const overlay = Instance.new("Folder")
 		overlay.Name = "Overlay"
-		local modal = Instance.new("Frame")
+		const modal = Instance.new("Frame")
 		modal.Name = "Modal"
-		local unmountNil = Flux.mount(function()
+		const unmountNil = Flux.mount(function()
 			return {
 				Flux.portal(overlay, modal),
 			}
@@ -1699,32 +1942,32 @@ test("portal · mounts static, reactive target, conditional, and array children 
 		Flux.portal(123 :: any, {})
 	end, "Flux.portal expects an Instance")
 
-	local overlayA = Instance.new("Folder")
+	const overlayA = Instance.new("Folder")
 	overlayA.Name = "OverlayA"
-	local overlayB = Instance.new("Folder")
+	const overlayB = Instance.new("Folder")
 	overlayB.Name = "OverlayB"
 
-	local targetSig = Flux.signal(overlayA :: Instance?)
-	local showModal = Flux.signal(true)
+	const targetSig = Flux.signal(overlayA :: Instance?)
+	const showModal = Flux.signal(true)
 
-	local portaledStatic = Instance.new("Frame")
+	const portaledStatic = Instance.new("Frame")
 	portaledStatic.Name = "PortaledStatic"
-	local condModal = Instance.new("Frame")
+	const condModal = Instance.new("Frame")
 	condModal.Name = "CondModal"
-	local arrayBadge = Instance.new("Frame")
+	const arrayBadge = Instance.new("Frame")
 	arrayBadge.Name = "ArrayBadge"
-	local inlineChild = Instance.new("Frame")
+	const inlineChild = Instance.new("Frame")
 	inlineChild.Name = "InlineChild"
 
-	local arrayPortalChild = Flux.new("Frame")({ Name = "ArrayPortalChild" })
-	local dynArray = Flux.computed(function()
+	const arrayPortalChild = Flux.new("Frame")({ Name = "ArrayPortalChild" })
+	const dynArray = Flux.computed(function()
 		return {
 			inlineChild,
 			Flux.portal(overlayB, arrayPortalChild),
 		}
 	end)
 
-	local host = Flux.new("Frame")({
+	const host = Flux.new("Frame")({
 		Name = "Host",
 		Flux.portal(overlayA, portaledStatic),
 		Flux.show(showModal, function()
@@ -1775,9 +2018,9 @@ test("portal · mounts static, reactive target, conditional, and array children 
 	)
 
 	-- Destroying portal target cleans up without throwing
-	local ephemeral = Instance.new("Folder")
-	local orphan = Instance.new("Frame")
-	local s = Flux.scope(function()
+	const ephemeral = Instance.new("Folder")
+	const orphan = Instance.new("Frame")
+	const s = Flux.scope(function()
 		Flux.new("Frame")({
 			Flux.portal(ephemeral, orphan),
 		})
@@ -1786,12 +2029,15 @@ test("portal · mounts static, reactive target, conditional, and array children 
 	ephemeral:Destroy()
 	s:Destroy()
 
-	-- Invalid runtime target throws
-	local badTarget = Flux.signal("bad" :: any)
-	local badHost = Flux.new("Frame")({
-		Flux.portal(badTarget, Instance.new("Frame")),
-	})
-	local warnings = env.warnings(flush)
+	-- Invalid runtime target warns cleanly
+	const badTarget = Flux.signal("bad" :: any)
+	local badHost: any = nil
+	const warnings = env.warnings(function()
+		badHost = Flux.new("Frame")({
+			Flux.portal(badTarget, Instance.new("Frame")),
+		})
+		flush()
+	end)
 	expect(
 		#warnings == 1
 			and string.find(warnings[1], "Flux.portal target must resolve to an Instance or nil", 1, true) ~= nil,
@@ -1810,14 +2056,14 @@ test("portal · mounts static, reactive target, conditional, and array children 
 end)
 
 test("split · Flux.prop(default) fills missing or nil values while preserving false", function()
-	local SCHEMA = Flux.own({
+	const SCHEMA = Flux.own({
 		gap = Flux.prop(16),
 		visible = Flux.prop(false),
 		enabled = Flux.prop(true),
 		label = Flux.prop() :: string?,
 	})
 
-	local own1, rest1 = Flux.split({ label = "Hi", enabled = false, Name = "Card" }, SCHEMA)
+	const own1, rest1 = Flux.split({ label = "Hi", enabled = false, Name = "Card" }, SCHEMA)
 	expect(
 		own1.gap == 16
 			and own1.visible == false
@@ -1827,75 +2073,70 @@ test("split · Flux.prop(default) fills missing or nil values while preserving f
 		"single-group split applies defaults for missing keys and keeps explicit false"
 	)
 
-	local ownNil = Flux.split(nil :: any, SCHEMA)
+	const ownNil = Flux.split(nil :: any, SCHEMA)
 	expect(
 		ownNil.gap == 16 and ownNil.visible == false and ownNil.enabled == true and ownNil.label == nil,
 		"single-group split applies defaults when props is nil"
 	)
 
-	local SCHEMA_B = {
+	const SCHEMA_B = {
 		gap = Flux.prop(99),
 		tone = Flux.prop("solid"),
 	}
-	local g1, g2, gRest = Flux.split({ enabled = false, Name = "Multi" } :: any, SCHEMA, SCHEMA_B)
+	const g1, g2, gRest = Flux.split({ enabled = false, Name = "Multi" } :: any, SCHEMA, SCHEMA_B)
 	expect(
 		g1.gap == 16 and g1.enabled == false and g2.gap == nil and g2.tone == "solid" and gRest.Name == "Multi",
 		"multi-group split applies schema defaults per group without stealing prior owner's key"
 	)
 end)
 
-test("merge · merges live tables rightmost-first with read-only proxy semantics", function()
+test("merge · merges tables rightmost-first into a frozen snapshot", function()
 	expectError(function()
 		Flux.merge({}, 123 :: any)
 	end, "Flux.merge expects tables or nil")
 
-	local base = { gap = 8, label = "Default", "a", "b" }
-	local store = Flux.store({ gap = 12, accent = "blue" })
-	local overrides: { [any]: any } = { label = "Custom" }
+	const base = { gap = 8, label = "Default", "a", "b" }
+	const store = Flux.store({ gap = 12, accent = "blue" })
+	const overrides: { [any]: any } = { label = "Custom" }
 
-	local merged = Flux.merge(nil, base, store, nil, overrides)
+	const merged = Flux.merge(nil, base, store, nil, overrides)
+	expect(table.isfrozen(merged), "merged result is eagerly frozen")
 	expect(
 		merged.gap == 12 and merged.label == "Custom" and merged.accent == "blue",
 		"rightmost non-nil values override earlier tables"
 	)
-	expect(#merged == 2, "__len returns max array length across sources")
+	expect(#merged == 2 and merged[1] == "a" and merged[2] == "b", "array elements copied rightmost-first")
 
 	overrides.label = "Updated"
 	store.gap = 24
-	expect(merged.label == "Updated" and merged.gap == 24, "merged proxy stays live when plain tables or stores mutate")
-
-	local iterated: { [any]: any } = {}
-	for k, v in merged do
-		iterated[k] = v
-	end
 	expect(
-		iterated.gap == 24 and iterated.label == "Updated" and iterated.accent == "blue" and iterated[1] == "a",
-		"__iter yields merged keys with rightmost winning"
+		merged.label == "Custom" and merged.gap == 12,
+		"eager merge snapshot is unaffected by later source mutations"
 	)
 
-	expectError(function()
+	expect(not pcall(function()
 		(merged :: any).gap = 0
-	end, "Flux.merge tables are read-only")
+	end), "merged table is frozen / read-only")
 
-	local cloned = Flux.split(merged)
+	const cloned = Flux.split(merged)
 	expect(
-		getmetatable(cloned) == nil and cloned.gap == 24 and cloned.label == "Updated",
-		"1-arg Flux.split materializes a plain writable table from a merged proxy"
+		not table.isfrozen(cloned) and getmetatable(cloned) == nil and cloned.gap == 12 and cloned.label == "Custom",
+		"1-arg Flux.split clones a frozen merged table into a plain writable table"
 	)
 
-	local frame = Flux.new("Frame")(Flux.merge({ Name = "Base", ZIndex = 1 }, { ZIndex = 5 }))
+	const frame = Flux.new("Frame")(Flux.merge({ Name = "Base", ZIndex = 1 }, { ZIndex = 5 }))
 	expect(frame.Name == "Base" and frame.ZIndex == 5, "Flux.new applies merged property tables")
 	frame:Destroy()
 	Flux.dispose(store)
 end)
 
 test("edit · forKey and forValue reorder updates auto LayoutOrder while preserving static 0 and 10 pins", function()
-	local pinZero = Flux.new("Frame")({ Name = "PinZero", LayoutOrder = 0 })
-	local pinTen = Flux.new("Frame")({ Name = "PinTen", LayoutOrder = 10 })
-	local rows = Flux.signal({ { id = "a" }, { id = "b" } })
-	local vals = Flux.signal({ "x", "y" })
+	const pinZero = Flux.new("Frame")({ Name = "PinZero", LayoutOrder = 0 })
+	const pinTen = Flux.new("Frame")({ Name = "PinTen", LayoutOrder = 10 })
+	const rows = Flux.signal({ { id = "a" }, { id = "b" } })
+	const vals = Flux.signal({ "x", "y" })
 
-	local container = Flux.new("Frame")({
+	const container = Flux.new("Frame")({
 		pinZero,
 		Flux.forKey(rows, function(item)
 			return item.id
@@ -1909,10 +2150,10 @@ test("edit · forKey and forValue reorder updates auto LayoutOrder while preserv
 	})
 	flush()
 
-	local ka = container:FindFirstChild("k_a") :: Frame
-	local kb = container:FindFirstChild("k_b") :: Frame
-	local vx = container:FindFirstChild("v_x") :: Frame
-	local vy = container:FindFirstChild("v_y") :: Frame
+	const ka = container:FindFirstChild("k_a") :: Frame
+	const kb = container:FindFirstChild("k_b") :: Frame
+	const vx = container:FindFirstChild("v_x") :: Frame
+	const vy = container:FindFirstChild("v_y") :: Frame
 	expect(
 		pinZero.LayoutOrder == 0
 			and pinTen.LayoutOrder == 10
@@ -1946,22 +2187,22 @@ test(
 	"mount · preserves caller-owned instances and unowned portals, supports nil-target conditional portals and reactive target switching",
 	function()
 		-- 1. Caller-owned instances and unowned portals survive unmount()
-		local target = Instance.new("Folder")
-		local overlay = Instance.new("Folder")
-		local callerOwned = Instance.new("Frame")
+		const target = Instance.new("Folder")
+		const overlay = Instance.new("Folder")
+		const callerOwned = Instance.new("Frame")
 		callerOwned.Name = "CallerOwned"
 		callerOwned.Parent = target
-		local callerOverlayItem = Instance.new("Frame")
+		const callerOverlayItem = Instance.new("Frame")
 		callerOverlayItem.Name = "CallerOverlayItem"
 		callerOverlayItem.Parent = overlay
 
-		local unmountOther = Flux.mount(function()
+		const unmountOther = Flux.mount(function()
 			return Flux.portal(overlay, Instance.new("Frame"))
 		end, target)
 
-		local ownedModal = Instance.new("Frame")
+		const ownedModal = Instance.new("Frame")
 		ownedModal.Name = "OwnedModal"
-		local unmountMain = Flux.mount(function()
+		const unmountMain = Flux.mount(function()
 			return {
 				Flux.new("Frame")({ Name = "MountedChild" }),
 				Flux.portal(overlay, ownedModal),
@@ -1988,9 +2229,9 @@ test(
 		unmountOther()
 
 		-- 2. Nil target mounts conditional Flux.show(..., portal)
-		local showPortal = Flux.signal(true)
-		local condModal = Instance.new("Frame")
-		local unmountCond = Flux.mount(function()
+		const showPortal = Flux.signal(true)
+		const condModal = Instance.new("Frame")
+		const unmountCond = Flux.mount(function()
 			return Flux.show(showPortal, function()
 				return Flux.portal(overlay, condModal)
 			end)
@@ -2007,13 +2248,13 @@ test(
 		expect(condModal.Parent == nil, "unmounting cleans up conditional portal")
 
 		-- 3. Reactive target switching
-		local targetA = Instance.new("Folder")
-		local targetB = Instance.new("Folder")
-		local targetSig = Flux.signal(targetA :: Instance?)
-		local moving = Instance.new("Frame")
+		const targetA = Instance.new("Folder")
+		const targetB = Instance.new("Folder")
+		const targetSig = Flux.signal(targetA :: Instance?)
+		const moving = Instance.new("Frame")
 		moving.Name = "MovingChild"
-		local sideModal = Instance.new("Frame")
-		local unmountSwitch = Flux.mount(function()
+		const sideModal = Instance.new("Frame")
+		const unmountSwitch = Flux.mount(function()
 			return {
 				moving,
 				Flux.portal(overlay, sideModal),
@@ -2061,9 +2302,9 @@ test(
 )
 
 test("own · ignores nil schema arguments and rejects non-table inputs", function()
-	local a = Flux.own({ alpha = Flux.prop() :: number })
-	local b = Flux.own({ beta = Flux.prop() :: string })
-	local combined = Flux.own(a, nil :: any, b)
+	const a = Flux.own({ alpha = Flux.prop() :: number })
+	const b = Flux.own({ beta = Flux.prop() :: string })
+	const combined = Flux.own(a, nil :: any, b)
 	expect(
 		combined.alpha == true and combined.beta == true and table.isfrozen(combined),
 		"Flux.own skips nil gaps and freezes merged schema"
@@ -2078,27 +2319,27 @@ test("own · ignores nil schema arguments and rejects non-table inputs", functio
 end)
 
 test("prop & flags · Flux.prop clones plain defaults per split and Flags.defaults disables AutoButtonColor", function()
-	local frozenDefault = table.freeze({ kept = true })
-	local SCHEMA = Flux.own({
+	const frozenDefault = table.freeze({ kept = true })
+	const SCHEMA = Flux.own({
 		items = Flux.prop({ "one" }),
 		nested = Flux.prop({ inner = { count = 1 } }),
 		frozen = Flux.prop(frozenDefault),
 	})
 
-	local first = Flux.split(nil :: any, SCHEMA)
-	local second = Flux.split(nil :: any, SCHEMA)
+	const first = Flux.split(nil :: any, SCHEMA)
+	const second = Flux.split(nil :: any, SCHEMA)
 	table.insert(first.items, "two")
 	first.nested.inner.count = 99
 	expect(#second.items == 1 and second.items[1] == "one", "plain array default is cloned per split")
 	expect(second.nested.inner.count == 1, "nested plain table default is deep-cloned per split")
 	expect(first.frozen == frozenDefault and second.frozen == frozenDefault, "frozen default keeps table identity")
 
-	local prevDefaults = Flux.Flags.defaults
+	const prevDefaults = Flux.Flags.defaults
 	Flux.Flags.defaults = false
-	local rawBtn = Instance.new("TextButton")
-	local rawAuto = rawBtn.AutoButtonColor
+	const rawBtn = Instance.new("TextButton")
+	const rawAuto = rawBtn.AutoButtonColor
 	rawBtn:Destroy()
-	local fluxBtn = Flux.new("TextButton")({})
+	const fluxBtn = Flux.new("TextButton")({})
 	expect(fluxBtn.AutoButtonColor == rawAuto, "Flags.defaults = false keeps engine default AutoButtonColor")
 	fluxBtn:Destroy()
 	Flux.Flags.defaults = prevDefaults
@@ -2108,12 +2349,12 @@ test(
 	"edit & split · diamond default cloning, non-table split args, __TAG model guard, and sorted deferred inits",
 	function()
 		-- 1. Diamond leaf default cloning preserves internal aliasing while isolating instances
-		local leaf = { count = 1 }
-		local SCHEMA = Flux.own({
+		const leaf = { count = 1 }
+		const SCHEMA = Flux.own({
 			pair = Flux.prop({ left = leaf, right = leaf }),
 		})
-		local s1 = Flux.split(nil :: any, SCHEMA)
-		local s2 = Flux.split(nil :: any, SCHEMA)
+		const s1 = Flux.split(nil :: any, SCHEMA)
+		const s2 = Flux.split(nil :: any, SCHEMA)
 		expect(
 			s1.pair.left == s1.pair.right and s1.pair.left ~= leaf,
 			"diamond leaf aliases internally in cloned default"
@@ -2122,16 +2363,16 @@ test(
 		expect(s2.pair.left.count == 1 and s2.pair.right.count == 1, "cloned diamond stays isolated across splits")
 
 		-- 2. split degrades gracefully on non-table props and non-table key groups (returns {})
-		local ownStr, restStr = Flux.split("not-a-table" :: any, { "a" })
+		const ownStr, restStr = Flux.split("not-a-table" :: any, { "a" })
 		expect(next(ownStr) == nil and next(restStr) == nil, "non-table props splits into empty own and rest tables")
-		local ownBadKey, restBadKey = Flux.split({ a = 1 }, 123 :: any)
+		const ownBadKey, restBadKey = Flux.split({ a = 1 }, 123 :: any)
 		expect(next(ownBadKey) == nil and restBadKey.a == 1, "non-table key group returns empty own and preserves rest")
-		local g1, g2, gRest = Flux.split({ a = 1, b = 2 }, 123 :: any, { "a" })
+		const g1, g2, gRest = Flux.split({ a = 1, b = 2 }, 123 :: any, { "a" })
 		expect(next(g1) == nil and g2.a == 1 and gRest.b == 2, "non-table multi-group skips bad group cleanly")
 
 		-- 3. __TAG rejects Flux.model
-		local tagNode = Flux.signal(true)
-		local tagHost = Instance.new("Frame")
+		const tagNode = Flux.signal(true)
+		const tagHost = Instance.new("Frame")
 		expectError(function()
 			Flux.edit(tagHost)({
 				__TAG = Flux.model(tagNode) :: any,
@@ -2141,8 +2382,8 @@ test(
 		tagNode:Destroy()
 
 		-- 4. Reactive tag cleanup guard prevents updates after destroy
-		local dynTag = Flux.signal("Alpha" :: any)
-		local dynFrame = Flux.new("Frame")({
+		const dynTag = Flux.signal("Alpha" :: any)
+		const dynFrame = Flux.new("Frame")({
 			__TAG = dynTag,
 		})
 		flush()
@@ -2153,10 +2394,10 @@ test(
 		dynTag:Destroy()
 
 		-- 5. Dynamic Flux.portal invalid initial target warns without crashing constructor & cleans up
-		local portalTarget = Flux.signal("bad-target" :: any)
-		local modal = Instance.new("Frame")
+		const portalTarget = Flux.signal("bad-target" :: any)
+		const modal = Instance.new("Frame")
 		local host = nil :: any
-		local warns = env.warnings(function()
+		const warns = env.warnings(function()
 			host = Flux.new("Frame")({
 				Flux.portal(portalTarget, modal),
 			})
@@ -2166,7 +2407,7 @@ test(
 			#warns >= 1 and modal.Parent == nil,
 			"invalid initial dynamic portal target warns cleanly without throwing"
 		)
-		local validParent = Instance.new("Folder")
+		const validParent = Instance.new("Folder")
 		portalTarget:set(validParent)
 		flush()
 		expect(modal.Parent == validParent, "valid dynamic target mounts portal after prior warning")
@@ -2177,9 +2418,9 @@ test(
 		portalTarget:Destroy()
 
 		-- 6. Deterministic sorted init execution after Parent and cancellation on early Destroy
-		local container = Instance.new("Folder")
-		local order = {}
-		local child = Flux.new("Frame")({
+		const container = Instance.new("Folder")
+		const order = {}
+		const child = Flux.new("Frame")({
 			Parent = container,
 			[3] = function(inst)
 				table.insert(order, `3:{inst.Parent == container}`)
@@ -2201,9 +2442,9 @@ test(
 		container:Destroy()
 
 		-- 7. Static property/attribute writes & Flux.new error cleanup isolate owner/untrack
-		local leakProbe = Flux.signal(1)
+		const leakProbe = Flux.signal(1)
 		local leakedScopeCalls = 0
-		local outer = Flux.scope(function()
+		const outer = Flux.scope(function()
 			expectError(function()
 				Flux.new("Frame")({
 					Name = "Doomed",
@@ -2226,12 +2467,16 @@ test(
 test(
 	"edit · tag refcounting/cleanup, nested Parent vs root Parent, nested action destroy guard, and split table props",
 	function()
-		-- 1. Shared tag refcounting across two separate reactive edits + double cleanup + _tag_ replacement
-		local target = Instance.new("Frame")
-		local tags1 = Flux.signal({ "Shared", "First" } :: any)
-		local tags2 = Flux.signal({ "Shared" } :: any)
-		Flux.edit(target)({ __TAG = tags1, _tag_Role = true })
-		local c2 = Flux.scope(function()
+		-- 1. Shared tag refcounting across two separate reactive edits + double cleanup + reactive map __TAG
+		const target = Instance.new("Frame")
+		const tags1 = Flux.signal({ "Shared", "First" } :: any)
+		const tags2 = Flux.signal({ "Shared" } :: any)
+		const roleSig = Flux.signal(true)
+		const sRole = Flux.scope(function()
+			Flux.edit(target)({ __TAG = { Role = roleSig } })
+		end)
+		Flux.edit(target)({ __TAG = tags1 })
+		const c2 = Flux.scope(function()
 			Flux.edit(target)({ __TAG = tags2 })
 		end)
 		flush()
@@ -2240,8 +2485,11 @@ test(
 			"initial overlapping tags applied"
 		)
 
-		Flux.edit(target)({ _tag_Role = false })
-		expect(not target:HasTag("Role"), "_tag_Role = false strips named tag cleanly")
+		roleSig:set(false)
+		flush()
+		expect(not target:HasTag("Role"), "reactive map __TAG removes tag when falsy")
+		sRole:Destroy()
+		roleSig:Destroy()
 
 		tags1:set({})
 		flush()
@@ -2255,17 +2503,17 @@ test(
 		tags2:Destroy()
 
 		-- Destroying instance cleans up tagCounts safely
-		local inst2 = Flux.new("Frame")({ __TAG = { "AutoClean" } })
+		const inst2 = Flux.new("Frame")({ __TAG = { "AutoClean" } })
 		expect(inst2:HasTag("AutoClean"))
 		inst2:Destroy()
 		expect(inst2.Parent == nil, "destroying tagged instance runs cleanup cleanly")
 
 		-- 2. Nested Parent in child table honored when root omits Parent; root Parent wins when provided
-		local nestParent = Instance.new("Folder")
-		local rootParent = Instance.new("Folder")
-		local usedNested = Flux.new("Frame")({
+		const nestParent = Instance.new("Folder")
+		const rootParent = Instance.new("Folder")
+		const usedNested = Flux.new("Frame")({
 			{ Parent = nestParent, __ATTR = { NestedAttr = 1 } },
-			_attr_Direct = "yes",
+			__ATTR = { Direct = "yes" },
 		})
 		expect(
 			usedNested.Parent == nestParent
@@ -2274,7 +2522,7 @@ test(
 			"nested Parent and merged nested __ATTR apply when root omits Parent"
 		)
 
-		local rootWins = Flux.new("Frame")({
+		const rootWins = Flux.new("Frame")({
 			Parent = rootParent,
 			__ATTR = { NestedAttr = 9 },
 			{ Parent = nestParent, __ATTR = { NestedAttr = 2, Extra = true } },
@@ -2288,7 +2536,7 @@ test(
 
 		-- 3. Nested numeric action callback skipped if instance destroyed before settle()
 		local ranAfterDestroy = false
-		local ephemeral = Flux.new("Frame")({
+		const ephemeral = Flux.new("Frame")({
 			{
 				function()
 					ranAfterDestroy = true
@@ -2300,8 +2548,8 @@ test(
 		expect(not ranAfterDestroy, "deferred nested action skips cleanly when instance is destroyed early")
 
 		-- 4. Flux.split treats non-PROP_DEFAULT literal tables as props, not defaulted schema specs
-		local schema = { literalList = { "one", "two" }, flagged = { true }, opt = Flux.prop(42) }
-		local matched, rest = Flux.split({ literalList = { "custom" }, extra = "x" }, schema)
+		const schema = { literalList = { "one", "two" }, flagged = { true }, opt = Flux.prop(42) }
+		const matched, rest = Flux.split({ literalList = { "custom" }, extra = "x" }, schema)
 		expect(
 			matched.opt == 42 and matched.literalList[1] == "custom" and rest.extra == "x",
 			"split preserves explicit table props and clones Flux.prop defaults"
@@ -2314,3 +2562,1098 @@ test(
 		rootParent:Destroy()
 	end
 )
+
+test("scope + __CLEAN tears down cleanly via scope:Destroy() or root:Destroy() without re-entrancy", function()
+	local cleansA = 0
+	const scopeA, rootA = Flux.scope(function(scope): Frame
+		Flux.cleanup(function()
+			cleansA += 1
+		end)
+		return Flux.new("Frame")({ Name = "ScopedA" })
+	end)
+	Flux.edit(rootA)({ __CLEAN = { scopeA } })
+	scopeA:Destroy()
+	expect.eq(cleansA, 1, "scope:Destroy runs cleanup once")
+	scopeA:Destroy()
+	expect.eq(cleansA, 1, "repeated scope:Destroy is idempotent")
+
+	local cleansB = 0
+	const scopeB, rootB = Flux.scope(function(scope): Frame
+		Flux.cleanup(function()
+			cleansB += 1
+		end)
+		return Flux.new("Frame")({
+			Name = "ScopedB",
+			__CLEAN = { scope },
+		})
+	end)
+	rootB:Destroy()
+	expect.eq(cleansB, 1, "root:Destroy tears down owning scope once even when __CLEAN is attached inside scope")
+	scopeB:Destroy()
+	expect.eq(cleansB, 1, "later scope:Destroy does not re-run cleanup")
+end)
+
+test("Flux.takeChildren extracts children cleanly without mutating frozen or plain props", function()
+	const kidA = Flux.new("Frame")({ Name = "KidA" })
+	const uiCorner = Flux.new("UICorner")({})
+	const kidB = Flux.new("TextLabel")({ Name = "KidB" })
+	const sigChild = Flux.signal(Flux.new("Frame")({ Name = "SigKid" }))
+
+	const props = table.freeze({
+		Name = "Wrapper",
+		Size = UDim2.fromOffset(10, 10),
+		uiCorner,
+		kidA,
+		{ kidB },
+		sigChild,
+	})
+	const kids, rest = Flux.takeChildren(props, 5)
+	expect(table.isfrozen(props), "input props table remains frozen and unmutated")
+	expect.eq(#kids, 3, "extracts GuiObjects, nested child tables, and reactive nodes while keeping non-GuiObjects")
+	expect(kids[1] == kidA and kids[2] == kidB and kids[3] == sigChild, "preserves extracted order")
+	expect.eq(rest.Name, "Wrapper", "rest keeps string props")
+	expect.eq(rest[1], uiCorner, "rest keeps non-GuiObject instances like UICorner")
+	expect.eq(rest[2], nil, "rest removes extracted numeric children")
+	expect.eq(kidA.LayoutOrder, 6, "GuiObject takes orderFrom + place")
+	expect.eq(kidB.LayoutOrder, 7, "nested table child receives sequential orderFrom + place")
+
+	const unorderedKids, unorderedRest = Flux.takeChildren(props)
+	expect.eq(#unorderedKids, 3, "orderFrom = nil preserves nested child count")
+	expect(type(unorderedKids[2]) == "table", "orderFrom = nil preserves nested table structure")
+	expect.eq(unorderedRest.Name, "Wrapper", "orderFrom = nil keeps rest props")
+
+	const emptyKids, emptyRest = Flux.takeChildren(nil)
+	expect.eq(#emptyKids, 0, "nil props returns empty children list")
+	expect.eq(next(emptyRest), nil, "nil props returns empty rest table")
+
+	const infKid = Flux.new("Frame")({ Name = "InfKid" })
+	const negInfKid = Flux.new("Frame")({ Name = "NegInfKid" })
+	const infKids, infRest = Flux.takeChildren({ [math.huge] = infKid, [-math.huge] = negInfKid, kidA })
+	expect.eq(#infKids, 1, "takeChildren ignores +-math.huge keys as integer children")
+	expect(infRest[math.huge] == infKid and infRest[-math.huge] == negInfKid, "rest retains +-math.huge entries")
+
+	expect(not pcall(function()
+		Flux.new("Frame")({ [math.huge] = infKid })
+	end), "Flux.new rejects math.huge key rather than treating it as a child")
+
+	const SPLIT_OWN = Flux.own({
+		label = Flux.prop() :: string,
+		gap = Flux.prop(12),
+		enabled = Flux.prop(true),
+		tags = Flux.prop({ "a" }),
+	})
+	const rawInput = table.freeze({
+		label = "Go",
+		enabled = false,
+		Name = "OwnTarget",
+	})
+	const splitA, restA = Flux.splitOwn(rawInput, SPLIT_OWN)
+	expect.eq(splitA.label, "Go", "splitOwn extracts required own field")
+	expect.eq(splitA.gap, 12, "splitOwn fills Flux.prop(default)")
+	expect.eq(splitA.enabled, false, "splitOwn preserves explicit false over default true")
+	expect.eq(restA.Name, "OwnTarget", "splitOwn forwards remaining props to rest")
+	expect.eq(restA.label, nil, "splitOwn removes own keys from rest")
+	table.insert(splitA.tags, "b")
+	const splitB = Flux.splitOwn(rawInput, SPLIT_OWN)
+	expect.eq(#splitB.tags, 1, "splitOwn clones plain table defaults per call")
+
+	infKid:Destroy()
+	negInfKid:Destroy()
+	kidA:Destroy()
+	uiCorner:Destroy()
+	kidB:Destroy()
+	sigChild():Destroy()
+	sigChild:Destroy()
+end)
+
+test(
+	"edit · reactive __TAG error is warned and recovered, and synchronous ChildAdded destroy unbinds Parent",
+	function()
+		const tagSig = Flux.signal("Init" :: any)
+		const stubTags: { [string]: boolean } = {}
+		const stub: any = {
+			Destroying = {
+				Once = function()
+					return { Disconnect = function() end }
+				end,
+			},
+			AddTag = function(_self: any, tag: any)
+				if tag == "BadTag" then
+					error("rejected tag")
+				end
+				stubTags[tag] = true
+			end,
+			RemoveTag = function(_self: any, tag: string)
+				stubTags[tag] = nil
+			end,
+		}
+		const scope = Flux.scope(function()
+			Flux.edit(stub)({ __TAG = tagSig })
+		end)
+		flush()
+		expect(stubTags.Init == true, "initial tag applied")
+
+		-- Falsy/non-string entries in reactive __TAG arrays are skipped cleanly
+		tagSig:set({ false :: any, "Filtered" })
+		flush()
+		expect(stubTags.Filtered == true and stubTags.Init == nil, "reactive __TAG filters falsy entries cleanly")
+
+		tagSig:set({ "BadTag" })
+		const warnings = env.warnings(flush)
+		expect(
+			#warnings == 1 and string.find(warnings[1], "effect error", 1, true) ~= nil,
+			"reactive __TAG error is caught and reported rather than swallowed"
+		)
+
+		tagSig:set("Recovered")
+		flush()
+		expect(stubTags.Recovered == true, "reactive __TAG recovers on subsequent valid write")
+		scope:Destroy()
+		tagSig:Destroy()
+
+		const parentSig = Flux.signal(nil :: Instance?)
+		local obsCount = 0
+		parentSig:onObserved(function()
+			obsCount += 1
+		end)
+		const host = Flux.new("Folder")({ Name = "SyncDestroyHost" })
+		const conn = host.ChildAdded:Connect(function(child: Instance)
+			child:Destroy()
+		end)
+		parentSig:set(host)
+		const child = Flux.new("Frame")({ Parent = parentSig })
+		flush()
+		expect(obsCount == 0, "Parent binding unbinds when ChildAdded synchronously destroys child")
+		conn:Disconnect()
+		child:Destroy()
+		host:Destroy()
+		parentSig:Destroy()
+	end
+)
+
+test("edit · 0.6.0 regressions: takeChildren filtering + mixed orderFrom and tag model initial push", function()
+	-- 1. takeChildren keeps Find selectors, action functions, and plain prop tables in rest
+	const kid = Flux.new("Frame")({ Name = "Kid" })
+	const cond = Flux.signal(true)
+	const dynKid = Flux.show(cond, function()
+		return Flux.new("Frame")({ Name = "DynKid" })
+	end)
+	const findSel = Flux.Find.Child("Target")({ Visible = false })
+	const actionFn = function(_inst: Instance) end
+	const propBag = { BackgroundTransparency = 0.5 }
+	const kids, rest = Flux.takeChildren({
+		findSel,
+		actionFn,
+		propBag,
+		kid,
+		dynKid,
+		Name = "Root",
+	}, 10)
+	expect.eq(#kids, 2, "takeChildren extracts only GuiObjects and reactive children")
+	expect(kids[1] == kid and kids[2] == dynKid, "extracted children preserve order")
+	expect(
+		rest[1] == findSel and rest[2] == actionFn and rest[3] == propBag,
+		"Find, action, and prop table stay in rest"
+	)
+	expect.eq(kid.LayoutOrder, 11, "static child gets orderFrom + 1")
+
+	const host = Flux.new("Frame")({ kids })
+	flush()
+	const dynInst = host:FindFirstChild("DynKid") :: GuiObject
+	expect(dynInst ~= nil and dynInst.LayoutOrder == 12, "reactive child gets monotonic LayoutOrder after static child")
+	host:Destroy()
+	dynKid:Destroy()
+	cond:Destroy()
+
+	-- 2. Tag Flux.model(false) strips pre-existing tag cleanly (matching property/attribute model direction)
+	const tagged = Instance.new("Folder")
+	tagged:AddTag("Selected")
+	const sel = Flux.signal(false)
+	const s = Flux.scope(function()
+		Flux.edit(tagged)({ __TAG = { Selected = Flux.model(sel) } })
+	end)
+	expect(not tagged:HasTag("Selected") and sel:peek() == false, "tag model pushes initial false and strips tag")
+	s:Destroy()
+	tagged:Destroy()
+	sel:Destroy()
+end)
+
+test(
+	"edit · Flux.takeChildren orderFrom assigns monotonic LayoutOrder to nested static and reactive arrays",
+	function()
+		const kid1 = Flux.new("Frame")({ Name = "Kid1" })
+		const kid2 = Flux.new("Frame")({ Name = "Kid2" })
+		const explicitKid = Flux.new("Frame")({ Name = "ExplicitKid", LayoutOrder = 99 })
+		const kid3 = Flux.new("Frame")({ Name = "Kid3" })
+		const cond1 = Flux.signal(true)
+		const cond2 = Flux.signal(true)
+		const dyn1 = Flux.show(cond1, function()
+			return Flux.new("Frame")({ Name = "Dyn1" })
+		end)
+		const dyn2 = Flux.show(cond2, function()
+			return Flux.new("Frame")({ Name = "Dyn2" })
+		end)
+		const nestedFrozen = table.freeze({ kid1, kid2 })
+		const deepNested = table.freeze({ [5] = kid3, [1] = dyn1, [3] = explicitKid })
+		const props = table.freeze({
+			nestedFrozen,
+			deepNested,
+			dyn2,
+			Name = "OrderedHost",
+		})
+		const kids, rest = Flux.takeChildren(props, 10)
+		expect(table.isfrozen(nestedFrozen) and table.isfrozen(deepNested), "nested arrays remain frozen and unmutated")
+		expect.eq(#kids, 6, "flattens nested child arrays in deterministic key order")
+		expect.eq(rest.Name, "OrderedHost", "string props remain in rest")
+		expect.eq(kid1.LayoutOrder, 11, "first nested static child gets orderFrom + 1")
+		expect.eq(kid2.LayoutOrder, 12, "second nested static child gets orderFrom + 2")
+		expect.eq(explicitKid.LayoutOrder, 99, "non-zero LayoutOrder on nested static child is preserved")
+		expect.eq(kid3.LayoutOrder, 15, "sorted nested static child gets monotonic slot after dyn1 and explicitKid")
+
+		const host = Flux.new("Frame")({ kids })
+		flush()
+		const dyn1Inst = host:FindFirstChild("Dyn1") :: GuiObject
+		const dyn2Inst = host:FindFirstChild("Dyn2") :: GuiObject
+		expect(dyn1Inst ~= nil and dyn1Inst.LayoutOrder == 13, "nested reactive node gets sequential LayoutOrder (13)")
+		expect(
+			dyn2Inst ~= nil and dyn2Inst.LayoutOrder == 16,
+			"trailing reactive node gets sequential LayoutOrder (16)"
+		)
+
+		host:Destroy()
+		dyn1:Destroy()
+		dyn2:Destroy()
+		cond1:Destroy()
+		cond2:Destroy()
+	end
+)
+
+test("edit · Defaults, own, split, and takeChildren edge cases", function()
+	-- 1. Defaults populated and applied by Flux.new
+	expect(Flux.Defaults.Frame ~= nil and Flux.Defaults.TextLabel ~= nil, "per-class Defaults are populated")
+	const defFrame = Flux.new("Frame")({})
+	const defLabel = Flux.new("TextLabel")({})
+	const defPart = Flux.new("Part")({})
+	expect.eq(defFrame.BorderSizePixel, 0, "Frame applies default BorderSizePixel")
+	expect.eq(defLabel.Text, "", "TextLabel applies default Text")
+	expect.eq(defPart.Anchored, true, "Part applies default Anchored")
+	defFrame:Destroy()
+	defLabel:Destroy()
+	defPart:Destroy()
+
+	-- 2. Flux.own validation
+	expectError(function()
+		Flux.own(123 :: any)
+	end, "Flux.own expected table")
+
+	-- 3. Flux.split isKeyList, unfrozen schemas, metatable cloning, and 3-group / nil-group splits
+	const idxSchema = { [1] = Flux.prop() }
+	const oIdx, rIdx = Flux.split({ [1] = "first", keep = 2 }, idxSchema)
+	expect(oIdx[1] == "first" and rIdx[1] == nil and rIdx.keep == 2, "schema with [1] = Flux.prop() is not a key list")
+
+	const idxDefSchema = { [1] = Flux.prop("fallback") }
+	const oIdxDef, rIdxDef = Flux.split({ keep = 3 }, idxDefSchema)
+	expect(oIdxDef[1] == "fallback" and rIdxDef.keep == 3, "schema with [1] = Flux.prop(default) fills default")
+
+	const tblKey = {}
+	const oTblKey, rTblKey = Flux.split({ [tblKey] = 42, other = 7 }, { tblKey })
+	expect(oTblKey[tblKey] == 42 and rTblKey[tblKey] == nil and rTblKey.other == 7, "key list starting with table key")
+
+	const mutableSchema: any = { a = Flux.prop() }
+	const oRaw1, rRaw1 = Flux.split({ b = 1 }, mutableSchema)
+	expect(oRaw1.a == nil and rRaw1.b == 1, "unfrozen schema without defaults splits cleanly")
+	mutableSchema.a = Flux.prop("addedLater")
+	const oRaw2 = Flux.split({ b = 1 }, mutableSchema)
+	expect.eq(oRaw2.a, "addedLater", "unfrozen schema is not cached so newly added defaults apply")
+
+	const mt = { __index = { inherited = "hidden" } }
+	const withMt = setmetatable({ ownKey = "yes" }, mt)
+	const clonedMt = Flux.split(withMt)
+	expect(
+		getmetatable(clonedMt) == nil and clonedMt.ownKey == "yes" and clonedMt.inherited == nil,
+		"single-arg split strips metatable and copies own keys"
+	)
+
+	const g1, g2, g3, gRest = Flux.split({ d = 4 }, { a = Flux.prop(10) }, { b = Flux.prop(20) }, { c = Flux.prop(30) })
+	expect(
+		g1.a == 10 and g2.b == 20 and g3.c == 30 and gRest.d == 4,
+		"three-group split applies defaults across every schema group"
+	)
+	const n1, n2, nRest = Flux.split({ a = 1, z = 9 }, { a = Flux.prop() }, nil)
+	expect(n1.a == 1 and next(n2) == nil and nRest.z == 9, "two-group split handles nil second group cleanly")
+
+	-- 4. Flux.takeChildren: fractional nested key, sparse out-of-order top-level keys, single reactive orderFrom
+	const kFrac = Flux.new("Frame")({ Name = "KFrac" })
+	const fracBag = { [1.5] = kFrac }
+	const tFrac, rFrac = Flux.takeChildren({ fracBag })
+	expect(#tFrac == 0 and rFrac[1] == fracBag, "nested table with fractional key stays in rest")
+
+	const s1 = Flux.new("Frame")({ Name = "S1" })
+	const s1b = Flux.new("Frame")({ Name = "S1b" })
+	const s2 = Flux.new("Frame")({ Name = "S2" })
+	const s3 = Flux.new("Frame")({ Name = "S3" })
+	const s4 = Flux.new("Frame")({ Name = "S4" })
+	const s5 = Flux.new("Frame")({ Name = "S5" })
+	const sparseProps: any = {}
+	sparseProps[1000] = s5
+	sparseProps[2] = s1
+	sparseProps[500] = s4
+	sparseProps[10] = s2
+	sparseProps[200] = s3
+	sparseProps[5] = s1b
+	const sparseKids = Flux.takeChildren(sparseProps)
+	expect(
+		sparseKids[1] == s1
+			and sparseKids[2] == s1b
+			and sparseKids[3] == s2
+			and sparseKids[4] == s3
+			and sparseKids[5] == s4
+			and sparseKids[6] == s5,
+		"takeChildren sorts sparse out-of-order top-level integer keys ascending"
+	)
+
+	const singleDynSig = Flux.signal(Flux.new("Frame")({ Name = "SingleDyn" }))
+	const singleKids = Flux.takeChildren({ singleDynSig }, 10)
+	const singleHost = Flux.new("Frame")({ singleKids })
+	flush()
+	const mountedSingle = singleHost:FindFirstChild("SingleDyn") :: GuiObject
+	expect(mountedSingle ~= nil and mountedSingle.LayoutOrder == 11, "single reactive taken child honors orderFrom")
+
+	singleHost:Destroy()
+	singleDynSig:Destroy()
+	for _, inst in { kFrac, s1, s1b, s2, s3, s4, s5 } do
+		inst:Destroy()
+	end
+end)
+
+test("edit · __TAG ref counting across scopes and named tag claim replacement", function()
+	-- 1. Ref counting across overlapping scopes for static string, static named, reactive named, and reactive list tags
+	const frame = Instance.new("Frame")
+	const listSig = Flux.signal({ "S", "N", "R", "L" })
+	const namedSig = Flux.signal(true)
+	const list2Sig = Flux.signal({ "L" })
+
+	const sOwner = Flux.scope(function()
+		Flux.edit(frame)({ __TAG = listSig })
+	end)
+	const sStaticStr = Flux.scope(function()
+		Flux.edit(frame)({ __TAG = "S" })
+	end)
+	const sStaticNamed = Flux.scope(function()
+		Flux.edit(frame)({ __TAG = { N = true } })
+	end)
+	const sReactiveNamed = Flux.scope(function()
+		Flux.edit(frame)({ __TAG = { R = namedSig } })
+	end)
+	const sReactiveList = Flux.scope(function()
+		Flux.edit(frame)({ __TAG = list2Sig })
+	end)
+	flush()
+	expect.eq(tagsOf(frame), "L,N,R,S", "all four overlapping tags applied")
+
+	-- Destroying each secondary scope decrements ref count without stripping live tags
+	sStaticStr:Destroy()
+	sStaticNamed:Destroy()
+	sReactiveNamed:Destroy()
+	sReactiveList:Destroy()
+	expect.eq(tagsOf(frame), "L,N,R,S", "scope teardown keeps tags still owned by sOwner")
+
+	-- Turning off sOwner now drops every tag's count to 0 and removes all four
+	listSig:set({})
+	flush()
+	expect.eq(tagsOf(frame), "", "all four tags are removed once final owner releases them")
+	sOwner:Destroy()
+
+	-- Solo static named tag stays on instance when its scope destroys, but is stripped on explicit false overwrite
+	const solo = Instance.new("Frame")
+	const sSolo = Flux.scope(function()
+		Flux.edit(solo)({ __TAG = { KeepMe = true } })
+	end)
+	sSolo:Destroy()
+	expect(solo:HasTag("KeepMe"), "static named tag stays in place when its scope destroys")
+	Flux.edit(solo)({ __TAG = { KeepMe = false } })
+	expect(not solo:HasTag("KeepMe"), "explicit false strips unmanaged tag")
+
+	-- 2. Named tag claim replacement: destroying replaced scope does not corrupt replacement or sibling claims
+	const claimed = Instance.new("Frame")
+	const sig1 = Flux.signal(true)
+	const sig2 = Flux.signal(true)
+	const sigB = Flux.signal(true)
+	const s1 = Flux.scope(function()
+		Flux.edit(claimed)({ __TAG = { T = sig1 } })
+	end)
+	const s2 = Flux.scope(function()
+		Flux.edit(claimed)({ __TAG = { T = sig2, B = sigB } })
+	end)
+	s1:Destroy()
+	Flux.edit(claimed)({ __TAG = { T = false } })
+	sig2:set(false)
+	sig2:set(true)
+	flush()
+	expect(not claimed:HasTag("T"), "destroying superseded scope leaves active claim replaceable")
+
+	-- Destroying scope after namedTagClaims[inst] became nil handles nil cleanly
+	const cleared = Instance.new("Frame")
+	const sCleared = Flux.scope(function()
+		Flux.edit(cleared)({ __TAG = { Gone = true } })
+	end)
+	Flux.edit(cleared)({ __TAG = { Gone = false } })
+	sCleared:Destroy()
+	expect(not cleared:HasTag("Gone"), "destroying scope after claim table emptied succeeds")
+
+	-- Destroying scope owning one of two sibling named tags keeps the other's claim intact
+	const sib = Instance.new("Frame")
+	const sibA = Flux.signal(true)
+	const sibB = Flux.signal(true)
+	const sSibA = Flux.scope(function()
+		Flux.edit(sib)({ __TAG = { A = sibA } })
+	end)
+	const sSibB = Flux.scope(function()
+		Flux.edit(sib)({ __TAG = { B = sibB } })
+	end)
+	sSibA:Destroy()
+	Flux.edit(sib)({ __TAG = { B = false } })
+	sibB:set(false)
+	sibB:set(true)
+	flush()
+	expect(not sib:HasTag("B"), "destroying sibling named-tag scope preserves remaining tag claim")
+	sSibB:Destroy()
+	s2:Destroy()
+
+	-- 3. Function tag computed cleanup (replacement, init error, and scope destroy) and unmanaged strip on falsy update
+	const fnHost = Instance.new("Frame")
+	const fnSrc = Flux.signal(true)
+	local namedFnCleaned = 0
+	const sFnNamed = Flux.scope(function()
+		Flux.edit(fnHost)({
+			__TAG = {
+				Dyn = function()
+					Flux.cleanup(function()
+						namedFnCleaned += 1
+					end)
+					return fnSrc()
+				end,
+			},
+		})
+	end)
+	flush()
+	Flux.edit(fnHost)({ __TAG = { Dyn = false } })
+	expect.eq(namedFnCleaned, 1, "replacing function named tag destroys its computed immediately")
+	sFnNamed:Destroy()
+
+	const errSrc = Flux.signal(0)
+	local errObserved = false
+	errSrc:onObserved(function()
+		errObserved = true
+	end)
+	errSrc:onUnobserved(function()
+		errObserved = false
+	end)
+	expectError(function()
+		Flux.edit(fnHost)({
+			__TAG = {
+				Boom = function()
+					errSrc()
+					error("tag boom", 0)
+				end,
+			},
+		})
+	end, "tag boom")
+	expect(not errObserved, "throwing function named tag disposes its computed")
+
+	local listFnCleaned = 0
+	const sFnList = Flux.scope(function()
+		Flux.edit(fnHost)({
+			__TAG = function()
+				Flux.cleanup(function()
+					listFnCleaned += 1
+				end)
+				return "ListTag"
+			end,
+		})
+	end)
+	flush()
+	sFnList:Destroy()
+	expect.eq(listFnCleaned, 1, "destroying scope destroys function __TAG computed")
+
+	const falsySig = Flux.signal(false :: any)
+	const sFalsy = Flux.scope(function()
+		Flux.edit(fnHost)({ __TAG = { Unmanaged = falsySig } })
+	end)
+	flush()
+	fnHost:AddTag("Unmanaged")
+	expect(fnHost:HasTag("Unmanaged"), "external tag added")
+	falsySig:set(nil)
+	flush()
+	expect(not fnHost:HasTag("Unmanaged"), "falsy reactive update strips unmanaged tag")
+	sFalsy:Destroy()
+
+	for _, node in { listSig, namedSig, list2Sig, sig1, sig2, sigB, sibA, sibB, fnSrc, errSrc, falsySig } :: { any } do
+		node:Destroy()
+	end
+	for _, inst in { frame, solo, claimed, cleared, sib, fnHost } do
+		inst:Destroy()
+	end
+end)
+
+test("edit · __TAG Flux.model ref counting across external AddTag, RemoveTag, and shared tags", function()
+	-- 1. External AddTag on model(false) increments refcount so sibling add/remove preserves tag
+	const f1 = Instance.new("Frame")
+	f1.Parent = workspace
+	const m1 = Flux.signal(false)
+	const sib1 = Flux.signal({} :: { string })
+	const s1 = Flux.scope(function()
+		Flux.edit(f1)({ __TAG = { Active = Flux.model(m1) } })
+		Flux.edit(f1)({ __TAG = sib1 })
+	end)
+	flush()
+	f1:AddTag("Active")
+	settle()
+	expect(m1:peek() == true, "external AddTag updates model signal")
+	sib1:set({ "Active" })
+	flush()
+	m1:set(false)
+	flush()
+	expect(f1:HasTag("Active"), "refcount from external AddTag keeps tag while sibling still holds it")
+	sib1:set({})
+	flush()
+	expect(not f1:HasTag("Active"), "tag removes once sibling also releases it")
+
+	-- 2. External RemoveTag on model(true) resets active and decrements refcount
+	const f2 = Instance.new("Frame")
+	f2.Parent = workspace
+	const m2 = Flux.signal(true)
+	const sib2 = Flux.signal({} :: { string })
+	const s2Model = Flux.scope(function()
+		Flux.edit(f2)({ __TAG = { Active = Flux.model(m2) } })
+	end)
+	const s2Sib = Flux.scope(function()
+		Flux.edit(f2)({ __TAG = sib2 })
+	end)
+	flush()
+	f2:RemoveTag("Active")
+	settle()
+	expect(m2:peek() == false, "external RemoveTag updates model signal to false")
+	-- Destroy model scope while active is false (so releaseTagRefOnly does not run) and verify no refcount leaked
+	s2Model:Destroy()
+	sib2:set({ "Active" })
+	flush()
+	sib2:set({})
+	flush()
+	expect(not f2:HasTag("Active"), "external RemoveTag decremented refcount cleanly")
+
+	const f2b = Instance.new("Frame")
+	f2b.Parent = workspace
+	const m2b = Flux.signal(true)
+	const s2b = Flux.scope(function()
+		Flux.edit(f2b)({ __TAG = { Active = Flux.model(m2b) } })
+	end)
+	flush()
+	f2b:RemoveTag("Active")
+	settle()
+	m2b:set(true)
+	flush()
+	expect(f2b:HasTag("Active"), "setting model back to true re-applies tag after external RemoveTag")
+
+	-- 3. model(true) initial syncActive(true) preserves refcount against sibling add/remove
+	const f3 = Instance.new("Frame")
+	f3.Parent = workspace
+	const m3 = Flux.signal(true)
+	const sib3 = Flux.signal({} :: { string })
+	const s3 = Flux.scope(function()
+		Flux.edit(f3)({ __TAG = { Active = Flux.model(m3) } })
+		Flux.edit(f3)({ __TAG = sib3 })
+	end)
+	flush()
+	sib3:set({ "Active" })
+	flush()
+	sib3:set({})
+	flush()
+	expect(f3:HasTag("Active"), "initial model(true) retains its refcount after sibling add/remove")
+
+	-- 4. model(false) on already-managed tag adopts initial true + refcount; on absent tag stays inactive
+	const f4 = Instance.new("Frame")
+	f4.Parent = workspace
+	const sib4 = Flux.signal({ "Active" })
+	const m4 = Flux.signal(false)
+	const m4Absent = Flux.signal(false)
+	const s4Sib = Flux.scope(function()
+		Flux.edit(f4)({ __TAG = sib4 })
+	end)
+	const s4Model = Flux.scope(function()
+		Flux.edit(f4)({ __TAG = { Active = Flux.model(m4), Absent = Flux.model(m4Absent) } })
+	end)
+	expect(m4:peek() == true and m4Absent:peek() == false, "model adopts managed Active tag and keeps Absent false")
+	sib4:set({})
+	flush()
+	expect(f4:HasTag("Active"), "adopted tag keeps model refcount when sibling drops it")
+	m4Absent:set(true)
+	flush()
+	expect(f4:HasTag("Absent"), "initially absent model tag applies when set to true")
+
+	-- 5. Destroying tag-model scope releases its refcount via wrappedRelease
+	sib4:set({ "Active" })
+	flush()
+	s4Model:Destroy()
+	sib4:set({})
+	flush()
+	expect(not f4:HasTag("Active"), "destroying tag-model scope releases its refcount")
+
+	s1:Destroy()
+	s2Sib:Destroy()
+	s2b:Destroy()
+	s3:Destroy()
+	s4Sib:Destroy()
+	for _, node in { m1, sib1, m2, m2b, sib2, m3, sib3, sib4, m4, m4Absent } :: { any } do
+		node:Destroy()
+	end
+	for _, inst in { f1, f2, f2b, f3, f4 } do
+		inst:Destroy()
+	end
+end)
+
+test("edit · nested props, prefix events, cleanup/restore on error, Parent claims, and mount edge cases", function()
+	-- 1. Mid-edit error outside any scope cleans up Flux.model read-back connection
+	const box = Instance.new("TextBox")
+	box.Text = "init"
+	const modelSig = Flux.signal("fromSig")
+	expectError(function()
+		Flux.edit(box)({
+			Text = Flux.model(modelSig),
+			NonExistentProp = 123,
+		} :: any)
+	end)
+	box.Text = "afterError"
+	settle()
+	expect.eq(modelSig:peek(), "fromSig", "failed edit outside scope disconnects model read-back listener")
+
+	-- 2. Nested prop tables: rightmost Parent wins, falsy primitive skipped, sparse 2-key and 3-key sort order
+	const p1 = Instance.new("Folder")
+	const p2 = Instance.new("Folder")
+	const nestedHost = Flux.new("Frame")({
+		false :: any,
+		{ Parent = p1 },
+		{ Parent = p2 },
+	})
+	expect.eq(nestedHost.Parent, p2, "rightmost nested table's Parent wins over earlier nested table")
+
+	for _, pair in { { 100, 2 }, { 2, 100 }, { 1000, 3 }, { 50, 5 } } do
+		const hi = math.max(pair[1], pair[2])
+		const cLo = Flux.new("Frame")({ Name = "Lo" })
+		const cHi = Flux.new("Frame")({ Name = "Hi" })
+		const propsChildren: any = {}
+		propsChildren[pair[1]] = if pair[1] == hi then cHi else cLo
+		propsChildren[pair[2]] = if pair[2] == hi then cHi else cLo
+		const orderHost = Flux.new("Frame")(propsChildren)
+		expect(
+			cLo.LayoutOrder == 1 and cHi.LayoutOrder == 2,
+			`two sparse children ({pair[1]}, {pair[2]}) sort ascending`
+		)
+		orderHost:Destroy()
+
+		const propsNested: any = {}
+		propsNested[pair[1]] = { Name = if pair[1] == hi then "High" else "Low" }
+		propsNested[pair[2]] = { Name = if pair[2] == hi then "High" else "Low" }
+		const nameHost = Flux.new("Frame")(propsNested)
+		expect.eq(nameHost.Name, "High", `two sparse nested tables ({pair[1]}, {pair[2]}) let higher key win`)
+		nameHost:Destroy()
+	end
+
+	const threeNested: any = {}
+	threeNested[100] = { Name = "Third" }
+	threeNested[2] = { Name = "First" }
+	threeNested[50] = { Name = "Second" }
+	const threeHost = Flux.new("Frame")(threeNested)
+	expect.eq(threeHost.Name, "Third", "three sparse nested tables apply highest integer key last")
+
+	-- 3. Prefix listeners starting with _a or _t (not _attr_/_tag_) connect as property change listeners
+	const propListeners: { [string]: () -> () } = {}
+	const prefixStub: any = {
+		active = 1,
+		title = "a",
+		GetPropertyChangedSignal = function(_self: any, name: string)
+			return {
+				Connect = function(_s: any, cb: () -> ())
+					propListeners[name] = cb
+					return { Disconnect = function() end }
+				end,
+			}
+		end,
+		Destroying = {
+			Once = function()
+				return { Disconnect = function() end }
+			end,
+		},
+	}
+	local activeSeen: any = nil
+	local titleSeen: any = nil
+	const sPrefix = Flux.scope(function()
+		Flux.edit(prefixStub)({
+			_active = function(v: any)
+				activeSeen = v
+			end,
+			_title = function(v: any)
+				titleSeen = v
+			end,
+		})
+	end)
+	prefixStub.active = 2
+	prefixStub.title = "b"
+	propListeners.active()
+	propListeners.title()
+	expect(activeSeen == 2 and titleSeen == "b", "_active and _title connect as property listeners, not _attr_/_tag_")
+	sPrefix:Destroy()
+
+	-- 4. Top-level event handler disconnects when scope destroys while instance stays alive
+	const btn = Instance.new("TextButton")
+	const btnAny: any = btn
+	local clicks = 0
+	const sBtn = Flux.scope(function()
+		Flux.edit(btn)({
+			Activated = function()
+				clicks += 1
+			end,
+		})
+	end)
+	if not env.IS_ROBLOX then
+		btnAny.Activated:Fire()
+		expect.eq(clicks, 1, "Activated fires while scope is alive")
+		sBtn:Destroy()
+		btnAny.Activated:Fire()
+		expect.eq(clicks, 1, "Activated disconnects when owning scope destroys")
+	else
+		sBtn:Destroy()
+	end
+
+	-- 5. Reactive Parent cleanup on scope destroy and immediate computed disposal on static replacement
+	const pFrame = Instance.new("Frame")
+	const folderSig = Flux.signal(p1 :: Instance?)
+	const sParentNode = Flux.scope(function()
+		Flux.edit(pFrame)({ Parent = folderSig })
+	end)
+	expect.eq(pFrame.Parent, p1, "Parent signal sets initial Parent")
+	sParentNode:Destroy()
+	folderSig:set(p2)
+	flush()
+	expect.eq(pFrame.Parent, p1, "destroying scope unbinds Parent signal")
+
+	local parentFnCleaned = 0
+	const sParentFnScope = Flux.scope(function()
+		Flux.edit(pFrame)({
+			Parent = function()
+				Flux.cleanup(function()
+					parentFnCleaned += 1
+				end)
+				return folderSig()
+			end,
+		})
+	end)
+	sParentFnScope:Destroy()
+	expect.eq(parentFnCleaned, 1, "destroying scope destroys function Parent computed")
+
+	local parentReplaceCleaned = 0
+	const sParentReplace = Flux.scope(function()
+		Flux.edit(pFrame)({
+			Parent = function()
+				Flux.cleanup(function()
+					parentReplaceCleaned += 1
+				end)
+				return folderSig()
+			end,
+		})
+	end)
+	Flux.edit(pFrame)({ Parent = p1 })
+	expect.eq(parentReplaceCleaned, 1, "replacing function Parent with static Parent destroys its computed immediately")
+	sParentReplace:Destroy()
+
+	-- 6. Deferred action is skipped if synchronous ChildAdded destroys the instance during Parent binding
+	const trapHost = Instance.new("Folder")
+	const trapConn = trapHost.ChildAdded:Connect(function(child: Instance)
+		child:Destroy()
+	end)
+	local trapActionRan = 0
+	const trapped = Flux.new("Frame")({
+		Parent = trapHost,
+		function()
+			trapActionRan += 1
+		end,
+	})
+	settle()
+	expect.eq(trapActionRan, 0, "deferred action is skipped when Parent synchronously destroys instance")
+	trapConn:Disconnect()
+	trapped:Destroy()
+	trapHost:Destroy()
+
+	-- 7. Failed Flux.edit inside computed restores reactive tracking state
+	const trackA = Flux.signal(1)
+	const trackB = Flux.signal(10)
+	const errFrame = Instance.new("Frame")
+	const trackedComp = Flux.computed(function()
+		const a = trackA()
+		pcall(function()
+			Flux.edit(errFrame)({ NonExistentProp = 123 } :: any)
+		end)
+		return a + trackB()
+	end)
+	expect.eq(trackedComp:get(), 11, "computed evaluates after caught Flux.edit error")
+	trackB:set(20)
+	expect.eq(trackedComp:get(), 21, "Flux.edit restores tracking observer after error so subsequent reads track")
+
+	-- 8. Flux.mount without target: synchronous reactive top-level portal and non-table return; target Destroying cleanup
+	const portalTarget = Instance.new("Frame")
+	const portalChild = Instance.new("Frame")
+	const topPortalSig = Flux.signal(Flux.portal(portalTarget, portalChild))
+	const unmountTop = Flux.mount(function()
+		return topPortalSig
+	end)
+	expect.eq(portalChild.Parent, portalTarget, "reactive top-level portal mounts synchronously before flush")
+	unmountTop()
+	expect.eq(portalChild.Parent, nil, "unmounting top-level reactive portal detaches child")
+
+	const unmountPrim = Flux.mount(function()
+		return 123
+	end)
+	unmountPrim()
+
+	if not env.IS_ROBLOX then
+		const mountTarget = Instance.new("Frame")
+		const beforeListeners = (mountTarget :: any).Destroying:connections()
+		const unmountManual = Flux.mount(function()
+			return nil
+		end, mountTarget)
+		expect((mountTarget :: any).Destroying:connections() > beforeListeners, "mount subscribes to target.Destroying")
+		unmountManual()
+		expect.eq(
+			(mountTarget :: any).Destroying:connections(),
+			beforeListeners,
+			"unmount disconnects target.Destroying"
+		)
+
+		const outerMountScope = Flux.scope(function()
+			Flux.mount(function()
+				return nil
+			end, mountTarget)
+		end)
+		expect(
+			(mountTarget :: any).Destroying:connections() > beforeListeners,
+			"scoped mount subscribes to target.Destroying"
+		)
+		outerMountScope:Destroy()
+		expect.eq(
+			(mountTarget :: any).Destroying:connections(),
+			beforeListeners,
+			"destroying owning scope disconnects mount's target.Destroying listener"
+		)
+		mountTarget:Destroy()
+	end
+
+	for _, node in { modelSig, folderSig, trackA, trackB, trackedComp, topPortalSig } :: { any } do
+		node:Destroy()
+	end
+	for _, inst in { box, p1, p2, nestedHost, threeHost, btn, pFrame, errFrame, portalTarget, portalChild } do
+		inst:Destroy()
+	end
+end)
+
+test(
+	"edit · Flux.takeChildren with negative orderFrom pins LayoutOrder == 0 against applyLayoutOrder overwrite",
+	function()
+		const a = Instance.new("Frame")
+		const b = Instance.new("Frame")
+		const taken, _rest = Flux.takeChildren({ a, b }, -1)
+		const parent = Flux.new("Frame")({ taken })
+		expect.eq(a.LayoutOrder, 0, "takeChildren orderFrom=-1 pins first child at LayoutOrder 0")
+		expect.eq(b.LayoutOrder, 1, "takeChildren orderFrom=-1 assigns second child LayoutOrder 1")
+		parent:Destroy()
+	end
+)
+
+test(
+	"edit · Flux.takeChildren registers autoOrder floor so siblings do not collide and shift with reactive growth",
+	function()
+		-- 1. Mixed reactive show + static Body with orderFrom=10 followed by Footer
+		const showBanner = Flux.signal(true)
+		const banner = Flux.new("Frame")({ Name = "Banner" })
+		const body = Flux.new("Frame")({ Name = "Body" })
+		const footer = Flux.new("Frame")({ Name = "Footer" })
+		const taken, _rest = Flux.takeChildren({
+			Flux.show(showBanner, function()
+				return banner
+			end),
+			body,
+		}, 10)
+		const host = Flux.new("Frame")({ taken, footer })
+		flush()
+		expect.eq(banner.LayoutOrder, 11, "reactive show child starts at orderFrom + 1")
+		expect.eq(body.LayoutOrder, 12, "static Body keeps orderFrom + 2")
+		expect.eq(footer.LayoutOrder, 13, "Footer after takeChildren gets 13 instead of colliding at 12")
+
+		showBanner:set(false)
+		flush()
+		expect.eq(body.LayoutOrder, 12, "Body keeps its orderFrom + place floor when show hides")
+		expect.eq(footer.LayoutOrder, 13, "Footer stays after Body when show hides")
+		host:Destroy()
+		banner:Destroy()
+		showBanner:Destroy()
+
+		-- 2. Preceding forKey expanding shifts takeChildren static Body and Footer forward, then restores floor on shrink
+		const items = Flux.signal({ "a" })
+		const list = Flux.forKey(items, function(key)
+			return key
+		end, function(_index, item)
+			return Flux.new("Frame")({ Name = item:peek() })
+		end)
+		const listBody = Flux.new("Frame")({ Name = "ListBody" })
+		const listFooter = Flux.new("Frame")({ Name = "ListFooter" })
+		const listTaken, _listRest = Flux.takeChildren({ list, listBody }, 10)
+		const listHost = Flux.new("Frame")({ listTaken, listFooter })
+		flush()
+		expect.eq((listHost:FindFirstChild("a") :: GuiObject).LayoutOrder, 11, "initial forKey item gets 11")
+		expect.eq(listBody.LayoutOrder, 12, "static sibling after 1-item forKey gets 12")
+		expect.eq(listFooter.LayoutOrder, 13, "Footer after listBody gets 13")
+
+		items:set({ "a", "b", "c" })
+		flush()
+		expect.eq((listHost:FindFirstChild("a") :: GuiObject).LayoutOrder, 11, "forKey item 1 stays at 11")
+		expect.eq((listHost:FindFirstChild("b") :: GuiObject).LayoutOrder, 12, "forKey item 2 gets 12")
+		expect.eq((listHost:FindFirstChild("c") :: GuiObject).LayoutOrder, 13, "forKey item 3 gets 13")
+		expect.eq(listBody.LayoutOrder, 14, "static takeChildren sibling shifts forward when preceding forKey grows")
+		expect.eq(listFooter.LayoutOrder, 15, "Footer shifts forward behind shifted static sibling")
+
+		items:set({})
+		flush()
+		expect.eq(listBody.LayoutOrder, 12, "static takeChildren sibling returns to orderFrom + place floor on shrink")
+		expect.eq(listFooter.LayoutOrder, 13, "Footer settles right after static sibling floor")
+		listHost:Destroy()
+		list:Destroy()
+		items:Destroy()
+
+		-- 3. Static-only takeChildren with orderFrom=10 advances staticOrder for subsequent siblings and respects pinned orders
+		const header = Flux.new("Frame")({ Name = "Header" })
+		const pinnedZero = Flux.new("Frame")({ Name = "PinnedZero", LayoutOrder = 0 })
+		const pinnedHigh = Flux.new("Frame")({ Name = "PinnedHigh", LayoutOrder = 50 })
+		const staticBody = Flux.new("Frame")({ Name = "StaticBody" })
+		const tail = Flux.new("Frame")({ Name = "Tail" })
+		const staticTaken, _staticRest = Flux.takeChildren({ pinnedZero, pinnedHigh, staticBody }, 10)
+		const staticHost = Flux.new("Frame")({ header, staticTaken, tail })
+		expect.eq(header.LayoutOrder, 1, "leading static child gets 1")
+		expect.eq(pinnedZero.LayoutOrder, 0, "explicitly pinned LayoutOrder = 0 is untouched by takeChildren")
+		expect.eq(pinnedHigh.LayoutOrder, 50, "explicitly pinned LayoutOrder = 50 is untouched by takeChildren")
+		expect.eq(staticBody.LayoutOrder, 13, "unpinned static sibling takes orderFrom + place")
+		expect.eq(tail.LayoutOrder, 14, "trailing sibling after static-only takeChildren advances past 13")
+		staticHost:Destroy()
+	end
+)
+
+test("edit · failed edit does not recycle clean list into subsequent live instance or leak pool state", function()
+	const failedSig = Flux.signal("Fail")
+	const liveSig = Flux.signal("Initial")
+	const scopeA = Flux.scope(function()
+		const ok = pcall(function()
+			Flux.new("Frame")({
+				Name = failedSig,
+				Parent = 123 :: any,
+			})
+		end)
+		expect(not ok, "invalid Parent errors after registering scope cleanup")
+	end)
+
+	const live = Flux.new("Frame")({
+		Name = liveSig,
+	})
+	flush()
+	expect.eq(live.Name, "Initial", "live frame receives initial reactive Name")
+
+	scopeA:Destroy()
+	liveSig:set("Updated")
+	flush()
+	expect.eq(live.Name, "Updated", "destroying failed edit's scope does not tear down next instance's bindings")
+
+	live:Destroy()
+	failedSig:Destroy()
+	liveSig:Destroy()
+end)
+
+test("edit · cyclic nested property tables do not stack overflow while DAG reuse still applies", function()
+	const cyc: any = { Name = "SelfCycle" }
+	cyc[1] = cyc
+	const f1 = Flux.new("Frame")(cyc)
+	expect.eq(f1.Name, "SelfCycle", "self-cyclic prop table applies without stack overflow")
+	f1:Destroy()
+
+	const a: any = { Name = "MutualA" }
+	const b: any = { LayoutOrder = 7 }
+	a[1] = b
+	b[1] = a
+	const f2 = Flux.new("Frame")(a)
+	expect.eq(f2.Name, "MutualA", "mutual cycle applies root properties")
+	expect.eq(f2.LayoutOrder, 7, "mutual cycle applies nested properties")
+	f2:Destroy()
+
+	const shared = { LayoutOrder = 9 }
+	const f3 = Flux.new("Frame")({ shared, shared })
+	expect.eq(f3.LayoutOrder, 9, "shared non-cyclic DAG preset applies cleanly")
+	f3:Destroy()
+end)
+
+test("edit · abandoned instances with static and reactive named tags collect without ephemeron leaks", function()
+	const collect = if env.IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if type(collect) ~= "function" then
+		return
+	end
+	const weak: { [number]: any } = setmetatable({}, { __mode = "v" }) :: any
+	do
+		-- Use an isolated sert.env so the shared test harness engine / CollectionService does not retain mock Instances
+		const iso = env.sert.env.new({ isClient = true })
+		for _ = 1, 10 do
+			const flag = Flux.signal(true)
+			const fStatic = iso.Instance.new("Frame")
+			Flux.edit(fStatic)({ __TAG = { StaticTag = true } })
+			const fDynamic = iso.Instance.new("Frame")
+			Flux.edit(fDynamic)({ __TAG = { DynamicTag = flag } })
+			weak[#weak + 1] = flag
+			weak[#weak + 1] = fStatic
+			weak[#weak + 1] = fDynamic
+		end
+		flush()
+	end
+	collect("collect")
+	collect("collect")
+	local retained = 0
+	for _ in weak do
+		retained += 1
+	end
+	expect.eq(retained, 0, "abandoned tagged instances and signals must be garbage collected")
+end)
+
+test("edit · __REF callback runs untracked and nested Defaults are not double-written", function()
+	const tracked = Flux.signal(1)
+	local effRuns = 0
+	local frame: any = nil
+	const eff = Flux.effect(function()
+		effRuns += 1
+		frame = Flux.new("Frame")({
+			__REF = function()
+				const _ = tracked()
+			end,
+		})
+	end)
+	flush()
+	expect.eq(effRuns, 1, "initial effect run builds frame")
+	tracked(2)
+	flush()
+	expect.eq(effRuns, 1, "__REF callback reads must not subscribe outer effect")
+	eff:Destroy()
+	frame:Destroy()
+	tracked:Destroy()
+
+	-- Nested default table overrides Flux.Defaults without double-writing Font
+	const label = Flux.new("TextLabel")({
+		{ Text = "Nested", BackgroundColor3 = Color3.new(0, 0, 0) },
+		{ Text = "Override" },
+	})
+	expect.eq(label.Text, "Override", "rightmost nested table wins over earlier defaults")
+	expect.eq(label.BackgroundColor3, Color3.new(0, 0, 0), "earlier nested table wins over Flux.Defaults")
+	expect.eq(label.BorderSizePixel, 0, "unoverridden Flux.Defaults still apply")
+	label:Destroy()
+end)

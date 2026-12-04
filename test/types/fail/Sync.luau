@@ -3,14 +3,23 @@
 	Compile-fail checks for Flux.Sync: a synced signal keeps its value type like `Flux.signal`.
 ]]
 
-local Flux = require("../../../src")
+const Flux = require("../../../src")
 
-local coins = Flux.Sync("Coins", 0)
+const coins = Flux.Sync("Coins", 0)
 coins:set("not a number") -- expect-error: a number signal takes numbers
-local _name: string = coins() -- expect-error: reads keep the value type
-local _player: Flux.State<string> = coins:of((nil :: any) :: Player) -- expect-error: per-player keeps the type
+const _name: string = coins() -- expect-error: reads keep the value type
+const _player: Flux.State<string> = coins:of((nil :: any) :: Player) -- expect-error: per-player keeps the type
 coins:validate(function(_, _value)
 	return true, "not a number" -- expect-error: validator replacement keeps the value type
 end)
+coins:validate(function(_, value)
+	return true, math.clamp(value, 0, 10) -- expect-error: untrusted validator input is unknown
+end)
+const _missing = Flux.Sync.Typo -- expect-error: __index auto-minting was removed
+coins:validate(function(_, _value)
+	return true
+end, "invalid") -- expect-error: write scope must be "player" or "global"
+const _dynNum: Flux.SyncSignal<number> = Flux.Sync("Dynamic") -- expect-error: 1-arg Flux.Sync returns SyncSignal<unknown>
+const _getNum: Flux.SyncSignal<number>? = Flux.Sync.get("Dynamic") -- expect-error: Flux.Sync.get returns SyncSignal<unknown>?
 
 return {}

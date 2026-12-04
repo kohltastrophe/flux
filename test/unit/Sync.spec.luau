@@ -1,29 +1,32 @@
 --!nonstrict
-local env = if game ~= nil
+const env = if game ~= nil
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
-local Flux, sert = env.Flux, env.sert
+const Flux, sert = env.Flux, env.sert
 
-local test = sert.test
-local expect = sert
-local flush = Flux.flush
-local create = Flux.Sync._internal.create
+const test = sert.test
+const expect = sert
+const flush = Flux.flush
+const SyncMod = if game ~= nil
+	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux"):WaitForChild("Sync")) :: any
+	else require("../../src/Sync") :: any
+const create = SyncMod._internal.create
 
 -- A loopback network: one server and `count` clients in this VM. Messages queue per direction (FIFO, like reliable
 -- remotes) until `deliver` hands them over, so tests control latency and interleaving.
-local function world(count: number)
-	local w = { clients = {}, toServer = {}, log = {} }
+const function world(count: number)
+	const w = { clients = {}, toServer = {}, log = {} }
 	-- remote-shaped tables, like the RemoteEvent and UnreliableRemoteEvent the default instance uses
-	local function serverRemote(unreliable: boolean)
+	const function serverRemote(unreliable: boolean)
 		return {
 			FireClient = function(_, player, ...)
-				local entry = table.pack(...)
+				const entry = table.pack(...)
 				entry.to, entry.unreliable = player, unreliable
 				table.insert(w.log, entry)
 				table.insert(player.inbox, table.pack(...))
 			end,
 			FireAllClients = function(_, ...)
-				local entry = table.pack(...)
+				const entry = table.pack(...)
 				entry.to, entry.unreliable = "all", unreliable
 				table.insert(w.log, entry)
 				for _, client in w.clients do
@@ -32,11 +35,11 @@ local function world(count: number)
 			end,
 		}
 	end
-	local server, serverInst = create(true, serverRemote(false), serverRemote(true))
+	const server, serverInst = create(true, serverRemote(false), serverRemote(true))
 	w.server, w.serverInst = server, serverInst
 
 	function w.addClient()
-		local client = { Name = `Player{#w.clients + 1}`, inbox = {} }
+		const client = { Name = `Player{#w.clients + 1}`, inbox = {} }
 		client.sync, client.inst = create(false, {
 			FireServer = function(_, ...)
 				table.insert(w.toServer, table.pack(client, ...))
@@ -50,14 +53,14 @@ local function world(count: number)
 	end
 
 	function w.deliverServer(): boolean
-		local message = table.remove(w.toServer, 1)
+		const message = table.remove(w.toServer, 1)
 		if message then
 			serverInst:receive(table.unpack(message, 1, message.n))
 		end
 		return message ~= nil
 	end
 	function w.deliverClient(client): boolean
-		local message = table.remove(client.inbox, 1)
+		const message = table.remove(client.inbox, 1)
 		if message then
 			client.inst:receive(table.unpack(message, 1, message.n))
 		end
@@ -107,29 +110,35 @@ local function world(count: number)
 	return w
 end
 
-test("sync · Flux.Sync(key, initial), and lazy .Key return one node", function()
-	local w = world(0)
-	local a = w.server("Gold", 10)
-	expect(w.server.Gold == a, "every form returns the same signal")
+test("sync · Flux.Sync(key, initial), Flux.Sync(key), and Flux.Sync.get(key) return one node", function()
+	const w = world(0)
+	const a = w.server("Gold", 10)
+	expect(w.server("Gold") == a and w.server.get("Gold") == a, "every form returns the same signal")
+	expect((w.server :: any).Gold == nil and w.server.get("Missing") == nil, "__index and .get never auto-mint signals")
 	expect(a() == 10 and a:peek() == 10 and Flux.read(a) == 10, "it reads like a signal")
 	expect(Flux.isNode(a), "it is a Flux node")
-	local lazy = w.server.Later
-	expect(lazy() == nil, "a lazy key starts nil")
+	const lazy = w.server("Later")
+	expect(lazy() == nil, "a 1-arg signal starts nil")
 	w.server("Later", 5)
 	expect(lazy() == 5, "a later initial applies while nothing wrote it")
 	lazy(7)
 	w.server("Later", 99)
 	expect(lazy() == 7, "an initial never overwrites a written value")
+	const setGold = Flux.setter(a)
+	setGold(25)
+	const client = w.addClient()
+	w.join(client)
+	expect(client.sync("Gold")() == 25, "Flux.setter delegates to SyncSignal:set and replicates")
 	w.destroy()
 end)
 
 test("sync · ids pack into 1 byte below 256 and 2 bytes after", function()
-	local w = world(0)
+	const w = world(0)
 	local first, last
 	for i = 0, 300 do
 		w.server(`k{i}`, i)
 	end
-	local client = w.addClient()
+	const client = w.addClient()
 	w.join(client)
 	for id, data in w.log[1][1] do
 		if data[1] == "k0" then
@@ -139,14 +148,14 @@ test("sync · ids pack into 1 byte below 256 and 2 bytes after", function()
 		end
 	end
 	expect(#first == 1 and #last == 2, `ids are {#first} and {#last} bytes`)
-	expect(client.sync.k300() == 300, "the handshake carries every value")
+	expect(client.sync("k300")() == 300, "the handshake carries every value")
 	w.destroy()
 end)
 
 test("sync · join syncs current values; client signals made early fill in", function()
-	local w = world(1)
-	local client = w.clients[1]
-	local early = client.sync("Round", "Waiting")
+	const w = world(1)
+	const client = w.clients[1]
+	const early = client.sync("Round", "Waiting")
 	expect(early() == "Waiting", "a client signal reads its default before joining")
 	w.server("Round", "Lobby")
 	w.server("Nil", nil)
@@ -157,9 +166,9 @@ test("sync · join syncs current values; client signals made early fill in", fun
 end)
 
 test("sync · server writes coalesce into one batch per frame and reach every client", function()
-	local w = world(2)
-	local round = w.server("Round", "Lobby")
-	local hp = w.server("HP", 100)
+	const w = world(2)
+	const round = w.server("Round", "Lobby")
+	const hp = w.server("HP", 100)
 	w.joinAll()
 	table.clear(w.log)
 	round("Starting")
@@ -170,7 +179,7 @@ test("sync · server writes coalesce into one batch per frame and reach every cl
 	expect(#w.log == 1 and w.log[1].to == "all", `one broadcast, got {#w.log}`)
 	expect(w.log[1].n == 4, "two ids and two values")
 	for _, client in w.clients do
-		expect(client.sync.Round() == "Fighting" and client.sync.HP() == 40, "each client has the last values")
+		expect(client.sync("Round")() == "Fighting" and client.sync("HP")() == 40, "each client has the last values")
 	end
 	table.clear(w.log)
 	w.step()
@@ -179,18 +188,18 @@ test("sync · server writes coalesce into one batch per frame and reach every cl
 end)
 
 test("sync · nil writes replicate", function()
-	local w = world(1)
-	local target = w.server("Target", "a")
+	const w = world(1)
+	const target = w.server("Target", "a")
 	w.joinAll()
 	target:set(nil)
 	w.step()
-	expect(w.clients[1].sync.Target() == nil, "the client sees nil")
+	expect(w.clients[1].sync("Target")() == nil, "the client sees nil")
 	w.destroy()
 end)
 
 test("sync · a table changed in place replicates with :update()", function()
-	local w = world(1)
-	local items = w.server("Items", { "Sword" })
+	const w = world(1)
+	const items = w.server("Items", { "Sword" })
 	w.joinAll()
 	table.clear(w.log)
 	table.insert(items:peek(), "Shield")
@@ -202,10 +211,10 @@ test("sync · a table changed in place replicates with :update()", function()
 end)
 
 test("sync · new keys created after join are announced", function()
-	local w = world(1)
+	const w = world(1)
 	w.joinAll()
-	local client = w.clients[1]
-	local waiting = client.sync.Later
+	const client = w.clients[1]
+	const waiting = client.sync("Later")
 	w.server("Later", 3)
 	w.step()
 	expect(waiting() == 3, "the client signal links and takes the value")
@@ -213,15 +222,15 @@ test("sync · new keys created after join are announced", function()
 end)
 
 test("sync · reactive on the client: computeds and effects follow remote updates", function()
-	local w = world(1)
-	local score = w.server("Score", 1)
+	const w = world(1)
+	const score = w.server("Score", 1)
 	w.joinAll()
-	local local_ = w.clients[1].sync.Score
-	local doubled = Flux.computed(function()
+	const local_ = w.clients[1].sync("Score")
+	const doubled = Flux.computed(function()
 		return local_() * 2
 	end)
-	local seen = {}
-	local e = Flux.effect(function()
+	const seen = {}
+	const e = Flux.effect(function()
 		table.insert(seen, doubled())
 	end)
 	flush()
@@ -234,52 +243,53 @@ test("sync · reactive on the client: computeds and effects follow remote update
 end)
 
 test("sync · per-player values reach only their player; clear falls back", function()
-	local w = world(2)
-	local coins = w.server("Coins", 0)
+	const w = world(2)
+	const coins = w.server("Coins", 0)
 	w.joinAll()
-	local a, b = w.clients[1], w.clients[2]
-	local mine = coins:of(a)
+	const a, b = w.clients[1], w.clients[2]
+	const aCoins, bCoins = a.sync("Coins"), b.sync("Coins")
+	const mine = coins:of(a)
 	expect(coins:of(a) == mine and mine() == 0, "one node per player, seeded from the shared value")
 	mine(250)
 	w.step()
-	expect(a.sync.Coins() == 250 and b.sync.Coins() == 0, "only player 1 sees 250")
+	expect(aCoins() == 250 and bCoins() == 0, "only player 1 sees 250")
 	coins(10)
 	w.step()
-	expect(a.sync.Coins() == 250 and b.sync.Coins() == 10, "a shared write skips players with their own value")
+	expect(aCoins() == 250 and bCoins() == 10, "a shared write skips players with their own value")
 	coins:clear(a)
 	w.step()
-	expect(a.sync.Coins() == 10, "clearing falls back to the shared value")
-	expect(a.sync.Coins:of(a) == a.sync.Coins, "on a client :of is the signal itself")
-	a.sync.Coins:clear(a)
-	expect(a.sync.Coins() == 10, "on a client :clear does nothing")
+	expect(aCoins() == 10, "clearing falls back to the shared value")
+	expect(aCoins:of(a) == aCoins, "on a client :of is the signal itself")
+	aCoins:clear(a)
+	expect(aCoins() == 10, "on a client :clear does nothing")
 	w.destroy()
 end)
 
 test("sync · a per-player value made after a shared write in the same frame reaches its player", function()
-	local w = world(2)
-	local coins = w.server("Coins", 0)
+	const w = world(2)
+	const coins = w.server("Coins", 0)
 	w.joinAll()
-	local a, b = w.clients[1], w.clients[2]
+	const a, b = w.clients[1], w.clients[2]
 	coins(10)
-	local mine = coins:of(a) -- seeded with 10, which a has not been sent yet
+	const mine = coins:of(a) -- seeded with 10, which a has not been sent yet
 	coins(20)
 	w.step()
-	expect(mine() == 10 and a.sync.Coins() == 10, `player 1 sees its own 10, got {a.sync.Coins()}`)
-	expect(b.sync.Coins() == 20, "player 2 sees the shared value")
+	expect(mine() == 10 and a.sync("Coins")() == 10, `player 1 sees its own 10, got {a.sync("Coins")()}`)
+	expect(b.sync("Coins")() == 20, "player 2 sees the shared value")
 	w.destroy()
 end)
 
 test("sync · per-player state joins correctly and is dropped on leave", function()
-	local w = world(1)
-	local coins = w.server("Coins", 0)
-	local client = w.clients[1]
-	local own = coins:of(client)
+	const w = world(1)
+	const coins = w.server("Coins", 0)
+	const client = w.clients[1]
+	const own = coins:of(client)
 	own(42)
 	w.join(client)
-	expect(client.sync.Coins() == 42, "the handshake uses the player's own value")
+	expect(client.sync("Coins")() == 42, "the handshake uses the player's own value")
 	w.serverInst:playerRemoving(client)
 	expect(own() == nil, "the per-player node is destroyed")
-	local ok, err = pcall(coins.of, coins, client)
+	const ok, err = pcall(coins.of, coins, client)
 	expect(not ok and string.find(err, "left", 1, true) ~= nil, "a player who left has no per-player value")
 	client.inst:start()
 	w.settle()
@@ -288,12 +298,12 @@ test("sync · per-player state joins correctly and is dropped on leave", functio
 end)
 
 test("sync · ready is true on the server and turns true on a client after the handshake", function()
-	local w = world(1)
-	local client = w.clients[1]
+	const w = world(1)
+	const client = w.clients[1]
 	expect(w.server.ready() == true, "the server is always ready")
 	expect(client.sync.ready() == false, "a client waits for the handshake")
-	local seen = {}
-	local e = Flux.effect(function()
+	const seen = {}
+	const e = Flux.effect(function()
 		table.insert(seen, client.sync.ready())
 	end)
 	flush()
@@ -305,10 +315,10 @@ test("sync · ready is true on the server and turns true on a client after the h
 end)
 
 test("sync · server-only by default: client writes roll back", function()
-	local w = world(1)
-	local gold = w.server("Gold", 100)
+	const w = world(1)
+	const gold = w.server("Gold", 100)
 	w.joinAll()
-	local mine = w.clients[1].sync.Gold
+	const mine = w.clients[1].sync("Gold")
 	mine(999999)
 	expect(mine() == 999999, "the write is optimistic")
 	w.settle()
@@ -316,41 +326,43 @@ test("sync · server-only by default: client writes roll back", function()
 	w.destroy()
 end)
 
-test("sync · validator accepts, rejects and sanitizes", function()
-	local w = world(2)
-	local volume = w.server("Volume", 5, function(_, value)
+test("sync · validator accepts, rejects and sanitizes (global opt-in)", function()
+	const w = world(2)
+	const volume = w.server("Volume", 5, function(_, value)
 		if type(value) ~= "number" then
 			return false
 		end
 		return true, math.clamp(value, 0, 10)
-	end)
+	end, "global")
 	w.joinAll()
-	local a, b = w.clients[1], w.clients[2]
-	a.sync.Volume(7)
+	const a, b = w.clients[1], w.clients[2]
+	a.sync("Volume")(7)
 	w.settle()
-	expect(volume() == 7 and b.sync.Volume() == 7, "accepted writes go shared without per-player use")
-	a.sync.Volume("loud")
+	expect(volume() == 7 and b.sync("Volume")() == 7, "accepted writes go shared when scope is global")
+	a.sync("Volume")("loud")
 	w.settle()
-	expect(volume() == 7 and a.sync.Volume() == 7, "a rejected write rolls back")
-	a.sync.Volume(50)
+	expect(volume() == 7 and a.sync("Volume")() == 7, "a rejected write rolls back")
+	a.sync("Volume")(50)
 	w.settle()
-	expect(volume() == 10 and a.sync.Volume() == 10 and b.sync.Volume() == 10, "a sanitized write corrects the sender")
+	expect(
+		volume() == 10 and a.sync("Volume")() == 10 and b.sync("Volume")() == 10,
+		"a sanitized write corrects the sender"
+	)
 	w.destroy()
 end)
 
-test("sync · accepted writes do not echo; per-player use routes accepts to the player", function()
-	local w = world(2)
-	local theme = w.server("Theme", "Dark", function(_, value)
+test("sync · accepted writes default to per-player without leaking globally and do not echo", function()
+	const w = world(2)
+	const theme = w.server("Theme", "Dark", function(_, value)
 		return value == "Dark" or value == "Light"
 	end)
 	w.joinAll()
-	local a, b = w.clients[1], w.clients[2]
-	theme:of(b) -- per-player use turns accepted writes into per-player writes
+	const a, b = w.clients[1], w.clients[2]
 	table.clear(w.log)
-	a.sync.Theme("Light")
+	a.sync("Theme")("Light")
 	w.settle()
-	expect(theme:of(a)() == "Light" and theme() == "Dark", "stored on the sender's own value")
-	expect(b.sync.Theme() == "Dark", "other players are unaffected")
+	expect(theme:of(a)() == "Light" and theme() == "Dark", "stored on the sender's own value even with no prior :of")
+	expect(b.sync("Theme")() == "Dark", "other players are unaffected")
 	for _, entry in w.log do
 		if entry.to == a then
 			expect(entry.n == 1, "the sender only gets an ack, not its value back")
@@ -360,7 +372,7 @@ test("sync · accepted writes do not echo; per-player use routes accepts to the 
 end)
 
 test("sync · validators may write the signal directly", function()
-	local w = world(1)
+	const w = world(1)
 	local name
 	name = w.server("Name", "", function(player, value)
 		name:of(player)(`[{player.Name}] {value}`)
@@ -373,7 +385,7 @@ test("sync · validators may write the signal directly", function()
 		end
 		clamped(math.clamp(value, 0, 10))
 		return true
-	end)
+	end, "global")
 	local perPlayerClamp
 	perPlayerClamp = w.server("PerPlayerClamp", 10, function(player, value)
 		if type(value) ~= "number" then
@@ -388,55 +400,59 @@ test("sync · validators may write the signal directly", function()
 		return true
 	end)
 	w.joinAll()
-	local client = w.clients[1]
+	const client = w.clients[1]
 	perPlayerClamp:of(client)(10)
 	w.settle()
-	local mine = client.sync.Name
+	const mine = client.sync("Name")
 	mine("hi")
-	client.sync.Clamped(50)
-	client.sync.PerPlayerClamp(50)
-	client.sync.ClearedNoOp(99)
+	client.sync("Clamped")(50)
+	client.sync("PerPlayerClamp")(50)
+	client.sync("ClearedNoOp")(99)
 	w.settle()
 	expect(mine() == "[Player1] hi", `the client sees the server's value, got {mine()}`)
 	expect(
-		clamped() == 10 and client.sync.Clamped() == 10,
-		`direct no-op clamp overrides return true, got server={clamped()} client={client.sync.Clamped()}`
+		clamped() == 10 and client.sync("Clamped")() == 10,
+		`direct no-op clamp overrides return true, got server={clamped()} client={client.sync("Clamped")()}`
 	)
 	expect(
-		perPlayerClamp:of(client)() == 10 and client.sync.PerPlayerClamp() == 10,
-		`direct per-player no-op clamp overrides return true, got server={perPlayerClamp:of(client)()} client={client.sync.PerPlayerClamp()}`
+		perPlayerClamp:of(client)() == 10 and client.sync("PerPlayerClamp")() == 10,
+		`direct per-player no-op clamp overrides return true, got server={perPlayerClamp:of(client)()} client={client.sync(
+			"PerPlayerClamp"
+		)()}`
 	)
 	expect(
-		clearedNoOp() == 10 and client.sync.ClearedNoOp() == 10,
-		`direct no-op :clear(player) suppresses fallback write, got server={clearedNoOp()} client={client.sync.ClearedNoOp()}`
+		clearedNoOp() == 10 and client.sync("ClearedNoOp")() == 10,
+		`direct no-op :clear(player) suppresses fallback write, got server={clearedNoOp()} client={client.sync(
+			"ClearedNoOp"
+		)()}`
 	)
 	w.destroy()
 end)
 
 test("sync · a validator error warns and rolls back", function()
-	local w = world(1)
-	local value = w.server("V", 1, function()
+	const w = world(1)
+	const value = w.server("V", 1, function()
 		error("boom")
 	end)
 	w.joinAll()
-	local messages = env.warnings(function()
-		w.clients[1].sync.V(2)
+	const messages = env.warnings(function()
+		w.clients[1].sync("V")(2)
 		w.settle()
 	end)
-	expect(value() == 1 and w.clients[1].sync.V() == 1, "rolled back")
+	expect(value() == 1 and w.clients[1].sync("V")() == 1, "rolled back")
 	expect(#messages == 1 and string.find(messages[1], "boom", 1, true) ~= nil, "warned once")
 	w.destroy()
 end)
 
 test("sync · a validator that yields rejects the write and warns once", function()
-	local w = world(1)
-	local value = w.server("V", 1, function()
+	const w = world(1)
+	const value = w.server("V", 1, function()
 		coroutine.yield()
 		return true
 	end)
 	w.joinAll()
-	local mine = w.clients[1].sync.V
-	local messages = env.warnings(function()
+	const mine = w.clients[1].sync("V")
+	const messages = env.warnings(function()
 		mine(2)
 		w.settle()
 		mine(3)
@@ -448,26 +464,25 @@ test("sync · a validator that yields rejects the write and warns once", functio
 end)
 
 test("sync · writes before joining are sent once linked", function()
-	local w = world(1)
-	w.server("Ready", false, function()
+	const w = world(1)
+	const ready = w.server("Ready", false, function()
 		return true
-	end)
-	local client = w.clients[1]
-	client.sync.Ready(true)
+	end, "global")
+	const client = w.clients[1]
+	client.sync("Ready")(true)
 	w.join(client)
-	expect(w.server.Ready() == true and client.sync.Ready() == true, "the queued write reached the server")
+	expect(ready() == true and client.sync("Ready")() == true, "the queued write reached the server")
 	w.destroy()
 end)
 
 test("sync · a stale rollback never clobbers a newer accepted write", function()
-	local w = world(1)
-	local n = w.server("N", 0, function(_, value)
+	const w = world(1)
+	const n = w.server("N", 0, function(_, value)
 		return value ~= 1
 	end)
 	w.joinAll()
-	local client = w.clients[1]
-	n:of(client) -- per-player, so the accepted write is not broadcast back
-	local mine = client.sync.N
+	const client = w.clients[1]
+	const mine = client.sync("N")
 	mine(1) -- will be rejected
 	client.inst:flush()
 	mine(2) -- will be accepted, with no echo
@@ -482,14 +497,14 @@ test("sync · a stale rollback never clobbers a newer accepted write", function(
 end)
 
 test("sync · unreliable signals use the unreliable transport", function()
-	local w = world(1)
-	local pos = w.server("Pos", 0):unreliable()
+	const w = world(1)
+	const pos = w.server("Pos", 0):unreliable()
 	w.joinAll()
 	table.clear(w.log)
 	pos(5)
 	w.step()
 	expect(#w.log == 1 and w.log[1].unreliable == true, "sent unreliably")
-	expect(w.clients[1].sync.Pos() == 5, "and applied")
+	expect(w.clients[1].sync("Pos")() == 5, "and applied")
 	pos:unreliable(false)
 	table.clear(w.log)
 	pos(6)
@@ -499,43 +514,43 @@ test("sync · unreliable signals use the unreliable transport", function()
 end)
 
 test("sync · the Flux frame flushes Sync instances", function()
-	local w = world(1)
-	local value = w.server("Frame", 0)
+	const w = world(1)
+	const value = w.server("Frame", 0)
 	w.joinAll()
 	value(9)
 	w.server.flush()
 	expect(#w.clients[1].inbox == 1, "a namespace's flush sends now")
 	w.clients[1].inbox = {}
 	value(10)
-	local arrived = env.frames(function()
+	const arrived = env.frames(function()
 		w.deliver()
-		return w.clients[1].sync.Frame() == 10
+		return w.clients[1].sync("Frame")() == 10
 	end, 10)
 	expect(arrived, "the frame step flushed the server")
 	w.destroy()
 end)
 
 test("sync · untrusted messages are ignored", function()
-	local w = world(1)
-	local value = w.server("Safe", 1, function()
+	const w = world(1)
+	const value = w.server("Safe", 1, function()
 		return true
 	end)
 	w.joinAll()
-	local client = w.clients[1]
+	const client = w.clients[1]
 	w.serverInst:receive(client, {}, 1, "\255\255", 2, nil, 3)
 	w.serverInst:receive({ Name = "Stranger" }, "\0", 5)
 	expect(value() == 1, "bad ids and players that never joined change nothing")
 	w.destroy()
 end)
 
-local function validateSyncV(_, v): (boolean, number?)
+const function validateSyncV(_, v): (boolean, number?)
 	if type(v) ~= "number" or v % 5 == 0 then
 		return false
 	end
 	return true, math.min(v, 39)
 end
 
-local function validServerInt(g: any): number
+const function validServerInt(g: any): number
 	local v = g:int(1, 38)
 	if v % 5 == 0 then
 		v += 1
@@ -543,7 +558,7 @@ local function validServerInt(g: any): number
 	return v
 end
 
-local FluxSyncSpec = sert.sim.spec({
+const FluxSyncSpec = sert.sim.spec({
 	name = "FluxSync",
 	init = function()
 		return {
@@ -555,11 +570,11 @@ local FluxSyncSpec = sert.sim.spec({
 		}
 	end,
 	project = function(sut: any)
-		local own = {}
-		local rawOwn = sut.value._own
+		const own = {}
+		const rawOwn = sut.value._own
 		if rawOwn ~= nil then
 			for idx, client in sut.players do
-				local node = rawOwn[client]
+				const node = rawOwn[client]
 				if node ~= nil then
 					own[idx] = node:peek()
 				end
@@ -639,9 +654,9 @@ local FluxSyncSpec = sert.sim.spec({
 				{ joined = true, hasValue = true, player = 2, value = 45 },
 			},
 			next = function(state, arg, result)
-				local packet = if result ~= nil then result else arg
+				const packet = if result ~= nil then result else arg
 				if packet ~= nil and packet.joined and packet.hasValue then
-					local ok, sanitized = validateSyncV(nil, packet.value)
+					const ok, sanitized = validateSyncV(nil, packet.value)
 					if ok and sanitized ~= nil then
 						if state.hasOwn then
 							state.own[packet.player] = sanitized
@@ -688,7 +703,7 @@ test("sync · pure state specification holds", function()
 	})
 end)
 
-local syncModelSpec = {
+const syncModelSpec = {
 	init = function()
 		return {
 			pub = 1,
@@ -703,20 +718,20 @@ local syncModelSpec = {
 		}
 	end,
 	setup = function()
-		local simWorld = sert.sim.new({ mode = "manual", faults = "none" })
-		local srv = simWorld:server()
-		local srvEnv = srv:env()
-		local c1 = srv:client(101)
-		local c2 = srv:client(102)
-		local c3 = srv:client(103)
+		const simWorld = sert.sim.new({ mode = "manual", faults = "none" })
+		const srv = simWorld:server()
+		const srvEnv = srv:env()
+		const c1 = srv:client(101)
+		const c2 = srv:client(102)
+		const c3 = srv:client(103)
 
-		local srvRep = srvEnv.game:GetService("ReplicatedStorage")
-		local srvReliable = srvEnv.Instance.new("RemoteEvent", srvRep)
+		const srvRep = srvEnv.game:GetService("ReplicatedStorage")
+		const srvReliable = srvEnv.Instance.new("RemoteEvent", srvRep)
 		srvReliable.Name = "SyncEvent"
-		local srvUnreliable = srvEnv.Instance.new("UnreliableRemoteEvent", srvRep)
+		const srvUnreliable = srvEnv.Instance.new("UnreliableRemoteEvent", srvRep)
 		srvUnreliable.Name = "SyncUnreliable"
 
-		local serverSync, serverInst = create(true, srvReliable, srvUnreliable)
+		const serverSync, serverInst = create(true, srvReliable, srvUnreliable)
 		srvReliable.OnServerEvent:Connect(function(player, ...)
 			serverInst:receive(player, ...)
 		end)
@@ -724,27 +739,27 @@ local syncModelSpec = {
 			serverInst:playerRemoving(player)
 		end)
 
-		local pub = serverSync("Public", 1, validateSyncV)
-		local map = serverSync("Map", { a = 1, b = 1 })
-		local priv = serverSync("Private", 0)
-		local aim = serverSync("Aim", 0):unreliable()
+		const pub = serverSync("Public", 1, validateSyncV, "global")
+		const map = serverSync("Map", { a = 1, b = 1 })
+		const priv = serverSync("Private", 0)
+		const aim = serverSync("Aim", 0):unreliable()
 
-		local srvPlayers = srvEnv.game:GetService("Players")
-		local peers = {}
+		const srvPlayers = srvEnv.game:GetService("Players")
+		const peers = {}
 		for idx, simClient in { c1, c2, c3 } do
-			local cEnv = simClient:env()
-			local rep = cEnv.game:GetService("ReplicatedStorage")
-			local rel = rep:FindFirstChild("SyncEvent")
-			local unrel = rep:FindFirstChild("SyncUnreliable")
-			local cSync, cInst = create(false, rel, unrel)
+			const cEnv = simClient:env()
+			const rep = cEnv.game:GetService("ReplicatedStorage")
+			const rel = rep:FindFirstChild("SyncEvent")
+			const unrel = rep:FindFirstChild("SyncUnreliable")
+			const cSync, cInst = create(false, rel, unrel)
 			rel.OnClientEvent:Connect(function(...)
 				cInst:receive(...)
 			end)
 			unrel.OnClientEvent:Connect(function(...)
 				cInst:receive(...)
 			end)
-			local userId = 100 + idx
-			local srvPlayer = srvPlayers:GetPlayerByUserId(userId)
+			const userId = 100 + idx
+			const srvPlayer = srvPlayers:GetPlayerByUserId(userId)
 			peers[idx] = {
 				idx = idx,
 				userId = userId,
@@ -807,7 +822,7 @@ local syncModelSpec = {
 				}
 			end,
 			run = function(sut, arg)
-				local cur = sut.map:peek()
+				const cur = sut.map:peek()
 				cur[arg.key] = arg.val
 				sut.map:update()
 			end,
@@ -818,7 +833,7 @@ local syncModelSpec = {
 		},
 		ServerSetPrivate = {
 			gen = function(_state, g)
-				local peer = g:int(1, 3)
+				const peer = g:int(1, 3)
 				return {
 					peer = peer,
 					clear = g:bool(0.25),
@@ -826,7 +841,7 @@ local syncModelSpec = {
 				}
 			end,
 			run = function(sut, arg)
-				local srvPlayer = sut.peers[arg.peer].srvPlayer
+				const srvPlayer = sut.peers[arg.peer].srvPlayer
 				if arg.clear then
 					sut.priv:clear(srvPlayer)
 				else
@@ -852,7 +867,7 @@ local syncModelSpec = {
 				sut.peers[arg.peer].pub(arg.val)
 			end,
 			next = function(state, arg)
-				local peer = arg.peer
+				const peer = arg.peer
 				if state.joined[peer] then
 					state.pendingAllowed[peer] = true
 				end
@@ -871,7 +886,7 @@ local syncModelSpec = {
 				sut.peers[arg.peer].pub(arg.val)
 			end,
 			next = function(state, arg)
-				local peer = arg.peer
+				const peer = arg.peer
 				state.lastRejected[peer] = arg.val
 				state.converged = false
 			end,
@@ -944,7 +959,7 @@ local syncModelSpec = {
 		},
 		JoinLateClient = {
 			run = function(sut)
-				local peer = sut.peers[3]
+				const peer = sut.peers[3]
 				if not peer.inst.joined then
 					peer.inst:start()
 					sut.simWorld:step()
@@ -969,29 +984,29 @@ local syncModelSpec = {
 			end
 			for idx, peer in sut.peers do
 				sert(peer.inst.joined, `peer {idx} joined on settle`)
-				local expectedPriv = state.priv[idx] or 0
+				const expectedPriv = state.priv[idx] or 0
 				sert.eq(peer.pub:peek(), sut.pub:peek(), `peer {idx} Public converged to server`)
 				sert.eq(peer.priv:peek(), expectedPriv, `peer {idx} Private converged to server`)
-				local m = peer.map:peek()
-				local sm = sut.map:peek()
+				const m = peer.map:peek()
+				const sm = sut.map:peek()
 				sert.eq(m.a, sm.a, `peer {idx} Map.a converged`)
 				sert.eq(m.b, sm.b, `peer {idx} Map.b converged`)
-				local rejected = state.lastRejected[idx]
+				const rejected = state.lastRejected[idx]
 				if rejected ~= nil then
 					sert.ne(peer.pub:peek(), rejected, `rejected client patch reverted on peer {idx}`)
 				end
 			end
 		end,
 		serverAuthoritativeNeverCorrupted = function(_, sut)
-			local v = sut.pub:peek()
+			const v = sut.pub:peek()
 			sert(type(v) == "number" and v >= 1 and v <= 39 and v % 5 ~= 0, "server Public stays valid and sanitized")
 		end,
 		privateStateIsolated = function(state, sut)
 			for idx, peer in sut.peers do
-				local srvVal = sut.priv:of(peer.srvPlayer):peek()
-				local expected = state.priv[idx] or 0
+				const srvVal = sut.priv:of(peer.srvPlayer):peek()
+				const expected = state.priv[idx] or 0
 				sert.eq(srvVal, expected, `server Private:of(p{idx}) matches model`)
-				local clientVal = peer.priv:peek()
+				const clientVal = peer.priv:peek()
 				sert(
 					state.privHistory[idx][clientVal] == true,
 					`client {idx} never observes another peer's Private value`
@@ -1007,21 +1022,21 @@ sert.model("sync · random writes and delivery orders converge to the server's v
 })
 
 test("sync · replicates across sert.sim server and client peers over RemoteEvents", function()
-	local simWorld = sert.sim.new({ mode = "random", faults = "light", seed = 0x51A0 })
-	local srv = simWorld:server()
-	local srvEnv = srv:env()
-	local c1 = srv:client(101)
-	local c2 = srv:client(102)
-	local c1Env = c1:env()
-	local c2Env = c2:env()
+	const simWorld = sert.sim.new({ mode = "random", faults = "light", seed = 0x51A0 })
+	const srv = simWorld:server()
+	const srvEnv = srv:env()
+	const c1 = srv:client(101)
+	const c2 = srv:client(102)
+	const c1Env = c1:env()
+	const c2Env = c2:env()
 
-	local srvRep = srvEnv.game:GetService("ReplicatedStorage")
-	local srvReliable = srvEnv.Instance.new("RemoteEvent", srvRep)
+	const srvRep = srvEnv.game:GetService("ReplicatedStorage")
+	const srvReliable = srvEnv.Instance.new("RemoteEvent", srvRep)
 	srvReliable.Name = "SyncEvent"
-	local srvUnreliable = srvEnv.Instance.new("UnreliableRemoteEvent", srvRep)
+	const srvUnreliable = srvEnv.Instance.new("UnreliableRemoteEvent", srvRep)
 	srvUnreliable.Name = "SyncUnreliable"
 
-	local serverSync, serverInst = create(true, srvReliable, srvUnreliable)
+	const serverSync, serverInst = create(true, srvReliable, srvUnreliable)
 	srvReliable.OnServerEvent:Connect(function(player, ...)
 		serverInst:receive(player, ...)
 	end)
@@ -1029,20 +1044,20 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 		serverInst:playerRemoving(player)
 	end)
 
-	local score = serverSync("Score", 10)
-	local bid = serverSync("Bid", 1, function(_, v)
+	const score = serverSync("Score", 10)
+	const bid = serverSync("Bid", 1, function(_, v)
 		if type(v) ~= "number" or v < 0 then
 			return false
 		end
 		return true, math.min(v, 100)
-	end)
-	local aim = serverSync("Aim", 0):unreliable()
+	end, "global")
+	const aim = serverSync("Aim", 0):unreliable()
 
-	local function bindClient(cEnv: any)
-		local rep = cEnv.game:GetService("ReplicatedStorage")
-		local rel = rep:FindFirstChild("SyncEvent")
-		local unrel = rep:FindFirstChild("SyncUnreliable")
-		local cSync, cInst = create(false, rel, unrel)
+	const function bindClient(cEnv: any)
+		const rep = cEnv.game:GetService("ReplicatedStorage")
+		const rel = rep:FindFirstChild("SyncEvent")
+		const unrel = rep:FindFirstChild("SyncUnreliable")
+		const cSync, cInst = create(false, rel, unrel)
 		rel.OnClientEvent:Connect(function(...)
 			cInst:receive(...)
 		end)
@@ -1052,13 +1067,13 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 		return cSync, cInst
 	end
 
-	local c1Sync, c1Inst = bindClient(c1Env)
-	local c2Sync, c2Inst = bindClient(c2Env)
-	local c1Score = c1Sync("Score", 0)
-	local c2Score = c2Sync("Score", 0)
-	local c1Bid = c1Sync("Bid", 0, true)
-	local c2Bid = c2Sync("Bid", 0, true)
-	local c1Aim = c1Sync("Aim", 0)
+	const c1Sync, c1Inst = bindClient(c1Env)
+	const c2Sync, c2Inst = bindClient(c2Env)
+	const c1Score = c1Sync("Score", 0)
+	const c2Score = c2Sync("Score", 0)
+	const c1Bid = c1Sync("Bid", 0, true)
+	const c2Bid = c2Sync("Bid", 0, true)
+	const c1Aim = c1Sync("Aim", 0)
 
 	local sendAim = false
 	simWorld:onFrame(function()
@@ -1081,7 +1096,7 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 	expect.eq(c2Score(), 10, "client 2 received initial Score on handshake")
 
 	-- 2. Server broadcast & per-player :of(player) override
-	local p1OnServer = srvEnv.game:GetService("Players"):GetPlayerByUserId(101)
+	const p1OnServer = srvEnv.game:GetService("Players"):GetPlayerByUserId(101)
 	score(25)
 	score:of(p1OnServer)(99)
 	simWorld:runUntil(function()
@@ -1116,14 +1131,14 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 end)
 
 sert.test.roblox("sync · the default instance creates its remotes on the server without yielding", function()
-	local RunService = game:GetService("RunService")
+	const RunService = game:GetService("RunService")
 	if not RunService:IsServer() then
 		return
 	end
-	local key = env.fresh("SyncSpecDefault")
-	local signal = Flux.Sync(key, 1)
+	const key = env.fresh("SyncSpecDefault")
+	const signal = Flux.Sync(key, 1)
 	expect(signal() == 1, "created synchronously")
-	local module = game:GetService("ReplicatedStorage").Flux.Sync
+	const module = game:GetService("ReplicatedStorage").Flux.Sync
 	expect(module:FindFirstChild("SyncEvent") and module.SyncEvent:IsA("RemoteEvent"), "SyncEvent exists")
 	expect(
 		module:FindFirstChild("SyncUnreliable") and module.SyncUnreliable:IsA("UnreliableRemoteEvent"),
@@ -1131,19 +1146,20 @@ sert.test.roblox("sync · the default instance creates its remotes on the server
 	)
 	signal(2)
 	Flux.Sync.flush()
-	expect(Flux.Sync[key] == signal, "lazy indexing finds it")
+	expect(Flux.Sync.get(key) == signal, "Sync.get finds it")
+	expect((Flux.Sync :: any)[key] == nil, "direct indexing does not auto-mint")
 end)
 
 test("sync · functional update computes untracked, skips no-op writes, and supports player signals", function()
-	local w = world(1)
-	local c1 = w.clients[1]
-	local bonus = Flux.signal(5)
-	local serverScore = w.server("Score", 10)
-	local clientScore = c1.sync("Score")
+	const w = world(1)
+	const c1 = w.clients[1]
+	const bonus = Flux.signal(5)
+	const serverScore = w.server("Score", 10)
+	const clientScore = c1.sync("Score")
 	w.joinAll()
 
 	local readCount = 0
-	local eff = Flux.effect(function()
+	const eff = Flux.effect(function()
 		serverScore:update(function(cur)
 			readCount += 1
 			return cur + bonus()
@@ -1158,7 +1174,7 @@ test("sync · functional update computes untracked, skips no-op writes, and supp
 	expect.eq(readCount, 1, "Sync:update runs fn untracked")
 
 	-- returning current value is a clean no-op without dirtying remotes
-	local logBefore = #w.log
+	const logBefore = #w.log
 	expect.eq(
 		serverScore:update(function(cur)
 			return cur
@@ -1170,7 +1186,7 @@ test("sync · functional update computes untracked, skips no-op writes, and supp
 	expect.eq(#w.log, logBefore, "identical Sync:update skips batch replication")
 
 	-- per-player PlayerMT also supports functional update
-	local own = serverScore:of(c1)
+	const own = serverScore:of(c1)
 	expect.eq(
 		own:update(function(cur)
 			return cur + 10
@@ -1193,19 +1209,19 @@ end)
 test(
 	"sync · validator returning true, nil clears nullable signal while return true preserves incoming value",
 	function()
-		local w = world(1)
-		local c1 = w.clients[1]
-		local nullable = w.server("Nullable", "init" :: string?, function(_, value)
+		const w = world(1)
+		const c1 = w.clients[1]
+		const nullable = w.server("Nullable", "init" :: string?, function(_, value)
 			if value == "clear" then
 				return true, nil
 			end
 			return false
-		end)
-		local keep = w.server("Keep", "init", function(_, _value)
+		end, "global")
+		const keep = w.server("Keep", "init", function(_, _value)
 			return true
-		end)
-		local cNullable = c1.sync("Nullable")
-		local cKeep = c1.sync("Keep")
+		end, "global")
+		const cNullable = c1.sync("Nullable")
+		const cKeep = c1.sync("Keep")
 		w.joinAll()
 
 		cNullable("clear")
@@ -1221,18 +1237,18 @@ test(
 )
 
 sert.test.roblox("sync · sweeping remotes under ReplicatedStorage recreates them without orphaning signals", function()
-	local RunService = game:GetService("RunService")
+	const RunService = game:GetService("RunService")
 	if not RunService:IsServer() then
 		return
 	end
-	local key1 = env.fresh("SweepResilient1")
-	local key2 = env.fresh("SweepResilient2")
-	local sig1 = Flux.Sync(key1, 10)
+	const key1 = env.fresh("SweepResilient1")
+	const key2 = env.fresh("SweepResilient2")
+	const sig1 = Flux.Sync(key1, 10)
 	Flux.Sync.flush()
 
-	local syncFolder = game:GetService("ReplicatedStorage").Flux.Sync
-	local rel = syncFolder:FindFirstChild("SyncEvent")
-	local unrel = syncFolder:FindFirstChild("SyncUnreliable")
+	const syncFolder = game:GetService("ReplicatedStorage").Flux.Sync
+	const rel = syncFolder:FindFirstChild("SyncEvent")
+	const unrel = syncFolder:FindFirstChild("SyncUnreliable")
 	expect(rel ~= nil and unrel ~= nil, "initial server remotes exist under Flux.Sync")
 	if rel then
 		rel:Destroy()
@@ -1247,91 +1263,91 @@ sert.test.roblox("sync · sweeping remotes under ReplicatedStorage recreates the
 
 	sig1(25)
 	Flux.Sync.flush()
-	expect(sig1() == 25 and Flux.Sync[key1] == sig1, "pre-existing default Sync signal remains alive after sweep")
+	expect(sig1() == 25 and Flux.Sync.get(key1) == sig1, "pre-existing default Sync signal remains alive after sweep")
 	expect(
 		syncFolder:FindFirstChild("SyncEvent") ~= nil and syncFolder:FindFirstChild("SyncUnreliable") ~= nil,
 		"flushServer recreates destroyed remotes under ReplicatedStorage"
 	)
 
-	local rel2 = syncFolder:FindFirstChild("SyncEvent")
+	const rel2 = syncFolder:FindFirstChild("SyncEvent")
 	if rel2 then
 		rel2:Destroy()
 	end
-	local sig2 = Flux.Sync(key2, 99)
+	const sig2 = Flux.Sync(key2, 99)
 	Flux.Sync.flush()
-	expect(sig2() == 99 and Flux.Sync[key2] == sig2, "newly created signal works after partial remote sweep")
+	expect(sig2() == 99 and Flux.Sync.get(key2) == sig2, "newly created signal works after partial remote sweep")
 	expect(syncFolder:FindFirstChild("SyncEvent") ~= nil, "getDefault recreates missing remote cleanly")
 end)
 
 test(
 	"sync · SyncMT/PlayerMT Destroy, read-only namespace, validator scoping, 256-pair cap, and duplicate-nil coalescing",
 	function()
-		local w = world(2)
-		local gold = w.server("Gold", 10)
-		local other = w.server("Other", "init")
-		local c1, c2 = w.clients[1], w.clients[2]
+		const w = world(2)
+		const gold = w.server("Gold", 10)
+		const other = w.server("Other", "init")
+		const c1, c2 = w.clients[1], w.clients[2]
 		w.joinAll()
 
 		-- 1. SyncMT.Destroy errors on shared synced signal; namespace __newindex rejects direct assignment
-		local okDestroyShared = pcall(function()
+		const okDestroyShared = pcall(function()
 			gold:Destroy()
 		end)
 		expect(not okDestroyShared, "calling :Destroy() on shared Sync signal errors")
 
-		local okAssignNs = pcall(function()
+		const okAssignNs = pcall(function()
 			(w.server :: any).Illegal = 123
 		end)
 		expect(not okAssignNs, "Sync namespace rejects direct field writes")
 
 		-- 2. PlayerMT.Destroy delegates to clear(player) and reverts override to shared value
-		local p1Gold = gold:of(c1)
+		const p1Gold = gold:of(c1)
 		p1Gold(999)
 		w.step()
-		expect(c1.sync.Gold() == 999 and c2.sync.Gold() == 10, "per-player override replicated")
+		expect(c1.sync("Gold")() == 999 and c2.sync("Gold")() == 10, "per-player override replicated")
 		p1Gold:Destroy()
 		w.step()
-		expect(c1.sync.Gold() == 10, "PlayerMT:Destroy clears override and replicates fallback to shared value")
+		expect(c1.sync("Gold")() == 10, "PlayerMT:Destroy clears override and replicates fallback to shared value")
 
 		-- Writing a disposed PlayerMT signal after player left throws / does not crash or leak
-		local p2Gold = gold:of(c2)
+		const p2Gold = gold:of(c2)
 		p2Gold(55)
 		w.serverInst:playerRemoving(c2) -- leave while p2Gold was dirty before step() clears playerDirty
 		w.step()
-		local okWriteDead, _ = pcall(function()
+		const okWriteDead, _ = pcall(function()
 			p2Gold(77)
 		end)
 		expect(not okWriteDead or p2Gold() == nil, "disposed per-player signal is torn down cleanly")
 
 		-- 3. Validator mutating another player's :of(other) does not swallow sending player's validator return
-		local valSig = w.server("Validated", 0, function(player, val)
-			if player == c1 then
+		const valSig = w.server("Validated", 0, function(player, val)
+			if player == c1 and type(val) == "number" then
 				other:of(c1)("side-effect")
-				return true, math.clamp(val :: number, 0, 100)
+				return true, math.clamp(val, 0, 100)
 			end
 			return false
-		end)
+		end, "global")
 		w.settle()
-		c1.sync.Validated(500)
+		c1.sync("Validated")(500)
 		w.settle()
 		expect(
-			valSig() == 100 and c1.sync.Validated() == 100 and c1.sync.Other() == "side-effect",
+			valSig() == 100 and c1.sync("Validated")() == 100 and c1.sync("Other")() == "side-effect",
 			"validator return still commits when validator writes another signal"
 		)
 
 		-- 4. MAX_BATCH_PAIRS = 256 cap + duplicate-ID coalescing including nil payload
-		local keys = {}
+		const keys = {}
 		for i = 1, 260 do
 			keys[i] = w.server(`cap{i}`, 0, function(_p, v)
 				return true, v
-			end)
+			end, "global")
 		end
 		local sigValidatorCalls = 0
-		local dupKey = w.server("DupNil", "start", function(_p, v)
+		const dupKey = w.server("DupNil", "start", function(_p, v)
 			sigValidatorCalls += 1
 			return true, v
-		end)
+		end, "global")
 		table.clear(w.log)
-		local lateClient = w.addClient()
+		const lateClient = w.addClient()
 		w.join(lateClient)
 		local dupId: any = nil
 		for id, meta in w.log[1][1] do
@@ -1342,9 +1358,19 @@ test(
 		end
 		expect(dupId ~= nil, "resolved signal ID for DupNil")
 
-		for i = 1, 260 do
-			c1.sync[`cap{i}`](9)
+		const capIds: { string } = {}
+		for id, meta in w.log[1][1] do
+			const idx = string.match(meta[1], "^cap(%d+)$")
+			if idx then
+				capIds[tonumber(idx) :: number] = id
+			end
 		end
+		const oversized = table.create(520)
+		for i = 1, 260 do
+			oversized[i * 2 - 1] = capIds[i]
+			oversized[i * 2] = 9
+		end
+		w.serverInst:receive(c1, table.unpack(oversized, 1, 520))
 		w.settle()
 		local acceptedCap = 0
 		for i = 1, 260 do
@@ -1362,9 +1388,9 @@ test(
 		)
 
 		-- 5. announce with 0 clients does not send broadcasts
-		local w0 = world(0)
+		const w0 = world(0)
 		table.clear(w0.log)
-		local s0 = w0.server("Lonely", 5)
+		const s0 = w0.server("Lonely", 5)
 		s0(10)
 		w0.step()
 		expect(#w0.log == 0, "0 connected clients emits no remote packets")
@@ -1376,39 +1402,45 @@ test(
 test(
 	"sync · client leave with pending playerDirty, client :of/:clear/:update/:validate no-ops, and client packet handling",
 	function()
-		local w = world(2)
-		local gold = w.server("Gold", 0, function(_, v)
+		const w = world(2)
+		const gold = w.server("Gold", 0, function(_, v)
 			return true, v
 		end)
-		local c1, c2 = w.clients[1], w.clients[2]
+		const c1, c2 = w.clients[1], w.clients[2]
 		w.joinAll()
 
 		-- 1. Server writes per-player dirty override and player leaves BEFORE w.step() (cleans playerDirty)
 		gold:of(c2)(777)
 		w.serverInst:playerRemoving(c2)
 		w.step()
-		expect(c1.sync.Gold() == 0, "c2 leaving before flush cleans dirty entry without corrupting c1")
+		expect(c1.sync("Gold")() == 0, "c2 leaving before flush cleans dirty entry without corrupting c1")
 
 		-- 2. Client-side helpers (:validate, :update, :unreliable, :clear)
-		c1.sync.Gold:validate(function()
+		gold:of(c1)(0)
+		w.settle()
+		const c1Gold = c1.sync("Gold")
+		c1Gold:validate(function()
 			return false
 		end)
-		c1.sync.Gold:unreliable(true)
-		c1.sync.Gold:clear(c1)
-		c1.sync.Gold:update(function(v)
+		c1Gold:unreliable(true)
+		c1Gold:clear(c1)
+		c1Gold:update(function(v)
 			return (v :: number) + 5
 		end)
 		w.settle()
 		expect(
-			gold:of(c1)() == 5 and c1.sync.Gold() == 5 and gold() == 0,
-			"client :update replicates per-player override when server entered :of mode and ignores server-only config methods"
+			gold:of(c1)() == 5 and c1Gold() == 5 and gold() == 0,
+			"client :update replicates per-player override while active and ignores server-only config methods"
 		)
 
-		local lateScoped = w.server("LateScoped", 1)
-		local p1Late = lateScoped:of(c1)
+		const lateScoped = w.server("LateScoped", 1)
+		const p1Late = lateScoped:of(c1)
 		p1Late(42)
 		w.step()
-		expect(c1.sync.LateScoped() == 42, "late-announced signal with per-player override sends per-player announce")
+		expect(
+			c1.sync("LateScoped")() == 42,
+			"late-announced signal with per-player override sends per-player announce"
+		)
 
 		-- 3. Disposed per-player signals after player leave stay nil on write attempts
 		w.serverInst:playerRemoving(c1)
@@ -1423,25 +1455,25 @@ test(
 test(
 	"sync · unreliable rollback packet, validator clamp/cross-write, validator error recovery, and leaving with rollbackDirty",
 	function()
-		local w = world(2)
-		local c1, c2 = w.clients[1], w.clients[2]
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
 		local allow = true
 		local shouldThrow = false
-		local crossSignal = w.server("Cross", 0)
-		local fastPos = w.server("FastPos", 10, function(player, val)
+		const crossSignal = w.server("Cross", 0)
+		const fastPos = w.server("FastPos", 10, function(_player, val)
 			if shouldThrow then
 				error("validator crash")
 			end
-			if not allow then
+			if not allow or type(val) ~= "number" then
 				return false
 			end
-			crossSignal:of(c2)(val :: number + 1)
-			return true, math.min(val :: number, 100)
-		end):unreliable(true)
+			crossSignal:of(c2)(val + 1)
+			return true, math.min(val, 100)
+		end, "global"):unreliable(true)
 		w.joinAll()
 
 		-- 1. Valid client write clamped & updates crossSignal for c2
-		c1.sync.FastPos(250)
+		c1.sync("FastPos")(250)
 		w.settle()
 		expect(
 			fastPos() == 100 and crossSignal:of(c2)() == 251,
@@ -1451,7 +1483,7 @@ test(
 		-- 2. Rejected unreliable write emits reliable rollback packet directly to offending client
 		allow = false
 		table.clear(w.log)
-		c1.sync.FastPos(999)
+		c1.sync("FastPos")(999)
 		w.settle()
 		local sawReliableRollback = false
 		for _, entry in w.log do
@@ -1461,13 +1493,13 @@ test(
 			end
 		end
 		expect(
-			sawReliableRollback and fastPos() == 100 and c1.sync.FastPos() == 100,
+			sawReliableRollback and fastPos() == 100 and c1.sync("FastPos")() == 100,
 			"rejected unreliable client update rolls back reliably to server value"
 		)
 
 		-- 3. Validator error clears validating state so subsequent valid client writes work
 		shouldThrow = true
-		c1.sync.FastPos(5)
+		c1.sync("FastPos")(5)
 		flush()
 		c1.inst:flush()
 		pcall(function()
@@ -1475,24 +1507,949 @@ test(
 		end)
 		shouldThrow = false
 		allow = true
-		c1.sync.FastPos(42)
+		c1.sync("FastPos")(42)
 		w.settle()
 		expect(fastPos() == 42, "validator error clears validating state cleanly for later updates")
 
 		-- 4. Leaving with pending rollbackDirty cleans rollbackDirty cleanly & destroying synced signal directly errors
 		allow = false
-		c2.sync.FastPos(888)
+		c2.sync("FastPos")(888)
 		flush()
 		c2.inst:flush()
 		w.deliverServer()
 		w.serverInst:playerRemoving(c2) -- leaves BEFORE w.serverInst:flush() drains rollbackDirty[c2]
 		w.step()
-		expect(c1.sync.FastPos() == 42, "leaving before rollback flush cleans rollbackDirty without error")
+		expect(c1.sync("FastPos")() == 42, "leaving before rollback flush cleans rollbackDirty without error")
 
-		local okDestroy = pcall(function()
+		const okDestroy = pcall(function()
 			fastPos:Destroy()
 		end)
 		expect(not okDestroy, "direct Destroy on synced signal raises explicit error")
+		w.destroy()
+	end
+)
+
+test("sync · drop clears _own map without flipping write scope and flushClient chunks > 256 pairs", function()
+	const w = world(2)
+	const c1, c2 = w.clients[1], w.clients[2]
+	const owned = w.server("Owned", 0, function()
+		return true
+	end)
+	w.joinAll()
+
+	owned:of(c1)(77)
+	w.settle()
+	expect((owned :: any)._own ~= nil and (owned :: any)._ownCount == 1, "_own populated for 1 player")
+	w.serverInst:playerRemoving(c1)
+	expect((owned :: any)._own == nil and (owned :: any)._ownCount == 0, "dropping last player clears _own to nil")
+	c2.sync("Owned")(99)
+	w.settle()
+	expect(
+		owned() == 0 and owned:of(c2)() == 99,
+		"even after _own resets to nil, per-player validated signal still writes to :of(player) instead of global"
+	)
+
+	const w2 = world(1)
+	const c2Client = w2.clients[1]
+	const bulk = {}
+	for i = 1, 300 do
+		bulk[i] = w2.server(`Bulk{i}`, 0, function()
+			return true
+		end, "global")
+	end
+	w2.joinAll()
+	table.clear(w2.toServer)
+	for i = 1, 300 do
+		c2Client.sync(`Bulk{i}`)(i * 2)
+	end
+	flush()
+	c2Client.inst:flush()
+	const packets = #w2.toServer
+	for _, entry in w2.toServer do
+		expect(entry.n - 1 <= 512, "each client packet contains at most 256 pairs")
+	end
+	expect(packets >= 2, `300 dirty client updates chunk into >= 2 packets, got {packets}`)
+	w2.settle()
+	expect(bulk[1]() == 2 and bulk[300]() == 600, "all 300 chunked client writes applied on server")
+
+	w.destroy()
+	w2.destroy()
+end)
+
+test(
+	"sync · 0.6.0 hardening: frozen namespace, reserved keys, NaN dedup, unregistered-key no busy loop, invalid scope",
+	function()
+		const w = world(1)
+		const c1 = w.clients[1]
+
+		-- Frozen namespace cannot clobber flush/get
+		expect(table.isfrozen(Flux.Sync), "Flux.Sync namespace is frozen")
+		expect(table.isfrozen(w.server), "test Sync namespace is frozen")
+		sert.throws(function()
+			(w.server :: any).flush = "clobbered"
+		end)
+		sert.throws(function()
+			w.server("ready", 1)
+		end, "reserved")
+		sert.throws(function()
+			w.server("flush", 1)
+		end, "reserved")
+		sert.throws(function()
+			w.server("get", 1)
+		end, "reserved")
+		sert.throws(function()
+			w.server("BadScope", 1, function()
+				return true
+			end, "everyone" :: any)
+		end, "write scope")
+
+		-- NaN does not re-broadcast or rollback-echo
+		const nanSig = w.server("Num", 0 / 0, function(_, v)
+			return type(v) == "number"
+		end, "global")
+		w.joinAll()
+		table.clear(w.log)
+		nanSig:set(0 / 0)
+		w.step()
+		expect(#w.log == 0, "identical NaN write does not rebroadcast")
+
+		-- Unregistered client key clears outDirty (no Frame busy loop) and flushes once server announces it
+		const lateClientSig = c1.sync("LateServerKey", 0)
+		lateClientSig(42)
+		c1.inst:flush()
+		expect(not SyncMod._internal.hasPending(), "unregistered client write does not trap Frame in busy loop")
+		const lateSrvSig = w.server("LateServerKey", 0, function(_, v)
+			return type(v) == "number"
+		end)
+		w.settle()
+		expect(lateSrvSig:of(c1)() == 42 and lateClientSig() == 42, "parked write delivers once server announces key")
+
+		w.destroy()
+	end
+)
+
+test("sync · onEvent survives adversarial client payloads", function()
+	const w = world(1)
+	const score = w.server("Score", 10, function(_player, v)
+		return type(v) == "number" and v == v and v >= 0 and v <= 100
+	end)
+	const c1 = w.clients[1]
+	w.joinAll()
+	const stranger = { Name = "Stranger", inbox = {} }
+	local toggle = false
+
+	sert.roblox.fuzzRemote("sync · onEvent adversarial payloads", function(player, ...)
+		w.serverInst:receive(player, ...)
+	end, {
+		runs = 100,
+		maxArgs = 8,
+		makePlayer = function()
+			toggle = not toggle
+			return if toggle then c1 else stranger
+		end,
+		checkState = function()
+			w.serverInst:flush()
+			table.clear(w.log)
+			table.clear(c1.inbox)
+			table.clear(stranger.inbox)
+			const cur = score:peek()
+			expect(
+				type(cur) == "number" and cur == cur and cur >= 0 and cur <= 100,
+				"score invariant holds under adversarial onEvent payloads"
+			)
+		end,
+	})
+
+	w.destroy()
+end)
+
+test(
+	"sync · 0.6.0 review fixes: kicked player during validator (accept, reject, multi-key) and multi-pair dedup",
+	function()
+		-- 1. Validator kicks player while accepting (player-scoped and global-scoped)
+		do
+			const w = world(2)
+			const c1, c2 = w.clients[1], w.clients[2]
+			const scoped = w.server("Scoped", 0, function(player, val)
+				w.serverInst:playerRemoving(player)
+				return true, val
+			end)
+			const globalSig = w.server("Global", 0, function(player, val)
+				w.serverInst:playerRemoving(player)
+				return true, val
+			end, "global")
+			w.joinAll()
+
+			c1.sync("Scoped")(42)
+			c2.sync("Global")(77)
+			flush()
+			c1.inst:flush()
+			c2.inst:flush()
+			w.deliverServer()
+			w.step()
+			expect(
+				scoped() == 0
+					and globalSig() == 0
+					and w.serverInst.playerDirty[c1] == nil
+					and w.serverInst.rollbackDirty[c1] == nil
+					and w.serverInst.playerDirty[c2] == nil
+					and w.serverInst.rollbackDirty[c2] == nil,
+				"accepting validator that kicks player bails before :of/global write and dirty-map updates"
+			)
+			w.destroy()
+		end
+
+		-- 2. Validator kicks player while rejecting (reliable and unreliable) without leaking playerDirty/rollbackDirty
+		do
+			const w = world(2)
+			const c1, c2 = w.clients[1], w.clients[2]
+			const rel = w.server("Rel", 1, function(player, _val)
+				w.serverInst:playerRemoving(player)
+				return false
+			end)
+			const unrel = w.server("Unrel", 1, function(player, _val)
+				w.serverInst:playerRemoving(player)
+				return false
+			end):unreliable(true)
+			w.joinAll()
+
+			c1.sync("Rel")(99)
+			c2.sync("Unrel")(99)
+			flush()
+			c1.inst:flush()
+			c2.inst:flush()
+			w.deliverServer()
+			w.step()
+			expect(
+				rel() == 1
+					and unrel() == 1
+					and w.serverInst.playerDirty[c1] == nil
+					and w.serverInst.rollbackDirty[c1] == nil
+					and w.serverInst.playerDirty[c2] == nil
+					and w.serverInst.rollbackDirty[c2] == nil,
+				"rejecting validator that kicks player does not repopulate playerDirty or rollbackDirty"
+			)
+			w.destroy()
+		end
+
+		-- 3. Multi-key batch: kicking player in first key's validator stops remaining keys in batch
+		do
+			const w = world(1)
+			const c1 = w.clients[1]
+			local secondCalled = false
+			const first = w.server("First", 0, function(player, val)
+				w.serverInst:playerRemoving(player)
+				return true, val
+			end, "global")
+			const second = w.server("Second", 0, function(_player, val)
+				secondCalled = true
+				return true, val
+			end, "global")
+			w.joinAll()
+
+			w.serverInst:receive(c1, (first :: any)._id, 10, (second :: any)._id, 20)
+			w.step()
+			expect(
+				not secondCalled
+					and first() == 0
+					and second() == 0
+					and w.serverInst.playerDirty[c1] == nil
+					and w.serverInst.rollbackDirty[c1] == nil,
+				"kicking player on key 1 of multi-key batch aborts remaining keys cleanly"
+			)
+			w.destroy()
+		end
+
+		-- 4. Multi-pair batch uses O(N) table unpack with last-write-wins dedup
+		do
+			const w = world(1)
+			const c1 = w.clients[1]
+			const keys = {}
+			local calls = 0
+			for i = 1, 20 do
+				keys[i] = w.server(`K{i}`, 0, function(_player, v)
+					calls += 1
+					return type(v) == "number", v
+				end, "global")
+			end
+			w.joinAll()
+
+			const payload = {}
+			for i = 1, 20 do
+				table.insert(payload, (keys[i] :: any)._id)
+				table.insert(payload, i)
+			end
+			-- duplicate overwrites in same batch
+			for i = 1, 20 do
+				table.insert(payload, (keys[i] :: any)._id)
+				table.insert(payload, i * 10)
+			end
+			w.serverInst:receive(c1, table.unpack(payload))
+			w.step()
+			expect(
+				calls == 20 and keys[1]() == 10 and keys[20]() == 200,
+				"multi-pair batch deduplicates to last value per key in O(N)"
+			)
+			w.destroy()
+		end
+	end
+)
+
+test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless default guards", function()
+	SyncMod._internal.flushAll()
+	expect(not SyncMod._internal.hasPending(), "idle Sync starts not pending")
+
+	const w1 = world(1)
+	const sig1 = w1.server("DirtyA", 0)
+	w1.joinAll()
+	expect(not SyncMod._internal.hasPending(), "joined world starts clean")
+
+	sig1(1)
+	expect(SyncMod._internal.hasPending(), "server write marks Sync pending")
+
+	w1.serverInst:flush()
+	w1.deliver()
+	expect(
+		not SyncMod._internal.hasPending() and w1.clients[1].sync("DirtyA")() == 1,
+		"flushing clears pending dirty state and replicates"
+	)
+
+	sig1(2)
+	expect(SyncMod._internal.hasPending(), "second write after flush marks dirty again")
+	SyncMod._internal.flushAll()
+	w1.deliver()
+	expect(
+		not SyncMod._internal.hasPending() and w1.clients[1].sync("DirtyA")() == 2,
+		"flushAll drains second write cleanly"
+	)
+
+	if not env.IS_ROBLOX then
+		const w2 = world(1)
+		const sig2 = w2.server("DirtyB", 0)
+		w2.joinAll()
+		local wakes = 0
+		SyncMod._internal.setWake(function()
+			wakes += 1
+		end)
+
+		sig1(3)
+		expect(wakes == 1, "first dirty Sync instance triggers wakeHook")
+		sig2(3)
+		expect(wakes == 1, "second concurrent dirty instance does not re-trigger wakeHook")
+
+		SyncMod._internal.flushAll()
+		w1.deliver()
+		w2.deliver()
+		SyncMod._internal.setWake(nil)
+
+		sig1(4)
+		expect(wakes == 1, "clearing wakeHook stops notifications without error")
+		SyncMod._internal.flushAll()
+		w1.deliver()
+		w2.destroy()
+
+		sert.throws(function()
+			return Flux.Sync.ready
+		end, "needs Roblox")
+		sert.throws(function()
+			return Flux.Sync("NoRoblox", 1)
+		end, "needs Roblox")
+	end
+
+	w1.destroy()
+end)
+
+test("sync · set/update returns, :clear edge cases, stale handle Destroy, :validate, and touched semantics", function()
+	const w = world(2)
+	const c1, c2 = w.clients[1], w.clients[2]
+	const val = w.server("Val", 10)
+	const plain = w.server("Plain", 5)
+	const cfg = w.server("Cfg", 0)
+	const lateSrv = w.server("LateInit")
+	const remoteNil = w.server("RemoteNil", nil)
+	w.joinAll()
+
+	-- 1. set, __call, and update() return values on shared and per-player signals
+	expect(val:set(11) == 11 and val(12) == 12, "SyncSignal:set and call return written value")
+	expect(val:update() == val, "SyncSignal:update() returns self")
+	const p1 = val:of(c1)
+	expect(p1:set(21) == 21 and p1(22) == 22, "PlayerSignal:set and call return written value")
+	expect(p1:update() == p1, "PlayerSignal:update() returns self")
+	w.settle()
+
+	-- 2. :clear edge cases and stale per-player handle Destroy
+	table.clear(w.log)
+	plain:clear(c1)
+	w.step()
+	expect(#w.log == 0, "clearing player with no override sends nothing")
+
+	const oldOwn = plain:of(c1)
+	oldOwn(50)
+	w.settle()
+	table.clear(w.log)
+	plain:clear(c2)
+	w.step()
+	expect(#w.log == 0 and plain:of(c1)() == 50, "clearing non-overridden player leaves another override intact")
+
+	plain:clear(c1)
+	w.settle()
+	const newOwn = plain:of(c1)
+	newOwn(75)
+	w.settle()
+	oldOwn:Destroy()
+	w.settle()
+	expect(
+		plain:of(c1) == newOwn and newOwn() == 75 and c1.sync("Plain")() == 75,
+		"destroying stale per-player handle does not clear newer override"
+	)
+
+	-- 3. :validate(fn, scope?) chaining, safe default "player" reset on omitted scope, and nil disable
+	expect(cfg:validate(function(_, v)
+		return type(v) == "number"
+	end, "global") == cfg, ":validate returns self")
+	c1.sync("Cfg")(5)
+	w.settle()
+	expect(cfg() == 5 and c2.sync("Cfg")() == 5, ":validate enables global writes")
+
+	-- Plain lookup Flux.Sync("Cfg") preserves existing global scope
+	w.server("Cfg")
+	c1.sync("Cfg")(8)
+	w.settle()
+	expect(cfg() == 8 and c2.sync("Cfg")() == 8, "plain Flux.Sync(key) lookup preserves global scope")
+
+	-- Omitting scope on :validate(fn) resets to safe "player" default
+	cfg:validate(function(_, v)
+		return type(v) == "number" and v > 0
+	end)
+	c1.sync("Cfg")(10)
+	w.settle()
+	expect(
+		cfg() == 8 and cfg:of(c1)() == 10 and c2.sync("Cfg")() == 8,
+		":validate(fn) without scope resets write scope to player"
+	)
+
+	-- Re-enabling after :validate(nil) also defaults safely to "player"
+	cfg:validate(function(_, v)
+		return type(v) == "number"
+	end, "global")
+	cfg:validate(nil)
+	c1.sync("Cfg")(20)
+	w.settle()
+	expect(cfg:of(c1)() == 10 and c1.sync("Cfg")() == 10, ":validate(nil) disables client writes")
+	cfg:clear(c1)
+	w.settle()
+
+	cfg:validate(function(_, v)
+		return type(v) == "number"
+	end)
+	c1.sync("Cfg")(25)
+	w.settle()
+	expect(
+		cfg() == 8 and cfg:of(c1)() == 25 and c2.sync("Cfg")() == 8,
+		"re-attaching validator without scope after :validate(nil) stays per-player"
+	)
+
+	-- Repeated Flux.Sync(key, nil, fn) replacing validator without scope resets to "player"
+	cfg:validate(function(_, v)
+		return type(v) == "number"
+	end, "global")
+	cfg:clear(c1)
+	w.settle()
+	w.server("Cfg", nil, function(_, v)
+		return type(v) == "number"
+	end)
+	c1.sync("Cfg")(30)
+	w.settle()
+	expect(
+		cfg() == 8 and cfg:of(c1)() == 30 and c2.sync("Cfg")() == 8,
+		"Flux.Sync(key, nil, fn) without scope resets write scope to player"
+	)
+
+	-- 4. _touched semantics across initial, direct write, late server/client initial, and remote nil
+	const hasInit = w.server("HasInit", 10)
+	w.server("HasInit", 20)
+	expect(hasInit() == 10, "non-nil initial marks signal touched")
+
+	const fresh = w.server("FreshTouched")
+	fresh(7)
+	w.server("FreshTouched", 99)
+	expect(fresh() == 7, "direct write marks signal touched against later initial")
+
+	w.server("LateInit", 5)
+	w.step()
+	expect(c1.sync("LateInit")() == 5, "late server initial replicates to joined clients")
+	w.server("LateInit", 99)
+	expect(lateSrv() == 5, "late initial marks signal touched")
+
+	w.settle()
+	c1.sync("ClientOnlyLate")
+	c1.sync("ClientOnlyLate", 5)
+	expect(not SyncMod._internal.hasPending(), "client late initial does not mark Sync dirty")
+
+	expect(remoteNil() == nil and c1.sync("RemoteNil", "fallback")() == nil, "remote nil marks client entry touched")
+	w.destroy()
+end)
+
+test("sync · validator side effects, yielding thread closure, and rollback/dedup branches", function()
+	-- 1. Cross-signal writes/clears inside validator do not suppress accepted return value
+	do
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
+		const sideGlobal = w.server("SideGlobal", 0)
+		const sideClear = w.server("SideClear", 0)
+		local mainSig: any
+		mainSig = w.server("Main", 0, function(player, v)
+			if type(v) ~= "number" then
+				return false
+			end
+			sideGlobal(v * 2)
+			sideClear:clear(player)
+			mainSig:clear(c2)
+			return true, v
+		end, "global")
+		w.joinAll()
+
+		sideClear:of(c1)(5)
+		mainSig:of(c2)(7)
+		w.settle()
+		c1.sync("Main")(11)
+		w.settle()
+		expect(
+			mainSig() == 11 and sideGlobal() == 22 and sideClear:of(c1)() == 0,
+			"cross-signal write/clear in validator does not suppress accepted return"
+		)
+		w.destroy()
+	end
+
+	-- 2. Yielding validator coroutine is closed to dead
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		local yieldedThread: thread? = nil
+		w.server("Yields", 1, function()
+			yieldedThread = coroutine.running()
+			coroutine.yield()
+			return true
+		end)
+		w.joinAll()
+		env.warnings(function()
+			c1.sync("Yields")(2)
+			w.settle()
+		end)
+		expect(
+			yieldedThread ~= nil and coroutine.status(yieldedThread :: thread) == "dead",
+			"yielding validator thread is closed"
+		)
+		w.destroy()
+	end
+
+	-- 3. Unreliable rollback travels reliably with value payload, and matching value clears rollbackDirty
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		const fast = w.server("Fast", 10, function()
+			return false
+		end, "global"):unreliable(true)
+		w.joinAll()
+
+		table.clear(w.log)
+		c1.sync("Fast")(99)
+		w.settle()
+		local sawReliablePayload = false
+		local sawUnreliable = false
+		for _, entry in w.log do
+			if entry.unreliable then
+				sawUnreliable = true
+			elseif entry.to == c1 and entry.n >= 3 and entry[3] == 10 then
+				sawReliablePayload = true
+			end
+		end
+		expect(
+			sawReliablePayload and not sawUnreliable and c1.sync("Fast")() == 10,
+			"rejected unreliable write rolls back with value over reliable remote only"
+		)
+
+		c1.sync("Fast")(88)
+		flush()
+		c1.inst:flush()
+		w.deliverServer()
+		c1.sync("Fast")(10)
+		flush()
+		c1.inst:flush()
+		w.deliverServer()
+		table.clear(w.log)
+		w.serverInst:flush()
+		w.deliver()
+		expect(
+			#w.log == 1 and w.log[1].to == c1 and w.log[1].n == 1 and fast() == 10,
+			"matching client value clears pending rollbackDirty before flush"
+		)
+		w.destroy()
+	end
+
+	-- 4. applyServer rollback/echo suppression branches across global clamp, overrides, player clamp, and globalDirty
+	do
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
+		const gClamp = w.server("GClamp", 0, function(_, v)
+			return type(v) == "number", math.min(v :: number, 10)
+		end, "global")
+		const pClamp = w.server("PClamp", 0, function(_, v)
+			return type(v) == "number", math.min(v :: number, 10)
+		end, "player")
+		const rej = w.server("Rej", 0, function()
+			return false
+		end, "global")
+		w.joinAll()
+
+		table.clear(w.log)
+		c1.sync("GClamp")(50)
+		flush()
+		c1.inst:flush()
+		w.deliverServer()
+		w.serverInst:flush()
+		w.deliver()
+		expect(
+			#w.log == 2
+				and w.log[1].to == c1
+				and w.log[1].n == 1
+				and w.log[2].to == "all"
+				and c1.sync("GClamp")() == 10
+				and c2.sync("GClamp")() == 10,
+			"unscoped clamped global write uses broadcast without duplicating per-player payload"
+		)
+
+		gClamp:of(c1)(5)
+		w.settle()
+		c1.sync("GClamp")(99)
+		w.settle()
+		expect(
+			gClamp() == 10 and c1.sync("GClamp")() == 5,
+			"clamped global write still rolls overridden caller back to own value"
+		)
+
+		pClamp:of(c1)(10)
+		w.settle()
+		c1.sync("PClamp")(50)
+		w.settle()
+		expect(
+			pClamp:of(c1)() == 10 and c1.sync("PClamp")() == 10,
+			"player-scoped clamp to unchanged value still rolls client back"
+		)
+
+		rej:of(c1)(5)
+		w.settle()
+		rej(1)
+		c1.sync("Rej")(99)
+		flush()
+		c1.inst:flush()
+		w.deliverServer()
+		w.settle()
+		expect(
+			rej() == 1 and c1.sync("Rej")() == 5 and c2.sync("Rej")() == 1,
+			"rejected write during globalDirty still rolls overridden player back"
+		)
+		w.destroy()
+	end
+end)
+
+test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases", function()
+	-- 1. Malformed link entries are skipped cleanly
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		c1.inst:receive({ [123] = { "BadId", 1 }, badVal = "not-a-table", ok = { "GoodKey", 42 } }, true)
+		expect(c1.sync.get("BadId") == nil and c1.sync.get("GoodKey")() == 42, "malformed link entries skipped cleanly")
+		w.destroy()
+	end
+
+	-- 2. pendingLink clears after link so subsequent server updates apply
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		w.joinAll()
+		const cLate = c1.sync("ParkedKey", 0)
+		cLate(42)
+		c1.inst:flush()
+		const sLate = w.server("ParkedKey", 0, function(_, v)
+			return type(v) == "number"
+		end)
+		w.settle()
+		expect(cLate() == 42 and sLate:of(c1)() == 42, "parked write delivers on announce")
+		sLate:of(c1)(99)
+		w.settle()
+		expect(cLate() == 99, "future server updates apply after pendingLink clears")
+		w.destroy()
+	end
+
+	-- 3. Announce dedup (unscoped & scoped), per-player unreliable delivery, and ackDirty clearing
+	do
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
+		w.joinAll()
+
+		table.clear(w.log)
+		const a1 = w.server("AnnUnscoped", 1)
+		a1:of(c1)(2)
+		a1:clear(c1)
+		w.step()
+		expect(
+			#w.log == 1 and w.log[1].to == "all" and c1.sync("AnnUnscoped")() == 1,
+			"unscoped announce clears redundant playerDirty"
+		)
+
+		table.clear(w.log)
+		const a2 = w.server("AnnScoped", 1)
+		a2:of(c1)(2)
+		a2(10)
+		w.step()
+		expect(
+			#w.log == 2 and c1.sync("AnnScoped")() == 2 and c2.sync("AnnScoped")() == 10,
+			"scoped announce sends once per player without duplicate follow-up packets"
+		)
+
+		const uOwn = w.server("UnrelOwn", 0):unreliable(true)
+		w.settle()
+		table.clear(w.log)
+		uOwn:of(c1)(42)
+		w.step()
+		expect(
+			c1.sync("UnrelOwn")() == 42 and #w.log == 1 and w.log[1].unreliable == true and w.log[1].to == c1,
+			"per-player unreliable write delivers over unreliable FireClient"
+		)
+
+		const ackSig = w.server("AckSig", 0, function()
+			return true
+		end, "global")
+		w.settle()
+		c1.sync("AckSig")(1)
+		w.settle()
+		table.clear(w.log)
+		ackSig:of(c2)(5)
+		w.step()
+		expect(#w.log == 1 and w.log[1].to == c2, "cleared ackDirty does not send spurious ACK on next frame")
+		w.destroy()
+	end
+
+	-- 4. Server created without a separate unreliable remote falls back to reliable remote
+	do
+		const toClient: { any } = {}
+		const toServer: { any } = {}
+		local clientInst: any
+		const player = { Name = "FallbackPlayer" }
+		const srvNs, srvInst = create(true, {
+			FireClient = function(_, _p, ...)
+				table.insert(toClient, table.pack(...))
+			end,
+			FireAllClients = function(_, ...)
+				table.insert(toClient, table.pack(...))
+			end,
+		}, nil)
+		const cliNs, cliInst = create(false, {
+			FireServer = function(_, ...)
+				table.insert(toServer, table.pack(player, ...))
+			end,
+		})
+		clientInst = cliInst
+		const uSig = srvNs("FallbackUnrel", 1):unreliable(true)
+		clientInst:start()
+		while #toServer > 0 do
+			const msg = table.remove(toServer, 1)
+			srvInst:receive(table.unpack(msg, 1, msg.n))
+		end
+		while #toClient > 0 do
+			const msg = table.remove(toClient, 1)
+			clientInst:receive(table.unpack(msg, 1, msg.n))
+		end
+		uSig(7)
+		srvInst:flush()
+		while #toClient > 0 do
+			const msg = table.remove(toClient, 1)
+			clientInst:receive(table.unpack(msg, 1, msg.n))
+		end
+		expect(cliNs("FallbackUnrel")() == 7, "unreliable signal falls back to reliable remote when unreliable is nil")
+		srvInst:destroy()
+		clientInst:destroy()
+	end
+
+	-- 5. Exact 256-pair flush updates sent stamp and 257 pairs chunk into exactly 2 packets
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		for i = 1, 256 do
+			w.server(`P{i}`, 0, function()
+				return true
+			end, "global")
+		end
+		const extra = w.server("Extra", 0, function()
+			return true
+		end, "global")
+		w.joinAll()
+
+		table.clear(w.toServer)
+		for i = 1, 256 do
+			c1.sync(`P{i}`)(i)
+		end
+		flush()
+		c1.inst:flush()
+		expect(
+			#w.toServer == 1 and (c1.inst :: any).sent == 1,
+			"exact 256-pair flush sends 1 packet and advances sent stamp"
+		)
+
+		c1.sync("Extra")(99)
+		flush()
+		c1.inst:flush()
+		w.deliverServer()
+		extra(5)
+		w.serverInst:flush()
+		w.deliver()
+		expect(c1.sync("Extra")() == 99, "stale broadcast after 256-pair ack does not overwrite newer client write")
+		w.settle()
+		expect(extra() == 99 and c1.sync("Extra")() == 99, "second client packet applies cleanly")
+
+		table.clear(w.toServer)
+		for i = 1, 256 do
+			c1.sync(`P{i}`)(i + 1)
+		end
+		c1.sync("Extra")(100)
+		flush()
+		c1.inst:flush()
+		expect(#w.toServer == 2, "257 dirty client updates chunk into exactly 2 packets")
+		w.settle()
+		w.destroy()
+	end
+
+	-- 6. playerRemoving clears pre-populated ackDirty, playerDirty, and rollbackDirty
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		const relSig = w.server("LeaveRel", 0, function()
+			return true
+		end)
+		w.server("LeaveUnrel", 0, function()
+			return false
+		end):unreliable(true)
+		w.joinAll()
+
+		relSig:of(c1)(5)
+		c1.sync("LeaveUnrel")(99)
+		flush()
+		c1.inst:flush()
+		w.deliverServer()
+		expect(
+			w.serverInst.ackDirty[c1] == true
+				and w.serverInst.playerDirty[c1] ~= nil
+				and w.serverInst.rollbackDirty[c1] ~= nil,
+			"all three per-player dirty maps populated before leave"
+		)
+		w.serverInst:playerRemoving(c1)
+		expect(
+			w.serverInst.ackDirty[c1] == nil
+				and w.serverInst.playerDirty[c1] == nil
+				and w.serverInst.rollbackDirty[c1] == nil,
+			"playerRemoving clears ackDirty, playerDirty, and rollbackDirty"
+		)
+		w.destroy()
+	end
+end)
+
+test("sync · pre-handshake client writes do not spin dirty flag and wake once handshake completes", function()
+	const w = world(1)
+	const c1 = w.clients[1]
+	const serverVal = w.server("PreJoin", 0, function()
+		return true
+	end, "global")
+	w.serverInst:flush()
+	expect(not SyncMod._internal.hasPending(), "baseline Sync dirtyCount is 0")
+
+	local wakes = 0
+	SyncMod._internal.setWake(function()
+		wakes += 1
+	end)
+	const ok, err = pcall(function()
+		const clientVal = c1.sync("PreJoin", 0)
+		clientVal(42)
+		expect(not (c1.inst :: any)._dirty, "pre-handshake client write does not mark sync dirty")
+		expect(not SyncMod._internal.hasPending(), "pre-handshake client write keeps global dirtyCount at 0")
+		expect(wakes == 0, "pre-handshake client write does not fire wakeHook")
+
+		c1.inst:flush()
+		expect(not (c1.inst :: any)._dirty and #w.toServer == 0, "pre-handshake flush stays clean and sends nothing")
+
+		c1.inst:start()
+		w.deliver()
+		expect((c1.inst :: any).joined == true, "handshake marks client joined")
+		expect((c1.inst :: any)._dirty == true, "handshake marks client dirty when outDirty is non-empty")
+		expect(SyncMod._internal.hasPending(), "handshake increments dirtyCount for queued pre-join writes")
+		expect(wakes >= 1, `handshake fires wakeHook for queued pre-join writes, got {wakes}`)
+
+		w.settle()
+		expect(serverVal() == 42 and clientVal() == 42, "pre-handshake client write replicates after handshake")
+		expect(not (c1.inst :: any)._dirty and not SyncMod._internal.hasPending(), "dirty state clears after flush")
+	end)
+	SyncMod._internal.setWake(nil)
+	w.destroy()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("sync · ready signal rejects direct Destroy", function()
+	const w = world(1)
+	const c1 = w.clients[1]
+	const ok, err = pcall(function()
+		(c1.sync.ready :: any):Destroy()
+	end)
+	w.destroy()
+	expect(
+		not ok and string.find(tostring(err), "cannot be destroyed directly", 1, true) ~= nil,
+		`expected ready:Destroy() error, got {err}`
+	)
+end)
+
+test(
+	"sync · server chunks large reliable/unreliable bursts without wedging and read-only :of skips redundant send",
+	function()
+		const w = world(1)
+		const c1 = w.clients[1]
+
+		-- Read-only :of(player) on a clean signal should not fire a redundant packet
+		const cleanSig = w.server("CleanSig", 7)
+		w.joinAll()
+		const beforeReads = #w.log
+		const perPlayer = cleanSig:of(c1)
+		expect.eq(perPlayer(), 7, "read-only :of reads shared initial value")
+		w.step()
+		expect.eq(#w.log, beforeReads, "read-only :of on clean signal sends zero redundant packets")
+
+		-- Large server burst (> 256 pairs) chunks cleanly without unpack overflow or wedging
+		const sigs = {}
+		for i = 1, 300 do
+			sigs[i] = w.server(`Bulk{i}`, 0)
+		end
+		w.step()
+		for i = 1, 300 do
+			sigs[i](i)
+		end
+		w.step()
+		expect.eq(c1.sync("Bulk1")(), 1, "first bulk signal synced")
+		expect.eq(c1.sync("Bulk300")(), 300, "last bulk signal synced across chunks")
+
+		-- Unreliable burst (> 32 pairs) chunks into smaller unreliable packets
+		const unrelSigs = {}
+		for i = 1, 40 do
+			unrelSigs[i] = w.server(`Unrel{i}`, 0):unreliable()
+		end
+		w.step()
+		const beforeUnrel = #w.log
+		for i = 1, 40 do
+			unrelSigs[i](i * 2)
+		end
+		w.step()
+		expect.eq(c1.sync("Unrel40")(), 80, "chunked unreliable signals arrive intact")
+		expect(#w.log >= beforeUnrel + 2, "40 unreliable updates split across multiple packets")
+
 		w.destroy()
 	end
 )

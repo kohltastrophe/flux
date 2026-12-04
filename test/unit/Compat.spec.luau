@@ -1,12 +1,12 @@
 --!nonstrict
-local env = if game ~= nil
+const env = if game ~= nil
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
-local Compat, Flux, sert = env.Compat, env.Flux, env.sert
+const Compat, Flux, sert = env.Compat, env.Flux, env.sert
 
-local test = sert.test
-local expect = sert
-local Clock = Flux.Clock
+const test = sert.test
+const expect = sert
+const Clock = Flux.Clock
 
 test("compat · no synthetic datatype fallbacks are shipped", function()
 	expect.eq((Compat :: any)._fallbacks, nil, "Compat._fallbacks must not exist")
@@ -43,7 +43,7 @@ test("compat · typeof and getService delegate to the active environment", funct
 end)
 
 test("compat · task delegates to Clock and warn/traceback preserve custom values", function()
-	local seen = {}
+	const seen = {}
 	Compat.setWarnHook(function(message)
 		table.insert(seen, message)
 	end)
@@ -52,12 +52,12 @@ test("compat · task delegates to Clock and warn/traceback preserve custom value
 	expect.eq(#seen, 1)
 	expect.eq(seen[1], "alpha 123 true")
 
-	local customErr = { code = "E_TEST" }
+	const customErr = { code = "E_TEST" }
 	expect.eq(Compat.traceback(customErr, 1), customErr, "non-string errors pass through unchanged")
-	local formatted = Compat.traceback("boom", 1)
+	const formatted = Compat.traceback("boom", 1)
 	expect(type(formatted) == "string" and string.find(formatted, "boom", 1, true) ~= nil, "string errors keep message")
 
-	local wasManual = Clock.isManual()
+	const wasManual = Clock.isManual()
 	Clock.manual(true)
 	Clock.reset()
 	local ran = false
@@ -72,14 +72,14 @@ test("compat · task delegates to Clock and warn/traceback preserve custom value
 	end
 end)
 
-test("compat · requireRoblox and robloxStubs enforce Roblox boundaries", function()
+test("compat · requireRoblox enforces Roblox boundaries", function()
 	-- When Compat.Instance is present, requireRoblox returns cleanly
 	Compat.requireRoblox("Flux.test")
 
 	if game == nil then
-		local prevInstance = Compat.Instance
+		const prevInstance = Compat.Instance
 		Compat.Instance = nil
-		local ok, err = pcall(function()
+		const ok, err = pcall(function()
 			Compat.requireRoblox("Flux.test")
 		end)
 		Compat.Instance = prevInstance
@@ -90,12 +90,18 @@ test("compat · requireRoblox and robloxStubs enforce Roblox boundaries", functi
 		)
 	end
 
-	local stubs = Compat.robloxStubs("Flux.Mock", { "alpha", "beta" })
-	expect.eq(table.isfrozen(stubs), true, "robloxStubs returns a frozen table")
-	expect.throws(function()
-		stubs.alpha()
-	end, "Flux.Mock.alpha requires a Roblox environment")
-	expect.throws(function()
-		stubs.beta()
-	end, "Flux.Mock.beta requires a Roblox environment")
+	const c = Compat.Content
+	expect(c ~= nil and c.none ~= nil, "Compat.Content exposes Content.none")
+	const uriA = c.fromUri("rbxassetid://12345")
+	const uriB = c.fromAssetId(12345)
+	expect.eq(uriA, uriB, "Content.fromUri and Content.fromAssetId match")
+	expect.eq(uriA.Uri, "rbxassetid://12345", "Content.Uri exposes asset string")
+	const emptyUri = c.fromUri("")
+	expect.eq(emptyUri, c.none, "Content.fromUri('') matches Content.none")
+	const obj = if env.IS_ROBLOX then Instance.new("Folder") else { id = 1 } :: any
+	const fromObj = c.fromObject(obj)
+	expect(fromObj.Object == obj, "Content.fromObject preserves Object reference")
+	if env.IS_ROBLOX and typeof(obj) == "Instance" then
+		(obj :: Instance):Destroy()
+	end
 end)

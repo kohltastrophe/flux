@@ -5,23 +5,33 @@
 	`any`, and `_Prop` / `__EVENT` listeners receive the property's value. Lint type-checks this file; it is never run.
 ]]
 
-local Flux = require("../../src")
+const Flux = require("../../src")
 
-local box = Instance.new("TextBox")
+const box = Instance.new("TextBox")
 
-local text: Flux.Node<string> = Flux.property(box, "Text")
-local size: Flux.Node<Vector2> = Flux.property(box, "AbsoluteSize")
-local parent: Flux.Node<Instance?> = Flux.property(box, "Parent")
-local tagged: Flux.Node<boolean> = Flux.property(box, "#Focused")
-local taggedPrefix: Flux.Node<boolean> = Flux.property(box, "_tag_Focused")
-local _name: string = Flux.property(box, "Name"):get()
-local _health: number = Flux.property(box, "$Health"):get() -- an attribute is `any`
-local _healthPrefix: number = Flux.property(box, "_attr_Health"):get()
-local _terse: number = Flux(box, "Text"):get() -- `Flux(instance, prop)` stays untyped
+const text: Flux.Node<string> = Flux.property(box, "Text")
+const size: Flux.Node<Vector2> = Flux.property(box, "AbsoluteSize")
+const parent: Flux.Node<Instance?> = Flux.property(box, "Parent")
+const borderMode: Flux.Node<Enum.BorderMode> = Flux.property(box, "BorderMode")
+const selObj: Flux.Node<GuiObject?> = Flux.property(box, "SelectionImageObject")
+const tagged: Flux.Node<boolean> = Flux.property(box, "#Focused")
+const taggedPrefix: Flux.Node<boolean> = Flux.property(box, "_tag_Focused")
+const _name: string = Flux.property(box, "Name"):get()
+const _health: number = Flux.property(box, "$Health"):get() -- an attribute is `any`
+const _healthPrefix: number = Flux.property(box, "_attr_Health"):get()
+const _terse: string = Flux(box, "Text"):get()
 
 Flux.edit(box)({
+	BorderMode = Flux.signal(Enum.BorderMode.Inset),
+	SelectionImageObject = Flux.signal(nil :: GuiObject?),
 	_Text = function(_value: string) end,
 	_AbsoluteSize = function(_value: Vector2) end,
+	__TAG = {
+		"Static",
+		Focused = true,
+		Cond = Flux.signal(false),
+		Active = Flux.model(Flux.signal(true)),
+	},
 	__EVENT = {
 		Text = function(_value: string) end,
 		AbsoluteSize = function(_value: Vector2) end, -- read-only properties have listeners too
@@ -35,76 +45,299 @@ Flux.edit(box)({
 	FocusLost = function() end, -- signals connect at the top level
 })
 
-assert(text:peek() == box.Text)
+assert(text:peek() == box.Text and taggedPrefix:peek() == false and _healthPrefix == nil)
 
-local unionTarget: TextButton | TextLabel = Instance.new("TextButton")
-local unionText: Flux.Node<string> = Flux.property(unionTarget, "Text")
+const unionTarget: TextButton | TextLabel = Instance.new("TextButton")
+const unionText: Flux.Node<string> = Flux.property(unionTarget, "Text")
 Flux.edit(unionTarget)({
 	Text = "Union",
 })
 
-local dynamicClass: string = "Frame"
-local dynamicInst: Instance = Flux.new(dynamicClass)({ Name = "Dynamic" })
+const dynamicClass: string = "Frame"
+const dynamicInst: Instance = Flux.new(dynamicClass)({ Name = "Dynamic" })
 assert(dynamicInst.Name == "Dynamic")
 
-local Type = require("../../src/Type")
+const Type = require("../../src/Type")
 
-local _mergedFrame: Frame = Flux.new("Frame")(Flux.merge({ Name = "Merged" }, { ZIndex = 2 }))
-local _mergedFrozen: Frame = Flux.new("Frame")(Flux.merge(table.freeze({ Name = "Frozen" }), { ZIndex = 3 }))
+const _mergedFrame: Frame = Flux.new("Frame")(Flux.merge({ Name = "Merged" }, { ZIndex = 2 }))
+const _mergedFrozen: Frame = Flux.new("Frame")(Flux.merge(table.freeze({ Name = "Frozen" }), { ZIndex = 3 }))
 
-local function _checkUnionAndSubclass(
+const function _checkUnionAndSubclass(
 	unionProps: Type.Properties<Frame | TextLabel>,
 	btnProps: Type.Properties<TextButton>
 )
-	local _bg: Flux.Reactive<Color3>? = unionProps.BackgroundColor3
-	local _text: Flux.Reactive<string>? = btnProps.Text
+	const _bg: Flux.PropValue<Color3>? = unionProps.BackgroundColor3
+	const _text: Flux.PropValue<string>? = btnProps.Text
 	return _bg, _text
 end
 
-local NULLABLE_OWN = {
+const NULLABLE_OWN = {
 	tag = Flux.prop(nil :: string?),
 	opt = Flux.prop() :: Flux.Reactive<number>?,
 }
-local nullableOwn, nullableRest =
+const nullableOwn, nullableRest =
 	Flux.split({ Name = "N", tag = "abc" } :: Flux.Props<"Frame", typeof(NULLABLE_OWN)>, NULLABLE_OWN)
-local _tagVal: string? = nullableOwn.tag
-local _optVal: Flux.Reactive<number>? = nullableOwn.opt
-local _restName: Flux.Reactive<string>? = nullableRest.Name
+const _tagVal: string? = nullableOwn.tag
+const _optVal: Flux.Reactive<number>? = nullableOwn.opt
+const _restName: Flux.PropValue<string>? = nullableRest.Name
 
-local _onComputed: Flux.Node<number> = Flux.computed(Flux.on(Flux.signal(1), function(v: number): number
+const _onComputed: Flux.Node<number> = Flux.computed(Flux.on(Flux.signal(1), function(v: number): number
 	return v + 1
 end))
-local _refFrameSignal = Flux.signal(nil :: Frame?)
-local _refInstanceSignal = Flux.signal(nil :: Instance?)
-local _withTypedRefs = Flux.new("Frame")({
+const _refFrameSignal = Flux.signal(nil :: Frame?)
+const _refInstanceSignal = Flux.signal(nil :: Instance?)
+const _withTypedRefs = Flux.new("Frame")({
 	__REF = _refFrameSignal,
 	LayoutOrder = _onComputed,
 })
-local _withInstanceRef = Flux.new("Frame")({ __REF = _refInstanceSignal })
-local _withCallbackRef = Flux.new("Frame")({
+const _withInstanceRef = Flux.new("Frame")({ __REF = _refInstanceSignal })
+const _withCallbackRef = Flux.new("Frame")({
 	__REF = function(frame: Frame)
-		local _ = frame.BackgroundTransparency
+		const _ = frame.BackgroundTransparency
 	end,
 })
-local _tweenCfg: Flux.TweenConfig = { Time = 0.25, DelayTime = 0.1 }
-local _phase: Flux.ClockPhase = "RenderStepped"
-local _scaleMode: Flux.ScaleMode = "width"
-local _bps: Flux.Breakpoints = { phone = 600, tablet = 900 }
-local _respCfg: Flux.ResponsiveConfig = {
+const _tweenCfg: Flux.TweenConfig = { Time = 0.25, DelayTime = 0.1 }
+const _phase: Flux.ClockPhase = "RenderStepped"
+const _scaleMode: Flux.ScaleMode = "width"
+const _bps: Flux.Breakpoints = { phone = 600, tablet = 900 }
+const _respCfg: Flux.ResponsiveConfig = {
 	reference = Vector2.new(1920, 1080),
 	mode = "min",
 	min = 0.75,
 	max = 1.5,
 	breakpoints = _bps,
 }
-local _respPartial: Flux.ResponsivePartialConfig = { mode = "width", min = 0.5 }
+const _respPartial: Flux.ResponsivePartialConfig = { mode = "width", min = 0.5 }
+
+const _layoutList: { Instance } = {}
+table.insert(_layoutList, Flux.gradient({}))
+table.insert(_layoutList, Flux.stroke({}))
+const _hoverCheckFrame = Flux.new("Frame")({
+	NextSelectionLeft = Flux.computed(function(): GuiObject?
+		return nil
+	end),
+})
+
+type RoleName =
+	"primary"
+	| "onPrimary"
+	| "primaryContainer"
+	| "onPrimaryContainer"
+	| "secondary"
+	| "onSecondary"
+	| "secondaryContainer"
+	| "onSecondaryContainer"
+	| "tertiary"
+	| "onTertiary"
+	| "surface"
+	| "onSurface"
+	| "surfaceVariant"
+	| "onSurfaceVariant"
+	| "outline"
+	| "outlineVariant"
+	| "error"
+	| "onError"
+
+const SPLIT_OWN = Flux.own({
+	role = Flux.prop("surface" :: Flux.Reactive<RoleName>),
+	color = Flux.prop() :: Flux.Reactive<RoleName | Color3>?,
+	variant = Flux.prop() :: Flux.Reactive<"small" | "medium" | "large" | "center">?,
+	disabled = Flux.prop(false :: Flux.Reactive<boolean>),
+})
+const function _SplitUnionComp(props: Flux.Props<"Frame", typeof(SPLIT_OWN)>): Frame
+	const own, rest = Flux.split(props, SPLIT_OWN)
+	return Flux.new("Frame")({
+		rest,
+		{ Name = own.role },
+	})
+end
+
+type LargeRole =
+	"r01"
+	| "r02"
+	| "r03"
+	| "r04"
+	| "r05"
+	| "r06"
+	| "r07"
+	| "r08"
+	| "r09"
+	| "r10"
+	| "r11"
+	| "r12"
+	| "r13"
+	| "r14"
+	| "r15"
+	| "r16"
+	| "r17"
+	| "r18"
+	| "r19"
+	| "r20"
+	| "r21"
+	| "r22"
+	| "r23"
+	| "r24"
+	| "r25"
+	| "r26"
+	| "r27"
+	| "r28"
+	| "r29"
+	| "r30"
+	| "r31"
+	| "r32"
+	| "r33"
+	| "r34"
+	| "r35"
+	| "r36"
+	| "r37"
+	| "r38"
+	| "r39"
+	| "r40"
+	| "r41"
+	| "r42"
+	| "r43"
+	| "r44"
+	| "r45"
+	| "r46"
+	| "r47"
+	| "r48"
+	| "r49"
+	| "r50"
+	| "r51"
+	| "r52"
+	| "r53"
+	| "r54"
+	| "r55"
+	| "r56"
+	| "r57"
+	| "r58"
+	| "r59"
+	| "r60"
+	| "r61"
+	| "r62"
+	| "r63"
+	| "r64"
+	| "r65"
+	| "r66"
+	| "r67"
+	| "r68"
+	| "r69"
+	| "r70"
+	| "r71"
+	| "r72"
+	| "r73"
+	| "r74"
+	| "r75"
+	| "r76"
+	| "r77"
+	| "r78"
+	| "r79"
+
+const LARGE_CHILD_OWN = Flux.own({
+	color = Flux.prop() :: Flux.Reactive<LargeRole | Color3>?,
+})
+const function _LargeChild(props: Flux.Props<"Frame", typeof(LARGE_CHILD_OWN)>): Frame
+	const own, rest = Flux.split(props, LARGE_CHILD_OWN)
+	return Flux.new("Frame")({ rest, { Name = own.color and "c" or "d" } })
+end
+
+const LARGE_OWN = Flux.own({
+	color = Flux.prop() :: Flux.Reactive<LargeRole | Color3>?,
+	size = Flux.prop() :: number?,
+})
+const function _SplitLargeUnionComp(props: Flux.Props<"Frame", typeof(LARGE_OWN)>): Frame
+	const own, rest = Flux.split(props, LARGE_OWN)
+	const _s: number = own.size or 18
+	const _r: Flux.PropValue<string>? = rest.Name
+	return Flux.new("Frame")({
+		rest,
+		_LargeChild({ color = own.color or "r01" :: LargeRole }),
+		{ Size = UDim2.fromOffset(_s, _s) },
+	})
+end
+
+const _singleCleanFrame = Flux.new("Frame")({ __CLEAN = function() end })
+const _cleanConn = box.Changed:Connect(function() end)
+const _cleanArrayFrame = Flux.new("Frame")({
+	__CLEAN = { function() end, _cleanConn, { function() end } },
+})
+const _condFlag: boolean = true
+const _nestedKids: { Frame } = { Flux.new("Frame")({}) }
+const _stylePreset = { Name = "Preset" }
+const _richChildrenFrame = Flux.new("Frame")({
+	if _condFlag then Flux.new("Frame")({}) else nil,
+	_nestedKids,
+	_stylePreset,
+	table.freeze({ Flux.new("Frame")({}) }),
+	Flux.Find.Child("Title")({ Text = "Hi" }),
+	table.freeze({ Name = "FrozenNested" }),
+	{ Name = "InlineNested" },
+	Flux.merge({ Name = "A" }, { ZIndex = 2 }),
+	function(inst: Instance)
+		const _ = inst.Name
+	end,
+	function(frame: Frame)
+		const _ = frame.BackgroundTransparency
+	end,
+})
+const _partialBp = Flux.Responsive.breakpointOf({ breakpoints = { phone = 500 } })
+const SPLIT_OWN_DEF = Flux.own({
+	gap = Flux.prop(8),
+	label = Flux.prop() :: Flux.Reactive<string>,
+})
+const function _SplitOwnOptional(props: Flux.Props<"Frame", typeof(SPLIT_OWN_DEF)>?): Frame
+	const own, rest = Flux.splitOwn(props, SPLIT_OWN_DEF)
+	const _g: number = own.gap
+	const _l: Flux.Reactive<string>? = own.label
+	return Flux.new("Frame")(rest)
+end
+
+-- Dynamic class names, strict Find class selectors, Flux.property prefixes, Flux(...) overloads, Model/PropValue, and children
+const dynClass: string = "Frame"
+const _dynInst: Instance = Flux.new(dynClass)({ Name = "Dyn" })
+const _findChildClass = Flux.Find.ChildClass("TextButton")({ Text = "Go" })
+const _findChildIsA = Flux.Find.ChildIsA("GuiObject")({ Visible = true })
+const _findAncClass = Flux.Find.AncestorClass("ScreenGui")({ Enabled = true })
+const _findAncIsA = Flux.Find.AncestorIsA("BasePart")({ Anchored = true })
+const _findDynClass = Flux.Find.ChildClass(dynClass)({ Name = "DynFound" })
+const dynProp: string = "Name"
+const _attrProp: Flux.Node<unknown> = Flux.property(box, "$Title")
+const _attrPrefixProp: Flux.Node<unknown> = Flux.property(box, "_attr_Score")
+const _tagPrefixProp: Flux.Node<boolean> = Flux.property(box, "_tag_Hot")
+const _dynPropNode: Flux.Node<unknown> = Flux.property(box, dynProp)
+const _fluxNum: Flux.Node<number> = Flux(42)
+const _fluxFn: Flux.Node<string> = Flux(function()
+	return "hi"
+end)
+const _fluxText: Flux.Node<string> = Flux(box, "Text")
+const _strSig = Flux.signal("hello")
+const _boolSig = Flux.signal(true)
+const _strModel: Flux.Model<string> = Flux.model(_strSig)
+const _modelNode: Flux.State<string>? = Flux.modelNode(_strModel)
+const _propValStatic: Flux.PropValue<string> = "static"
+const _propValModel: Flux.PropValue<string> = _strModel
+const _frozenNested = table.freeze({ Name = "FrozenChild" })
+const _modelBox = Flux.new("TextBox")({
+	Text = _strModel,
+	__TAG = { Active = Flux.model(_boolSig) },
+	Flux.new("Frame")({}),
+	function(inst: TextBox)
+		inst.Name = "Actioned"
+	end,
+	_frozenNested,
+	{ { Flux.new("Folder")({}) }, Flux.new("Frame")({}) },
+	Flux.portal(Flux.new("Folder")({}), Flux.new("Frame")({})),
+	Flux.Find.ChildClass("Frame")({ Name = "FoundChild" }),
+	Flux.padding({ x = 12, top = 8, bottom = 8 }),
+})
 
 return {
 	text,
 	size,
 	parent,
+	borderMode,
+	selObj,
 	tagged,
-	taggedPrefix,
 	unionText,
 	_mergedFrame,
 	_mergedFrozen,
@@ -122,4 +355,28 @@ return {
 	_bps,
 	_respCfg,
 	_respPartial,
+	_layoutList,
+	_hoverCheckFrame,
+	_SplitUnionComp,
+	_SplitLargeUnionComp,
+	_singleCleanFrame,
+	_partialBp,
+	_SplitOwnOptional,
+	_dynInst,
+	_findChildClass,
+	_findChildIsA,
+	_findAncClass,
+	_findAncIsA,
+	_findDynClass,
+	_attrProp,
+	_attrPrefixProp,
+	_tagPrefixProp,
+	_dynPropNode,
+	_fluxNum,
+	_fluxFn,
+	_fluxText,
+	_modelNode,
+	_propValStatic,
+	_propValModel,
+	_modelBox,
 }

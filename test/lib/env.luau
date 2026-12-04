@@ -1,25 +1,23 @@
 --!nonstrict
-local IS_ROBLOX = game ~= nil
+const IS_ROBLOX = game ~= nil
 
 local Flux
 local Compat
-local Interact
 local sert
 local engine
 local bridge: () -> () = nil :: any
 if IS_ROBLOX then
-	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	const ReplicatedStorage = game:GetService("ReplicatedStorage")
 	Flux = require(ReplicatedStorage:WaitForChild("Flux")) :: any
 	Compat = require(ReplicatedStorage.Flux:WaitForChild("Compat")) :: any
-	Interact = require(ReplicatedStorage.Flux:WaitForChild("Interact")) :: any
 	sert = require(ReplicatedStorage:WaitForChild("sert")) :: any
 else
 	-- Headless: a sert.env engine on Flux's own manual clock, handed to Compat before Flux loads (Responsive reads
 	-- the services at module load). Its Instances, services and RunService stand in for the engine's; its game is
 	-- never the global `game`, so Flux keeps its headless Compat and Clock paths.
 	sert = require("@sert") :: any
-	(require("@sert/engine/datatypes") :: any).installGlobals()
-	local HeadlessClock = require("../../src/Clock") :: any
+	sert.env.installGlobals()
+	const HeadlessClock = require("../../src/Clock").Clock :: any
 	Compat = require("../../src/Compat") :: any
 	engine = sert.env.new({
 		isClient = true,
@@ -34,29 +32,7 @@ else
 			cancel = HeadlessClock.cancel,
 		},
 	})
-	for _, key in
-		{
-			"typeof",
-			"Color3",
-			"UDim",
-			"UDim2",
-			"Vector2",
-			"Vector3",
-			"CFrame",
-			"Rect",
-			"NumberRange",
-			"Font",
-			"TweenInfo",
-			"Enum",
-			"ColorSequence",
-			"ColorSequenceKeypoint",
-			"NumberSequence",
-			"NumberSequenceKeypoint",
-		}
-	do
-		Compat[key] = sert.env[key]
-	end
-	Compat.Instance = engine.Instance
+	engine:bindCompat(Compat)
 	Compat.services = engine.services
 	-- The engine's RunService phases run in Flux's Heartbeat; Clock.reset drops subscribers, so env.reset re-bridges.
 	function bridge()
@@ -66,12 +42,11 @@ else
 	end
 	bridge()
 	Flux = require("../../src") :: any
-	Interact = require("../../src/Interact") :: any
 end
 
-local Clock = Flux.Clock
+const Clock = Flux.Clock
 
-local env = {
+const env = {
 	IS_ROBLOX = IS_ROBLOX,
 	Flux = Flux,
 	Compat = Compat,
@@ -106,7 +81,7 @@ function env.frame(dt: number?)
 end
 
 function env.frames(done: () -> boolean, count: number?): boolean
-	local limit = count or 60
+	const limit = count or 60
 	for _ = 1, limit do
 		if done() then
 			return true
@@ -120,9 +95,9 @@ function env.mountUi(parent: any, viewport: Vector2): (any, () -> ())
 	if IS_ROBLOX then
 		return parent, function() end
 	end
-	local prevViewport = engine.workspace.CurrentCamera.ViewportSize
+	const prevViewport = engine.workspace.CurrentCamera.ViewportSize
 	engine:setViewport(viewport)
-	local screen = engine.Instance.new("ScreenGui")
+	const screen = engine.Instance.new("ScreenGui")
 	screen.IgnoreGuiInset = true
 	screen.Parent = engine.LocalPlayer.PlayerGui
 	return screen, function()
@@ -132,23 +107,23 @@ function env.mountUi(parent: any, viewport: Vector2): (any, () -> ())
 end
 
 function env.expectSpacing(elements: { GuiObject }, axis: "X" | "Y", expectedGap: number, tolerance: number?)
-	local rectOf = sert.roblox.Layout.geometry.rect
-	local eps = tolerance or 1
+	const rectOf = sert.roblox.Layout.geometry.rect
+	const eps = tolerance or 1
 	for i = 2, #elements do
-		local prev = rectOf(elements[i - 1])
-		local cur = rectOf(elements[i])
-		local gap = if axis == "X" then cur.x - (prev.x + prev.w) else cur.y - (prev.y + prev.h)
+		const prev = rectOf(elements[i - 1])
+		const cur = rectOf(elements[i])
+		const gap = if axis == "X" then cur.x - (prev.x + prev.w) else cur.y - (prev.y + prev.h)
 		sert.near(gap, expectedGap, eps, `{elements[i - 1].Name} -> {elements[i].Name} {axis} spacing`)
 	end
 end
 
 function env.warnings(fn: () -> ()): { string }
 	assert(type(fn) == "function", "env.warnings expects a function")
-	local messages = {}
+	const messages = {}
 	Compat.setWarnHook(function(message: string)
 		table.insert(messages, message)
 	end)
-	local ok, err = pcall(fn)
+	const ok, err = pcall(fn)
 	Compat.setWarnHook(nil)
 	if not ok then
 		error(err, 0)
@@ -182,21 +157,17 @@ end
 
 -- Probe helpers for global reactive state quiescence
 function env.idle(targetFlux: any?, expectOpts: { contexts: { { context: any, default: any } }? }?): string?
-	local F = targetFlux or Flux
+	const F = targetFlux or Flux
 	if F.getOwner() ~= nil then
 		return "an owner leaked: Flux.getOwner() is not nil at top level"
-	elseif F.isReactive() then
-		return "a reaction leaked: Flux.isReactive() is true at top level"
-	end
-	F.retrack()
-	if F.isReactive() then
-		return "a suspended reaction leaked: Flux.retrack() at top level resumed tracking"
+	elseif F.isTracking() then
+		return "a reaction leaked: Flux.isTracking() is true at top level"
 	elseif pcall(F.cleanup, function() end) then
 		return "Flux.cleanup accepted a value at top level (an owner leaked)"
 	end
 	if expectOpts and expectOpts.contexts then
 		for _, entry in expectOpts.contexts do
-			local value = entry.context:get()
+			const value = entry.context:get()
 			if value ~= entry.default then
 				return `a provided context leaked: it reads {value} at top level, expected its default {entry.default}`
 			end
@@ -206,13 +177,13 @@ function env.idle(targetFlux: any?, expectOpts: { contexts: { { context: any, de
 end
 
 function env.drained(targetFlux: any?): string?
-	local F = targetFlux or Flux
+	const F = targetFlux or Flux
 	local runs = 0
-	local probe = F.effect(function()
+	const probe = F.effect(function()
 		runs += 1
 	end)
 	F.flush()
-	local first = runs
+	const first = runs
 	F.flush()
 	probe:Destroy()
 	if first ~= 1 then
@@ -223,15 +194,26 @@ function env.drained(targetFlux: any?): string?
 	return nil
 end
 
-local defaultSnapshot: { [string]: { [string]: any } } = {}
+const defaultSnapshot: { [string]: { [string]: any } } = {}
 for class, map in Flux.Defaults do
 	defaultSnapshot[class] = table.clone(map)
 end
 
-local responsiveConfig = Flux.Responsive.config
-local responsiveSnapshot: { [string]: any } = {}
+const function copyShallow(value: any): any
+	if type(value) ~= "table" then
+		return value
+	end
+	const copy = {}
+	for k, v in value do
+		copy[k] = v
+	end
+	return copy
+end
+
+const responsiveConfig = Flux.Responsive.config
+const responsiveSnapshot: { [string]: any } = {}
 for key, value in responsiveConfig do
-	responsiveSnapshot[key] = if type(value) == "table" then table.clone(value) else value
+	responsiveSnapshot[key] = copyShallow(value)
 end
 
 local hooksInstalled = false
@@ -241,18 +223,21 @@ function env.installHooks()
 	end
 	hooksInstalled = true
 	sert.afterEach(function()
-		local leak = env.idle(Flux)
+		const leak = env.idle(Flux)
 		Flux.Flags.defaults = true
+		Flux.Flags.reducedMotion = true
 		table.clear(Flux.Defaults)
 		for class, map in defaultSnapshot do
 			Flux.Defaults[class] = table.clone(map)
 		end
-		Interact._useHoverServices(nil)
-		table.clear(responsiveConfig)
+		for key in responsiveConfig do
+			responsiveConfig[key] = nil
+		end
 		for key, value in responsiveSnapshot do
-			responsiveConfig[key] = if type(value) == "table" then table.clone(value) else value
+			responsiveConfig[key] = copyShallow(value)
 		end
 		Flux.Responsive.viewport:set(env.Vector2.new(1920, 1080))
+		Flux.Responsive.reducedMotion:set(false)
 		if engine ~= nil then
 			engine:setViewport(env.Vector2.new(1920, 1080))
 		end

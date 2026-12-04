@@ -1,28 +1,29 @@
 --!nonstrict
-local env = if game
+const env = if game
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
-local Model = if game
+const Model = if game
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("Model")) :: any
 	else require("../lib/Model") :: any
 
-local Flux = env.Flux
-local sert = env.sert
-local test = sert.test
-local expect = sert
-local new = Flux
-local flush = Flux.flush
+const Flux = env.Flux
+const sert = env.sert
+const test = sert.test
+const expect = sert
+const new = Flux
+const flush = Flux.flush
 
 test("show · a throwing component is warned and does not strand tracking", function()
-	local cond = Flux.signal(true)
-	local node = Flux.show(cond, function()
+	const cond = Flux.signal(false)
+	const node = Flux.show(cond, function()
 		error("component boom")
 	end)
-	local warnings = env.warnings(flush)
+	cond:set(true)
+	const warnings = env.warnings(flush)
 	expect(#warnings == 1, `the build error was warned once, got {#warnings}`)
-	local probe = Flux.signal(1)
+	const probe = Flux.signal(1)
 	local seen = 0
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		probe()
 		seen += 1
 	end)
@@ -36,9 +37,9 @@ test("show · a throwing component is warned and does not strand tracking", func
 end)
 
 test("show · the value accessor tracks the live condition without remounting", function()
-	local user = Flux.signal({ name = "Ada" })
+	const user = Flux.signal({ name = "Ada" })
 	local builds, seen = 0, nil
-	local node = Flux.show(user, function(value)
+	const node = Flux.show(user, function(value)
 		builds += 1
 		Flux.effect(function()
 			seen = value().name
@@ -56,9 +57,9 @@ test("show · the value accessor tracks the live condition without remounting", 
 end)
 
 test("switch · the default branch value accessor tracks the live unmatched value", function()
-	local route = Flux.signal("home")
+	const route = Flux.signal("home")
 	local defaultBuilds, seen = 0, {}
-	local node = Flux.switch(route)({
+	const node = Flux.switch(route)({
 		home = function(value)
 			return "home:" .. value()
 		end,
@@ -83,8 +84,8 @@ test("switch · the default branch value accessor tracks the live unmatched valu
 end)
 
 test("show and switch · mount, swap and unmount real instances under a parent", function()
-	local cond, key = Flux.signal(true), Flux.signal("red")
-	local cases = {
+	const cond, key = Flux.signal(true), Flux.signal("red")
+	const cases = {
 		{
 			"show",
 			function()
@@ -117,8 +118,8 @@ test("show and switch · mount, swap and unmount real instances under a parent",
 			{ "Blue" },
 		},
 	}
-	local function names(parent)
-		local list = {}
+	const function names(parent)
+		const list = {}
 		for _, child in parent:GetChildren() do
 			table.insert(list, child.Name)
 		end
@@ -126,7 +127,7 @@ test("show and switch · mount, swap and unmount real instances under a parent",
 	end
 	for _, case in cases do
 		local root
-		local s = Flux.scope(function()
+		const s = Flux.scope(function()
 			root = Flux.new("Frame")({ Name = "Root", case[2]() })
 		end)
 		flush()
@@ -145,10 +146,10 @@ test("show and switch · mount, swap and unmount real instances under a parent",
 end)
 
 test("presence · an exit keeps the branch mounted until done", function()
-	local visible = Flux.signal(true)
+	const visible = Flux.signal(true)
 	local exitingNode, finish
 	local builds, cleaned = 0, 0
-	local node = Flux.presence(visible, function(exiting, done)
+	const node = Flux.presence(visible, function(exiting, done)
 		builds += 1
 		exitingNode, finish = exiting, done
 		Flux.cleanup(function()
@@ -179,10 +180,10 @@ test("presence · an exit keeps the branch mounted until done", function()
 end)
 
 test("presence · re-entering during an exit reverses it", function()
-	local visible = Flux.signal(true)
+	const visible = Flux.signal(true)
 	local exitingNode, finish
 	local builds = 0
-	local node = Flux.presence(visible, function(exiting, done)
+	const node = Flux.presence(visible, function(exiting, done)
 		builds += 1
 		exitingNode, finish = exiting, done
 		return "P"
@@ -208,9 +209,9 @@ test("presence · re-entering during an exit reverses it", function()
 end)
 
 test("presence · done() from a branch effect unmounts on the same flush", function()
-	local visible = Flux.signal(true)
+	const visible = Flux.signal(true)
 	local cleaned = 0
-	local node = Flux.presence(visible, function(exiting, done)
+	const node = Flux.presence(visible, function(exiting, done)
 		Flux.effect(function()
 			if exiting() then
 				done()
@@ -229,11 +230,11 @@ test("presence · done() from a branch effect unmounts on the same flush", funct
 end)
 
 test("presence · keeps an exiting instance parented until done", function()
-	local visible = Flux.signal(true)
+	const visible = Flux.signal(true)
 	local finish
 	local root
-	local s = Flux.scope(function()
-		local panel = Flux.presence(visible, function(_, done)
+	const s = Flux.scope(function()
+		const panel = Flux.presence(visible, function(_, done)
 			finish = done
 			return Flux.new("Frame")({ Name = "Panel" })
 		end)
@@ -251,10 +252,10 @@ test("presence · keeps an exiting instance parented until done", function()
 end)
 
 test("presence · destroys exiting node on completion or Destroy, and throwing factory recovers", function()
-	local visible = Flux.signal(true)
+	const visible = Flux.signal(true)
 	local exitDestroyed = 0
 	local finishFn: (() -> ())?
-	local out = Flux.presence(visible, function(exiting, done)
+	const out = Flux.presence(visible, function(exiting, done)
 		exiting:onDestroy(function()
 			exitDestroyed += 1
 		end)
@@ -277,25 +278,28 @@ test("presence · destroys exiting node on completion or Destroy, and throwing f
 	out:Destroy()
 	expect(exitDestroyed == 2, "destroying presence output destroys the active exiting node")
 
-	local bad = Flux.presence(Flux.signal(true), function()
+	const badCond = Flux.signal(false)
+	const bad = Flux.presence(badCond, function()
 		error("presence boom")
 	end)
-	local warnings = env.warnings(flush)
+	badCond:set(true)
+	const warnings = env.warnings(flush)
 	expect(#warnings == 1 and bad() == nil, "throwing presence factory warns once and leaves output nil")
 	bad:Destroy()
+	badCond:Destroy()
 end)
 
 test("show · presence · a branch is torn down before its owner's cleanups", function()
 	for _, kind in { "show", "presence" } do
-		local order = {}
-		local s = Flux.scope(function()
-			local function branch()
+		const order = {}
+		const s = Flux.scope(function()
+			const function branch()
 				Flux.cleanup(function()
 					table.insert(order, "branch")
 				end)
 				return "B"
 			end
-			local node = if kind == "show" then Flux.show(true, branch) else Flux.presence(true, branch)
+			const node = if kind == "show" then Flux.show(true, branch) else Flux.presence(true, branch)
 			Flux.cleanup(function()
 				table.insert(order, "owner")
 			end)
@@ -308,9 +312,9 @@ test("show · presence · a branch is torn down before its owner's cleanups", fu
 end)
 
 test("show · an owner's re-run tears down the branch it built before", function()
-	local source = Flux.signal(1)
+	const source = Flux.signal(1)
 	local cleaned = 0
-	local owner = Flux.computed(function()
+	const owner = Flux.computed(function()
 		source:get()
 		return Flux.show(true, function()
 			Flux.cleanup(function()
@@ -330,14 +334,14 @@ test("show · an owner's re-run tears down the branch it built before", function
 end)
 
 test("show · a branch can take back an instance before the owner's frames are destroyed", function()
-	local lent = env.Instance.new("Frame")
+	const lent = env.Instance.new("Frame")
 	lent.Name = "Lent"
-	local s = Flux.scope(function()
-		local branch = Flux.show(true, function()
+	const s = Flux.scope(function()
+		const branch = Flux.show(true, function()
 			Flux.cleanup(function()
 				lent.Parent = nil
 			end)
-			local holder = Flux.new("Frame")({ Name = "Holder" })
+			const holder = Flux.new("Frame")({ Name = "Holder" })
 			lent.Parent = holder
 			return holder
 		end)
@@ -352,7 +356,7 @@ test("show · a branch can take back an instance before the owner's frames are d
 		{},
 		"the teardown warns nothing"
 	)
-	local folder = env.Instance.new("Folder")
+	const folder = env.Instance.new("Folder")
 	expect(
 		pcall(function()
 			lent.Parent = folder
@@ -364,14 +368,14 @@ end)
 
 -- Conditional models ----------------------------------------------------------------------------------------------
 
-local TABLE_A, TABLE_B = { id = "A" }, { id = "B" }
-local function showValue(value: any): string
+const TABLE_A, TABLE_B = { id = "A" }, { id = "B" }
+const function showValue(value: any): string
 	return if type(value) == "table" then `table {value.id}` else tostring(value)
 end
 
-local BRANCH_DOMAIN: { any } = { nil, false, true, 1, TABLE_A, TABLE_B, "x", "y", "z" }
-local OTHER_KEY = {}
-local BRANCH_CASES = {
+const BRANCH_DOMAIN: { any } = { nil, false, true, 1, TABLE_A, TABLE_B, "x", "y", "z" }
+const OTHER_KEY = {}
+const BRANCH_CASES = {
 	{ id = "show", kind = "show", withFallback = false, useGetter = false, directDestroy = true },
 	{ id = "show+fb", kind = "show", withFallback = true, useGetter = true, directDestroy = false },
 	{ id = "showKeyed", kind = "showKeyed", withFallback = false, useGetter = true, directDestroy = true },
@@ -380,8 +384,8 @@ local BRANCH_CASES = {
 	{ id = "switch+other", kind = "switch+otherwise", withFallback = false, useGetter = true, directDestroy = false },
 }
 
-local function selectCaseBranch(caseSpec: any, value: any): (any, string?)
-	local kind = caseSpec.kind
+const function selectCaseBranch(caseSpec: any, value: any): (any, string?)
+	const kind = caseSpec.kind
 	if kind == "switch" or kind == "switch+otherwise" then
 		if value == "x" or value == "y" then
 			return value, value
@@ -390,19 +394,19 @@ local function selectCaseBranch(caseSpec: any, value: any): (any, string?)
 		end
 		return value, nil
 	end
-	local key = if kind == "showKeyed" then value else not not value
+	const key = if kind == "showKeyed" then value else not not value
 	return key, if value then "on" elseif caseSpec.withFallback then "off" else nil
 end
 
-local function syncBranchModel(state: any)
+const function syncBranchModel(state: any)
 	if not state.dirty then
 		return
 	end
 	state.dirty = false
-	local value = state.value
+	const value = state.value
 	for _, caseSpec in BRANCH_CASES do
-		local cState = state.cases[caseSpec.id]
-		local key, name = selectCaseBranch(caseSpec, value)
+		const cState = state.cases[caseSpec.id]
+		const key, name = selectCaseBranch(caseSpec, value)
 		if not cState.mounted or key ~= cState.activeKey then
 			cState.mounted, cState.activeKey = true, key
 			if cState.live then
@@ -420,7 +424,7 @@ end
 local pendingBranchState: any = nil
 sert.model("show/showKeyed/switch · the mounted branch follows the source's key", {
 	init = function()
-		local state: any = {
+		const state: any = {
 			value = nil,
 			dirty = true,
 			cases = {},
@@ -433,19 +437,19 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 		return state
 	end,
 	setup = function()
-		local state = pendingBranchState
+		const state = pendingBranchState
 		pendingBranchState = nil
-		local source = Flux.signal(nil :: any)
-		local sut: any = {
+		const source = Flux.signal(nil :: any)
+		const sut: any = {
 			state = state,
 			source = source,
 			cases = {},
 		}
 		for _, caseSpec in BRANCH_CASES do
-			local mounts = {}
-			local function factory(name: string)
+			const mounts = {}
+			const function factory(name: string)
 				return function(value)
-					local mount = { branch = name, cleaned = 0, value = value() }
+					const mount = { branch = name, cleaned = 0, value = value() }
 					table.insert(mounts, mount)
 					Flux.cleanup(function()
 						mount.cleaned += 1
@@ -453,15 +457,15 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 					return mount
 				end
 			end
-			local input: any = if caseSpec.useGetter
+			const input: any = if caseSpec.useGetter
 				then function()
 					return source:get()
 				end
 				else source
 			local node
-			local owner = Flux.scope(function()
+			const owner = Flux.scope(function()
 				if caseSpec.kind == "switch" or caseSpec.kind == "switch+otherwise" then
-					local map: { [any]: any } = { x = factory("x"), y = factory("y") }
+					const map: { [any]: any } = { x = factory("x"), y = factory("y") }
 					if caseSpec.kind == "switch+otherwise" then
 						map[Flux.otherwise] = factory("otherwise")
 					end
@@ -478,11 +482,11 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 		return sut
 	end,
 	teardown = function(sut)
-		local state = sut.state
+		const state = sut.state
 		Flux.flush()
 		syncBranchModel(state)
 		for _, caseSpec in BRANCH_CASES do
-			local cSut = sut.cases[caseSpec.id]
+			const cSut = sut.cases[caseSpec.id]
 			if caseSpec.directDestroy then
 				cSut.node:Destroy()
 			else
@@ -490,7 +494,7 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 			end
 		end
 		for _, caseSpec in BRANCH_CASES do
-			local cSut = sut.cases[caseSpec.id]
+			const cSut = sut.cases[caseSpec.id]
 			for index, mount in cSut.mounts do
 				sert.eq(mount.cleaned, 1, `{caseSpec.id}: mount {index} ({mount.branch}) cleaned up once in all`)
 			end
@@ -535,7 +539,7 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 				return
 			end
 			for id, cState in state.cases do
-				local mounts = sut.cases[id].mounts
+				const mounts = sut.cases[id].mounts
 				if cState.live ~= nil and #mounts > 0 then
 					sert.eq(mounts[#mounts].cleaned, 0, `{id}: active mount not cleaned while synced`)
 				end
@@ -546,8 +550,8 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 				return
 			end
 			for _, caseSpec in BRANCH_CASES do
-				local cState = state.cases[caseSpec.id]
-				local cSut = sut.cases[caseSpec.id]
+				const cState = state.cases[caseSpec.id]
+				const cSut = sut.cases[caseSpec.id]
 				sert.eq(#cSut.mounts, cState.count, `{caseSpec.id}: one factory call per key change`)
 			end
 		end,
@@ -556,10 +560,10 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 				return
 			end
 			for _, caseSpec in BRANCH_CASES do
-				local cState = state.cases[caseSpec.id]
-				local cSut = sut.cases[caseSpec.id]
+				const cState = state.cases[caseSpec.id]
+				const cSut = sut.cases[caseSpec.id]
 				for index, mount in cSut.mounts do
-					local alive = index == #cSut.mounts and cState.live ~= nil
+					const alive = index == #cSut.mounts and cState.live ~= nil
 					sert.eq(
 						mount.cleaned,
 						if alive then 0 else 1,
@@ -573,10 +577,10 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 				return
 			end
 			for _, caseSpec in BRANCH_CASES do
-				local cState = state.cases[caseSpec.id]
-				local cSut = sut.cases[caseSpec.id]
+				const cState = state.cases[caseSpec.id]
+				const cSut = sut.cases[caseSpec.id]
 				if cState.live then
-					local mount = cSut.mounts[#cSut.mounts]
+					const mount = cSut.mounts[#cSut.mounts]
 					sert(cSut.node:peek() == mount, `{caseSpec.id}: the output is the live mount`)
 					sert.eq(
 						mount.branch,
@@ -599,7 +603,7 @@ sert.model("show/showKeyed/switch · the mounted branch follows the source's key
 	exhaustive = { size = 2 },
 })
 
-local function syncPresenceState(state: any)
+const function syncPresenceState(state: any)
 	if not state.dirty then
 		return
 	end
@@ -627,7 +631,7 @@ end
 local pendingPresenceState: any = nil
 sert.model("presence · mounts on truthy, holds during exit, reverses on re-truthy, and unmounts on done", {
 	init = function()
-		local state = {
+		const state = {
 			mode = "unmounted",
 			visible = false,
 			count = 0,
@@ -638,14 +642,14 @@ sert.model("presence · mounts on truthy, holds during exit, reverses on re-trut
 		return state
 	end,
 	setup = function()
-		local state = pendingPresenceState
+		const state = pendingPresenceState
 		pendingPresenceState = nil
-		local visible = Flux.signal(false)
-		local mounts = {}
+		const visible = Flux.signal(false)
+		const mounts = {}
 		local node
-		local owner = Flux.scope(function()
+		const owner = Flux.scope(function()
 			node = Flux.presence(visible, function(exiting, done)
-				local mount = { exiting = exiting, done = done, cleaned = 0 }
+				const mount = { exiting = exiting, done = done, cleaned = 0 }
 				table.insert(mounts, mount)
 				Flux.cleanup(function()
 					mount.cleaned += 1
@@ -727,7 +731,7 @@ sert.model("presence · mounts on truthy, holds during exit, reverses on re-trut
 			if state.mode == "unmounted" then
 				sert(sut.node:peek() == nil, "output is nil when unmounted")
 			else
-				local active = sut.mounts[#sut.mounts]
+				const active = sut.mounts[#sut.mounts]
 				sert(sut.node:peek() == active, "output is the active mount")
 				sert.eq(active.exiting:peek(), state.mode == "exiting", "exiting node matches state")
 				sert.eq(active.cleaned, 0, "active mount not yet cleaned")
@@ -748,15 +752,15 @@ sert.model("presence · mounts on truthy, holds during exit, reverses on re-trut
 	exhaustive = { size = 2 },
 })
 
-local PICK_DOMAIN: { any } = { nil, false, "A", "B" }
-local function genPickValue(_state, g): any
+const PICK_DOMAIN: { any } = { nil, false, "A", "B" }
+const function genPickValue(_state, g): any
 	return PICK_DOMAIN[g:int(1, #PICK_DOMAIN)]
 end
 
 local pendingPickState: any = nil
 sert.model("pick/fallback · the value matches and a reader re-runs only when it changes", {
 	init = function()
-		local state = {
+		const state = {
 			cond = true :: any,
 			whenTrue = "A" :: any,
 			whenFalse = "B" :: any,
@@ -772,19 +776,19 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 		return state
 	end,
 	setup = function()
-		local state = pendingPickState
+		const state = pendingPickState
 		pendingPickState = nil
-		local condSig = Flux.signal(true :: any)
-		local trueSig = Flux.signal("A" :: any)
-		local falseSig = Flux.signal("B" :: any)
-		local valSig = Flux.signal(nil :: any)
-		local defSig = Flux.signal("A" :: any)
+		const condSig = Flux.signal(true :: any)
+		const trueSig = Flux.signal("A" :: any)
+		const falseSig = Flux.signal("B" :: any)
+		const valSig = Flux.signal(nil :: any)
+		const defSig = Flux.signal("A" :: any)
 
-		local evals = { trueBranch = 0, falseBranch = 0, defBranch = 0 }
-		local runs = { pick3 = 0, pick2 = 0, fb = 0 }
+		const evals = { trueBranch = 0, falseBranch = 0, defBranch = 0 }
+		const runs = { pick3 = 0, pick2 = 0, fb = 0 }
 		local pick3, pick2, fb
 		local rPick3, rPick2, rFb
-		local scope = Flux.scope(function()
+		const scope = Flux.scope(function()
 			pick3 = Flux.pick(condSig, function()
 				evals.trueBranch += 1
 				return trueSig:get()
@@ -846,8 +850,8 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			end,
 			next = function(state, value)
 				state.cond = value
-				local next3 = if state.cond then state.whenTrue else state.whenFalse
-				local next2 = if state.cond then state.whenTrue else nil
+				const next3 = if state.cond then state.whenTrue else state.whenFalse
+				const next2 = if state.cond then state.whenTrue else nil
 				if next3 ~= state.expectedPick3 then
 					state.expectedRuns.pick3 += 1
 					state.expectedPick3 = next3
@@ -862,8 +866,8 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			weight = 3,
 			gen = genPickValue,
 			run = function(sut, value)
-				local state = sut.state
-				local beforeEvals = sut.evals.trueBranch
+				const state = sut.state
+				const beforeEvals = sut.evals.trueBranch
 				sut.trueSig:set(value)
 				sut.rPick3:get()
 				sut.rPick2:get()
@@ -873,8 +877,8 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			end,
 			next = function(state, value)
 				state.whenTrue = value
-				local next3 = if state.cond then state.whenTrue else state.whenFalse
-				local next2 = if state.cond then state.whenTrue else nil
+				const next3 = if state.cond then state.whenTrue else state.whenFalse
+				const next2 = if state.cond then state.whenTrue else nil
 				if next3 ~= state.expectedPick3 then
 					state.expectedRuns.pick3 += 1
 					state.expectedPick3 = next3
@@ -889,8 +893,8 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			weight = 3,
 			gen = genPickValue,
 			run = function(sut, value)
-				local state = sut.state
-				local beforeEvals = sut.evals.falseBranch
+				const state = sut.state
+				const beforeEvals = sut.evals.falseBranch
 				sut.falseSig:set(value)
 				sut.rPick3:get()
 				sut.rPick2:get()
@@ -900,7 +904,7 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			end,
 			next = function(state, value)
 				state.whenFalse = value
-				local next3 = if state.cond then state.whenTrue else state.whenFalse
+				const next3 = if state.cond then state.whenTrue else state.whenFalse
 				if next3 ~= state.expectedPick3 then
 					state.expectedRuns.pick3 += 1
 					state.expectedPick3 = next3
@@ -916,7 +920,7 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			end,
 			next = function(state, value)
 				state.val = value
-				local nextFb = if state.val == nil then state.def else state.val
+				const nextFb = if state.val == nil then state.def else state.val
 				if nextFb ~= state.expectedFb then
 					state.expectedRuns.fb += 1
 					state.expectedFb = nextFb
@@ -927,8 +931,8 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			weight = 3,
 			gen = genPickValue,
 			run = function(sut, value)
-				local state = sut.state
-				local beforeEvals = sut.evals.defBranch
+				const state = sut.state
+				const beforeEvals = sut.evals.defBranch
 				sut.defSig:set(value)
 				sut.rFb:get()
 				if state.val ~= nil and sut.evals.defBranch ~= beforeEvals then
@@ -937,7 +941,7 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 			end,
 			next = function(state, value)
 				state.def = value
-				local nextFb = if state.val == nil then state.def else state.val
+				const nextFb = if state.val == nil then state.def else state.val
 				if nextFb ~= state.expectedFb then
 					state.expectedRuns.fb += 1
 					state.expectedFb = nextFb
@@ -970,17 +974,17 @@ sert.model("pick/fallback · the value matches and a reader re-runs only when it
 
 -- For -----------------------------------------------------------------------------------------------------------------
 
-local For = { value = Flux.forValue, index = Flux.forIndex }
+const For = { value = Flux.forValue, index = Flux.forIndex }
 
 test("forValue · duplicates share one mapped instance, with a warning", function()
-	local list = new({ "x", "x", "y" })
+	const list = new({ "x", "x", "y" })
 	local mapRuns = 0
-	local mapped = For.value(list, function(indexNode, value)
+	const mapped = For.value(list, function(indexNode, value)
 		mapRuns += 1
 		return { value = value }
 	end)
 	local out
-	local warnings = env.warnings(function()
+	const warnings = env.warnings(function()
 		out = mapped:get()
 	end)
 	expect(#warnings == 1 and string.find(warnings[1], "duplicate values", 1, true) ~= nil, "warned once")
@@ -990,10 +994,10 @@ test("forValue · duplicates share one mapped instance, with a warning", functio
 end)
 
 test("forIndex · node and function elements stay opaque", function()
-	local userNode = new(5)
-	local items = {}
-	local list = new({ userNode })
-	local mapped = For.index(list, function(index, item)
+	const userNode = new(5)
+	const items = {}
+	const list = new({ userNode })
+	const mapped = For.index(list, function(index, item)
 		table.insert(items, item)
 		return item
 	end)
@@ -1009,37 +1013,43 @@ test("forIndex · node and function elements stay opaque", function()
 	expect(getmetatable(userNode) ~= nil, "mapper destroy doesn't destroy the user node")
 
 	local fnCalls = 0
-	local fnEl = function()
+	const fnEl = function()
 		fnCalls += 1
 	end
-	local list2 = new({ fnEl })
-	local mapped2 = For.index(list2, function(index, item)
+	const list2 = new({ fnEl })
+	const mapped2 = For.index(list2, function(index, item)
 		return item:get()
 	end)
 	expect(mapped2:get()[1] == fnEl and fnCalls == 0, "fn element returned raw, never executed")
 end)
 
 test("for · non-table source returns empty array and recovers cleanly after mapFn throws", function()
-	local src = new(nil :: any)
+	const src = new(nil :: any)
 	local cleaned = 0
 	local nodeDestroyed = 0
-	local mapped = For.value(src, function(indexNode, _value)
+	const mapped = For.value(src, function(indexNode, _value)
 		indexNode:onDestroy(function()
 			nodeDestroyed += 1
 		end)
-		return function()
+		Flux.cleanup(function()
 			cleaned += 1
+		end)
+		return function()
+			cleaned += 100
 		end
 	end)
 	expect(#mapped:get() == 0, "non-table source maps to empty table")
 	src:set({ "row1", "row2" })
 	expect(#mapped:get() == 2, "populates once source becomes a table")
 	mapped:Destroy()
-	expect(nodeDestroyed == 2 and cleaned == 2, "mapper Destroy tears down all row nodes and disposes cached results")
+	expect(
+		nodeDestroyed == 2 and cleaned == 2,
+		"mapper Destroy tears down all row nodes and cleanups without invoking returned functions"
+	)
 
 	local shouldThrow = true
-	local src2 = new({ "ok", "bad" })
-	local mapped2 = For.value(src2, function(_index, val)
+	const src2 = new({ "ok", "bad" })
+	const mapped2 = For.value(src2, function(_index, val)
 		if shouldThrow and val == "bad" then
 			error("row boom")
 		end
@@ -1051,22 +1061,22 @@ test("for · non-table source returns empty array and recovers cleanly after map
 
 	shouldThrow = false
 	src2:set({ "ok", "fixed" })
-	local res = mapped2:get()
+	const res = mapped2:get()
 	expect(#res == 2 and res[1] == "OK" and res[2] == "FIXED", "subsequent evaluation succeeds cleanly")
 	mapped2:Destroy()
 end)
 
-local function counters(): { maps: number, disposed: number, nodeDestroyed: number, cleaned: number }
+const function counters(): { maps: number, disposed: number, nodeDestroyed: number, cleaned: number }
 	return { maps = 0, disposed = 0, nodeDestroyed = 0, cleaned = 0 }
 end
 
-local function makeMapperSpec(
+const function makeMapperSpec(
 	map: any,
 	genList: (state: any, g: any) -> { any },
 	keyOf: (list: { any }, i: number) -> any,
 	check
 )
-	local function row(rows: { [any]: any }, key: any)
+	const function row(rows: { [any]: any }, key: any)
 		local counts = rows[key]
 		if counts == nil then
 			counts = counters()
@@ -1075,22 +1085,22 @@ local function makeMapperSpec(
 		return counts
 	end
 
-	local function readAndCheck(state: any, sut: any)
-		local result = sut.mapper:get()
+	const function readAndCheck(state: any, sut: any)
+		const result = sut.mapper:get()
 		if not state.changed then
 			sert(result == sut.lastResult, "no list change, no rebuild (mapper and teardown reads untracked)")
 		end
 		sert.eq(#result, #state.current, "one result per element")
-		local nextLive = {}
+		const nextLive = {}
 		for i = 1, #state.current do
-			local key = keyOf(state.current, i)
-			local counts = row(state.rows, key)
-			local before = state.live[key]
+			const key = keyOf(state.current, i)
+			const counts = row(state.rows, key)
+			const before = state.live[key]
 			if before ~= nil then
 				sert(result[i] == before, `the row for {key} keeps its result`)
-				sert.eq(counts.maps, counts.disposed + 1, `a surviving row ({key}) is not re-mapped`)
+				sert.eq(counts.maps, counts.cleaned + 1, `a surviving row ({key}) is not re-mapped`)
 			else
-				sert.eq(counts.maps, counts.disposed + 1, `a new row ({key}) is mapped once`)
+				sert.eq(counts.maps, counts.cleaned + 1, `a new row ({key}) is mapped once`)
 			end
 			nextLive[key] = result[i]
 		end
@@ -1103,7 +1113,7 @@ local function makeMapperSpec(
 	local pendingState: any = nil
 	return {
 		init = function()
-			local state = {
+			const state = {
 				current = {},
 				live = {} :: { [any]: any },
 				rows = {} :: { [any]: any },
@@ -1113,22 +1123,22 @@ local function makeMapperSpec(
 			return state
 		end,
 		setup = function()
-			local state = pendingState
+			const state = pendingState
 			pendingState = nil
-			local rows = state.rows
-			local list = Flux.signal({})
-			local noise = Flux.signal(0)
+			const rows = state.rows
+			const list = Flux.signal({})
+			const noise = Flux.signal(0)
 			local mapper
-			local owner = Flux.scope(function()
+			const owner = Flux.scope(function()
 				mapper = map(list, function(a, b, key)
-					local counts = row(rows, key)
+					const counts = row(rows, key)
 					counts.maps += 1
 					noise:get()
 					Flux.cleanup(function()
 						counts.cleaned += 1
 						noise:get()
 					end)
-					local node = if Flux.isNode(a) then a else b
+					const node = if Flux.isNode(a) then a else b
 					node:onDestroy(function()
 						counts.nodeDestroyed += 1
 					end)
@@ -1142,7 +1152,7 @@ local function makeMapperSpec(
 					}
 				end)
 			end)
-			local sut = {
+			const sut = {
 				state = state,
 				list = list,
 				noise = noise,
@@ -1154,13 +1164,13 @@ local function makeMapperSpec(
 			return sut
 		end,
 		teardown = function(sut)
-			local state = sut.state
+			const state = sut.state
 			readAndCheck(state, sut)
 			sut.mapper:Destroy()
 			sut.owner:Destroy()
 			Flux.flush()
 			for key, counts in state.rows do
-				sert.eq(counts.disposed, counts.maps, `{key}: destroying the mapper disposes every row once`)
+				sert.eq(counts.disposed, 0, `{key}: plain returned tables are not auto-disposed by mapper`)
 				sert.eq(counts.nodeDestroyed, counts.maps, `{key}: and destroys every node once`)
 				sert.eq(counts.cleaned, counts.maps, `{key}: and runs every cleanup once`)
 			end
@@ -1208,8 +1218,8 @@ local function makeMapperSpec(
 				sert.eq(#sut.lastResult, #state.current, "one result per element")
 				check(sut.lastResult, state.current)
 				for key, counts in state.rows do
-					local alive = if state.live[key] ~= nil then 1 else 0
-					sert.eq(counts.disposed, counts.maps - alive, `{key}: each removed row's result disposed once`)
+					const alive = if state.live[key] ~= nil then 1 else 0
+					sert.eq(counts.disposed, 0, `{key}: plain returned tables are not auto-disposed on removal`)
 					sert.eq(counts.nodeDestroyed, counts.maps - alive, `{key}: and its node destroyed once`)
 					sert.eq(counts.cleaned, counts.maps - alive, `{key}: and its cleanup run once`)
 				end
@@ -1218,7 +1228,7 @@ local function makeMapperSpec(
 	}
 end
 
-local FOR_VALUE_POOL = { "a", "b", "c", "d" }
+const FOR_VALUE_POOL = { "a", "b", "c", "d" }
 sert.model(
 	"forValue · rows follow unique values: mapped once per new value, torn down once",
 	makeMapperSpec(function(source, mapFn)
@@ -1226,7 +1236,7 @@ sert.model(
 			return mapFn(indexNode, value, value)
 		end)
 	end, function(_state, g)
-		local pool, out = table.clone(FOR_VALUE_POOL), {}
+		const pool, out = table.clone(FOR_VALUE_POOL), {}
 		for _ = 1, g:int(0, math.min(#FOR_VALUE_POOL, g.size + 1)) do
 			table.insert(out, table.remove(pool, g:int(1, #pool)))
 		end
@@ -1272,12 +1282,12 @@ sert.model(
 -- Selector ------------------------------------------------------------------------------------------------------------
 
 test("selector · a custom equals re-tests every key after an in-place update", function()
-	local row = { id = 1 }
-	local source = new(row)
-	local sel = Flux.selector(source, function(value, key)
+	const row = { id = 1 }
+	const source = new(row)
+	const sel = Flux.selector(source, function(value, key)
 		return value.id == key
 	end)
-	local reads, seen = {}, {}
+	const reads, seen = {}, {}
 	for k = 1, 2 do
 		reads[k] = Flux.effect(function()
 			seen[k] = sel(k)
@@ -1295,27 +1305,27 @@ test("selector · a custom equals re-tests every key after an in-place update", 
 	sel:Destroy()
 end)
 
-local function selectorRef(custom: boolean, value: number?, key: number): boolean
+const function selectorRef(custom: boolean, value: number?, key: number): boolean
 	if custom then
 		return value ~= nil and value % 3 == key % 3
 	end
 	return value == key
 end
 
-local function genSelectorValue(_state, g): number?
-	local n = g:int(0, 5)
+const function genSelectorValue(_state, g): number?
+	const n = g:int(0, 5)
 	return if n == 0 then nil else n
 end
 
-local function checkSelectorFlush(state: any, sut: any, where: string)
+const function checkSelectorFlush(state: any, sut: any, where: string)
 	Flux.flush()
-	local value = sut.source:peek()
+	const value = sut.source:peek()
 	for _, reader in sut.readers do
-		local expected = selectorRef(reader.custom, value, reader.key)
+		const expected = selectorRef(reader.custom, value, reader.key)
 		sert.eq(reader.value, expected, `{where}: reader of key {reader.key} (custom: {reader.custom})`)
 		if reader.checked ~= nil then
-			local flipped = expected ~= reader.checked
-			local reran = reader.runs - reader.checkedRuns
+			const flipped = expected ~= reader.checked
+			const reran = reader.runs - reader.checkedRuns
 			if reran > state.maxReran then
 				state.maxReran = reran
 			end
@@ -1336,7 +1346,7 @@ end
 local pendingSelectorState: any = nil
 sert.model("selector · per-key readers match the reference and only flipped keys re-run", {
 	init = function()
-		local state = {
+		const state = {
 			value = 1 :: number?,
 			dirty = false,
 			earlyRun = false,
@@ -1347,11 +1357,11 @@ sert.model("selector · per-key readers match the reference and only flipped key
 		return state
 	end,
 	setup = function()
-		local state = pendingSelectorState
+		const state = pendingSelectorState
 		pendingSelectorState = nil
-		local source = Flux.signal(1 :: number?)
-		local noise = Flux.signal(0)
-		local sut: any = {
+		const source = Flux.signal(1 :: number?)
+		const noise = Flux.signal(0)
+		const sut: any = {
 			state = state,
 			source = source,
 			noise = noise,
@@ -1376,7 +1386,7 @@ sert.model("selector · per-key readers match the reference and only flipped key
 		return sut
 	end,
 	teardown = function(sut)
-		local state = sut.state
+		const state = sut.state
 		checkSelectorFlush(state, sut, "end")
 		sut.selStd:Destroy()
 		sut.selScope:Destroy()
@@ -1406,10 +1416,10 @@ sert.model("selector · per-key readers match the reference and only flipped key
 		noise = {
 			weight = 1,
 			run = function(sut)
-				local state = sut.state
+				const state = sut.state
 				checkSelectorFlush(state, sut, "before noise")
 				sut.noise:set(sut.noise:peek() + 1)
-				local before = sut.getterRuns
+				const before = sut.getterRuns
 				checkSelectorFlush(state, sut, "noise")
 				sert.eq(sut.getterRuns, before, "an unrelated write does not re-run the source getter")
 			end,
@@ -1420,10 +1430,10 @@ sert.model("selector · per-key readers match the reference and only flipped key
 				return { key = g:int(1, 5), tracked = g:bool(), custom = g:bool() }
 			end,
 			run = function(sut, arg)
-				local sel = if arg.custom then sut.selCustom else sut.selStd
-				local expected = selectorRef(arg.custom, sut.source:peek(), arg.key)
+				const sel = if arg.custom then sut.selCustom else sut.selStd
+				const expected = selectorRef(arg.custom, sut.source:peek(), arg.key)
 				if arg.tracked then
-					local probe = Flux.computed(function()
+					const probe = Flux.computed(function()
 						return sel(arg.key)
 					end)
 					sert.eq(probe:get(), expected, `a fresh tracked read of key {arg.key} is current before the flush`)
@@ -1444,8 +1454,8 @@ sert.model("selector · per-key readers match the reference and only flipped key
 				return { key = g:int(1, 5), custom = g:bool() }
 			end,
 			run = function(sut, arg)
-				local sel = if arg.custom then sut.selCustom else sut.selStd
-				local reader = Model.reader(sut.readerScope, true, function()
+				const sel = if arg.custom then sut.selCustom else sut.selStd
+				const reader = Model.reader(sut.readerScope, true, function()
 					return sel(arg.key)
 				end)
 				reader.key = arg.key
@@ -1463,7 +1473,7 @@ sert.model("selector · per-key readers match the reference and only flipped key
 			end,
 			run = function(sut, index)
 				if #sut.readers > 0 then
-					local i = math.clamp(index, 1, #sut.readers)
+					const i = math.clamp(index, 1, #sut.readers)
 					table.remove(sut.readers, i).node:Destroy()
 				end
 			end,
@@ -1486,7 +1496,7 @@ sert.model("selector · per-key readers match the reference and only flipped key
 			end
 			for _, reader in sut.readers do
 				if reader.checked ~= nil then
-					local expected = selectorRef(reader.custom, state.value, reader.key)
+					const expected = selectorRef(reader.custom, state.value, reader.key)
 					sert.eq(reader.value, expected, `reader of key {reader.key} matches reference`)
 				end
 			end
@@ -1498,35 +1508,35 @@ sert.model("selector · per-key readers match the reference and only flipped key
 	exhaustive = { size = 2 },
 })
 
-local flickerTest = if env.IS_ROBLOX and game:GetService("Players").LocalPlayer == nil then sert.test.skip else test
+const flickerTest = if env.IS_ROBLOX and game:GetService("Players").LocalPlayer == nil then sert.test.skip else test
 flickerTest("conditional & list layout · transitions settle cleanly without visibility or rect flicker", function()
-	local Layout = sert.roblox.Layout
-	local Flicker = sert.roblox.Flicker
-	local UDim2 = env.UDim2
-	local rs = if env.IS_ROBLOX then game:GetService("RunService") else nil
+	const Layout = sert.roblox.Layout
+	const Flicker = sert.roblox.Flicker
+	const UDim2 = env.UDim2
+	const rs = if env.IS_ROBLOX then game:GetService("RunService") else nil
 
-	local showBanner = Flux.signal(true)
-	local items = Flux.signal({ "Alpha", "Beta" })
-	local idxItems = Flux.signal({ 10, 20 })
+	const showBanner = Flux.signal(true)
+	const items = Flux.signal({ "Alpha", "Beta" })
+	const idxItems = Flux.signal({ 10, 20 })
 	local bannerFrame: Frame? = nil
-	local rowFrames: { [string]: Frame } = {}
-	local slotFrames: { [number]: Frame } = {}
+	const rowFrames: { [string]: Frame } = {}
+	const slotFrames: { [number]: Frame } = {}
 	local columnFrame: Frame
 
-	local screenParent = if env.IS_ROBLOX
+	const screenParent = if env.IS_ROBLOX
 		then (if game:GetService("Players").LocalPlayer
 			then game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 			else env.workspace)
 		else env.engine.LocalPlayer.PlayerGui
 	local screen
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		columnFrame = Flux.new("Frame")({
 			Name = "Column",
 			Position = UDim2.fromOffset(16, 16),
 			Size = UDim2.fromOffset(240, 260),
 			Flux.list({ gap = 6 }),
 			Flux.show(showBanner, function()
-				local f = Flux.new("Frame")({
+				const f = Flux.new("Frame")({
 					Name = "Banner",
 					LayoutOrder = 0,
 					Size = UDim2.fromOffset(240, 28),
@@ -1535,7 +1545,7 @@ flickerTest("conditional & list layout · transitions settle cleanly without vis
 				return f
 			end),
 			Flux.forValue(items, function(indexNode, label)
-				local row = Flux.new("Frame")({
+				const row = Flux.new("Frame")({
 					Name = `Row_{label}`,
 					LayoutOrder = indexNode,
 					Size = UDim2.fromOffset(240, 24),
@@ -1544,7 +1554,7 @@ flickerTest("conditional & list layout · transitions settle cleanly without vis
 				return row
 			end),
 			Flux.forIndex(idxItems, function(idx, _valNode)
-				local slot = Flux.new("Frame")({
+				const slot = Flux.new("Frame")({
 					Name = `Slot_{idx}`,
 					LayoutOrder = 10 + idx,
 					Size = UDim2.fromOffset(240, 24),
@@ -1566,7 +1576,7 @@ flickerTest("conditional & list layout · transitions settle cleanly without vis
 	end)
 
 	env.frame()
-	local settleOpts = { stableFrames = 2, runService = rs }
+	const settleOpts = { stableFrames = 2, runService = rs }
 	expect(Layout.settle(screen, settleOpts) <= 30, "initial conditional/list layout settled")
 	expect(bannerFrame ~= nil and Layout.geometry.visible(bannerFrame :: any), "banner is visible")
 	expect(rowFrames.Alpha ~= nil and Layout.geometry.visible(rowFrames.Alpha), "Row_Alpha is visible")
@@ -1604,7 +1614,7 @@ end)
 local pendingSweepState: any = nil
 sert.model("selector · subscription lifecycle and cache sweeping evicts unobserved keys and preserves active keys", {
 	init = function()
-		local state = {
+		const state = {
 			active = "k1",
 			subscribed = { k1 = false, k2 = false, k3 = false, k4 = false } :: { [string]: boolean },
 			sweptSinceUnsub = false,
@@ -1613,16 +1623,16 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 		return state
 	end,
 	setup = function()
-		local state = pendingSweepState
+		const state = pendingSweepState
 		pendingSweepState = nil
-		local active = Flux.signal("k1")
-		local sel = Flux.selector(active)
-		local lazyComputeds: { [string]: any } = {}
-		local subs: { [string]: any } = {}
-		local seen: { [string]: boolean } = {}
-		local scope = Flux.scope(function()
+		const active = Flux.signal("k1")
+		const sel = Flux.selector(active)
+		const lazyComputeds: { [string]: any } = {}
+		const subs: { [string]: any } = {}
+		const seen: { [string]: boolean } = {}
+		const scope = Flux.scope(function()
 			for i = 1, 4 do
-				local k = `k{i}`
+				const k = `k{i}`
 				lazyComputeds[k] = Flux.computed(function()
 					return sel(k)
 				end)
@@ -1685,7 +1695,7 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 				return `k{g:int(1, 4)}`
 			end,
 			run = function(sut, key)
-				local eff = sut.subs[key]
+				const eff = sut.subs[key]
 				if eff ~= nil then
 					sut.subs[key] = nil
 					sut.seen[key] = nil
@@ -1713,9 +1723,9 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 			weight = 2,
 			run = function(sut)
 				sut.probeCounter += 1
-				local probeKey = `probe_{sut.probeCounter}`
+				const probeKey = `probe_{sut.probeCounter}`
 				(sut.sel :: any)._sweepAt = 0
-				local c = Flux.computed(function()
+				const c = Flux.computed(function()
 					return sut.sel(probeKey)
 				end)
 				c()
@@ -1739,7 +1749,7 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 		activeSubscribersAndLazyComputedsMatchSelection = function(state, sut)
 			local activeCount = 0
 			for k, isSub in state.subscribed do
-				local want = state.active == k
+				const want = state.active == k
 				if isSub then
 					activeCount += 1
 					sert.eq(sut.seen[k], want, `subscribed effect for {k}`)
@@ -1768,18 +1778,18 @@ local lastDynamicControls: {
 sert.roblox.Layout.matrix(
 	"conditional · dynamic forValue, forIndex, show, and switch UI reconciliation",
 	function(parent, preset)
-		local viewport = preset.size
-		local UDim2 = env.UDim2
-		local hostParent, cleanHost = env.mountUi(parent, viewport)
-		local showAlert = Flux.signal(true)
-		local tab = Flux.signal("value")
-		local valueItems = Flux.signal({ "Sword", "Shield", "Potion" })
-		local indexItems = Flux.signal({ 10, 20, 30 })
+		const viewport = preset.size
+		const UDim2 = env.UDim2
+		const hostParent, cleanHost = env.mountUi(parent, viewport)
+		const showAlert = Flux.signal(true)
+		const tab = Flux.signal("value")
+		const valueItems = Flux.signal({ "Sword", "Shield", "Potion" })
+		const indexItems = Flux.signal({ 10, 20, 30 })
 
 		local root: Frame
-		local scope = Flux.scope(function()
-			local w = math.min(viewport.X - 24, 420)
-			local h = math.min(viewport.Y - 24, 360)
+		const scope = Flux.scope(function()
+			const w = math.min(viewport.X - 24, 420)
+			const h = math.min(viewport.Y - 24, 360)
 			root = Flux.new("Frame")({
 				Name = "DynamicPanel",
 				Parent = hostParent,
@@ -1871,17 +1881,17 @@ sert.roblox.Layout.matrix(
 	{
 		audit = { textOverflow = not env.IS_ROBLOX },
 		check = function(root, vp)
-			local RobloxLayout = sert.roblox.Layout
-			local controls = lastDynamicControls
-			local checkText = not env.IS_ROBLOX
+			const RobloxLayout = sert.roblox.Layout
+			const controls = lastDynamicControls
+			const checkText = not env.IS_ROBLOX
 			RobloxLayout.fitsParent(root :: GuiObject)
 			RobloxLayout.audit(root, { viewport = vp.size, textOverflow = checkText })
 
-			local valList = root:FindFirstChild("ValueList") :: Frame
+			const valList = root:FindFirstChild("ValueList") :: Frame
 			expect(valList ~= nil, "ValueList initially mounted")
-			local sword = valList:FindFirstChild("Val_Sword") :: Frame
-			local shield = valList:FindFirstChild("Val_Shield") :: Frame
-			local potion = valList:FindFirstChild("Val_Potion") :: Frame
+			const sword = valList:FindFirstChild("Val_Sword") :: Frame
+			const shield = valList:FindFirstChild("Val_Shield") :: Frame
+			const potion = valList:FindFirstChild("Val_Potion") :: Frame
 			env.expectSpacing({ sword, shield, potion }, "Y", 4)
 			RobloxLayout.aligned({ sword, shield, potion }, "left")
 
@@ -1892,7 +1902,7 @@ sert.roblox.Layout.matrix(
 			RobloxLayout.fitsParent(root :: GuiObject)
 			RobloxLayout.audit(root, { viewport = vp.size, textOverflow = checkText })
 			expect(root:FindFirstChild("AlertBanner") == nil, "AlertBanner unmounted when showAlert is false")
-			local bow = valList:FindFirstChild("Val_Bow") :: Frame
+			const bow = valList:FindFirstChild("Val_Bow") :: Frame
 			expect(valList:FindFirstChild("Val_Shield") == nil, "Val_Shield unmounted")
 			env.expectSpacing({ potion, bow, sword }, "Y", 4)
 
@@ -1902,12 +1912,12 @@ sert.roblox.Layout.matrix(
 			flush()
 			RobloxLayout.fitsParent(root :: GuiObject)
 			RobloxLayout.audit(root, { viewport = vp.size, textOverflow = checkText })
-			local idxList = root:FindFirstChild("IndexList") :: Frame
+			const idxList = root:FindFirstChild("IndexList") :: Frame
 			expect(idxList ~= nil, "IndexList mounted on switch")
-			local i1 = idxList:FindFirstChild("Idx_1") :: Frame
-			local i2 = idxList:FindFirstChild("Idx_2") :: Frame
-			local i3 = idxList:FindFirstChild("Idx_3") :: Frame
-			local i4 = idxList:FindFirstChild("Idx_4") :: Frame
+			const i1 = idxList:FindFirstChild("Idx_1") :: Frame
+			const i2 = idxList:FindFirstChild("Idx_2") :: Frame
+			const i3 = idxList:FindFirstChild("Idx_3") :: Frame
+			const i4 = idxList:FindFirstChild("Idx_4") :: Frame
 			env.expectSpacing({ i1, i2, i3, i4 }, "Y", 4)
 			RobloxLayout.aligned({ i1, i2, i3, i4 }, "left")
 		end,
@@ -1917,9 +1927,9 @@ sert.roblox.Layout.matrix(
 sert.laws.differential("conditional · forValue and forIndex reconciliation matches functional oracle", {
 	gen = sert.gen.list(sert.gen.list(sert.gen.pick({ "A", "B", "C", "D", "E", "F" }), 0, 5), 1, 8),
 	oracle = function(steps: { { string } })
-		local final = steps[#steps]
-		local byVal: { string } = {}
-		local seen: { [string]: boolean } = {}
+		const final = steps[#steps]
+		const byVal: { string } = {}
+		const seen: { [string]: boolean } = {}
 		local rank = 0
 		for _, item in final do
 			if not seen[item] then
@@ -1928,18 +1938,18 @@ sert.laws.differential("conditional · forValue and forIndex reconciliation matc
 				table.insert(byVal, `{rank}:{item}`)
 			end
 		end
-		local byIdx: { string } = {}
+		const byIdx: { string } = {}
 		for i, item in final do
 			table.insert(byIdx, `{i}={item}`)
 		end
 		return `{table.concat(byVal, ",")}|{table.concat(byIdx, ",")}`
 	end,
 	sut = function(steps: { { string } })
-		local valSig = Flux.signal({} :: { string })
-		local idxSig = Flux.signal({} :: { string })
+		const valSig = Flux.signal({} :: { string })
+		const idxSig = Flux.signal({} :: { string })
 		local valContainer: Frame
 		local idxContainer: Frame
-		local scope = Flux.scope(function()
+		const scope = Flux.scope(function()
 			valContainer = Flux.new("Frame")({
 				Flux.forValue(valSig, function(idxNode, val)
 					return Flux.new("TextLabel")({
@@ -1964,8 +1974,8 @@ sert.laws.differential("conditional · forValue and forIndex reconciliation matc
 			})
 		end)
 		for _, step in steps do
-			local uniq: { string } = {}
-			local seen: { [string]: boolean } = {}
+			const uniq: { string } = {}
+			const seen: { [string]: boolean } = {}
 			for _, v in step do
 				if not seen[v] then
 					seen[v] = true
@@ -1976,20 +1986,20 @@ sert.laws.differential("conditional · forValue and forIndex reconciliation matc
 			idxSig:set(step)
 			flush()
 		end
-		local valChildren = valContainer:GetChildren()
+		const valChildren = valContainer:GetChildren()
 		table.sort(valChildren, function(a: any, b: any)
 			return a.LayoutOrder < b.LayoutOrder
 		end)
-		local gotVal: { string } = {}
+		const gotVal: { string } = {}
 		for _, c in valChildren do
 			table.insert(gotVal, (c :: TextLabel).Text)
 		end
 
-		local idxChildren = idxContainer:GetChildren()
+		const idxChildren = idxContainer:GetChildren()
 		table.sort(idxChildren, function(a: any, b: any)
 			return a.LayoutOrder < b.LayoutOrder
 		end)
-		local gotIdx: { string } = {}
+		const gotIdx: { string } = {}
 		for _, c in idxChildren do
 			table.insert(gotIdx, (c :: TextLabel).Text)
 		end
@@ -2006,15 +2016,15 @@ test(
 	"forKey · maps by key once per item, keeps untouched rows asleep, warns on duplicate keys, and cleans up scopes",
 	function()
 		type Entry = { id: string?, label: string }
-		local rowA: Entry = { id = "a", label = "Alpha" }
-		local rowB: Entry = { id = "b", label = "Beta" }
-		local list = Flux.signal({ rowA, rowB })
+		const rowA: Entry = { id = "a", label = "Alpha" }
+		const rowB: Entry = { id = "b", label = "Beta" }
+		const list = Flux.signal({ rowA, rowB })
 		local builds = 0
 		local keyCalls = 0
-		local evalsByKey: { [string]: number } = { a = 0, b = 0 }
+		const evalsByKey: { [string]: number } = { a = 0, b = 0 }
 		local unmounted = 0
 
-		local scope, mapped = Flux.scope(function()
+		const scope, mapped = Flux.scope(function()
 			return Flux.forKey(list, function(entry: Entry)
 				keyCalls += 1
 				return entry.id
@@ -2023,8 +2033,8 @@ test(
 				Flux.cleanup(function()
 					unmounted += 1
 				end)
-				local labelComp = Flux.computed(function()
-					local cur = item()
+				const labelComp = Flux.computed(function()
+					const cur = item()
 					if cur.id then
 						evalsByKey[cur.id] = (evalsByKey[cur.id] or 0) + 1
 					end
@@ -2044,7 +2054,7 @@ test(
 
 		-- Update only rowB (keeping rowA identical reference) -> rowA's item signal stays asleep!
 		keyCalls = 0
-		local uniqueWarnings = env.warnings(function()
+		const uniqueWarnings = env.warnings(function()
 			list:set({ rowA, { id = "b", label = "Beta2" } })
 			expect(mapped()[1]() == "1:Alpha" and mapped()[2]() == "2:Beta2", "updated rowB label")
 		end)
@@ -2063,7 +2073,7 @@ test(
 		expect(mapped()[1]() == "1:Beta3" and mapped()[2]() == "2:Alpha2", "updated labels and reordered indices")
 
 		-- Replacing one of two unique keys with a duplicate of the other still sweeps the evicted key ('b') even though #list == 2
-		local dupSweepWarnings = env.warnings(function()
+		const dupSweepWarnings = env.warnings(function()
 			list:set({
 				{ id = "a", label = "Alpha3" },
 				{ id = "a", label = "AlphaDup" },
@@ -2077,7 +2087,7 @@ test(
 		)
 
 		-- Duplicate keys warn with Flux.forKey prefix
-		local warned = env.warnings(function()
+		const warned = env.warnings(function()
 			list:set({
 				{ id = "dup", label = "First" },
 				{ id = "dup", label = "Second" },
@@ -2089,9 +2099,9 @@ test(
 		expect(unmounted == 2, "leaving key 'a' unmounts and runs row cleanups")
 
 		-- Item with nil key falls back to item identity, and itemNode destroys on eviction and mapper Destroy
-		local rawItem: Entry = { id = nil, label = "NilKey" }
+		const rawItem: Entry = { id = nil, label = "NilKey" }
 		local itemDestroyed = 0
-		local itemScope, mappedItems = Flux.scope(function()
+		const itemScope, mappedItems = Flux.scope(function()
 			return Flux.forKey(list, function(e: Entry)
 				return e.id
 			end, function(_idx, itemNode)
@@ -2121,14 +2131,14 @@ test(
 
 test("conditional · show/presence error recovery, stale exit done guard, and selector sweep/Destroy", function()
 	-- show: factory reads are untracked; throwing directly from a mounted branch resets output from non-nil to nil and resets activeKey
-	local cond = Flux.signal(0 :: any)
-	local innerUntracked = Flux.signal("a")
+	const cond = Flux.signal(0 :: any)
+	const innerUntracked = Flux.signal("a")
 	local showBuilds = 0
-	local showScope, shown = Flux.scope(function()
+	const showScope, shown = Flux.scope(function()
 		return Flux.showKeyed(cond, function(val)
 			showBuilds += 1
 			innerUntracked() -- must be untracked by driver
-			local v = val()
+			const v = val()
 			if v == 1 then
 				error("branch boom")
 			end
@@ -2141,28 +2151,30 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 	flush()
 	expect(showBuilds == 1, "reads inside show factory do not re-trigger driver")
 	cond:set(1) -- transition directly from mounted "ok:0" to throwing branch so set(output, nil) is exercised
-	local warned = env.warnings(flush)
+	const warned = env.warnings(flush)
 	expect(#warned == 1 and shown() == nil, "throwing branch warns and resets non-nil output to nil")
 	-- Also verify non-keyed show resets activeKey so a subsequent truthy value re-mounts
-	local boolCond = Flux.signal(1 :: any)
-	local boolShow = Flux.show(boolCond, function(val)
-		local v = val()
+	const boolCond = Flux.signal(false :: any)
+	const boolShow = Flux.show(boolCond, function(val)
+		const v = val()
 		if v == 1 then
 			error("bool boom")
 		end
 		return `ok:{tostring(v)}`
 	end)
+	boolCond:set(1)
 	env.warnings(flush)
 	boolCond:set(2)
 	flush()
 	expect(boolShow() == "ok:2", "healing on next truthy value re-mounts cleanly")
 	boolShow:Destroy()
+	boolCond:Destroy()
 	showScope:Destroy()
 
 	-- presence: throwing mount destroys exit node and resets output; factory reads are untracked; premature done() is ignored
 	local badExitDestroyed = 0
-	local badPresCond = Flux.signal(false)
-	local badPres = Flux.presence(badPresCond, function(exiting)
+	const badPresCond = Flux.signal(false)
+	const badPres = Flux.presence(badPresCond, function(exiting)
 		exiting:onDestroy(function()
 			badExitDestroyed += 1
 		end)
@@ -2170,20 +2182,20 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 	end)
 	flush()
 	badPresCond:set(true)
-	local presWarned = env.warnings(flush)
+	const presWarned = env.warnings(flush)
 	expect(
 		#presWarned == 1 and badPres() == nil and badExitDestroyed == 1,
 		"throwing presence destroys exit node and leaves output nil"
 	)
 	badPres:Destroy()
 
-	local presCond = Flux.signal(true)
-	local presUntracked = Flux.signal(1)
+	const presCond = Flux.signal(true)
+	const presUntracked = Flux.signal(1)
 	local presMounts = 0
 	local capturedDone: (() -> ())? = nil
 	local capturedExiting: any = nil
 	local exitNodeDestroyed = 0
-	local presScope, pres = Flux.scope(function()
+	const presScope, pres = Flux.scope(function()
 		return Flux.presence(presCond, function(exiting, done)
 			presMounts += 1
 			presUntracked()
@@ -2218,12 +2230,12 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 	presScope:Destroy()
 
 	-- selector: >40 unobserved keys sweep cleanly while keeping 20 observed keys, and Destroy tears down per-key nodes
-	local selSrc = Flux.signal(1)
-	local sel = Flux.selector(selSrc)
-	local obsScopes = {}
+	const selSrc = Flux.signal(1)
+	const sel = Flux.selector(selSrc)
+	const obsScopes = {}
 	local destroyedKeys = 0
 	for i = 1, 20 do
-		local k = i
+		const k = i
 		obsScopes[i] = Flux.scope(function()
 			Flux.effect(function()
 				sel(k)
@@ -2231,8 +2243,8 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 		end)
 	end
 	for i = 21, 70 do
-		local k = i
-		local tempScope = Flux.scope(function()
+		const k = i
+		const tempScope = Flux.scope(function()
 			Flux.effect(function()
 				sel(k)
 			end)
@@ -2254,12 +2266,12 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 end)
 
 test("show · value accessor keeps lastValid during branch switch and onDestroy", function()
-	local user = Flux.signal({ name = "Ada" } :: { name: string }?)
+	const user = Flux.signal({ name = "Ada" } :: { name: string }?)
 	local onDestroyVal: any = nil
 	local seenName: string? = nil
 
-	local node = Flux.show(user, function(value)
-		local upper = Flux.computed(function()
+	const node = Flux.show(user, function(value)
+		const upper = Flux.computed(function()
 			return string.upper(value().name)
 		end)
 		Flux.effect(function()
@@ -2278,7 +2290,7 @@ test("show · value accessor keeps lastValid during branch switch and onDestroy"
 	flush()
 	expect(seenName == "GRACE", "truthy update keeps branch alive and updates derived value")
 
-	local warnings = env.warnings(function()
+	const warnings = env.warnings(function()
 		user:set(nil)
 		flush()
 	end)
@@ -2291,18 +2303,18 @@ end)
 
 test("forIndex / forValue / forKey · non-table transitions clean up rows and recover from aborted builds", function()
 	local destroyed = 0
-	local list = Flux.signal({ "a", "b" } :: any)
-	local mapped = Flux.forIndex(list, function(_, item)
+	const list = Flux.signal({ "a", "b" } :: any)
+	const mapped = Flux.forIndex(list, function(_, item)
 		Flux.cleanup(function()
 			destroyed += 1
 		end)
 		return item
 	end)
 
-	local first = mapped()
+	const first = mapped()
 	expect(#first == 2, "forIndex maps initial rows")
 	list:set(nil :: any)
-	local cleared = mapped()
+	const cleared = mapped()
 	expect(#cleared == 0, "forIndex returns empty array on nil source")
 	expect(destroyed == 2, `forIndex destroys previous rows on non-table transition, got {destroyed}`)
 
@@ -2312,9 +2324,9 @@ test("forIndex / forValue / forKey · non-table transitions clean up rows and re
 
 	-- Aborted rebuild + non-table transition resets cache and recovers
 	local shouldThrow = true
-	local keyedSource = Flux.signal({ { id = 1 }, { id = 2 } } :: any)
+	const keyedSource = Flux.signal({ { id = 1 }, { id = 2 } } :: any)
 	local partialCleaned = 0
-	local keyed = Flux.forKey(keyedSource, function(item)
+	const keyed = Flux.forKey(keyedSource, function(item)
 		return item.id
 	end, function(_, item)
 		if shouldThrow and item:peek().id == 2 then
@@ -2326,7 +2338,7 @@ test("forIndex / forValue / forKey · non-table transitions clean up rows and re
 		return item
 	end)
 
-	local ok = pcall(function()
+	const ok = pcall(function()
 		return keyed()
 	end)
 	expect(not ok, "aborted row build raises on read")
@@ -2337,7 +2349,7 @@ test("forIndex / forValue / forKey · non-table transitions clean up rows and re
 	expect(partialCleaned == 1, `non-table transition cleans up surviving partial row, got {partialCleaned}`)
 
 	keyedSource:set({ { id = 3 } })
-	local recovered = keyed()
+	const recovered = keyed()
 	expect(#recovered == 1 and recovered[1]().id == 3, "forKey recovers cleanly after non-table reset")
 	keyed:Destroy()
 end)
@@ -2354,10 +2366,10 @@ test("forIndex / forValue / forKey · rejects non-function callbacks eagerly", f
 end)
 
 test("forValue / forKey / selector · handles NaN safely without table index errors", function()
-	local nan = 0 / 0
+	const nan = 0 / 0
 
-	local valWarnings = env.warnings(function()
-		local mapped = Flux.forValue({ nan, nan }, function(idx)
+	const valWarnings = env.warnings(function()
+		const mapped = Flux.forValue({ nan, nan }, function(idx)
 			return idx
 		end)
 		expect(#mapped() == 2, "forValue maps array containing duplicate NaN without crashing")
@@ -2365,22 +2377,22 @@ test("forValue / forKey / selector · handles NaN safely without table index err
 	end)
 	expect(#valWarnings == 1, `forValue warns once on duplicate NaN items, got {#valWarnings}`)
 
-	local keyWarnings = env.warnings(function()
-		local mapped = Flux.forKey({ nan }, function(item)
+	const keyWarnings = env.warnings(function()
+		const mapped = Flux.forKey({ nan }, function(item)
 			return item
 		end, function(_, item)
 			return item
 		end)
-		local rows = mapped()
+		const rows = mapped()
 		expect(#rows == 1 and rows[1]() ~= rows[1](), "forKey maps NaN entry with identity fallback")
 		mapped:Destroy()
 	end)
 	expect(#keyWarnings == 1, `forKey warns once on NaN key fallback, got {#keyWarnings}`)
 
-	local src = Flux.signal(nan :: any)
-	local defaultSel = Flux.selector(src)
+	const src = Flux.signal(nan :: any)
+	const defaultSel = Flux.selector(src)
 	local defaultSeen: boolean? = nil
-	local e1 = Flux.effect(function()
+	const e1 = Flux.effect(function()
 		defaultSeen = defaultSel(nan)
 	end)
 	flush()
@@ -2389,11 +2401,11 @@ test("forValue / forKey / selector · handles NaN safely without table index err
 	flush()
 	expect(defaultSeen == false and defaultSel(1) == true, "default selector still matches non-NaN keys")
 
-	local nanSel = Flux.selector(src, function(a, b)
+	const nanSel = Flux.selector(src, function(a, b)
 		return (a ~= a and b ~= b) or a == b
 	end)
 	local nanSeen: boolean? = nil
-	local e2 = Flux.effect(function()
+	const e2 = Flux.effect(function()
 		nanSeen = nanSel(nan)
 	end)
 	flush()
@@ -2415,7 +2427,7 @@ test(
 	"forIndex / forValue / forKey · empty-list fallback caches scope while empty and disposes on fill, non-table, or destroy",
 	function()
 		local emptyRuns, emptyCleanups = 0, 0
-		local list = Flux.signal({} :: { any })
+		const list = Flux.signal({} :: { any })
 
 		for _, entry in
 			{
@@ -2449,9 +2461,9 @@ test(
 		do
 			emptyRuns, emptyCleanups = 0, 0
 			list:set({})
-			local tick = Flux.signal(0)
+			const tick = Flux.signal(0)
 			local tickEffects = 0
-			local mapped = entry.make(list, function()
+			const mapped = entry.make(list, function()
 				emptyRuns += 1
 				Flux.effect(function()
 					tick()
@@ -2462,11 +2474,11 @@ test(
 				end)
 				return Flux.new("TextLabel")({ Name = `Empty_{emptyRuns}` })
 			end)
-			local host = Flux.new("Frame")({
+			const host = Flux.new("Frame")({
 				mapped,
 			})
 			flush()
-			local firstOut = host:FindFirstChild("Empty_1")
+			const firstOut = host:FindFirstChild("Empty_1")
 			expect(emptyRuns == 1 and firstOut ~= nil, `{entry.name}: initial empty list mounts fallback`)
 			expect(tickEffects == 1, `{entry.name}: fallback scoped effect ran`)
 
@@ -2497,29 +2509,32 @@ test(
 
 			list:set(nil :: any)
 			flush()
-			expect(emptyCleanups == 2 and #host:GetChildren() == 0, `{entry.name}: non-table disposes active fallback`)
+			expect(
+				emptyRuns == 2 and emptyCleanups == 1 and host:FindFirstChild("Empty_2") ~= nil,
+				`{entry.name}: nil list preserves active fallback`
+			)
 
 			list:set({})
 			flush()
 			expect(
-				emptyRuns == 3 and host:FindFirstChild("Empty_3") ~= nil,
-				`{entry.name}: returning to empty table remounts fallback`
+				emptyRuns == 2 and host:FindFirstChild("Empty_2") ~= nil,
+				`{entry.name}: returning to empty table keeps fallback mounted`
 			)
 			host:Destroy()
 			flush()
 			expect(
-				#host:GetChildren() == 0 and emptyCleanups == 2,
+				#host:GetChildren() == 0 and emptyCleanups == 1,
 				`{entry.name}: destroying host unparents fallback child while keeping unowned mapper alive`
 			)
 			mapped:Destroy()
 			flush()
-			expect(emptyCleanups == 3, `{entry.name}: destroying mapper disposes active fallback`)
+			expect(emptyCleanups == 2, `{entry.name}: destroying mapper disposes active fallback`)
 		end
 
 		-- Edge cases: nil-returning fallback, throwing fallback, and non-function fallback
-		local emptySrc = Flux.signal({} :: { string })
+		const emptySrc = Flux.signal({} :: { string })
 		local nilRuns = 0
-		local nilNode = Flux.forValue(emptySrc, function(_i, v)
+		const nilNode = Flux.forValue(emptySrc, function(_i, v)
 			return v
 		end, function()
 			nilRuns += 1
@@ -2530,7 +2545,7 @@ test(
 		expect(#nilNode() == 0 and nilRuns == 1, "cached nil-returning fallback does not rerun")
 		nilNode:Destroy()
 
-		local boomNode = Flux.forIndex({}, function()
+		const boomNode = Flux.forIndex({}, function()
 			return 1
 		end, function()
 			error("empty boom")
@@ -2546,27 +2561,39 @@ test(
 			end, "not a function" :: any)
 		end, "fallback must be a function")
 
-		-- Unowned cleanable returned by fallback is disposed when items mount
-		local unownedDisposed = 0
-		local unownedSrc = Flux.signal({} :: { string })
-		local unownedNode = Flux.forValue(unownedSrc, function(_i, v)
+		-- Unowned Instance returned by fallback is destroyed when items mount, while plain tables are left untouched
+		local plainDestroyed = 0
+		const fbInst = env.Instance.new("Frame")
+		const unownedSrc = Flux.signal({} :: { string })
+		const unownedNode = Flux.forValue(unownedSrc, function(_i, v)
+			return v
+		end, function()
+			return fbInst
+		end)
+		expect(#unownedNode() == 1 and unownedNode()[1] == fbInst, "unowned fallback Instance stays alive while empty")
+		unownedSrc:set({ "x" })
+		expect(unownedNode()[1] == "x", "filling list swaps out unowned fallback Instance")
+		unownedNode:Destroy()
+
+		const plainSrc = Flux.signal({} :: { string })
+		const plainNode = Flux.forValue(plainSrc, function(_i, v)
 			return v
 		end, function()
 			return {
 				Destroy = function()
-					unownedDisposed += 1
+					plainDestroyed += 1
 				end,
 			}
 		end)
-		expect(#unownedNode() == 1 and unownedDisposed == 0, "unowned fallback cleanable stays alive while empty")
-		unownedSrc:set({ "x" })
-		expect(unownedNode()[1] == "x" and unownedDisposed == 1, "filling list disposes unowned fallback cleanable")
-		unownedNode:Destroy()
+		expect(#plainNode() == 1 and plainDestroyed == 0, "plain fallback table stays alive while empty")
+		plainSrc:set({ "x" })
+		expect(plainNode()[1] == "x" and plainDestroyed == 0, "plain fallback table is not auto-destroyed")
+		plainNode:Destroy()
 
 		-- Mapper row sweep accounting: replacing 2 rows with 1 new row (seen == cacheN - added) still sweeps old rows
-		local sweepCleaned: { [string]: number } = {}
-		local sweepSrc = Flux.signal({ "a", "b" })
-		local sweepNode = Flux.forValue(sweepSrc, function(_i, v)
+		const sweepCleaned: { [string]: number } = {}
+		const sweepSrc = Flux.signal({ "a", "b" })
+		const sweepNode = Flux.forValue(sweepSrc, function(_i, v)
 			Flux.cleanup(function()
 				sweepCleaned[v] = (sweepCleaned[v] or 0) + 1
 			end)
@@ -2583,13 +2610,13 @@ test(
 		sweepNode:Destroy()
 
 		-- forKey NaN key falls back to item identity and preserves mapped row across moves
-		local nanRow = { name = "nan" }
-		local okRow = { id = "ok", name = "ok" }
-		local nanSrc = Flux.signal({ nanRow } :: { any })
+		const nanRow = { name = "nan" }
+		const okRow = { id = "ok", name = "ok" }
+		const nanSrc = Flux.signal({ nanRow } :: { any })
 		local nanBuilds, nanCleanups = 0, 0
 		local nanLastIdx: any = nil
 		local nanNode: any
-		local nanWarns = env.warnings(function()
+		const nanWarns = env.warnings(function()
 			nanNode = Flux.forKey(nanSrc, function(item)
 				return if item == nanRow then 0 / 0 else item.id
 			end, function(idx, item)
@@ -2618,10 +2645,10 @@ test(
 
 		-- Aborted mapper rebuild -> non-table reset cleans partial rows and preserves outer tracking
 		local shouldThrow = true
-		local abortSrc = Flux.signal({ "first", "boom" } :: { string }?)
-		local afterSrc = Flux.signal(0)
+		const abortSrc = Flux.signal({ "first", "boom" } :: { string }?)
+		const afterSrc = Flux.signal(0)
 		local firstCleaned = 0
-		local abortNode = Flux.forValue(abortSrc, function(_i, v)
+		const abortNode = Flux.forValue(abortSrc, function(_i, v)
 			if v == "boom" and shouldThrow then
 				error("row boom")
 			end
@@ -2638,7 +2665,7 @@ test(
 		expect(firstCleaned == 0, "aborted rebuild leaves already-created row alive until reset")
 
 		local outerRuns = 0
-		local outer = Flux.computed(function()
+		const outer = Flux.computed(function()
 			outerRuns += 1
 			pcall(function()
 				return abortNode()
@@ -2656,15 +2683,15 @@ test(
 		abortNode:Destroy()
 
 		-- Throwing empty fallback preserves outer reactive tracking via retrack
-		local errSrc = Flux.signal({} :: { string })
-		local errAfter = Flux.signal(10)
-		local errNode = Flux.forIndex(errSrc, function(_i, v)
+		const errSrc = Flux.signal({} :: { string })
+		const errAfter = Flux.signal(10)
+		const errNode = Flux.forIndex(errSrc, function(_i, v)
 			return v
 		end, function()
 			error("empty retrack boom")
 		end)
 		local errOuterRuns = 0
-		local errOuter = Flux.computed(function()
+		const errOuter = Flux.computed(function()
 			errOuterRuns += 1
 			pcall(function()
 				return errNode()
@@ -2685,18 +2712,18 @@ test(
 test(
 	"forIndex, forValue, forKey · throwing mapFn or keyOf cleans up row state and preserves outer tracking",
 	function()
-		local function verifyThrowingMapper(
+		const function verifyThrowingMapper(
 			label: string,
 			makeMapped: (src: any, onRow: (failNow: boolean) -> ()) -> any
 		)
-			local src = Flux.signal({ { id = 1 }, { id = 2 } })
-			local ping = Flux.signal(0)
-			local outerDep = Flux.signal("a")
+			const src = Flux.signal({ { id = 1 }, { id = 2 } })
+			const ping = Flux.signal(0)
+			const outerDep = Flux.signal("a")
 			local cleanups = 0
 			local leakedRuns = 0
 			local outerRuns = 0
 
-			local mapped = makeMapped(src, function(failNow: boolean)
+			const mapped = makeMapped(src, function(failNow: boolean)
 				if failNow then
 					Flux.cleanup(function()
 						cleanups += 1
@@ -2709,23 +2736,23 @@ test(
 				end
 			end)
 
-			local outer = Flux.computed(function()
+			const outer = Flux.computed(function()
 				outerRuns += 1
-				local ok = pcall(mapped)
+				const ok = pcall(mapped)
 				return { ok = ok, dep = outerDep() }
 			end)
 
-			local res1 = outer()
+			const res1 = outer()
 			expect(not res1.ok and res1.dep == "a" and outerRuns == 1, `{label}: throwing mapper error caught cleanly`)
 			expect(cleanups == 1, `{label}: row cleanup runs when mapper throws (got {cleanups})`)
 
-			local baselineLeaked = leakedRuns
+			const baselineLeaked = leakedRuns
 			ping:set(1)
 			flush()
 			expect(leakedRuns == baselineLeaked, `{label}: leaked row effects do not survive throw`)
 
 			outerDep:set("b")
-			local res2 = outer()
+			const res2 = outer()
 			expect(
 				not res2.ok and res2.dep == "b" and outerRuns == 2,
 				`{label}: outer computed retains downstream tracking after throw`
@@ -2762,12 +2789,12 @@ test(
 		end)
 
 		-- Throwing keyOf in forKey cleans up built rows on recovery sweep and restores outer tracking
-		local src = Flux.signal({ { id = 1 }, { id = 2 } })
-		local outerDep = Flux.signal(1)
+		const src = Flux.signal({ { id = 1 }, { id = 2 } })
+		const outerDep = Flux.signal(1)
 		local keyOuterRuns = 0
 		local rowCleanups = 0
 		local throwKey = true
-		local mappedKey = Flux.forKey(src, function(item)
+		const mappedKey = Flux.forKey(src, function(item)
 			if throwKey and item.id == 2 then
 				error("keyOf boom", 0)
 			end
@@ -2778,22 +2805,22 @@ test(
 			end)
 			return item:peek().id
 		end)
-		local outer = Flux.computed(function()
+		const outer = Flux.computed(function()
 			keyOuterRuns += 1
-			local ok = pcall(mappedKey)
+			const ok = pcall(mappedKey)
 			return { ok = ok, dep = outerDep() }
 		end)
-		local r1 = outer()
+		const r1 = outer()
 		expect(not r1.ok and r1.dep == 1 and keyOuterRuns == 1, "forKey keyOf error propagates cleanly")
 		outerDep:set(2)
-		local r2 = outer()
+		const r2 = outer()
 		expect(
 			not r2.ok and r2.dep == 2 and keyOuterRuns == 2,
 			"forKey keyOf throw preserves outer downstream tracking"
 		)
 		throwKey = false
 		src:set({ { id = 3 } })
-		local r3 = outer()
+		const r3 = outer()
 		expect(r3.ok and rowCleanups == 1, "forKey sweep cleans up rows cached before aborted keyOf throw")
 		outer:Destroy()
 		mappedKey:Destroy()
@@ -2803,15 +2830,15 @@ test(
 )
 
 test("presence · rapid hide/show race keeps remounted branch alive and ignores stale done", function()
-	local cond = Flux.signal(true)
+	const cond = Flux.signal(true)
 	local staleDone: (() -> ())? = nil
 	local activeExit: any = nil
 	local mounts = 0
 	local unmounts = 0
 
-	local p = Flux.presence(cond, function(exiting, done)
+	const p = Flux.presence(cond, function(exiting, done)
 		mounts += 1
-		local id = mounts
+		const id = mounts
 		staleDone = done
 		activeExit = exiting
 		Flux.cleanup(function()
@@ -2826,7 +2853,7 @@ test("presence · rapid hide/show race keeps remounted branch alive and ignores 
 	cond:set(false)
 	flush()
 	expect(activeExit:get() == true, "entering exit state")
-	local done1 = staleDone :: () -> ()
+	const done1 = staleDone :: () -> ()
 	done1()
 	flush()
 	expect(p() == nil and unmounts == 1, "done unmounts first branch")
@@ -2835,7 +2862,7 @@ test("presence · rapid hide/show race keeps remounted branch alive and ignores 
 	cond:set(true)
 	flush()
 	expect(p() == "branch-2" and mounts == 2 and activeExit:get() == false, "remounted second branch")
-	local done2 = staleDone :: () -> ()
+	const done2 = staleDone :: () -> ()
 	done1()
 	flush()
 	expect(p() == "branch-2" and unmounts == 1, "stale done ignored on active branch-2")
@@ -2868,10 +2895,10 @@ end)
 
 test("conditional & mapper · mid-build destruction and selector NaN/destroy edge cases", function()
 	-- 1. show: destroy output inside previous branch cleanup during switch (hits L107-108)
-	local s1 = Flux.signal(1)
+	const s1 = Flux.signal(1)
 	local out1: any = nil
 	out1 = Flux.showKeyed(s1, function(v)
-		local cur = v()
+		const cur = v()
 		if cur == 1 then
 			Flux.cleanup(function()
 				out1:Destroy()
@@ -2885,37 +2912,39 @@ test("conditional & mapper · mid-build destruction and selector NaN/destroy edg
 	expect(out1() == nil, "destroying show during previous branch cleanup cleanly aborts")
 	s1:Destroy()
 
-	-- 2. show & presence: destroy output synchronously inside factory (hits show L116-120 & presence L227-232)
-	local s2 = Flux.signal(true)
+	-- 2. show & presence: destroy output synchronously inside factory
+	const s2 = Flux.signal(false)
 	local out2: any = nil
 	out2 = Flux.show(s2, function()
 		Flux.cleanup(function() end)
 		out2:Destroy()
 		return "unreachable"
 	end)
+	s2:set(true)
 	flush()
 	expect(out2() == nil, "destroying show inside factory cleans up mounted branch")
 	s2:Destroy()
 
-	local pCond = Flux.signal(true)
+	const pCond = Flux.signal(false)
 	local pOut: any = nil
 	pOut = Flux.presence(pCond, function()
 		Flux.cleanup(function() end)
 		pOut:Destroy()
 		return "unreachable"
 	end)
+	pCond:set(true)
 	flush()
 	expect(pOut() == nil, "destroying presence inside component cleans up mounted branch")
 	pCond:Destroy()
 
 	-- 3. forValue / forKey: destroy mapper output mid-iteration and inside empty fallback (hits L420-421, L479-488, L521-528)
-	local listSig = Flux.signal({ "first", "second" })
+	const listSig = Flux.signal({ "first", "second" })
 	local mapOut: any = nil
 	local rowCleanups = 0
 	mapOut = Flux.forKey(listSig, function(v)
 		return v
 	end, function(_idx, item)
-		local cur = item:peek()
+		const cur = item:peek()
 		Flux.cleanup(function()
 			rowCleanups += 1
 		end)
@@ -2928,7 +2957,7 @@ test("conditional & mapper · mid-build destruction and selector NaN/destroy edg
 	expect(rowCleanups == 1, "row cleanup runs when forKey destroyed mid-loop")
 	listSig:Destroy()
 
-	local emptySig = Flux.signal({})
+	const emptySig = Flux.signal({})
 	local emptyOut: any = nil
 	local emptyCleanups = 0
 	emptyOut = Flux.forIndex(emptySig, function(_idx, v)
@@ -2945,7 +2974,7 @@ test("conditional & mapper · mid-build destruction and selector NaN/destroy edg
 	emptySig:Destroy()
 
 	-- 4. forValue nil yielded by custom iterator warns and skips cleanly (hits L439-440)
-	local customIter = setmetatable({}, {
+	const customIter = setmetatable({}, {
 		__iter = function()
 			local i = 0
 			return function()
@@ -2959,29 +2988,29 @@ test("conditional & mapper · mid-build destruction and selector NaN/destroy edg
 			end
 		end,
 	})
-	local nilIterSig = Flux.signal(customIter)
+	const nilIterSig = Flux.signal(customIter)
 	local nilMapped: any = nil
-	local warned = env.warnings(function()
+	const warned = env.warnings(function()
 		nilMapped = Flux.forValue(nilIterSig, function(_idx, val)
 			return val
 		end)
 		nilMapped()
 	end)
-	local resNil = nilMapped()
+	const resNil = nilMapped()
 	expect(#warned == 1 and resNil[1] == nil and resNil[2] == "ok", "forValue skips yielded nil items")
 	nilMapped:Destroy()
 	nilIterSig:Destroy()
 
 	-- 5. selector with NaN under default vs custom equals, plus destroyed selector error
-	local nanSig = Flux.signal(0 / 0)
-	local selDefault = Flux.selector(nanSig)
-	local selNanEq = Flux.selector(nanSig, function(a, b)
+	const nanSig = Flux.signal(0 / 0)
+	const selDefault = Flux.selector(nanSig)
+	const selNanEq = Flux.selector(nanSig, function(a, b)
 		return (a ~= a and b ~= b) or a == b
 	end)
-	local defMatch = Flux.computed(function()
+	const defMatch = Flux.computed(function()
 		return selDefault:get(0 / 0)
 	end)
-	local eqMatch = Flux.computed(function()
+	const eqMatch = Flux.computed(function()
 		return selNanEq:get(0 / 0)
 	end)
 	flush()
@@ -2994,7 +3023,7 @@ test("conditional & mapper · mid-build destruction and selector NaN/destroy edg
 	flush()
 	expect(defMatch() == false and eqMatch() == true, "returning to NaN updates selectors cleanly")
 	selDefault:Destroy()
-	local okErr = pcall(function()
+	const okErr = pcall(function()
 		selDefault:get(1)
 	end)
 	expect(not okErr, "reading destroyed selector errors")
@@ -3007,20 +3036,21 @@ end)
 test(
 	"conditional · presence/mapper error recovery, tracking restoration, and late destroyed presence done()",
 	function()
-		-- 1. Throwing presence branch cleans up exit node and restores outer effect tracking via retrack()
-		local visible = Flux.signal(true)
-		local trackedAfter = Flux.signal(1)
+		-- 1. Throwing presence branch cleans up exit node and restores outer effect tracking via untrack(fn)
+		const visible = Flux.signal(false)
+		const trackedAfter = Flux.signal(1)
 		local afterCount = 0
-		local presNode = Flux.presence(visible, function()
+		const presNode = Flux.presence(visible, function()
 			error("presence mount failure")
 		end)
-		local warns = env.warnings(flush)
+		visible:set(true)
+		const warns = env.warnings(flush)
 		expect(#warns == 1, "throwing presence branch warns once")
 
 		-- Also test late done() after destroying presence while exiting
-		local vis2 = Flux.signal(true)
+		const vis2 = Flux.signal(true)
 		local savedDone: (() -> ())? = nil
-		local pres2 = Flux.presence(vis2, function(_exiting, done)
+		const pres2 = Flux.presence(vis2, function(_exiting, done)
 			savedDone = done
 			return "alive"
 		end)
@@ -3033,8 +3063,8 @@ test(
 			savedDone() -- late done() after destroy is a safe no-op
 		end
 		expect(presNode:peek() == nil, "destroyed/errored presence stays nil")
-		local probeEff = Flux.effect(function()
-			local _ = trackedAfter()
+		const probeEff = Flux.effect(function()
+			const _ = trackedAfter()
 			afterCount += 1
 		end)
 		flush()
@@ -3048,7 +3078,7 @@ test(
 		vis2:Destroy()
 
 		-- 2. Throwing mapper callback in forValue / forIndex / forKey cleans partial rows & recovers tracking
-		local items = Flux.signal({ "ok", "boom" })
+		const items = Flux.signal({ "ok", "boom" })
 		local cleanups = 0
 		for idx, makeMapper in
 			{
@@ -3089,9 +3119,9 @@ test(
 				end,
 			}
 		do
-			local prevCleanups = cleanups
-			local out: any = makeMapper()
-			local okRun = pcall(function()
+			const prevCleanups = cleanups
+			const out: any = makeMapper()
+			const okRun = pcall(function()
 				out()
 			end)
 			expect(
@@ -3100,9 +3130,9 @@ test(
 			)
 			out:Destroy()
 		end
-		local afterMap = Flux.signal(1)
+		const afterMap = Flux.signal(1)
 		local afterSeen = 0
-		local afterEff = Flux.effect(function()
+		const afterEff = Flux.effect(function()
 			afterSeen = afterMap()
 		end)
 		flush()
@@ -3114,3 +3144,1134 @@ test(
 		items:Destroy()
 	end
 )
+
+test("show / showKeyed / switch / presence · mount synchronously on frame 0 without flush()", function()
+	const showCond = Flux.signal(true)
+	const keyedVal = Flux.signal("alpha")
+	const switchKey = Flux.signal("one")
+	const presVis = Flux.signal(true)
+
+	const s = Flux.scope(function()
+		const nShow = Flux.show(showCond, function()
+			return Flux.new("Frame")({ Name = "Frame0Show" })
+		end)
+		const nKeyed = Flux.showKeyed(keyedVal, function(v)
+			return Flux.new("Frame")({ Name = `Frame0Key_{v()}` })
+		end)
+		const nSwitch = Flux.switch(switchKey)({
+			one = function()
+				return Flux.new("Frame")({ Name = "Frame0Switch" })
+			end,
+		})
+		const nPres = Flux.presence(presVis, function()
+			return Flux.new("Frame")({ Name = "Frame0Pres" })
+		end)
+
+		expect(nShow() ~= nil and nShow().Name == "Frame0Show", "show mounts synchronously on frame 0")
+		expect(nKeyed() ~= nil and nKeyed().Name == "Frame0Key_alpha", "showKeyed mounts synchronously on frame 0")
+		expect(nSwitch() ~= nil and nSwitch().Name == "Frame0Switch", "switch mounts synchronously on frame 0")
+		expect(nPres() ~= nil and nPres().Name == "Frame0Pres", "presence mounts synchronously on frame 0")
+
+		const host = Flux.new("Frame")({ nShow, nKeyed, nSwitch, nPres })
+		expect(host:FindFirstChild("Frame0Show") ~= nil, "show child mounted in parent on frame 0")
+		expect(host:FindFirstChild("Frame0Key_alpha") ~= nil, "showKeyed child mounted in parent on frame 0")
+		expect(host:FindFirstChild("Frame0Switch") ~= nil, "switch child mounted in parent on frame 0")
+		expect(host:FindFirstChild("Frame0Pres") ~= nil, "presence child mounted in parent on frame 0")
+	end)
+	s:Destroy()
+
+	-- Throwing on frame 0 warns once and leaves no stale output
+	local badNode: any = nil
+	const warned = env.warnings(function()
+		badNode = Flux.show(true, function()
+			Flux.cleanup(function() end)
+			error("frame0 boom")
+		end)
+	end)
+	expect(#warned == 1 and badNode() == nil, "frame-0 throw warns once and resets output to nil")
+	badNode:Destroy()
+	showCond:Destroy()
+	keyedVal:Destroy()
+	switchKey:Destroy()
+	presVis:Destroy()
+end)
+
+test("conditional · 0.6.0 regressions: presence narrowed value arg and forKey nil item skip", function()
+	const user = Flux.signal({ name = "Alice" } :: { name: string }?)
+	local lastSeen = ""
+	local finishExit: (() -> ())? = nil
+	const p = Flux.presence(user, function(exiting, done, value)
+		finishExit = done
+		Flux.effect(function()
+			const u = value()
+			if exiting() then
+				lastSeen = `exiting:{u.name}`
+			else
+				lastSeen = `live:{u.name}`
+			end
+		end)
+		return value().name
+	end)
+	flush()
+	expect(p:peek() == "Alice" and lastSeen == "live:Alice", "presence passes narrowed truthy value getter")
+	user:set({ name = "Bob" })
+	flush()
+	expect(lastSeen == "live:Bob", "presence value() reacts to updated truthy payload")
+	user:set(nil)
+	flush()
+	expect(lastSeen == "exiting:Bob" and p:peek() == "Alice", "presence value() holds last truthy value during exit")
+	assert(finishExit ~= nil)
+	finishExit()
+	flush()
+	expect(p:peek() == nil, "presence unmounts after done()")
+	p:Destroy()
+	user:Destroy()
+
+	-- presence clears lastValid on exit completion and onDestroy so exiting payloads can be collected
+	const collect = if env.IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if type(collect) == "function" then
+		const weakPayload = setmetatable({}, { __mode = "v" }) :: { [number]: any }
+		local exitDone: (() -> ())? = nil
+		const payloadSig: any = Flux.signal({ tag = "retained-check" })
+		weakPayload[1] = payloadSig:peek()
+		const pGc = Flux.presence(payloadSig, function(_exiting, done, value)
+			exitDone = done
+			return value().tag
+		end)
+		flush()
+		payloadSig:set(nil)
+		flush()
+		assert(exitDone ~= nil)
+		exitDone()
+		flush()
+		for _ = 1, 4 do
+			collect("collect")
+		end
+		expect(weakPayload[1] == nil, "presence releases lastValid payload after exit completes")
+		pGc:Destroy()
+		payloadSig:Destroy()
+
+		const weakDestroyed = setmetatable({}, { __mode = "v" }) :: { [number]: any }
+		const destroySig: any = Flux.signal({ tag = "destroy-check" })
+		weakDestroyed[1] = destroySig:peek()
+		const pDestroy = Flux.presence(destroySig, function(_exiting, _done, value)
+			return value().tag
+		end)
+		flush()
+		pDestroy:Destroy()
+		destroySig:set(nil)
+		destroySig:Destroy()
+		for _ = 1, 4 do
+			collect("collect")
+		end
+		expect(weakDestroyed[1] == nil, "presence releases lastValid payload on Destroy")
+	end
+
+	-- forKey skips nil items cleanly without crashing keyOf
+	const sparse = Flux.signal({ [1] = { id = "a" }, [3] = { id = "c" } } :: any)
+	const fk = Flux.forKey(sparse, function(item)
+		return item.id
+	end, function(_idx, item)
+		return item().id
+	end)
+	const out = fk:get()
+	expect(out[1] == "a" and out[3] == "c", "forKey maps sparse entries cleanly")
+	fk:Destroy()
+	sparse:Destroy()
+end)
+
+test(
+	"forKey / forValue / forIndex · disposes unowned Instances on removal, non-table, fallback swap, destroy, and mid-build abort",
+	function()
+		const host = env.Instance.new("Frame")
+		const function makeUnowned(name: string): any
+			const f = env.Instance.new("Frame")
+			f.Name = name
+			f.Parent = host
+			return f
+		end
+
+		-- 1. forKey: unowned Instance disposal on row removal, non-table reset, and Destroy
+		const keyList = Flux.signal({ { id = 1 }, { id = 2 } } :: any)
+		const keyFrames: { [number]: any } = {}
+		const fk = Flux.forKey(keyList, function(item: any)
+			return item.id
+		end, function(_idx, item)
+			const id = item:peek().id
+			const f = makeUnowned(`Key_{id}`)
+			keyFrames[id] = f
+			return f
+		end)
+		fk:get()
+		expect(keyFrames[1].Parent == host and keyFrames[2].Parent == host, "unowned key frames mounted")
+
+		keyList:set({ { id = 1 } })
+		fk:get()
+		expect(keyFrames[2].Parent == nil, "removing a key disposes its unowned Instance")
+		expect(keyFrames[1].Parent == host, "surviving key retains its unowned Instance")
+
+		keyList:set(nil)
+		fk:get()
+		expect(keyFrames[1].Parent == nil, "non-table list disposes remaining unowned Instances")
+
+		keyList:set({ { id = 3 } })
+		fk:get()
+		expect(keyFrames[3].Parent == host, "re-populated key mounts unowned Instance")
+		fk:Destroy()
+		expect(keyFrames[3].Parent == nil, "Destroy disposes unowned Instances in forKey")
+		keyList:Destroy()
+
+		-- 2. forValue & forIndex: unowned Instance disposal on removal and Destroy
+		const valList = Flux.signal({ "a", "b" })
+		const valFrames: { [string]: any } = {}
+		const fv = Flux.forValue(valList, function(_idx, v)
+			const f = makeUnowned(`Val_{v}`)
+			valFrames[v] = f
+			return f
+		end)
+		fv:get()
+		valList:set({ "a" })
+		fv:get()
+		expect(valFrames.b.Parent == nil and valFrames.a.Parent == host, "forValue disposes removed unowned Instance")
+		fv:Destroy()
+		expect(valFrames.a.Parent == nil, "forValue Destroy disposes remaining unowned Instance")
+		valList:Destroy()
+
+		const idxList = Flux.signal({ 10, 20 })
+		const idxFrames: { [number]: any } = {}
+		const fi = Flux.forIndex(idxList, function(i, _item)
+			const f = makeUnowned(`Idx_{i}`)
+			idxFrames[i] = f
+			return f
+		end)
+		fi:get()
+		idxList:set({ 10 })
+		fi:get()
+		expect(idxFrames[2].Parent == nil and idxFrames[1].Parent == host, "forIndex disposes removed unowned Instance")
+		fi:Destroy()
+		expect(idxFrames[1].Parent == nil, "forIndex Destroy disposes remaining unowned Instance")
+		idxList:Destroy()
+
+		-- 3. Fallback unowned Instance disposal on non-empty transition, Destroy, and mid-fallback Destroy
+		const fbList = Flux.signal({} :: { string })
+		local lastFbFrame: any = nil
+		const fbMap = Flux.forValue(fbList, function(_idx, v)
+			return v
+		end, function()
+			const f = makeUnowned("EmptyFB")
+			lastFbFrame = f
+			return f
+		end)
+		fbMap:get()
+		expect(lastFbFrame ~= nil and lastFbFrame.Parent == host, "fallback unowned Instance mounts while empty")
+		const firstFb = lastFbFrame
+		fbList:set({ "x" })
+		fbMap:get()
+		expect(firstFb.Parent == nil, "leaving empty list disposes fallback unowned Instance")
+		fbList:set({})
+		fbMap:get()
+		const secondFb = lastFbFrame
+		expect(secondFb ~= firstFb and secondFb.Parent == host, "re-entering empty list mounts fresh fallback")
+		fbMap:Destroy()
+		expect(secondFb.Parent == nil, "Destroy disposes active fallback unowned Instance")
+		fbList:Destroy()
+
+		const midFbList = Flux.signal({} :: { string })
+		local midFbFrame: any = nil
+		local midFbMap: any = nil
+		midFbMap = Flux.forValue(midFbList, function(_idx, v)
+			return v
+		end, function()
+			midFbMap:Destroy()
+			const f = makeUnowned("MidDestroyFB")
+			midFbFrame = f
+			return f
+		end)
+		const midFbRes = midFbMap:get()
+		expect(
+			midFbFrame ~= nil and midFbFrame.Parent == nil,
+			"mid-fallback Destroy disposes returned unowned Instance"
+		)
+		expect(midFbRes == nil, "mid-fallback Destroy does not commit destroyed fallback")
+		midFbList:Destroy()
+
+		-- 4. Mid-build Destroy in forKey cleans itemNode, disposes unowned Instance, and does not commit aborted frame
+		const abortList = Flux.signal({ { id = "keep" } })
+		local abortItemDestroyed = 0
+		local abortFrame: any = nil
+		local abortMap: any = nil
+		abortMap = Flux.forKey(abortList, function(item)
+			return item.id
+		end, function(_idx, item)
+			const id = item:peek().id
+			if id == "keep" then
+				return "K"
+			end
+			item:onDestroy(function()
+				abortItemDestroyed += 1
+			end)
+			abortMap:Destroy()
+			const f = makeUnowned("MidBuildAbort")
+			abortFrame = f
+			return f
+		end)
+		const beforeAbort = abortMap:get()
+		expect(beforeAbort[1] == "K", "cached row builds normally before mid-build Destroy")
+		abortList:set({ { id = "keep" }, { id = "abort" } })
+		const afterAbort = abortMap:get()
+		expect(abortItemDestroyed == 1, "mid-build Destroy disposes in-flight forKey itemNode")
+		expect(abortFrame ~= nil and abortFrame.Parent == nil, "mid-build Destroy disposes returned unowned Instance")
+		expect(afterAbort == nil, "mid-build Destroy leaves destroyed mapper output cleared")
+		abortList:Destroy()
+
+		-- 5. Throwing forKey callback disposes its per-row itemNode
+		const errList = Flux.signal({ { id = "boom" } })
+		local errItemDestroyed = 0
+		const errMap = Flux.forKey(errList, function(item)
+			return item.id
+		end, function(_idx, item)
+			item:onDestroy(function()
+				errItemDestroyed += 1
+			end)
+			error("row build failed")
+		end)
+		const okErr = pcall(function()
+			errMap:get()
+		end)
+		expect(not okErr and errItemDestroyed == 1, "throwing forKey callback cleans up its itemNode")
+		errMap:Destroy()
+		errList:Destroy()
+
+		host:Destroy()
+	end
+)
+
+test(
+	"forKey / forValue · preserves output identity, resets lastOut across fallback/non-table, and sweeps duplicates",
+	function()
+		-- 1. Reusing identical mapped references preserves lastOut table identity
+		const keyed = Flux.signal({ { id = 1, v = "a" }, { id = 2, v = "b" } })
+		const mapped = Flux.forKey(keyed, function(item)
+			return item.id
+		end, function(_idx, _item)
+			return "row"
+		end)
+		const out1 = mapped:get()
+		keyed:set({ { id = 1, v = "a2" }, { id = 2, v = "b2" } })
+		const out2 = mapped:get()
+		expect(out2 == out1, "identical mapped output array reuses lastOut table identity")
+		mapped:Destroy()
+		keyed:Destroy()
+
+		-- 2. Sparse updates beyond #out do not return stale lastOut
+		const sparse = Flux.signal({ [1] = "a", [3] = "c" } :: any)
+		const sparseMap = Flux.forValue(sparse, function(_idx, v)
+			return v
+		end)
+		const s1 = sparseMap:get()
+		sparse:set({ [1] = "a", [3] = "d" } :: any)
+		const s2 = sparseMap:get()
+		expect(s2 ~= s1 and s2[1] == "a" and s2[3] == "d", "sparse change beyond #out returns a fresh table")
+		sparseMap:Destroy()
+		sparse:Destroy()
+
+		-- 3. Fallback and non-table transitions clear cached lastOut
+		const list = Flux.signal({ "a" } :: any)
+		const withFb = Flux.forValue(list, function(_idx, v)
+			return v
+		end, function()
+			return "empty"
+		end)
+		const r1 = withFb:get()
+		list:set({})
+		const fbOut = withFb:get()
+		expect(fbOut[1] == "empty", "empty list renders fallback")
+		list:set({ "a" })
+		const r2 = withFb:get()
+		expect(r2 ~= r1 and r2[1] == "a", "returning from fallback produces a fresh output table")
+
+		list:set(nil)
+		withFb:get()
+		list:set({ "a" })
+		const r3 = withFb:get()
+		expect(r3 ~= r2 and r3[1] == "a", "returning from non-table produces a fresh output table")
+		withFb:Destroy()
+		list:Destroy()
+
+		-- 4. Duplicate keys shrinking unique key count still sweep removed rows
+		const dupList = Flux.signal({ "a", "b", "c" })
+		const swept: { [string]: boolean } = {}
+		const dupMap = Flux.forValue(dupList, function(_idx, v)
+			Flux.cleanup(function()
+				swept[v] = true
+			end)
+			return v
+		end)
+		dupMap:get()
+		dupList:set({ "a", "a" })
+		const dupWarns = env.warnings(function()
+			dupMap:get()
+		end)
+		expect(#dupWarns == 1, "duplicate values warn once")
+		expect(swept.b == true and swept.c == true and not swept.a, "removed keys are swept despite duplicate entry")
+		dupMap:Destroy()
+		dupList:Destroy()
+	end
+)
+
+test("show / showKeyed / switch · NaN keys, lastValid updates, and mid-build Destroy with ok and throw", function()
+	-- 1. showKeyed NaN <-> finite key transitions in driver and value()
+	const k = Flux.signal(0 / 0 :: number)
+	local builds = 0
+	local savedVal: (() -> number)? = nil
+	const keyed = Flux.showKeyed(k, function(v)
+		builds += 1
+		savedVal = v
+		return builds
+	end)
+	flush()
+	expect(builds == 1 and savedVal ~= nil, "showKeyed mounts initial NaN branch")
+
+	k:set(42)
+	const heldNan = (savedVal :: () -> number)()
+	expect(heldNan ~= heldNan, "value() holds NaN while activeKey is NaN and source changed to finite")
+	flush()
+	expect(builds == 2, "showKeyed remounts when leaving NaN for a finite key")
+
+	k:set(0 / 0)
+	const heldFinite = (savedVal :: () -> number)()
+	expect(heldFinite == 42, "value() holds finite value while activeKey is finite and source changed to NaN")
+	flush()
+	expect(builds == 3, "showKeyed remounts when moving from a finite key to NaN")
+
+	k:set(0 / 0, true)
+	flush()
+	expect(builds == 3, "showKeyed stays mounted across NaN -> NaN")
+	keyed:Destroy()
+	k:Destroy()
+
+	-- 2. show records lastValid on initial mount, same-branch value() read, and same-branch driver flush
+	const s0 = Flux.signal("init" :: string?)
+	local v0: (() -> string)? = nil
+	const n0 = Flux.show(s0, function(v)
+		v0 = v
+		return "ok"
+	end)
+	s0:set(nil)
+	expect((v0 :: () -> string)() == "init", "initial mount records lastValid before unmount")
+	n0:Destroy()
+	s0:Destroy()
+
+	const s1 = Flux.signal("a" :: string?)
+	local v1: (() -> string)? = nil
+	const n1 = Flux.show(s1, function(v)
+		v1 = v
+		return "ok"
+	end)
+	flush()
+	s1:set("b")
+	expect((v1 :: () -> string)() == "b", "value() reads live same-branch update before flush")
+	s1:set(nil)
+	expect((v1 :: () -> string)() == "b", "value() updated lastValid before condition turned falsy")
+	n1:Destroy()
+	s1:Destroy()
+
+	const s2 = Flux.signal("a" :: string?)
+	local v2: (() -> string)? = nil
+	const n2 = Flux.show(s2, function(v)
+		v2 = v
+		return "ok"
+	end)
+	flush()
+	s2:set("b")
+	flush()
+	s2:set(nil)
+	expect((v2 :: () -> string)() == "b", "driver updated lastValid on same-branch flush")
+	n2:Destroy()
+	s2:Destroy()
+
+	-- 3. Mid-build Destroy in show and switch cleans branch when ok and does not crash when factory also throws
+	const cOk = Flux.signal(false)
+	local okCleaned = 0
+	local nOk: any = nil
+	nOk = Flux.show(cOk, function()
+		Flux.cleanup(function()
+			okCleaned += 1
+		end)
+		nOk:Destroy()
+		return "built"
+	end)
+	cOk:set(true)
+	flush()
+	expect(okCleaned == 1 and nOk:peek() == nil, "show mid-build Destroy cleans mounted branch and drops output")
+	cOk:Destroy()
+
+	const cErr = Flux.signal(false)
+	local nErr: any = nil
+	nErr = Flux.show(cErr, function()
+		nErr:Destroy()
+		error("mid-build boom")
+	end)
+	cErr:set(true)
+	const errWarns = env.warnings(flush)
+	expect(#errWarns == 0 and nErr:peek() == nil, "show mid-build Destroy + throw exits cleanly without warning")
+	cErr:Destroy()
+
+	const swKey = Flux.signal("off")
+	local swCleaned = 0
+	local swOk: any = nil
+	swOk = Flux.switch(swKey)({
+		on = function()
+			Flux.cleanup(function()
+				swCleaned += 1
+			end)
+			swOk:Destroy()
+			return "on"
+		end,
+	})
+	swKey:set("on")
+	flush()
+	expect(swCleaned == 1 and swOk:peek() == nil, "switch mid-build Destroy cleans branch scope")
+	swKey:Destroy()
+end)
+
+test("presence · lastValid lifecycle, stale done() isolation, mid-build Destroy, and frame-0 warnings", function()
+	-- 1. lastValid updated by value() before flush, by driver on flush, and cleared on Destroy
+	const u1 = Flux.signal("a" :: string?)
+	local pv1: (() -> string)? = nil
+	const p1 = Flux.presence(u1, function(_ex, _done, v)
+		pv1 = v
+		return "ok"
+	end)
+	flush()
+	u1:set("b")
+	expect((pv1 :: () -> string)() == "b", "presence value() returns live truthy value before flush")
+	u1:set(nil)
+	expect((pv1 :: () -> string)() == "b", "presence value() updated lastValid before falsy transition")
+	p1:Destroy()
+	u1:Destroy()
+
+	const u2 = Flux.signal("a" :: string?)
+	local pv2: (() -> string)? = nil
+	const p2 = Flux.presence(u2, function(_ex, _done, v)
+		pv2 = v
+		return "ok"
+	end)
+	flush()
+	u2:set("b")
+	flush()
+	u2:set(nil)
+	expect((pv2 :: () -> string)() == "b", "presence driver updated lastValid on truthy flush")
+	p2:Destroy()
+	expect((pv2 :: () -> string)() == nil, "presence Destroy clears lastValid")
+	u2:Destroy()
+
+	-- 2. Stale done() from an earlier mount cannot unmount a newer exiting mount
+	const vis = Flux.signal(true)
+	local mountNum = 0
+	local done1: (() -> ())? = nil
+	local done2: (() -> ())? = nil
+	const pStale = Flux.presence(vis, function(_ex, done)
+		mountNum += 1
+		if mountNum == 1 then
+			done1 = done
+		else
+			done2 = done
+		end
+		return `mount{mountNum}`
+	end)
+	flush()
+	vis:set(false)
+	flush()
+	assert(done1 ~= nil, "expected first presence done callback")
+	done1()
+	flush()
+	expect(pStale() == nil, "first mount unmounts on its own done()")
+
+	vis:set(true)
+	flush()
+	expect(pStale() == "mount2", "second mount active")
+	vis:set(false)
+	flush()
+	done1()
+	flush()
+	expect(pStale() == "mount2", "stale done() from prior mount is ignored while second mount exits")
+	assert(done2 ~= nil, "expected second presence done callback")
+	done2()
+	flush()
+	expect(pStale() == nil, "second mount unmounts on its own done()")
+	pStale:Destroy()
+	vis:Destroy()
+
+	-- 3. Mid-build Destroy cleans exit node & branch on ok, and does not crash on throw
+	const visOk = Flux.signal(false)
+	local exitCleaned = 0
+	local branchCleaned = 0
+	local pOk: any = nil
+	pOk = Flux.presence(visOk, function(exiting)
+		exiting:onDestroy(function()
+			exitCleaned += 1
+		end)
+		Flux.cleanup(function()
+			branchCleaned += 1
+		end)
+		pOk:Destroy()
+		return "built"
+	end)
+	visOk:set(true)
+	flush()
+	expect(
+		exitCleaned == 1 and branchCleaned == 1 and pOk:peek() == nil,
+		"presence mid-build Destroy cleans exit and branch"
+	)
+	visOk:Destroy()
+
+	const visErr = Flux.signal(false)
+	local pErr: any = nil
+	pErr = Flux.presence(visErr, function()
+		pErr:Destroy()
+		error("presence mid-destroy boom")
+	end)
+	visErr:set(true)
+	const errWarns = env.warnings(flush)
+	expect(#errWarns == 0 and pErr:peek() == nil, "presence mid-build Destroy + throw exits cleanly without warning")
+	visErr:Destroy()
+
+	-- 4. Frame-0 mount warns only when initial mount throws
+	local pGood: any = nil
+	const goodWarns = env.warnings(function()
+		pGood = Flux.presence(true, function()
+			return "ok"
+		end)
+	end)
+	expect(#goodWarns == 0 and pGood() == "ok", "healthy frame-0 presence mount emits no warning")
+	pGood:Destroy()
+
+	local pBad: any = nil
+	const badWarns = env.warnings(function()
+		pBad = Flux.presence(true, function()
+			error("presence frame0 boom")
+		end)
+	end)
+	expect(#badWarns == 1 and pBad() == nil, "throwing frame-0 presence mount warns once and yields nil")
+	pBad:Destroy()
+end)
+
+test(
+	"selector · NaN transitions, force-write short-circuit, destroyed message, and sweep threshold scaling",
+	function()
+		-- 1. Default selector handles 1 -> NaN -> 1 and ignores equal force-write
+		const src = Flux.signal(1 :: number)
+		const sel = Flux.selector(src)
+		local runs = 0
+		local matched = false
+		const eff = Flux.effect(function()
+			runs += 1
+			matched = sel:get(1)
+		end)
+		flush()
+		expect(matched and runs == 1, "initial selector match")
+
+		src:set(1, true)
+		flush()
+		expect(matched and runs == 1, "force-writing the same selected value does not notify key observers")
+
+		src:set(0 / 0)
+		flush()
+		expect(not matched, "transitioning from finite key to NaN deselects finite key")
+
+		src:set(1)
+		flush()
+		expect(matched, "transitioning from NaN to finite key selects finite key")
+
+		eff:Destroy()
+		sel:Destroy()
+		const okRead, errRead = pcall(function()
+			sel:get(1)
+		end)
+		expect(
+			not okRead and string.find(tostring(errRead), "Cannot read a destroyed selector", 1, true) ~= nil,
+			"reading a destroyed selector raises the explicit destroyed-selector error"
+		)
+		src:Destroy()
+
+		-- 2. Sweep removes unobserved key nodes and scales next threshold to math.max(32, 2 * liveCount)
+		const src2 = Flux.signal(0)
+		local eqCalls = 0
+		const sel2 = Flux.selector(src2, function(a, b)
+			eqCalls += 1
+			return a == b
+		end)
+		const liveEffects: { any } = {}
+		const tempEffects: { any } = {}
+		for i = 1, 20 do
+			table.insert(
+				liveEffects,
+				Flux.effect(function()
+					const _ = sel2:get(i)
+				end)
+			)
+		end
+		for i = 21, 32 do
+			table.insert(
+				tempEffects,
+				Flux.effect(function()
+					const _ = sel2:get(i)
+				end)
+			)
+		end
+		flush()
+		for _, e in tempEffects do
+			e:Destroy()
+		end
+		table.clear(tempEffects)
+
+		-- 33rd key sees _count == SWEEP_MIN (32) and triggers sweep #1 leaving 21 live keys -> _sweepAt = max(32, 42) = 42
+		table.insert(
+			liveEffects,
+			Flux.effect(function()
+				const _ = sel2:get(33)
+			end)
+		)
+		flush()
+		eqCalls = 0
+		src2:set(1)
+		flush()
+		expect(eqCalls == 21, `sweep #1 removed unobserved entries, expected 21 equals calls, got {eqCalls}`)
+
+		-- Add 15 temp keys (total count 36 >= 32, < 42), dispose them, add 1 live key (count 37 < 42): must NOT sweep yet
+		for i = 101, 115 do
+			table.insert(
+				tempEffects,
+				Flux.effect(function()
+					const _ = sel2:get(i)
+				end)
+			)
+		end
+		flush()
+		for _, e in tempEffects do
+			e:Destroy()
+		end
+		table.clear(tempEffects)
+		table.insert(
+			liveEffects,
+			Flux.effect(function()
+				const _ = sel2:get(116)
+			end)
+		)
+		flush()
+		eqCalls = 0
+		src2:set(2)
+		flush()
+		expect(eqCalls == 37, `sweep threshold scales to 2 * liveCount (42), expected 37 equals calls, got {eqCalls}`)
+
+		-- Add 5 more temp keys (reaches 42), dispose them, add 1 live key (sees 42 >= 42) -> sweep #2 leaves 23 live keys
+		for i = 121, 125 do
+			table.insert(
+				tempEffects,
+				Flux.effect(function()
+					const _ = sel2:get(i)
+				end)
+			)
+		end
+		flush()
+		for _, e in tempEffects do
+			e:Destroy()
+		end
+		table.clear(tempEffects)
+		table.insert(
+			liveEffects,
+			Flux.effect(function()
+				const _ = sel2:get(126)
+			end)
+		)
+		flush()
+		eqCalls = 0
+		src2:set(3)
+		flush()
+		expect(eqCalls == 23, `sweep #2 triggers at scaled threshold, expected 23 equals calls, got {eqCalls}`)
+
+		for _, e in liveEffects do
+			e:Destroy()
+		end
+		sel2:Destroy()
+		src2:Destroy()
+	end
+)
+
+test(
+	"conditional & list · branches, rows, fallbacks, and Flux.here inherit creation-site context and isolate root",
+	function()
+		const Theme = Flux.context("default")
+		const cond = Flux.signal(true)
+		const keySig = Flux.signal("a")
+		const presSig = Flux.signal(true)
+		const rowsSig = Flux.signal({ { id = 1 } })
+
+		local showCtx, showHereCtx = "", ""
+		local keyedCtx = ""
+		local switchCtx = ""
+		local presCtx = ""
+		local rowCtx, rowHereCtx, fallbackCtx = "", "", ""
+
+		const rootScope = Flux.scope(function()
+			Theme:provide("light", function()
+				Flux.show(cond, function()
+					showCtx = Theme:get()
+					const runHere = Flux.here()
+					runHere(function()
+						showHereCtx = Theme:get()
+					end)
+					return showCtx
+				end, function()
+					showCtx = Theme:get() .. ":falsy"
+					return showCtx
+				end)
+
+				Flux.showKeyed(keySig, function()
+					keyedCtx = Theme:get()
+					return keyedCtx
+				end)
+
+				Flux.switch(keySig)({
+					a = function()
+						switchCtx = Theme:get()
+						return switchCtx
+					end,
+					[Flux.otherwise] = function()
+						switchCtx = Theme:get() .. ":other"
+						return switchCtx
+					end,
+				})
+
+				Flux.presence(presSig, function(_exiting, done)
+					presCtx = Theme:get()
+					Flux.cleanup(done)
+					return presCtx
+				end)
+
+				const mapped = Flux.forKey(rowsSig, function(r)
+					return r.id
+				end, function(_idx, _item)
+					rowCtx = Theme:get()
+					const runHere = Flux.here()
+					runHere(function()
+						rowHereCtx = Theme:get()
+					end)
+					return rowCtx
+				end, function()
+					fallbackCtx = Theme:get()
+					return fallbackCtx
+				end)
+				mapped:peek()
+			end)
+		end)
+
+		expect(
+			showCtx == "light"
+				and showHereCtx == "light"
+				and keyedCtx == "light"
+				and switchCtx == "light"
+				and presCtx == "light",
+			"initial branches inherit provided creation-site context"
+		)
+		expect(
+			rowCtx == "light" and rowHereCtx == "light",
+			"initial forKey row and Flux.here() inherit creation-site context"
+		)
+
+		-- Updates outside provide still restore creation-site context
+		cond:set(false)
+		keySig:set("b")
+		rowsSig:set({})
+		flush()
+		expect(
+			showCtx == "light:falsy" and keyedCtx == "light" and switchCtx == "light:other",
+			"re-mounted branches outside provide retain creation-site context"
+		)
+
+		-- Re-evaluate mapped for empty fallback and new row outside provide
+		const rootForSig = Flux.signal({ { id = 1 } })
+		local rootShowCtx, rootRowCtx = "", ""
+		const rootShowCond = Flux.signal(true)
+		const rootShow = Flux.show(rootShowCond, function()
+			rootShowCtx = Theme:get()
+			return rootShowCtx
+		end)
+		const rootRows = Flux.forKey(rootForSig, function(r)
+			return r.id
+		end, function()
+			rootRowCtx = Theme:get()
+			return rootRowCtx
+		end)
+		Theme:provide("leak", function()
+			rootShowCond:set(false)
+			flush()
+			rootShowCond:set(true)
+			flush()
+			rootForSig:set({ { id = 2 } })
+			rootRows:peek()
+		end)
+		expect(
+			rootShowCtx == "default" and rootRowCtx == "default",
+			"root-created conditionals and for* stay isolated from unrelated outer provide"
+		)
+
+		-- Verify empty fallback of provided forKey inherited "light"
+		const provRows = Flux.signal({} :: { { id: number } })
+		local provFallbackCtx = ""
+		const provList = Theme:provide("solar", function()
+			return Flux.forKey(provRows, function(r)
+				return r.id
+			end, function()
+				return "row"
+			end, function()
+				provFallbackCtx = Theme:get()
+				return provFallbackCtx
+			end)
+		end)
+		provList:peek()
+		expect(provFallbackCtx == "solar", "forKey empty fallback inherits creation-site context")
+
+		provList:Destroy()
+		rootShow:Destroy()
+		rootRows:Destroy()
+		rootScope:Destroy()
+	end
+)
+
+test(
+	"forKey / forValue / forIndex · react to Store.move, in-place replacement, same-length reconcile, and dict stores",
+	function()
+		const Store = Flux.Store
+
+		-- 1. forKey on a store array: move, in-place replacement, same-length reconcile, untracked keyOf/mapFn
+		const keyStore = Flux.store({
+			items = {
+				{ id = "a", label = "A" },
+				{ id = "b", label = "B" },
+				{ id = "c", label = "C" },
+			},
+		})
+		const noise = Flux.signal(0)
+		local keyBuilds = 0
+		const keyMapped = Flux.forKey(keyStore.items, function(item)
+			const _ = noise()
+			return item.id
+		end, function(idx, item)
+			const _ = noise()
+			keyBuilds += 1
+			return { idx = idx, item = item }
+		end)
+
+		const r0 = keyMapped()
+		expect(
+			#r0 == 3 and r0[1].item().id == "a" and r0[2].item().id == "b" and r0[3].item().id == "c" and keyBuilds == 3,
+			"forKey initial seed from store array"
+		)
+
+		-- Store.move reorders same-length array without recreating rows
+		Store.move(keyStore.items, 1, 3)
+		const r1 = keyMapped()
+		expect(
+			#r1 == 3 and r1[1].item().id == "b" and r1[2].item().id == "c" and r1[3].item().id == "a",
+			"forKey reacts to Store.move"
+		)
+		expect(
+			r1[1].idx() == 1 and r1[3].idx() == 3 and keyBuilds == 3,
+			"forKey updates indices in place on Store.move"
+		)
+
+		-- In-place array index replacement (same length)
+		keyStore.items[2] = { id = "d", label = "D" }
+		const r2 = keyMapped()
+		expect(
+			#r2 == 3 and r2[1].item().id == "b" and r2[2].item().id == "d" and r2[3].item().id == "a" and keyBuilds == 4,
+			"forKey reacts to in-place s.items[i] = newItem"
+		)
+
+		-- Same-length Store.reconcile
+		Store.reconcile(keyStore.items, {
+			{ id = "a", label = "A2" },
+			{ id = "b", label = "B2" },
+			{ id = "e", label = "E2" },
+		}, "id")
+		const r3 = keyMapped()
+		expect(
+			#r3 == 3 and r3[1].item().id == "a" and r3[2].item().id == "b" and r3[3].item().id == "e" and keyBuilds == 5,
+			"forKey reacts to same-length Store.reconcile"
+		)
+
+		-- keyOf / mapFn remain untracked
+		local outerRuns = 0
+		const watchEff = Flux.effect(function()
+			keyMapped()
+			outerRuns += 1
+		end)
+		flush()
+		noise:set(1)
+		flush()
+		expect(outerRuns == 1, "keyOf and mapFn remain untracked during store rebuild")
+		watchEff:Destroy()
+		keyMapped:Destroy()
+		noise:Destroy()
+		Store.Destroy(keyStore)
+
+		-- 2. forValue on a store array: move, in-place replacement, same-length reconcile
+		const valStore = Flux.store({
+			items = { "x", "y", "z" },
+		})
+		local valBuilds = 0
+		const valMapped = Flux.forValue(valStore.items, function(idx, val)
+			valBuilds += 1
+			return { idx = idx, val = val }
+		end)
+		const v0 = valMapped()
+		expect(#v0 == 3 and v0[1].val == "x" and v0[3].val == "z" and valBuilds == 3, "forValue initial seed")
+
+		Store.move(valStore.items, 3, 1)
+		const v1 = valMapped()
+		expect(
+			v1[1].val == "z" and v1[2].val == "x" and v1[3].val == "y" and v1[1].idx() == 1 and valBuilds == 3,
+			"forValue reacts to Store.move without rebuilding rows"
+		)
+
+		valStore.items[2] = "w"
+		const v2 = valMapped()
+		expect(
+			v2[1].val == "z" and v2[2].val == "w" and v2[3].val == "y" and valBuilds == 4,
+			"forValue reacts to in-place replacement"
+		)
+
+		Store.reconcile(valStore.items, { "y", "z", "q" })
+		const v3 = valMapped()
+		expect(
+			v3[1].val == "y" and v3[2].val == "z" and v3[3].val == "q" and valBuilds == 5,
+			"forValue reacts to same-length Store.reconcile"
+		)
+		valMapped:Destroy()
+		Store.Destroy(valStore)
+
+		-- 3. forIndex on a store array: move, in-place replacement, same-length reconcile
+		const idxStore = Flux.store({
+			items = { 10, 20, 30 },
+		})
+		local idxBuilds = 0
+		const idxMapped = Flux.forIndex(idxStore.items, function(i, item)
+			idxBuilds += 1
+			return { index = i, item = item }
+		end)
+		const i0 = idxMapped()
+		expect(
+			i0[1].item() == 10 and i0[2].item() == 20 and i0[3].item() == 30 and idxBuilds == 3,
+			"forIndex initial seed"
+		)
+
+		Store.move(idxStore.items, 1, 3)
+		const i1 = idxMapped()
+		expect(
+			i1[1].item() == 20 and i1[2].item() == 30 and i1[3].item() == 10 and idxBuilds == 3,
+			"forIndex reacts to Store.move"
+		)
+
+		idxStore.items[2] = 99
+		const i2 = idxMapped()
+		expect(i2[2].item() == 99 and idxBuilds == 3, "forIndex reacts to in-place replacement")
+
+		Store.reconcile(idxStore.items, { 100, 200, 300 })
+		const i3 = idxMapped()
+		expect(
+			i3[1].item() == 100 and i3[2].item() == 200 and i3[3].item() == 300,
+			"forIndex reacts to same-length Store.reconcile"
+		)
+		idxMapped:Destroy()
+		Store.Destroy(idxStore)
+
+		-- 4. Dictionary-store mutations across forKey, forValue, and forIndex
+		const dictStore = Flux.store({ a = "alpha", b = "beta" } :: { [string]: string })
+		const dictKey = Flux.forKey(dictStore, function(v)
+			return v
+		end, function(k, v)
+			return { k = k, v = v }
+		end)
+		const dictVal = Flux.forValue(dictStore, function(k, v)
+			return { k = k, v = v }
+		end)
+		const dictIdx = Flux.forIndex(dictStore, function(k, v)
+			return { k = k, v = v }
+		end)
+
+		expect(
+			dictKey().a.v() == "alpha" and dictVal().b.v == "beta" and dictIdx().a.v() == "alpha",
+			"dict store initial map"
+		)
+
+		dictStore.c = "gamma"
+		expect(
+			dictKey().c.v() == "gamma" and dictVal().c.v == "gamma" and dictIdx().c.v() == "gamma",
+			"dict store addition propagates to forKey, forValue, and forIndex"
+		)
+
+		dictStore.a = "ALPHA"
+		expect(
+			dictKey().a.v() == "ALPHA" and dictVal().a.v == "ALPHA" and dictIdx().a.v() == "ALPHA",
+			"dict store update propagates to forKey, forValue, and forIndex"
+		)
+
+		dictStore.b = nil :: any
+		expect(
+			dictKey().b == nil and dictVal().b == nil and dictIdx().b == nil,
+			"dict store deletion propagates to forKey, forValue, and forIndex"
+		)
+
+		dictKey:Destroy()
+		dictVal:Destroy()
+		dictIdx:Destroy()
+		Store.Destroy(dictStore)
+
+		-- 5. Custom __iter is invoked once per rebuild (not duplicated)
+		local iterCalls = 0
+		const iterTick = Flux.signal(0)
+		const customIter = setmetatable({ "one", "two" }, {
+			__iter = function(self)
+				iterTick()
+				iterCalls += 1
+				return next, self, nil
+			end,
+		})
+		const customMapped = Flux.forIndex(customIter, function(_, v)
+			return v
+		end)
+		expect(#customMapped() == 2 and iterCalls == 1, "custom __iter runs exactly once on initial build")
+		iterTick:set(1)
+		expect(#customMapped() == 2 and iterCalls == 2, "custom __iter runs exactly once on reactive rebuild")
+		customMapped:Destroy()
+		iterTick:Destroy()
+	end
+)
+
+test("selector · custom equals never receives internal UNSET sentinel after errored source", function()
+	const boom = Flux.signal(true)
+	const src = Flux.computed(function(): number
+		if boom() then
+			error("boom", 0)
+		end
+		return 42
+	end)
+	local sawTable = false
+	const sel = Flux.selector(src, function(a: number, b: number): boolean
+		if type(a) == "table" then
+			sawTable = true
+		end
+		return a == b
+	end)
+	local res = true
+	env.warnings(function()
+		Flux.flush()
+		res = sel(42)
+	end)
+	expect(not sawTable and res == false, "custom equals must not receive internal UNSET table")
+	sel:Destroy()
+	src:Destroy()
+	boom:Destroy()
+end)

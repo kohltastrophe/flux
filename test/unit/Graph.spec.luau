@@ -1,31 +1,30 @@
 --!nonstrict
-local env = if game
+const env = if game
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("env")) :: any
 	else require("../lib/env") :: any
-local Model = if game
+const Model = if game
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("Model")) :: any
 	else require("../lib/Model") :: any
-local GraphModel = if game
+const GraphModel = if game
 	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux.lib"):WaitForChild("GraphModel")) :: any
 	else require("../lib/GraphModel") :: any
-local Graph = if game
+const Graph = if game
 	then require(game:GetService("ReplicatedStorage").Flux:WaitForChild("Graph")) :: any
 	else require("../../src/Graph") :: any
 
-local Flux = env.Flux
-local sert = env.sert
-local IS_ROBLOX = env.IS_ROBLOX
-local test = sert.test
-local rtest = sert.test.roblox
-local expect = sert
-local expectError = sert.throws
-local new = Flux
-local flush = Flux.flush
-local untrack = Flux.untrack
-local retrack = Flux.retrack
+const Flux = env.Flux
+const sert = env.sert
+const IS_ROBLOX = env.IS_ROBLOX
+const test = sert.test
+const rtest = sert.test.roblox
+const expect = sert
+const expectError = sert.throws
+const new = Flux
+const flush = Flux.flush
+const untrack = Flux.untrack
 
 test("value · read/write and call sugar", function()
-	local v = Flux(10)
+	const v = Flux(10)
 	expect(v:get() == 10, ":get() returns the value")
 	expect(v() == 10, "calling with no args reads")
 	v:set(20)
@@ -33,7 +32,7 @@ test("value · read/write and call sugar", function()
 	v(30)
 	expect(v:get() == 30, "calling with an arg writes")
 
-	local a, b = Flux(1), Flux(1)
+	const a, b = Flux(1), Flux(1)
 	a:set(50)
 	b(50)
 	expect(a:get() == b(), "set()/() and get()/() are interchangeable")
@@ -51,7 +50,7 @@ test("value · isNode detection", function()
 end)
 
 test("value · operator overloading", function()
-	local x = Flux(6)
+	const x = Flux(6)
 	expect(x + 4 == 10, "__add")
 	expect(x - 1 == 5, "__sub")
 	expect(x * 2 == 12, "__mul")
@@ -63,7 +62,7 @@ test("value · operator overloading", function()
 	expect((x .. "!") == "6!", "__concat")
 	expect(tostring(x) == "6", "__tostring")
 
-	local y = Flux(5)
+	const y = Flux(5)
 	expect(x + y == 11, "node + node")
 	expect((x < y) == false, "__lt")
 	expect((x > y) == true, "__lt (swapped)")
@@ -71,8 +70,8 @@ test("value · operator overloading", function()
 end)
 
 test("value · update() re-fires dependents without writing", function()
-	local items = Flux({ "Sword" })
-	local count = Flux.computed(function()
+	const items = Flux({ "Sword" })
+	const count = Flux.computed(function()
 		return #items()
 	end)
 	expect(count() == 1, "baseline evaluation")
@@ -82,15 +81,42 @@ test("value · update() re-fires dependents without writing", function()
 	expect(count() == 2, "and its dependents re-run with the same reference")
 end)
 
+test("computed · direct write via :set, :update, and call shorthand is rejected", function()
+	const base = Flux.signal(2)
+	const comp: any = Flux.computed(function()
+		return base() * 5
+	end)
+	local seen = 0
+	const eff = Flux.effect(function()
+		seen = comp()
+	end)
+	flush()
+	expect(seen == 10, "initial computed value")
+
+	expect(comp.set == nil and comp.update == nil, "computed does not expose :set or :update")
+	expectError(function()
+		comp(77)
+	end, "read-only computed")
+	expectError(function()
+		Flux.setter(comp)
+	end, "writable signal")
+	expect(seen == 10 and comp:peek() == 10, "computed remains unmodified after rejected writes")
+
+	base:set(3)
+	flush()
+	expect(seen == 15, "upstream signal change re-evaluates the computed")
+	eff:Destroy()
+end)
+
 test("createSignal, createMemo & createEffect · lightweight tuple and function primitives", function()
-	local count, setCount = Flux.createSignal(2, function(a, b)
+	const count, setCount = Flux.createSignal(2, function(a, b)
 		return math.abs(a - b) < 2
 	end)
 	local memoRuns = 0
 	local memoCleaned = 0
 	local effectSeen = 0
-	local scope, doubled = Flux.scope(function()
-		local d = Flux.createMemo(function()
+	const scope, doubled = Flux.scope(function()
+		const d = Flux.createMemo(function()
 			memoRuns += 1
 			Flux.cleanup(function()
 				memoCleaned += 1
@@ -131,9 +157,9 @@ test("createSignal, createMemo & createEffect · lightweight tuple and function 
 end)
 
 test("getter & setter · extract fast reader and writer functions from nodes", function()
-	local sig = Flux.signal(10)
-	local getSig = Flux.getter(sig)
-	local setSig = Flux.setter(sig)
+	const sig = Flux.signal(10)
+	const getSig = Flux.getter(sig)
+	const setSig = Flux.setter(sig)
 	expect(getSig() == 10, "signal getter reads value")
 	setSig(25)
 	expect(getSig() == 25 and sig:peek() == 25, "signal setter writes value")
@@ -141,28 +167,36 @@ test("getter & setter · extract fast reader and writer functions from nodes", f
 	expect(getSig() == nil, "signal setter writes nil without force")
 	setSig(4)
 
-	local comp = Flux.computed(function()
+	const comp = Flux.computed(function()
 		return getSig() * 3
 	end)
-	local getComp = Flux.getter(comp)
-	local setComp = Flux.setter(comp)
+	const getComp = Flux.getter(comp)
 	expect(getComp() == 12, "computed getter reads and pulls")
-	setComp(99)
-	expect(getComp() == 99 and comp:peek() == 99, "computed setter overrides cached value")
+	expectError(function()
+		Flux.setter(comp :: any)
+	end, "writable signal")
 	setSig(5)
-	expect(getComp() == 15, "upstream change recomputes overridden computed")
+	expect(getComp() == 15, "upstream change recomputes computed")
 
-	local sc = Flux.scope(function() end)
-	local nodeMT = getmetatable(sc :: any)
-	local genericNode: any = setmetatable({ (sig :: any)[1] }, nodeMT)
-	local getGeneric = Flux.getter(genericNode)
-	local setGeneric = Flux.setter(genericNode)
+	const sc = Flux.scope(function() end)
+	const nodeMT = getmetatable(sc :: any)
+	const genericNode: any = setmetatable({ (sig :: any)[1] }, nodeMT)
+	const getGeneric = Flux.getter(genericNode)
+	const setGeneric = Flux.setter(genericNode)
 	setGeneric(77)
 	expect(getGeneric() == 77 and genericNode:get() == 77 and genericNode:peek() == 77, "generic node getter/setter")
 
-	local setScope = Flux.setter(sc :: any)
-	expect(setScope("ignored") == "ignored", "scope setter returns value without mutating scope")
+	expectError(function()
+		Flux.setter(sc :: any)
+	end, "writable signal")
 	sc:Destroy()
+
+	const spr = Flux.spring(0, 200, 1)
+	const setSpring = Flux.setter(spr :: any)
+	setSpring(10)
+	Flux.Motion.step(0.1)
+	expect(spr:peek() > 0 and spr:peek() <= 10, "Flux.setter delegates to custom Node :set (Spring)")
+	spr:Destroy()
 
 	expectError(function()
 		Flux.getter("not a node" :: any)
@@ -172,39 +206,13 @@ test("getter & setter · extract fast reader and writer functions from nodes", f
 	end, "Flux.setter expects a node")
 end)
 
-test("computed · direct write via :set and call shorthand notifies observers", function()
-	local base = Flux.signal(2)
-	local comp = Flux.computed(function()
-		return base() * 5
-	end)
-	local seen = 0
-	local eff = Flux.effect(function()
-		seen = comp()
-	end)
-	flush()
-	expect(seen == 10, "initial computed value")
-
-	comp:set(42)
-	flush()
-	expect(seen == 42 and comp:peek() == 42, "computed:set(42) overrides and notifies effect")
-
-	comp(77)
-	flush()
-	expect(seen == 77, "computed(77) call-write overrides and notifies effect")
-
-	base:set(3)
-	flush()
-	expect(seen == 15, "upstream signal change re-evaluates the computed")
-	eff:Destroy()
-end)
-
 test("computed · self-referential computed does not overflow stack on upstream write", function()
-	local trigger = Flux.signal(1)
+	const trigger = Flux.signal(1)
 	local comp: any
 	comp = Flux.computed(function(prev)
-		local t = trigger()
+		const t = trigger()
 		if t > 1 then
-			local _ = comp()
+			const _ = comp()
 		end
 		return (prev or 0) + t
 	end)
@@ -217,15 +225,15 @@ test("computed · self-referential computed does not overflow stack on upstream 
 end)
 
 test("effect · nested synchronous effect creation does not clobber outer selfWritten requeue", function()
-	local sig = Flux.signal(0)
+	const sig = Flux.signal(0)
 	local outerRuns = 0
 	local innerRuns = 0
-	local outer = Flux.effect(function()
+	const outer = Flux.effect(function()
 		outerRuns += 1
-		local v = sig()
+		const v = sig()
 		if v == 1 then
 			sig:set(2)
-			local inner = Flux.effect(function()
+			const inner = Flux.effect(function()
 				innerRuns += 1
 			end)
 			inner:Destroy()
@@ -245,16 +253,16 @@ test("computed · raw and read pass plain values through; read tracks a getter's
 	expect(Flux.raw(7) == 7, "raw passes through plain values")
 	expect(Flux.read(7) == 7, "read passes through plain values")
 
-	local source = Flux(1)
-	local getter = function()
+	const source = Flux(1)
+	const getter = function()
 		return source() * 10
 	end
 	local getterReadRuns, getterRawRuns, seenRead, seenRaw = 0, 0, nil, nil
-	local reader = Flux.effect(function()
+	const reader = Flux.effect(function()
 		getterReadRuns += 1
 		seenRead = Flux.read(getter)
 	end)
-	local rawReader = Flux.effect(function()
+	const rawReader = Flux.effect(function()
 		getterRawRuns += 1
 		seenRaw = Flux.raw(getter)
 	end)
@@ -269,15 +277,15 @@ test("computed · raw and read pass plain values through; read tracks a getter's
 end)
 
 test("graph · diamond is glitch-free (single recompute)", function()
-	local a = Flux(1)
-	local b = Flux(function()
+	const a = Flux(1)
+	const b = Flux(function()
 		return a + 1
 	end)
-	local c = Flux(function()
+	const c = Flux(function()
 		return a + 2
 	end)
 	local dRuns = 0
-	local d = Flux(function()
+	const d = Flux(function()
 		dRuns += 1
 		return b + c
 	end)
@@ -289,9 +297,9 @@ test("graph · diamond is glitch-free (single recompute)", function()
 end)
 
 test("effect · deferred, runs on flush, re-runs on change", function()
-	local v = Flux(0)
+	const v = Flux(0)
 	local runs, last = 0, nil
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		runs += 1
 		last = v()
 	end)
@@ -305,7 +313,7 @@ test("effect · deferred, runs on flush, re-runs on change", function()
 end)
 
 test("effect · cleanup outside a reactive context errors, blaming the caller", function()
-	local message = expectError(function()
+	const message = expectError(function()
 		Flux.cleanup(function() end)
 	end, "reactive")
 	if not IS_ROBLOX then
@@ -314,7 +322,7 @@ test("effect · cleanup outside a reactive context errors, blaming the caller", 
 end)
 
 test("effect · cleanup rejects uncleanable objects, naming the type", function()
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		expectError(function()
 			Flux.cleanup({ label = "not an array" } :: any)
 		end, "cannot cleanup given object: table")
@@ -326,16 +334,16 @@ test("effect · cleanup rejects uncleanable objects, naming the type", function(
 end)
 
 test("flush · re-entrant flush from an effect is a no-op", function()
-	local a = new(1)
-	local b = new(0)
+	const a = new(1)
+	const b = new(0)
 	local innerRuns = 0
-	local inner = Flux.effect(function()
+	const inner = Flux.effect(function()
 		b:get()
 		innerRuns += 1
 	end)
 	flush()
 	local tailRan = 0
-	local outer = Flux.effect(function()
+	const outer = Flux.effect(function()
 		a:get()
 		b:set(b:peek() + 1)
 		flush()
@@ -351,9 +359,9 @@ test("flush · re-entrant flush from an effect is a no-op", function()
 end)
 
 test("untrack · restores context on error and rethrows", function()
-	local dep = new(1)
+	const dep = new(1)
 	local caught = false
-	local c = new(function()
+	const c = new(function()
 		pcall(function()
 			untrack(function()
 				error("boom")
@@ -368,10 +376,10 @@ test("untrack · restores context on error and rethrows", function()
 end)
 
 test("untrack · preserves the reactive owner (cleanup)", function()
-	local dep = new(1)
+	const dep = new(1)
 	local cleanups = 0
-	local c = new(function()
-		local v = dep:get()
+	const c = new(function()
+		const v = dep:get()
 		untrack(function()
 			Flux.cleanup(function()
 				cleanups += 1
@@ -385,111 +393,14 @@ test("untrack · preserves the reactive owner (cleanup)", function()
 end)
 
 test("untrack · multi-return passthrough", function()
-	local a, b, c = untrack(function()
+	const a, b, c = untrack(function()
 		return 1, nil, 3
 	end)
 	expect(a == 1 and b == nil and c == 3, "untrack multi-return")
 end)
 
-test("retrack · a bare pair inside untrack(fn) leaves it untracked", function()
-	local dep = new(1)
-	local runs = 0
-	local inside
-	local e = Flux.effect(function()
-		runs += 1
-		untrack(function()
-			untrack()
-			retrack()
-			inside = Flux.isReactive()
-			dep:get()
-		end)
-	end)
-	flush()
-	expect(runs == 1 and inside == false, "still untracked after the inner pair")
-	dep:set(2)
-	flush()
-	expect(runs == 1, "the read after the inner pair did not subscribe the effect")
-	e:Destroy()
-end)
-
-test("retrack · without a bare untrack in this run to undo, it changes nothing", function()
-	local seen = {}
-	local root = Flux.scope(function()
-		untrack()
-		retrack()
-		table.insert(seen, Flux.isReactive())
-	end)
-	expect(seen[1] == false, "a bare pair in a scope body leaves tracking off")
-	root:Destroy()
-
-	local tracking = {}
-	local e = Flux.effect(function()
-		retrack()
-		table.insert(tracking, Flux.isReactive())
-		untrack(function()
-			retrack()
-			table.insert(tracking, Flux.isReactive())
-		end)
-	end)
-	flush()
-	expect(tracking[1] == true and tracking[2] == false, "an unmatched retrack() is a no-op")
-	e:Destroy()
-end)
-
-test("retrack · a suspension does not reach across withOwner or a nested run", function()
-	local dep = new(1)
-	local runs = 0
-	local states = {}
-	local inner = new(function()
-		retrack()
-		return Flux.isReactive()
-	end)
-	local e = Flux.effect(function()
-		runs += 1
-		untrack()
-		Flux.withOwner(Flux.getOwner(), function()
-			retrack()
-			table.insert(states, Flux.isReactive())
-			untrack()
-		end)
-		table.insert(states, inner:get())
-		dep:get()
-		table.insert(states, Flux.isReactive())
-		retrack()
-		table.insert(states, Flux.isReactive())
-	end)
-	flush()
-	expect(states[1] == false, "retrack() inside withOwner does not restore the outer suspension")
-	expect(states[2] == true, "a nested computed run tracks itself")
-	expect(states[3] == false, "back in the effect, still suspended")
-	expect(states[4] == true, "the effect's own retrack() restores it")
-	dep:set(2)
-	flush()
-	expect(runs == 1, "the suspended read did not subscribe")
-	e:Destroy()
-end)
-
-test("retrack · a pair inside a tracked raw getter leaves the reaction tracking", function()
-	local states = {}
-	local e = Flux.effect(function()
-		table.insert(
-			states,
-			Flux.raw(function()
-				untrack()
-				retrack()
-				return Flux.isReactive()
-			end)
-		)
-		table.insert(states, Flux.isReactive())
-	end)
-	flush()
-	expect(states[1] == false, "the getter stays untracked")
-	expect(states[2] == true, "the effect still tracks after the getter")
-	e:Destroy()
-end)
-
 test("scope · returns its body's results; Destroy leaves the plain signals it made", function()
-	local root, signal = Flux.scope(function()
+	const root, signal = Flux.scope(function()
 		return Flux(99)
 	end)
 	expect(signal() == 99, "scope returns what its body returned")
@@ -498,10 +409,10 @@ test("scope · returns its body's results; Destroy leaves the plain signals it m
 end)
 
 test("prev · computed receives its previous value as the first arg", function()
-	local trigger = new(0)
-	local prevs = {}
+	const trigger = new(0)
+	const prevs = {}
 	local runs = 0
-	local c = new(function(prev)
+	const c = new(function(prev)
 		runs += 1
 		prevs[runs] = prev
 		return trigger:get()
@@ -514,13 +425,13 @@ test("prev · computed receives its previous value as the first arg", function()
 end)
 
 test("dispose · destroying a source prunes only that source from observers", function()
-	local a = new(1)
-	local b = new(2)
-	local c = Flux.computed(function()
+	const a = new(1)
+	const b = new(2)
+	const c = Flux.computed(function()
 		return (a() or 0) + b()
 	end)
 	local seen
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		seen = c()
 	end)
 	flush()
@@ -533,7 +444,7 @@ test("dispose · destroying a source prunes only that source from observers", fu
 end)
 
 test("value · node(nil) is a read; force or :set writes nil", function()
-	local s = new(42)
+	const s = new(42)
 	expect(s() == 42, "node() reads the value")
 	expect(s(nil) == 42, "node(nil) is a read, not a write")
 	expect(s() == 42, "node(nil) left the value unchanged")
@@ -547,7 +458,7 @@ end)
 test("cleanup · takes what Flux.dispose takes, arrays included", function()
 	local ran = 0
 	local disposed = false
-	local s = Flux.scope(function()
+	const s = Flux.scope(function()
 		Flux.cleanup({
 			function()
 				ran += 1
@@ -563,7 +474,7 @@ test("cleanup · takes what Flux.dispose takes, arrays included", function()
 				disposed = true
 			end,
 		})
-		local later = {}
+		const later = {}
 		Flux.cleanup(later)
 		table.insert(later, function()
 			ran += 1
@@ -576,12 +487,12 @@ test("cleanup · takes what Flux.dispose takes, arrays included", function()
 end)
 
 test("effect · a write that invalidates a computed it just read re-runs it in the same flush", function()
-	local source = Flux(1)
-	local doubled = Flux(function()
+	const source = Flux(1)
+	const doubled = Flux(function()
 		return source() * 2
 	end)
-	local seen = {}
-	local e = Flux.effect(function()
+	const seen = {}
+	const e = Flux.effect(function()
 		table.insert(seen, doubled())
 		if source:peek() < 3 then
 			source(source:peek() + 1)
@@ -599,22 +510,22 @@ test("effect · a write that invalidates a computed it just read re-runs it in t
 end)
 
 test("computed · a cache it fills while running is read on the run after", function()
-	local cache = Flux({})
-	local key = Flux("a")
-	local label = Flux(function()
-		local k = key()
-		local hit = cache()[k]
+	const cache = Flux({})
+	const key = Flux("a")
+	const label = Flux(function()
+		const k = key()
+		const hit = cache()[k]
 		if hit then
 			return hit
 		end
-		local current = cache:peek()
-		local filled = table.clone(current)
+		const current = cache:peek()
+		const filled = table.clone(current)
 		filled[k] = string.upper(k)
 		cache(filled)
 		return "?"
 	end)
-	local seen = {}
-	local scope = Flux.scope(function()
+	const seen = {}
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			table.insert(seen, label())
 		end)
@@ -631,11 +542,11 @@ test("computed · a cache it fills while running is read on the run after", func
 end)
 
 test("computed · an observer doesn't keep an answer its source wrote past, even an unchanged one", function()
-	local names = Flux({})
-	local row = Flux(0)
-	local place = Flux(function()
-		local id = row()
-		local known = names()[id]
+	const names = Flux({})
+	const row = Flux(0)
+	const place = Flux(function()
+		const id = row()
+		const known = names()[id]
 		if known then
 			return known
 		elseif id > 0 then
@@ -643,8 +554,8 @@ test("computed · an observer doesn't keep an answer its source wrote past, even
 		end
 		return "Loading"
 	end)
-	local seen = {}
-	local scope = Flux.scope(function()
+	const seen = {}
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			table.insert(seen, place())
 		end)
@@ -658,17 +569,17 @@ end)
 
 test("effect · after writing what it read, tracked or not, it runs again behind the effects the write woke", function()
 	for _, untracked in { false, true } do
-		local loaded = Flux(0)
-		local shown = Flux(0)
-		local busy = Flux(false)
+		const loaded = Flux(0)
+		const shown = Flux(0)
+		const busy = Flux(false)
 		local fetches = 0
-		local function fetch()
+		const function fetch()
 			fetches += 1
 			busy(true)
 			loaded(loaded:peek() + 1)
 			busy(false)
 		end
-		local scope = Flux.scope(function()
+		const scope = Flux.scope(function()
 			Flux.effect(function()
 				shown(loaded())
 			end)
@@ -683,7 +594,7 @@ test("effect · after writing what it read, tracked or not, it runs again behind
 			end)
 		end)
 		flush()
-		local label = `untracked {untracked}`
+		const label = `untracked {untracked}`
 		expect(shown:peek() == loaded:peek(), `{label}: loaded {loaded:peek()}, shown {shown:peek()}`)
 		expect(fetches == 3, `{label}: it waited for the view before asking again: {fetches} fetches`)
 		scope:Destroy()
@@ -691,12 +602,12 @@ test("effect · after writing what it read, tracked or not, it runs again behind
 end)
 
 test("effect · a write from its own cleanup doesn't queue it twice", function()
-	local a = Flux(0)
+	const a = Flux(0)
 	local runs = 0
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			runs += 1
-			local v = a()
+			const v = a()
 			Flux.cleanup(function()
 				if v == 1 then
 					a(2)
@@ -714,10 +625,10 @@ test("effect · a write from its own cleanup doesn't queue it twice", function()
 end)
 
 test("computed · going live after an unrelated write doesn't run it again", function()
-	local a = Flux(1)
-	local other = Flux(0)
+	const a = Flux(1)
+	const other = Flux(0)
 	local runs, built = 0, 0
-	local c = Flux.computed(function()
+	const c = Flux.computed(function()
 		runs += 1
 		Flux.computed(function()
 			built += 1
@@ -725,7 +636,7 @@ test("computed · going live after an unrelated write doesn't run it again", fun
 		end)
 		return a()
 	end)
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			c()
 			other(other:peek() + 1)
@@ -740,9 +651,9 @@ test("computed · going live after an unrelated write doesn't run it again", fun
 end)
 
 test("effect · a signal it writes before reading it doesn't run it again", function()
-	local total = Flux(0)
+	const total = Flux(0)
 	local runs = 0
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			runs += 1
 			total(total:peek() + 1)
@@ -755,10 +666,10 @@ test("effect · a signal it writes before reading it doesn't run it again", func
 end)
 
 test("node · a throwing onDestroy is reported and teardown continues", function()
-	local source = Flux(1)
+	const source = Flux(1)
 	local runsB, laterRan = 0, false
-	local scope = Flux.scope(function()
-		local a = Flux.effect(function() end)
+	const scope = Flux.scope(function()
+		const a = Flux.effect(function() end)
 		a:onDestroy(function()
 			error("onDestroy failure")
 		end)
@@ -774,7 +685,7 @@ test("node · a throwing onDestroy is reported and teardown continues", function
 	sert.defer(function()
 		scope:Destroy()
 	end)
-	local warnings = env.warnings(function()
+	const warnings = env.warnings(function()
 		scope:Destroy()
 	end)
 	expect(#warnings == 1, `the throwing onDestroy was reported, got {#warnings} warnings`)
@@ -785,9 +696,9 @@ test("node · a throwing onDestroy is reported and teardown continues", function
 end)
 
 test("node · onDestroy callbacks run untracked", function()
-	local probe, rerun = Flux(1), Flux(1)
+	const probe, rerun = Flux(1), Flux(1)
 	local runs, child = 0, nil
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			runs += 1
 			rerun()
@@ -816,10 +727,10 @@ test("node · onDestroy callbacks run untracked", function()
 end)
 
 test("flush · a suppressed error inside a scope body keeps the scope as owner", function()
-	local source = Flux(1)
+	const source = Flux(1)
 	local lateRuns = 0
 	local ownerAfter, warnings
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			error("effect failure")
 		end)
@@ -840,9 +751,9 @@ test("flush · a suppressed error inside a scope body keeps the scope as owner",
 end)
 
 test("effect · destroying itself mid-run leaves no trace on its sources", function()
-	local source = Flux(1)
+	const source = Flux(1)
 	local e
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		e = Flux.effect(function()
 			source()
 			e:Destroy()
@@ -857,9 +768,9 @@ test("effect · destroying itself mid-run leaves no trace on its sources", funct
 end)
 
 test("computed · a throwing equals commits nothing and its observers recover", function()
-	local source = Flux(1)
+	const source = Flux(1)
 	local calls = 0
-	local c = Flux.computed(function()
+	const c = Flux.computed(function()
 		return source()
 	end, function(a, b)
 		calls += 1
@@ -868,15 +779,15 @@ test("computed · a throwing equals commits nothing and its observers recover", 
 		end
 		return a == b
 	end)
-	local seen = {}
-	local scope = Flux.scope(function()
+	const seen = {}
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			table.insert(seen, c())
 		end)
 		flush()
 	end)
 	source(2)
-	local warnings = env.warnings(flush)
+	const warnings = env.warnings(flush)
 	expect(#warnings == 1, `the equals error was warned, got {#warnings} warnings`)
 	expect(#seen == 1, "the effect did not observe a value it was never notified of")
 	expect(c:peek() == 2, "a later read re-runs the uncommitted computed")
@@ -889,16 +800,16 @@ test("computed · a throwing equals commits nothing and its observers recover", 
 end)
 
 test("effect · settled by a source's error, it re-runs once the source recovers through a top-level read", function()
-	local source = Flux(1)
+	const source = Flux(1)
 	local broken = true
-	local c = Flux.computed(function()
+	const c = Flux.computed(function()
 		if broken then
 			error("computed failure")
 		end
 		return source() * 10
 	end)
 	local seen, warnings = {}, nil
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			table.insert(seen, c())
 		end)
@@ -918,7 +829,7 @@ end)
 
 -- Model-based properties ------------------------------------------------------------------------------------------
 
-local function model(options)
+const function model(options)
 	return function(g)
 		env.warnings(function()
 			GraphModel.run(Flux, GraphModel.generate(g, options), options)
@@ -943,20 +854,20 @@ sert.prop(
 sert.prop("graph · teardown runs exactly once", model({ teardown = true }), { runs = 150, exhaustive = { size = 3 } })
 
 test("regression · a dead reader of a destroyed signal can go live", function()
-	local s1 = Flux.signal(0)
-	local c3 = Flux.computed(function()
+	const s1 = Flux.signal(0)
+	const c3 = Flux.computed(function()
 		return s1()
 	end)
-	local c5 = Flux.computed(function()
+	const c5 = Flux.computed(function()
 		return s1()
 	end)
-	local c6 = Flux.computed(function()
+	const c6 = Flux.computed(function()
 		return c5()
 	end)
 	expect(c6() == 0 and c3() == 0, "read while alive")
 	s1:Destroy()
 	local seen
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			seen = { c6(), c3() }
 		end)
@@ -968,8 +879,8 @@ test("regression · a dead reader of a destroyed signal can go live", function()
 end)
 
 test("regression · a computed destroyed by a later read in the same run isn't revived", function()
-	local s1 = Flux.signal(0)
-	local c2 = Flux.computed(function()
+	const s1 = Flux.signal(0)
+	const c2 = Flux.computed(function()
 		return s1() + 1
 	end)
 	local o4
@@ -978,7 +889,7 @@ test("regression · a computed destroyed by a later read in the same run isn't r
 			return s1()
 		end)
 	end)
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			o4()
 			c2()
@@ -988,43 +899,37 @@ test("regression · a computed destroyed by a later read in the same run isn't r
 	s1(2)
 	flush()
 	expect(o4() == nil, "a destroyed computed reads nil")
-	expect(not Graph.isObserved(o4), "and nothing observes it")
+	expect(not Graph._internal.isObserved(o4), "and nothing observes it")
 	scope:Destroy()
 end)
 
-test("regression · a nested bare untrack doesn't break the outer retrack", function()
-	local a = Flux(0)
+test("regression · nested untrack(fn) preserves outer tracking", function()
+	const a = Flux(0)
+	const b = Flux(10)
 	local runs = 0
-	local inner = Flux.computed(function()
-		Flux.untrack()
-		local v = a()
-		Flux.retrack()
-		return v
-	end)
-	local outer = Flux.computed(function()
+	const outer = Flux.computed(function()
 		runs += 1
-		Flux.untrack()
-		inner()
-		Flux.retrack()
-		local child = Flux.computed(function()
-			return 1
+		const bv = Flux.untrack(function()
+			return b()
 		end)
-		return a() + child()
+		return a() + bv
 	end)
-	expect(outer() == 1, "reads")
+	expect(outer() == 10, "reads")
+	b(20)
+	expect(outer() == 10 and runs == 1, "untracked read did not subscribe")
 	a(1)
-	expect(outer() == 2 and runs == 2, "tracking resumed after the outer retrack")
+	expect(outer() == 21 and runs == 2, "outer read remained tracked")
 end)
 
 test("regression · an effect isn't re-run for a computed it pulled current itself", function()
-	local s = Flux(0)
-	local c = Flux.computed(function()
+	const s = Flux(0)
+	const c = Flux.computed(function()
 		return s()
 	end)
-	local seen = {}
-	local scope = Flux.scope(function()
+	const seen = {}
+	const scope = Flux.scope(function()
 		Flux.effect(function()
-			local v = s()
+			const v = s()
 			if v < 3 then
 				s(v + 1)
 			end
@@ -1042,14 +947,14 @@ test("regression · an effect isn't re-run for a computed it pulled current itse
 end)
 
 test("regression · a computed an error left keeps its error once its last reader goes", function()
-	local fail = Flux(false)
-	local c = Flux.computed(function()
+	const fail = Flux(false)
+	const c = Flux.computed(function()
 		if fail() then
 			error("broken", 0)
 		end
 		return 1
 	end)
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			Flux.untrack(function()
 				return Flux.raw(c)
@@ -1059,7 +964,7 @@ test("regression · a computed an error left keeps its error once its last reade
 	end)
 	flush()
 	fail(true)
-	local warnings = env.warnings(flush)
+	const warnings = env.warnings(flush)
 	expect(#warnings == 1, `the effect's error was warned, got {#warnings} warnings`)
 	expect(not pcall(function()
 		return c:peek()
@@ -1072,9 +977,9 @@ end)
 test(
 	"regression · the loop guard disposes an effect that keeps waking itself, warns once and ends the flush",
 	function()
-		local s = Flux.signal(0)
+		const s = Flux.signal(0)
 		local runs, cleanups, destroyed = 0, 0, 0
-		local e = Flux.effect(function()
+		const e = Flux.effect(function()
 			runs += 1
 			Flux.cleanup(function()
 				cleanups += 1
@@ -1087,7 +992,7 @@ test(
 		sert.defer(function()
 			e:Destroy()
 		end)
-		local warnings = env.warnings(flush)
+		const warnings = env.warnings(flush)
 		expect(runs == 100, `it ran 100 times, then was disposed (ran {runs})`)
 		expect(cleanups == 100 and destroyed == 1, "its cleanups and onDestroy ran")
 		expect(#warnings == 1, `warned once, got {#warnings}`)
@@ -1099,20 +1004,20 @@ test(
 )
 
 test("regression · the loop guard also stops effects that keep waking each other", function()
-	local x, y, s = Flux.signal(0), Flux.signal(0), Flux.signal(0)
-	local c = Flux.computed(function()
+	const x, y, s = Flux.signal(0), Flux.signal(0), Flux.signal(0)
+	const c = Flux.computed(function()
 		return s:get()
 	end)
-	local a = Flux.effect(function()
+	const a = Flux.effect(function()
 		y:set(x:get() + 1)
 	end)
-	local b = Flux.effect(function()
+	const b = Flux.effect(function()
 		x:set(y:get() + 1)
 	end)
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		s:set(c:get() + 1)
 	end)
-	local warnings = env.warnings(flush)
+	const warnings = env.warnings(flush)
 	expect(#warnings == 2, `one effect of the pair and the self-waking one were disposed, got {#warnings} warnings`)
 	a:Destroy()
 	b:Destroy()
@@ -1120,9 +1025,9 @@ test("regression · the loop guard also stops effects that keep waking each othe
 end)
 
 test("regression · withOwner on a destroyed owner disposes what fn registered when it returns or throws", function()
-	local scope = Flux.scope(function() end)
+	const scope = Flux.scope(function() end)
 	scope:Destroy()
-	local s = Flux.signal(0)
+	const s = Flux.signal(0)
 	local runs, cleanups = 0, 0
 	Flux.withOwner(scope, function()
 		Flux.effect(function()
@@ -1146,11 +1051,11 @@ test("regression · withOwner on a destroyed owner disposes what fn registered w
 end)
 
 test("regression · a reader catching raw(throwing getter) keeps tracking and gets the original error", function()
-	local s = Flux.signal(1)
-	local errObj = { code = 1 }
+	const s = Flux.signal(1)
+	const errObj = { code = 1 }
 	local caught
-	local c = Flux.computed(function()
-		local _, err = pcall(Flux.raw, function()
+	const c = Flux.computed(function()
+		const _, err = pcall(Flux.raw, function()
 			error(errObj)
 		end)
 		caught = err
@@ -1162,20 +1067,20 @@ test("regression · a reader catching raw(throwing getter) keeps tracking and ge
 end)
 
 test("regression · a source destroyed by a read later in the same run leaves the reader intact", function()
-	local s = Flux.signal(0)
-	local scope, c = Flux.scope(function()
+	const s = Flux.signal(0)
+	const scope, c = Flux.scope(function()
 		return Flux.computed(function()
 			return s:get()
 		end)
 	end)
-	local x = Flux.computed(function()
+	const x = Flux.computed(function()
 		if s:get() == 1 then
 			scope:Destroy()
 		end
 		return s:get()
 	end)
 	local runs = 0
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		runs += 1
 		c:get()
 		Flux.untrack(function()
@@ -1184,7 +1089,7 @@ test("regression · a source destroyed by a read later in the same run leaves th
 	end)
 	flush()
 	s:set(1)
-	local ok, err = pcall(flush)
+	const ok, err = pcall(flush)
 	expect(ok, `the flush completes: {err}`)
 	expect(runs == 2, `ran {runs} times`)
 	e:Destroy()
@@ -1193,8 +1098,8 @@ end)
 -- on -----------------------------------------------------------------------------------------------------------
 
 test("on · each dependency shape: what fn receives, when it re-runs, and its own reads untracked", function()
-	local a, b, other = new(1), new(2), new(0)
-	local shapes = {
+	const a, b, other = new(1), new(2), new(0)
+	const shapes = {
 		{ a, 1, 3 },
 		{
 			function()
@@ -1208,8 +1113,8 @@ test("on · each dependency shape: what fn receives, when it re-runs, and its ow
 	}
 	for index, shape in shapes do
 		a:set(1)
-		local inputs, prevs = {}, {}
-		local c = new(Flux.on(shape[1], function(input, prevInput)
+		const inputs, prevs = {}, {}
+		const c = new(Flux.on(shape[1], function(input, prevInput)
 			other:get()
 			table.insert(inputs, input)
 			table.insert(prevs, prevInput or false)
@@ -1233,7 +1138,7 @@ test("on · each dependency shape: what fn receives, when it re-runs, and its ow
 	end
 
 	local runs = 0
-	local deferred = new(Flux.on(a, function(v)
+	const deferred = new(Flux.on(a, function(v)
 		runs += 1
 		return v * 100
 	end, true))
@@ -1245,8 +1150,8 @@ end)
 -- onObserved / onUnobserved ------------------------------------------------------------------------------------
 
 test("onObserved · fires on the first observer and the last one leaving, through computeds", function()
-	local log = {}
-	local s = Flux.signal(0)
+	const log = {}
+	const s = Flux.signal(0)
 	sert.defer(function()
 		s:Destroy()
 	end)
@@ -1256,14 +1161,14 @@ test("onObserved · fires on the first observer and the last one leaving, throug
 	s:onUnobserved(function()
 		table.insert(log, "off")
 	end)
-	local c = Flux.computed(function()
+	const c = Flux.computed(function()
 		return s() + 1
 	end)
 	sert.defer(function()
 		c:Destroy()
 	end)
 	expect(c() == 1 and #log == 0, "a read outside any effect doesn't observe it")
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			c()
 		end)
@@ -1285,10 +1190,10 @@ test("onObserved · fires on the first observer and the last one leaving, throug
 end)
 
 test("onObserved · a computed's hooks follow the effects that read it", function()
-	local log = {}
-	local s = Flux.signal(0)
-	local gate = Flux.signal(true)
-	local c = Flux.computed(function()
+	const log = {}
+	const s = Flux.signal(0)
+	const gate = Flux.signal(true)
+	const c = Flux.computed(function()
 		return s() * 2
 	end)
 	sert.defer(function()
@@ -1302,7 +1207,7 @@ test("onObserved · a computed's hooks follow the effects that read it", functio
 	c:onUnobserved(function()
 		table.insert(log, "off")
 	end)
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			if gate() then
 				c()
@@ -1325,22 +1230,22 @@ test("onObserved · a computed's hooks follow the effects that read it", functio
 end)
 
 test("computed · an equal result is stored but doesn't notify observers", function()
-	local source = Flux({ id = 1, name = "a" })
-	local c = Flux.computed(function()
-		local v = source()
+	const source = Flux({ id = 1, name = "a" })
+	const c = Flux.computed(function()
+		const v = source()
 		return { id = v.id, name = v.name }
 	end, function(a, b)
 		return a.id == b.id
 	end)
 	local runs, seen = 0, nil
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			runs += 1
 			seen = c()
 		end)
 	end)
 	flush()
-	local before = runs
+	const before = runs
 	source({ id = 1, name = "b" })
 	flush()
 	expect(runs == before, "equal by id, so the effect wasn't told")
@@ -1356,7 +1261,7 @@ end)
 
 test("dispose · one failing cleanup is warned and doesn't abort the rest, nested arrays included", function()
 	local ran, nested = false, false
-	local warnings = env.warnings(function()
+	const warnings = env.warnings(function()
 		Flux.dispose({
 			function()
 				error("cleanup failure")
@@ -1376,10 +1281,10 @@ test("dispose · one failing cleanup is warned and doesn't abort the rest, neste
 end)
 
 test("dispose · a table is torn down by its first method of Destroy, destroy, Disconnect, disconnect", function()
-	local order = { "Destroy", "destroy", "Disconnect", "disconnect" }
+	const order = { "Destroy", "destroy", "Disconnect", "disconnect" }
 	for i, method in order do
-		local called = {}
-		local obj = {}
+		const called = {}
+		const obj = {}
 		for j = i, #order do
 			obj[order[j]] = function(self)
 				expect(self == obj, `{order[j]} is called as a method`)
@@ -1392,7 +1297,7 @@ test("dispose · a table is torn down by its first method of Destroy, destroy, D
 end)
 
 test("dispose · a Flux node is destroyed, once", function()
-	local node = new(7)
+	const node = new(7)
 	sert.defer(function()
 		node:Destroy()
 	end)
@@ -1416,7 +1321,7 @@ end, { smoke = true })
 
 test("dispose · cancels a suspended thread, and tolerates a dead one", function()
 	local resumed = false
-	local co = coroutine.create(function()
+	const co = coroutine.create(function()
 		coroutine.yield()
 		resumed = true
 	end)
@@ -1427,8 +1332,8 @@ test("dispose · cancels a suspended thread, and tolerates a dead one", function
 end)
 
 test("dispose · destroys an Instance once, and an Instance is cleanable", function()
-	local folder = env.Instance.new("Folder")
-	expect(Graph.isCleanable(folder), "an Instance is cleanable")
+	const folder = env.Instance.new("Folder")
+	expect(Graph._internal.isCleanable(folder), "an Instance is cleanable")
 	Flux.dispose(folder)
 	expect(not pcall(function()
 		folder.Parent = env.Instance.new("Folder")
@@ -1437,8 +1342,8 @@ test("dispose · destroys an Instance once, and an Instance is cleanable", funct
 end)
 
 rtest("dispose · disconnects a live RBXScriptConnection and tolerates double clean", function()
-	local bindable = Instance.new("BindableEvent")
-	local conn = bindable.Event:Connect(function() end)
+	const bindable = Instance.new("BindableEvent")
+	const conn = bindable.Event:Connect(function() end)
 	Flux.dispose(conn)
 	expect(conn.Connected == false, "Clean disconnects the connection")
 	Flux.dispose(conn)
@@ -1448,27 +1353,27 @@ end)
 test("register · dispose runs the registered teardown before any Destroy lookup", function()
 	local seen
 	local reads = 0
-	local proxy = setmetatable({}, {
+	const proxy = setmetatable({}, {
 		__index = function(_, key)
 			reads += 1
 			return function() end
 		end,
 	})
-	Graph.register(proxy, function(obj)
+	Graph._internal.register(proxy, function(obj)
 		seen = obj
 	end)
-	expect(Graph.isCleanable(proxy), "a registered table is cleanable")
+	expect(Graph._internal.isCleanable(proxy), "a registered table is cleanable")
 	Flux.dispose(proxy)
 	expect(seen == proxy, "the teardown receives the table")
 	expect(reads == 0, "the proxy's __index was never read")
 end)
 
 test("register · a teardown error is warned, not raised", function()
-	local obj = {}
-	Graph.register(obj, function()
+	const obj = {}
+	Graph._internal.register(obj, function()
 		error("teardown failure")
 	end)
-	local warnings = env.warnings(function()
+	const warnings = env.warnings(function()
 		Flux.dispose(obj)
 	end)
 	expect(#warnings == 1, `warned once, got {#warnings} warnings`)
@@ -1476,20 +1381,20 @@ end)
 
 test("register · nil unregisters", function()
 	local ran = false
-	local obj = { 1 }
-	Graph.register(obj, function()
+	const obj = { 1 }
+	Graph._internal.register(obj, function()
 		ran = true
 	end)
-	Graph.register(obj, nil)
+	Graph._internal.register(obj, nil)
 	Flux.dispose(obj)
 	expect(not ran, "the teardown is gone")
-	expect(not Graph.isCleanable({ x = 1 }), "an unregistered keyed table is still not cleanable")
+	expect(not Graph._internal.isCleanable({ x = 1 }), "an unregistered keyed table is still not cleanable")
 end)
 
 -- Safe ----------------------------------------------------------------------------------------------------------------
 
 test("safe · nil fallback is valid", function()
-	local s = Flux.safe(function(): number?
+	const s = Flux.safe(function(): number?
 		error("always")
 	end, nil)
 	sert.defer(function()
@@ -1499,7 +1404,7 @@ test("safe · nil fallback is valid", function()
 end)
 
 test("safe · a recovery fn that throws re-raises its own error unchanged", function()
-	local s1 = Flux.safe(function(): string
+	const s1 = Flux.safe(function(): string
 		error("inner")
 	end, function(): string
 		error("handler boom", 0)
@@ -1507,11 +1412,11 @@ test("safe · a recovery fn that throws re-raises its own error unchanged", func
 	sert.defer(function()
 		s1:Destroy()
 	end)
-	local ok, caught = pcall(s1.get, s1)
+	const ok, caught = pcall(s1.get, s1)
 	expect(not ok and caught == "handler boom", `the handler's message, not a wrapped copy (got {caught})`)
 
-	local errObj = { code = 500 }
-	local s2 = Flux.safe(function(): string
+	const errObj = { code = 500 }
+	const s2 = Flux.safe(function(): string
 		error("inner")
 	end, function(): string
 		error(errObj)
@@ -1519,38 +1424,38 @@ test("safe · a recovery fn that throws re-raises its own error unchanged", func
 	sert.defer(function()
 		s2:Destroy()
 	end)
-	local okTable, caughtTable = pcall(s2.get, s2)
+	const okTable, caughtTable = pcall(s2.get, s2)
 	expect(not okTable and caughtTable == errObj, "a thrown table re-raises as the same table")
 end)
 
 test("safe · regression: a reader catching a failing source under pcall re-runs", function()
-	local x = Flux.signal(0)
-	local failing = Flux.computed(function()
+	const x = Flux.signal(0)
+	const failing = Flux.computed(function()
 		if x:get() == 1 then
 			error("boom", 0)
 		end
 		return x:get()
 	end)
-	local reader = Flux.computed(function()
+	const reader = Flux.computed(function()
 		return (pcall(failing.get, failing))
 	end)
 	expect(reader:get() == true, "baseline")
 	x:set(1)
-	local ok, caught = pcall(reader.get, reader)
+	const ok, caught = pcall(reader.get, reader)
 	expect(ok and caught == false, `the reader's pcall catches the error (escaped: {caught})`)
 	reader:Destroy()
 	failing:Destroy()
 end)
 
 test("safe · regression: a reader that saw an error re-runs when its source heals", function()
-	local x = Flux.signal(1)
-	local failing = Flux.computed(function()
+	const x = Flux.signal(1)
+	const failing = Flux.computed(function()
 		if x:get() == 0 then
 			error("boom", 0)
 		end
 		return x:get()
 	end)
-	local reader = Flux.computed(function()
+	const reader = Flux.computed(function()
 		return (pcall(failing.get, failing))
 	end)
 	expect(failing:get() == 1, "a good value first")
@@ -1564,14 +1469,14 @@ end)
 
 sert.prop("safe · value is f(input) or the fallback's, heals on change, recovery untracked", function(g)
 	Model.isolated(function(owners)
-		local faults, handlerThrows = {}, {}
-		local recovery = g:pick({ "static", "fn", "fn that may throw" })
-		local thrownTable = g:bool()
+		const faults, handlerThrows = {}, {}
+		const recovery = g:pick({ "static", "fn", "fn that may throw" })
+		const thrownTable = g:bool()
 		for v = 0, 2 do
 			faults[v] = g:bool()
 			handlerThrows[v] = recovery == "fn that may throw" and g:bool()
 		end
-		local x, other, a = Flux.signal(g:int(0, 2)), Flux.signal(0), Flux.signal(0)
+		const x, other, a = Flux.signal(g:int(0, 2)), Flux.signal(0), Flux.signal(0)
 		g:note(
 			"%s recovery, faults %s%s%s, thrown %s",
 			recovery,
@@ -1582,23 +1487,23 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 		)
 
 		local runs, cleanups, destroyed, seenErr = 0, 0, false, nil
-		local function fallback(err)
+		const function fallback(err)
 			seenErr = err
-			local bonus = other:get()
-			local v = x:peek()
+			const bonus = other:get()
+			const v = x:peek()
 			if handlerThrows[v] then
 				error(`handler {v}`, 0)
 			end
 			return 100 + bonus
 		end
 		local s
-		local owner = Flux.scope(function()
+		const owner = Flux.scope(function()
 			s = Flux.safe(function(): number
 				runs += 1
 				Flux.cleanup(function()
 					cleanups += 1
 				end)
-				local v = x:get()
+				const v = x:get()
 				if faults[v] then
 					error(if thrownTable then { code = v } else `fault {v}`, 0)
 				end
@@ -1609,15 +1514,15 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 			end)
 		end)
 		table.insert(owners, owner)
-		local outer = Flux.computed(function()
-			local ok, value = pcall(s.get, s)
+		const outer = Flux.computed(function()
+			const ok, value = pcall(s.get, s)
 			return { ok = ok, value = value, a = a:get() }
 		end)
 		table.insert(owners, outer)
 
 		local evaluated, changed, raised = false, false, false
-		local function expected(): (boolean, any)
-			local v = x:peek()
+		const function expected(): (boolean, any)
+			const v = x:peek()
 			if not faults[v] then
 				return true, v * 10
 			elseif recovery == "static" then
@@ -1628,9 +1533,9 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 			return true, 100 + other:peek()
 		end
 		local cached: { any } = {}
-		local function afterRead(before: number, via: string)
-			local due = not evaluated or changed or raised
-			local reran = runs - before
+		const function afterRead(before: number, via: string)
+			const due = not evaluated or changed or raised
+			const reran = runs - before
 			if via == "direct" or not raised or changed or not evaluated then
 				sert.eq(
 					reran,
@@ -1641,10 +1546,10 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 			sert(reran <= 1, "at most one run per read")
 			if reran == 1 then
 				evaluated, changed = true, false
-				local ok, value = expected()
+				const ok, value = expected()
 				raised = not ok
 				cached = { ok, value }
-				local v = x:peek()
+				const v = x:peek()
 				if faults[v] and recovery ~= "static" then
 					if thrownTable then
 						sert(type(seenErr) == "table" and seenErr.code == v, "the recovery fn gets the thrown table")
@@ -1656,14 +1561,14 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 					end
 				end
 			end
-			local lastFaulted = faults[x:peek()]
+			const lastFaulted = faults[x:peek()]
 			sert.eq(
 				cleanups,
 				if lastFaulted then runs else runs - 1,
 				"earlier runs (and any faulted tryFn run) ran cleanup before returning"
 			)
 		end
-		local function matches(ok: boolean, value: any, where: string)
+		const function matches(ok: boolean, value: any, where: string)
 			sert.eq(ok, cached[1], `{where}: raises only when the recovery fn throws`)
 			if ok then
 				sert.eq(if type(value) == "table" then value[1] else value, cached[2], `{where}: value`)
@@ -1678,8 +1583,8 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 			end)
 		do
 			if op == "x" or op == "other" or op == "a" then
-				local signal = if op == "x" then x elseif op == "other" then other else a
-				local value = g:int(0, 2)
+				const signal = if op == "x" then x elseif op == "other" then other else a
+				const value = g:int(0, 2)
 				g:note("%s = %d", op, value)
 				if op == "x" and value ~= x:peek() then
 					changed = true
@@ -1687,14 +1592,14 @@ sert.prop("safe · value is f(input) or the fallback's, heals on change, recover
 				signal:set(value)
 			elseif op == "read" then
 				g:note("read")
-				local before = runs
-				local ok, value = pcall(s.get, s)
+				const before = runs
+				const ok, value = pcall(s.get, s)
 				afterRead(before, "direct")
 				matches(ok, value, "direct read")
 			else
 				g:note("outer read")
-				local before = runs
-				local outerOk, result = pcall(outer.get, outer)
+				const before = runs
+				const outerOk, result = pcall(outer.get, outer)
 				afterRead(before, "outer")
 				sert(outerOk, `the reader re-runs and catches the error itself: {result}`)
 				matches(result.ok, result.value, "read under pcall")
@@ -1715,7 +1620,7 @@ end, {
 -- Context -------------------------------------------------------------------------------------------------------------
 
 test("context · provide validates callback; bindContext validates fn and passes varargs", function()
-	local ctx = Flux.context("default")
+	const ctx = Flux.context("default")
 	expectError(function()
 		ctx:provide("x", "not a function" :: any)
 	end, "expects a function")
@@ -1723,8 +1628,11 @@ test("context · provide validates callback; bindContext validates fn and passes
 		Flux.bindContext(123 :: any)
 	end, "expects a function")
 
-	local rawFn = function() end
-	expect(Flux.bindContext(rawFn) == rawFn, "bindContext with no active context returns fn identity")
+	const rootBound = Flux.bindContext(function()
+		return ctx:get()
+	end)
+	expect(rootBound() == "default", "root-bound fn sees default outside provide")
+	expect(ctx:provide("later", rootBound) == "default", "root-bound fn preserves root defaults inside caller provide")
 
 	local bound
 	ctx:provide("scoped", function()
@@ -1732,17 +1640,17 @@ test("context · provide validates callback; bindContext validates fn and passes
 			return ctx:get(), a + b, a * b
 		end)
 	end)
-	local tag, sum, prod = bound(3, 4)
+	const tag, sum, prod = bound(3, 4)
 	expect(tag == "scoped" and sum == 7 and prod == 12, "bound fn forwards args and multiple returns")
 end)
 
-local BOOM = "context model boom"
-local VALUES: { any } = { "x", "y", false, nil }
-local DEFAULTS = { "d1", "d2" }
+const BOOM = "context model boom"
+const VALUES: { any } = { "x", "y", false, nil }
+const DEFAULTS = { "d1", "d2" }
 
 type Frame = { parent: Frame?, context: number, value: any }
 
-local function lookup(chain: Frame?, context: number): any
+const function lookup(chain: Frame?, context: number): any
 	local frame = chain
 	while frame do
 		if frame.context == context then
@@ -1753,8 +1661,8 @@ local function lookup(chain: Frame?, context: number): any
 	return DEFAULTS[context]
 end
 
-local function chainText(chain: Frame?): string
-	local parts = {}
+const function chainText(chain: Frame?): string
+	const parts = {}
 	local frame = chain
 	while frame do
 		table.insert(parts, 1, `{frame.context}={frame.value}`)
@@ -1763,10 +1671,10 @@ local function chainText(chain: Frame?): string
 	return "[" .. table.concat(parts, " ") .. "]"
 end
 
-local function genCtxBody(g, depth: number, reaction: boolean, bound: boolean, length: number?): { any }
+const function genCtxBody(g, depth: number, reaction: boolean, bound: boolean, length: number?): { any }
 	return g:list(function(g)
-		local nested = depth > 0
-		local kind = g:weighted({
+		const nested = depth > 0
+		const kind = g:weighted({
 			{ 3, "probe" },
 			{ 2, "read" },
 			{ if bound then 0 else 2, "call" },
@@ -1778,7 +1686,7 @@ local function genCtxBody(g, depth: number, reaction: boolean, bound: boolean, l
 			{ if nested then 2 else 0, "withOwner" },
 			{ if nested then 2 else 0, "bind" },
 		})
-		local st: any = { kind = kind }
+		const st: any = { kind = kind }
 		if kind == "provide" then
 			st.context, st.value, st.throws = g:int(1, 2), VALUES[g:int(1, 4)], g:bool(0.25)
 			st.body = genCtxBody(g, depth - 1, reaction, bound)
@@ -1799,13 +1707,13 @@ local function genCtxBody(g, depth: number, reaction: boolean, bound: boolean, l
 	end, 0, length or math.min(3, g.size))
 end
 
-local function nth(list: { any }, index: number): any
+const function nth(list: { any }, index: number): any
 	return if #list > 0 then list[(index - 1) % #list + 1] else nil
 end
 
-local function call(what: string, throws: boolean, fn: (...any) -> any, ...: any)
+const function call(what: string, throws: boolean, fn: (...any) -> any, ...: any)
 	if throws then
-		local ok, err = pcall(fn, ...)
+		const ok, err = pcall(fn, ...)
 		sert(not ok and string.find(tostring(err), BOOM, 1, true) ~= nil, `{what} re-raises the body's error`)
 	else
 		sert.eq(fn(...), "returned", `{what} returns fn's result`)
@@ -1814,18 +1722,18 @@ end
 
 sert.prop("context · nested provide, reactions, scopes, withOwner and bindContext match the lexical chain", function(g)
 	Model.isolated(function(owners)
-		local program = genCtxBody(g, math.min(3, g.size + 1), false, false, g.size)
-		local contexts = { Flux.context("d1"), Flux.context("d2") }
-		local effects, computeds, scopes, bound = {}, {}, {}, {}
+		const program = genCtxBody(g, math.min(3, g.size + 1), false, false, g.size)
+		const contexts = { Flux.context("d1"), Flux.context("d2") }
+		const effects, computeds, scopes, bound = {}, {}, {}, {}
 		local flushChain: Frame? = nil
 
-		local function probe(chain: Frame?, where: string)
+		const function probe(chain: Frame?, where: string)
 			for index, context in contexts do
 				sert.eq(context:get(), lookup(chain, index), `{where}: context {index} under {chainText(chain)}`)
 			end
 		end
-		local function flushCtx(chain: Frame?, where: string)
-			local previous = flushChain
+		const function flushCtx(chain: Frame?, where: string)
+			const previous = flushChain
 			flushChain = chain
 			Flux.flush()
 			flushChain = previous
@@ -1836,7 +1744,7 @@ sert.prop("context · nested provide, reactions, scopes, withOwner and bindConte
 		end
 
 		local exec
-		local function block(body: { any }, chain: Frame?, reaction: boolean, throws: boolean): string
+		const function block(body: { any }, chain: Frame?, reaction: boolean, throws: boolean): string
 			exec(body, chain, reaction)
 			if throws then
 				error(BOOM, 0)
@@ -1845,7 +1753,7 @@ sert.prop("context · nested provide, reactions, scopes, withOwner and bindConte
 		end
 		function exec(body: { any }, chain: Frame?, reaction: boolean)
 			for _, st in body do
-				local kind = st.kind
+				const kind = st.kind
 				g:note(
 					"%s%s under %s%s",
 					kind,
@@ -1856,44 +1764,44 @@ sert.prop("context · nested provide, reactions, scopes, withOwner and bindConte
 				if kind == "probe" then
 					probe(chain, "probe")
 				elseif kind == "provide" then
-					local context = contexts[st.context]
-					local inner = { parent = chain, context = st.context, value = st.value }
+					const context = contexts[st.context]
+					const inner = { parent = chain, context = st.context, value = st.value }
 					call("provide", st.throws, context.provide, context, st.value, function()
 						return block(st.body, inner, reaction, st.throws)
 					end)
 					probe(chain, "after provide")
 				elseif kind == "effect" then
-					local record = { ran = false }
+					const record = { ran = false }
 					table.insert(effects, record)
-					local node = Flux.effect(function()
+					const node = Flux.effect(function()
 						record.ran = true
-						exec(st.body, chain or flushChain, true)
+						exec(st.body, chain, true)
 					end)
 					node:onDestroy(function()
 						record.ran = true
 					end)
 					table.insert(owners, node)
 				elseif kind == "computed" then
-					local dep = Flux.signal(0)
-					local node = Flux.computed(function()
+					const dep = Flux.signal(0)
+					const node = Flux.computed(function()
 						dep:get()
 						return { contexts[1]:get(), contexts[2]:get() }
 					end)
 					table.insert(owners, node)
-					local record = { node = node, dep = dep, creation = chain, dead = false }
+					const record = { node = node, dep = dep, creation = chain, dead = false }
 					node:onDestroy(function()
 						record.dead = true
 					end)
 					table.insert(computeds, record)
 				elseif kind == "read" then
-					local record = nth(computeds, st.index)
+					const record = nth(computeds, st.index)
 					if record and not record.dead then
 						Flux.untrack(function()
 							record.dep:set(record.dep:peek() + 1)
-							local seen = record.node:get()
-							local expectedChain = record.creation or chain
+							const seen = record.node:get()
+							const expectedChain = record.creation
 							for index = 1, 2 do
-								local where = `computed run: context {index} under {chainText(expectedChain)}`
+								const where = `computed run: context {index} under {chainText(expectedChain)}`
 								sert.eq(seen[index], lookup(expectedChain, index), where)
 							end
 						end)
@@ -1901,25 +1809,25 @@ sert.prop("context · nested provide, reactions, scopes, withOwner and bindConte
 				elseif kind == "flush" then
 					flushCtx(chain, "next")
 				elseif kind == "scope" then
-					local owner = Flux.scope(function()
+					const owner = Flux.scope(function()
 						exec(st.body, chain, reaction)
 					end)
 					table.insert(owners, owner)
 					table.insert(scopes, { owner = owner, creation = chain })
 				elseif kind == "withOwner" then
-					local record = nth(scopes, st.index)
+					const record = nth(scopes, st.index)
 					if record then
 						call("withOwner", st.throws, Flux.withOwner, record.owner, function()
-							return block(st.body, record.creation or chain, reaction, st.throws)
+							return block(st.body, record.creation, reaction, st.throws)
 						end)
 						probe(chain, "after withOwner")
 					end
 				elseif kind == "bind" then
 					table.insert(bound, { creation = chain, body = st.body, fn = Flux.bindContext(block) })
 				elseif kind == "call" then
-					local record = nth(bound, st.index)
+					const record = nth(bound, st.index)
 					if record then
-						local inner = record.creation or chain
+						const inner = record.creation
 						call("a bound callback", st.throws, record.fn, record.body, inner, reaction, st.throws)
 						probe(chain, "after a bound call")
 					end
@@ -1932,77 +1840,21 @@ sert.prop("context · nested provide, reactions, scopes, withOwner and bindConte
 	end)
 end, { runs = 100, exhaustive = { size = 1 } })
 
-test("untrack · 0-arg untrack in stabilize or context-wrapped computed does not leak evalNode or susp", function()
-	for _, callRetrack in { false, true } do
-		local s1 = Flux.signal(1)
-		local s2 = Flux.signal(10)
-		local c2 = Flux.computed(function()
-			return s2() * 2
-		end)
-		local c0 = Flux.computed(function()
-			local a = s1()
-			local b = c2()
-			Flux.untrack()
-			if callRetrack then
-				Flux.retrack()
-			end
-			return a + b
-		end)
-		local seen = 0
-		local scope = Flux.scope(function()
-			Flux.effect(function()
-				seen = c0()
-			end)
-			Flux.effect(function()
-				if s1() == 2 and s2:peek() == 10 then
-					s2(20)
-					c2()
-				end
-			end)
-		end)
-		flush()
-		expect(seen == 21, `initial seen is 21 (retrack={callRetrack}), got {seen}`)
-		s1(2)
-		flush()
-		expect(seen == 42, `c0 was not skipped after stabilize untrack (retrack={callRetrack}), got {seen}`)
-		scope:Destroy()
-	end
-
-	local ctx = Flux.context("a")
-	local dep = Flux.signal(1)
-	local leaked = Flux.signal(100)
-	local cCtx = ctx:provide("b", function()
-		return Flux.computed(function()
-			local v = dep()
-			Flux.untrack()
-			return `{ctx:get()}:{v}`
-		end)
-	end)
-	expect(cCtx() == "b:1", "context-wrapped computed evaluated via runComputedProtected")
-	local outer = Flux.computed(function()
-		Flux.retrack()
-		return leaked()
-	end)
-	expect(outer() == 100, "outer computed evaluated")
-	cCtx:Destroy()
-	outer:Destroy()
-end)
-
 test("effect · pulling a dirtied computed dependency mid-run requeues the running effect", function()
 	for _, via in { "untrack", "computed" } do
-		local s = Flux.signal(1)
-		local trigger = Flux.signal(0)
-		local c = Flux.computed(function()
+		const s = Flux.signal(1)
+		const trigger = Flux.signal(0)
+		const c = Flux.computed(function()
 			return s() * 10
 		end)
-		local c2 = Flux.computed(function()
+		const c2 = Flux.computed(function()
 			return c() + 1
 		end)
-		local seen = {}
-		local scope = Flux.scope(function()
+		const seen = {}
+		const scope = Flux.scope(function()
 			Flux.effect(function()
-				local t = trigger()
-				local v = c()
+				const t = trigger()
+				const v = c()
 				table.insert(seen, v)
 				if t == 1 and v == 10 then
 					if via == "untrack" then
@@ -2028,13 +1880,13 @@ test("effect · pulling a dirtied computed dependency mid-run requeues the runni
 		scope:Destroy()
 	end
 
-	local total = Flux.signal(0)
-	local trigger = Flux.signal(0)
-	local derived = Flux.computed(function()
+	const total = Flux.signal(0)
+	const trigger = Flux.signal(0)
+	const derived = Flux.computed(function()
 		return total() * 2
 	end)
 	local runs = 0
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			runs += 1
 			trigger()
@@ -2051,12 +1903,12 @@ test("effect · pulling a dirtied computed dependency mid-run requeues the runni
 end)
 
 test("effect · post-divergence readThisRun, guarded runningEffect restore, and untrack error recovery", function()
-	local branch = Flux.signal(false)
-	local s1 = Flux.signal(1)
-	local s2 = Flux.signal(10)
-	local s3 = Flux.signal(100)
+	const branch = Flux.signal(false)
+	const s1 = Flux.signal(1)
+	const s2 = Flux.signal(10)
+	const s3 = Flux.signal(100)
 	local runs = 0
-	local scope = Flux.scope(function()
+	const scope = Flux.scope(function()
 		Flux.effect(function()
 			runs += 1
 			if not branch() then
@@ -2078,16 +1930,16 @@ test("effect · post-divergence readThisRun, guarded runningEffect restore, and 
 	expect(runs == 3 and s3:peek() == 101, "writing a post-divergence source after reading it requeues the effect once")
 	scope:Destroy()
 
-	local a = Flux.signal(0)
-	local innerTarget = Flux.signal(0)
+	const a = Flux.signal(0)
+	const innerTarget = Flux.signal(0)
 	local outerRuns = 0
-	local scope2 = Flux.scope(function()
+	const scope2 = Flux.scope(function()
 		Flux.effect(function()
 			outerRuns += 1
 			a()
 			if outerRuns == 1 then
 				Flux.withOwner(nil, function()
-					local inner = Flux.effect(function()
+					const inner = Flux.effect(function()
 						innerTarget()
 					end)
 					inner:Destroy()
@@ -2100,8 +1952,8 @@ test("effect · post-divergence readThisRun, guarded runningEffect restore, and 
 	expect(outerRuns == 2, "outer effect preserves runningEffect across nested withOwner(nil) effect creation")
 	scope2:Destroy()
 
-	local bad = Flux.signal(true)
-	local c = Flux.computed(function()
+	const bad = Flux.signal(true)
+	const c = Flux.computed(function()
 		if bad() then
 			return Flux.untrack(function()
 				error("boom inside untrack")
@@ -2109,14 +1961,14 @@ test("effect · post-divergence readThisRun, guarded runningEffect restore, and 
 		end
 		return 42
 	end)
-	local ok1 = pcall(function()
+	const ok1 = pcall(function()
 		return c()
 	end)
 	expect(not ok1, "computed throwing inside untrack propagates error")
 	bad(false)
 	expect(c() == 42, "computed recovers cleanly after throwing inside untrack")
 
-	local r1, r2, r3 = Flux.withOwner(nil, function()
+	const r1, r2, r3 = Flux.withOwner(nil, function()
 		return "a", nil, "c"
 	end)
 	expect(r1 == "a" and r2 == nil and r3 == "c", "withOwner forwards variadic returns including nil holes")
@@ -2138,20 +1990,20 @@ sert.laws.differential(
 		),
 		oracle = function(steps)
 			local s1, s2, s3, mode = 1, 2, 3, true
-			local function evalState()
-				local cLeft = s1 * 2 + s2
-				local cMid = s1 - s2
-				local cRight = s2 + s3 * 3
-				local cDiamond = cLeft - 2 * cMid -- algebraically always 3 * s2
-				local cBranch = if mode then cDiamond + cRight else cLeft + s3
+			const function evalState()
+				const cLeft = s1 * 2 + s2
+				const cMid = s1 - s2
+				const cRight = s2 + s3 * 3
+				const cDiamond = cLeft - 2 * cMid -- algebraically always 3 * s2
+				const cBranch = if mode then cDiamond + cRight else cLeft + s3
 				return `{cDiamond}:{cBranch}`
 			end
-			local history: { string } = {}
+			const history: { string } = {}
 			local lastEmitted = evalState()
 			table.insert(history, lastEmitted)
 
-			local function recordIfChanged()
-				local cur = evalState()
+			const function recordIfChanged()
+				const cur = evalState()
 				if cur ~= lastEmitted then
 					lastEmitted = cur
 					table.insert(history, cur)
@@ -2195,38 +2047,38 @@ sert.laws.differential(
 			return table.concat(history, "|")
 		end,
 		sut = function(steps)
-			local s1 = Flux.signal(1)
-			local s2 = Flux.signal(2)
-			local s3 = Flux.signal(3)
-			local mode = Flux.signal(true)
-			local history: { string } = {}
+			const s1 = Flux.signal(1)
+			const s2 = Flux.signal(2)
+			const s3 = Flux.signal(3)
+			const mode = Flux.signal(true)
+			const history: { string } = {}
 			local glitchDetected = false
 
-			local scope = Flux.scope(function()
-				local cLeft = Flux.computed(function()
+			const scope = Flux.scope(function()
+				const cLeft = Flux.computed(function()
 					return s1() * 2 + s2()
 				end)
-				local cMid = Flux.computed(function()
+				const cMid = Flux.computed(function()
 					return s1() - s2()
 				end)
-				local cRight = Flux.computed(function()
+				const cRight = Flux.computed(function()
 					return s2() + s3() * 3
 				end)
-				local cDiamond = Flux.computed(function()
-					local val = cLeft() - 2 * cMid()
+				const cDiamond = Flux.computed(function()
+					const val = cLeft() - 2 * cMid()
 					if val ~= 3 * s2:peek() then
 						glitchDetected = true
 					end
 					return val
 				end)
-				local cBranch = Flux.computed(function()
+				const cBranch = Flux.computed(function()
 					return if mode() then cDiamond() + cRight() else cLeft() + s3()
 				end)
-				local cOut = Flux.computed(function()
+				const cOut = Flux.computed(function()
 					return `{cDiamond()}:{cBranch()}`
 				end)
 				Flux.effect(function()
-					local d = cDiamond()
+					const d = cDiamond()
 					if d ~= 3 * s2:peek() then
 						glitchDetected = true
 					end
@@ -2282,26 +2134,26 @@ sert.laws.differential(
 test(
 	"regression · raw(fn) and safe fallback allocating inside a scope do not hijack curChildren of enclosing reaction",
 	function()
-		local trigger = Flux.signal(1)
+		const trigger = Flux.signal(1)
 		local afterRawDestroyed = 0
 		local afterSafeDestroyed = 0
 
-		local scope, c = Flux.scope(function()
-			local comp = Flux.computed(function()
-				local n = trigger()
+		const scope, c = Flux.scope(function()
+			const comp = Flux.computed(function()
+				const n = trigger()
 				Flux.raw(function()
 					return Flux.computed(function()
 						return n
 					end)
 				end)
-				local innerAfterRaw = Flux.computed(function()
+				const innerAfterRaw = Flux.computed(function()
 					return n + 1
 				end)
 				innerAfterRaw:onDestroy(function()
 					afterRawDestroyed += 1
 				end)
 
-				local guarded = Flux.safe(function()
+				const guarded = Flux.safe(function()
 					error("boom")
 				end, function()
 					Flux.computed(function()
@@ -2311,7 +2163,7 @@ test(
 				end)
 				guarded:peek()
 
-				local innerAfterSafe = Flux.computed(function()
+				const innerAfterSafe = Flux.computed(function()
 					return n + 2
 				end)
 				innerAfterSafe:onDestroy(function()
@@ -2353,16 +2205,16 @@ test(
 test(
 	"graph · isObserved, isCleanable, locked/subtyped metatables, and tracked getter/createSignal/createMemo fast paths",
 	function()
-		local GraphMod = if env.IS_ROBLOX
+		const GraphMod = (if env.IS_ROBLOX
 			then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux"):WaitForChild("Graph")) :: any
-			else require("../../src/Graph") :: any
+			else require("../../src/Graph") :: any)._internal
 
-		-- 1. Graph.isObserved across signal, computed, effect, scope, and destroyed states
-		local obsSig = Flux.signal(1)
-		local obsComp = Flux.computed(function()
+		-- 1. Graph._internal.isObserved across signal, computed, effect, scope, and destroyed states
+		const obsSig = Flux.signal(1)
+		const obsComp = Flux.computed(function()
 			return obsSig() + 1
 		end)
-		local obsSc, obsEff = Flux.scope(function()
+		const obsSc, obsEff = Flux.scope(function()
 			return Flux.effect(function()
 				obsComp()
 			end)
@@ -2393,13 +2245,13 @@ test(
 		)
 
 		-- 2. Flux.isCleanable across every supported cleanable kind and non-cleanable values
-		local tmpInst = env.Instance.new("Folder")
-		local tmpConn = tmpInst.Destroying:Connect(function() end)
-		local tmpThread = coroutine.create(function()
+		const tmpInst = env.Instance.new("Folder")
+		const tmpConn = tmpInst.Destroying:Connect(function() end)
+		const tmpThread = coroutine.create(function()
 			coroutine.yield()
 		end)
 		coroutine.resume(tmpThread)
-		local regTbl = { x = 1 }
+		const regTbl = { x = 1 }
 		GraphMod.register(regTbl, function() end)
 		expect(
 			GraphMod.isCleanable(function() end)
@@ -2422,117 +2274,111 @@ test(
 		tmpInst:Destroy()
 
 		-- 3. Locked metatables (`__metatable` string) and `__type = Node` subtyped metatables
-		local locked = setmetatable({ v = 5 }, { __metatable = "locked" })
+		const locked = setmetatable({ v = 5 }, { __metatable = "locked" })
 		expect(
 			not Flux.isNode(locked) and Flux.raw(locked) == locked and Flux.read(locked) == locked,
 			"locked metatable does not crash isNode, raw, or read"
 		)
-		expectError(function()
-			Flux.getter(locked :: any)
-		end, "Flux.getter expects a node")
-		expectError(function()
-			Flux.setter(locked :: any)
-		end, "Flux.setter expects a node")
 
-		local backingSig = Flux.signal(11)
-		local scForType = Flux.scope(function() end)
-		local nodeMT = getmetatable(scForType :: any)
-		local subMT = { __index = nodeMT, __type = nodeMT }
-		local subNode: any = setmetatable({ (backingSig :: any)[1] }, subMT)
+		const backingSig = Flux.signal(11)
+		const scForType = Flux.scope(function() end)
+		const nodeMT = getmetatable(scForType :: any)
+		const subMT = { __index = nodeMT, __type = nodeMT }
+		const subNode: any = setmetatable({ (backingSig :: any)[1] }, subMT)
 		expect(
 			Flux.isNode(subNode) and Flux.raw(subNode) == 11 and Flux.read(subNode) == 11,
 			"__type = Node subtype recognized by isNode, raw, and read"
 		)
-		local getSub = Flux.getter(subNode)
-		local setSub = Flux.setter(subNode)
-		setSub(22)
-		expect(getSub() == 22 and backingSig:peek() == 22, "getter and setter work on __type = Node subtype")
+		subNode:set(22)
+		expect(subNode:get() == 22 and backingSig:peek() == 22, "set/get work on __type = Node subtype")
 		scForType:Destroy()
 		backingSig:Destroy()
 
-		-- 4. Tracked fast paths + dedup + mid-run pull on Flux.getter, createSignal, createMemo, and dynamic createEffect
-		local s1 = Flux.signal(2)
-		local s2 = Flux.signal(3)
-		local comp = Flux.computed(function()
+		-- 4. Tracked fast paths + dedup + mid-run pull
+		const s1 = Flux.signal(2)
+		const s2 = Flux.signal(3)
+		const comp = Flux.computed(function()
 			return s1() * 10
 		end)
-		local getS1 = Flux.getter(s1)
-		local getComp = Flux.getter(comp)
 		local getterSum = 0
-		local getterEff = Flux.effect(function()
-			local a = getS1() + getS1() -- curRun dedup on first run, curIdx slot hit on re-runs
+		const getterEff = Flux.effect(function()
+			const a = s1() + s1() -- curRun dedup on first run, curIdx slot hit on re-runs
 			if s2() > 3 then
-				s1:set(5) -- dirties `comp` mid-run before `getComp()` slot hit!
+				s1:set(5) -- dirties `comp` mid-run before `comp()` slot hit!
 			end
-			local b = getComp() + getComp() -- curRun dedup + mid-run pull when dirty
+			const b = comp() + comp() -- curRun dedup + mid-run pull when dirty
 			getterSum = a + b
 		end)
 		flush()
-		expect(getterSum == 44, "initial tracked getter reads")
+		expect(getterSum == 44, "initial tracked signal/computed reads")
 		s1:set(4)
 		flush()
-		expect(getterSum == 88, "re-run hits curIdx fast slot on signal and computed getters")
+		expect(getterSum == 88, "re-run hits curIdx fast slot on signal and computed")
 		s2:set(4)
 		flush()
-		expect(getterSum == 110, "mid-run dirtying pulls computed getter on curIdx slot hit and requeues self-read")
+		expect(getterSum == 110, "mid-run dirtying pulls computed on curIdx slot hit and requeues self-read")
 		getterEff:Destroy()
+		comp:Destroy()
+		s1:Destroy()
+		s2:Destroy()
 
-		local fastGet, fastSet = Flux.createSignal(1)
-		local gateSig = Flux.signal(0)
+		const fastSig = Flux.signal(1)
+		const gateSig = Flux.signal(0)
 		local dynCleaned = 0
 		local fastTotal = 0
-		local hostScope = Flux.scope(function()
-			local memo = Flux.createMemo(function()
-				return fastGet() + fastGet() -- curRun dedup on first run, curIdx slot hit on re-run
+		const hostScope = Flux.scope(function()
+			const memo = Flux.computed(function()
+				return fastSig() + fastSig()
 			end)
 			Flux.effect(function()
 				if gateSig() == 1 then
-					fastSet(7) -- dirties `memo` mid-run before `memo()` slot hit
+					fastSig:set(7)
 				end
-				fastTotal = memo() + memo() -- curRun dedup + live/dirty slot hits
-				-- Dynamic createMemo + createEffect inside an active reaction (`attachSlow` path)
-				local innerMemo = Flux.createMemo(function()
+				fastTotal = memo() + memo()
+				const innerMemo = Flux.computed(function()
 					Flux.cleanup(function()
 						dynCleaned += 1
 					end)
 					return gateSig()
 				end)
-				Flux.createEffect(function()
+				Flux.effect(function()
 					innerMemo()
 				end)
 			end)
 			flush()
-			expect(fastTotal == 4 and memo() == 2, "live createMemo read inside and outside reaction")
-			fastSet(3)
+			expect(fastTotal == 4 and memo() == 2, "live computed read inside and outside reaction")
+			fastSig:set(3)
 			flush()
-			expect(fastTotal == 12 and dynCleaned >= 1, "re-running outer effect cleans up attached inner memo")
+			expect(fastTotal == 12 and dynCleaned >= 1, "re-running outer effect cleans up attached inner computed")
 			gateSig:set(1)
 			flush()
-			expect(fastTotal == 28, "mid-run fastSet pulls createMemo on curIdx slot hit")
+			expect(fastTotal == 28, "mid-run write pulls computed on curIdx slot hit")
 		end)
 		hostScope:Destroy()
+		fastSig:Destroy()
+		gateSig:Destroy()
 
 		-- 5. Diverged track after nested pull must not double-subscribe prefix or curNew dependencies
-		local d1 = Flux.signal(1)
-		local d2 = Flux.signal(2)
-		local d3 = Flux.signal(3)
-		local dToggle = Flux.signal(false)
-		local dInner = Flux.computed(function()
+		const d1 = Flux.signal(1)
+		const d2 = Flux.signal(2)
+		const d3 = Flux.signal(3)
+		const dToggle = Flux.signal(false)
+		const dInner = Flux.computed(function()
 			if dToggle() then
 				return d1() + d3()
 			end
 			return 0
 		end)
-		local dOuter = Flux.computed(function()
+		const dOuter = Flux.computed(function()
 			if not dToggle() then
 				return d1() + d2()
 			end
-			local a = d1()
-			local b = d3()
-			local c = Flux.raw(dInner)
+			const a = d1()
+			const b = d3()
+			const c = Flux.raw(dInner)
 			return a + b + c + d1() + d3()
 		end)
-		local dEff = Flux.effect(function()
+		const dEff = Flux.effect(function()
 			dOuter()
 		end)
 		flush()
@@ -2554,26 +2400,27 @@ test(
 		d3:Destroy()
 		dToggle:Destroy()
 
-		-- 6. Flux.safe recovers leaked 0-arg untrack()/owner state on throw and preserves tracking
-		local sOk = Flux.signal(false)
+		-- 6. Flux.safe recovers leaked untrack(fn)/owner state on throw and preserves tracking
+		const sOk = Flux.signal(false)
 		local throwCleaned = 0
-		local recoveredFromSafe = Flux.safe(function()
+		const recoveredFromSafe = Flux.safe(function()
 			Flux.cleanup(function()
 				throwCleaned += 1
 			end)
 			if not sOk() then
-				Flux.untrack()
-				error("partial boom", 0)
+				Flux.untrack(function()
+					error("partial boom", 0)
+				end)
 			end
 			return "ok"
 		end, function()
-			return if Flux.isReactive() then "reactive" else "recovered"
+			return if Flux.isTracking() then "reactive" else "recovered"
 		end)
 		sert.defer(function()
 			recoveredFromSafe:Destroy()
 		end)
 		sert.eq(recoveredFromSafe:get(), "recovered")
-		sert(not Flux.isReactive(), "0-arg untrack before throw inside safe does not leak")
+		sert(not Flux.isTracking(), "untrack(fn) throw inside safe does not leak reactive state")
 		sOk:set(true)
 		sert.eq(recoveredFromSafe:get(), "ok")
 		sert.eq(throwCleaned, 1)
@@ -2584,10 +2431,10 @@ test(
 )
 
 test("signal / computed · functional update computes untracked and returns self", function()
-	local count = new(10)
-	local bonus = new(5)
+	const count = new(10)
+	const bonus = new(5)
 	local runs = 0
-	local e = Flux.effect(function()
+	const e = Flux.effect(function()
 		count()
 		runs += 1
 	end)
@@ -2595,7 +2442,7 @@ test("signal / computed · functional update computes untracked and returns self
 	sert.eq(runs, 1)
 
 	local effectBonusReads = 0
-	local outer = Flux.effect(function()
+	const outer = Flux.effect(function()
 		count:update(function(cur)
 			effectBonusReads += 1
 			return cur + bonus()
@@ -2612,10 +2459,10 @@ test("signal / computed · functional update computes untracked and returns self
 	sert.eq(count:peek(), 15)
 
 	-- 0-arg update still forces dependents for in-place table mutations
-	local tbl = { items = { "a" } }
-	local sig = new(tbl)
+	const tbl = { items = { "a" } }
+	const sig = new(tbl)
 	local tableRuns = 0
-	local e2 = Flux.effect(function()
+	const e2 = Flux.effect(function()
 		sig()
 		tableRuns += 1
 	end)
@@ -2651,7 +2498,7 @@ test("safe · retry reset re-evaluates fallback, unsubscribes on heal, and ignor
 	local attempt = 0
 	local shouldFail = true
 	local lastReset: (() -> ())? = nil
-	local node = Flux.safe(function()
+	const node = Flux.safe(function()
 		attempt += 1
 		if shouldFail then
 			error(`fail #{attempt}`, 0)
@@ -2667,7 +2514,7 @@ test("safe · retry reset re-evaluates fallback, unsubscribes on heal, and ignor
 
 	sert.eq(node:get(), "err #1")
 	sert(type(lastReset) == "function", "safe recovery receives reset callback")
-	local reset = lastReset :: () -> ()
+	const reset = lastReset :: () -> ()
 
 	-- calling reset retries immediately on next read even without source dependency changes
 	reset()
@@ -2688,10 +2535,10 @@ test("safe · retry reset re-evaluates fallback, unsubscribes on heal, and ignor
 	sert.eq(attempt, 3)
 end)
 
-test("computed / createMemo · passes previous value with and without custom equals", function()
-	local step = new(1)
-	local seenPrevs = {}
-	local acc = Flux.computed(function(prev)
+test("computed · passes previous value with and without custom equals", function()
+	const step = new(1)
+	const seenPrevs = {}
+	const acc = Flux.computed(function(prev)
 		table.insert(seenPrevs, if prev == nil then false else prev)
 		return (prev or 0) + step()
 	end)
@@ -2700,8 +2547,8 @@ test("computed / createMemo · passes previous value with and without custom equ
 	sert.eq(acc:get(), 3)
 	sert.eq(seenPrevs, { false, 1 })
 
-	local memoPrevs = {}
-	local memo = Flux.createMemo(function(prev)
+	const memoPrevs = {}
+	const memo = Flux.computed(function(prev)
 		table.insert(memoPrevs, if prev == nil then false else prev)
 		return (prev or 10) + step()
 	end, function(a, b)
@@ -2714,18 +2561,33 @@ test("computed / createMemo · passes previous value with and without custom equ
 	sert.eq(memo(), 17)
 	sert.eq(memoPrevs, { false, 12, 12 })
 
+	const fastPrevs = {}
+	const fastMemo = Flux.createMemo(function(prev)
+		table.insert(fastPrevs, if prev == nil then false else prev)
+		return (prev or 10) + step()
+	end, function(a, b)
+		return a == b
+	end)
+	sert.eq(fastMemo(), 15)
+	step:set(0)
+	sert.eq(fastMemo(), 15)
+	step:set(4)
+	sert.eq(fastMemo(), 19)
+	sert.eq(fastPrevs, { false, 15, 15 })
+
+	memo:Destroy()
 	acc:Destroy()
 	step:Destroy()
 end)
 
 test("safe · observed Flux.safe recovers from late throws across multiple reset() cycles", function()
-	local fail = Flux.signal(false)
-	local value = Flux.signal(1)
+	const fail = Flux.signal(false)
+	const value = Flux.signal(1)
 	local resets = 0
 	local savedReset: (() -> ())? = nil
-	local seen = {}
+	const seen = {}
 
-	local s = Flux.safe(function(): number
+	const s = Flux.safe(function(): number
 		if fail:get() then
 			error("late safe boom", 0)
 		end
@@ -2741,7 +2603,7 @@ test("safe · observed Flux.safe recovers from late throws across multiple reset
 		value:Destroy()
 	end)
 
-	local eff = Flux.effect(function()
+	const eff = Flux.effect(function()
 		table.insert(seen, s:get())
 	end)
 	sert.defer(function()
@@ -2750,7 +2612,7 @@ test("safe · observed Flux.safe recovers from late throws across multiple reset
 	flush()
 	sert.eq(seen, { 1 }, "observed baseline")
 
-	local function runReset()
+	const function runReset()
 		assert(savedReset ~= nil, "reset callback should be captured")
 		savedReset()
 	end
@@ -2792,15 +2654,15 @@ test(
 	"onObserved · deferred ownerless untracked hooks handle self writes, observer Destroy, and late onUnobserved",
 	function()
 		-- 1. onObserved writing s:set(v) updates downstream observers cleanly
-		local s = Flux.signal(1)
+		const s = Flux.signal(1)
 		sert.defer(function()
 			s:Destroy()
 		end)
-		local observedSeen = {}
+		const observedSeen = {}
 		s:onObserved(function()
 			s:set(99)
 		end)
-		local effWrite = Flux.effect(function()
+		const effWrite = Flux.effect(function()
 			table.insert(observedSeen, s:get())
 		end)
 		sert.defer(function()
@@ -2812,7 +2674,7 @@ test(
 		s:Destroy()
 
 		-- 2. onObserved destroying an observer triggers onUnobserved deferred without corrupting graph
-		local target = Flux.signal("ok")
+		const target = Flux.signal("ok")
 		sert.defer(function()
 			target:Destroy()
 		end)
@@ -2835,24 +2697,24 @@ test(
 		end)
 		flush()
 		expect(
-			targetObs == 1 and targetUnobs == 1 and not Graph.isObserved(target),
+			targetObs == 1 and targetUnobs == 1 and not Graph._internal.isObserved(target),
 			"destroying observer in onObserved fires onUnobserved"
 		)
 		target:Destroy()
 
 		-- 3. Attaching onUnobserved on an already-observed node fires when its last observer leaves
-		local already = Flux.signal(5)
+		const already = Flux.signal(5)
 		sert.defer(function()
 			already:Destroy()
 		end)
-		local lateEff = Flux.effect(function()
+		const lateEff = Flux.effect(function()
 			already:get()
 		end)
 		sert.defer(function()
 			lateEff:Destroy()
 		end)
 		flush()
-		expect(Graph.isObserved(already), "baseline observed")
+		expect(Graph._internal.isObserved(already), "baseline observed")
 		local lateUnobs = 0
 		already:onUnobserved(function()
 			lateUnobs += 1
@@ -2863,8 +2725,8 @@ test(
 		already:Destroy()
 
 		-- 4. Hooks run untracked and ownerless (reading other signals does not subscribe trigger effect, cleanup/effect not owned by scope)
-		local src = Flux.signal(0)
-		local side = Flux.signal("a")
+		const src = Flux.signal(0)
+		const side = Flux.signal("a")
 		local hookOwnerDuringOn = "unset" :: any
 		local hookOwnerDuringOff = "unset" :: any
 		local innerRuns = 0
@@ -2878,7 +2740,7 @@ test(
 		end)
 		src:onObserved(function()
 			hookOwnerDuringOn = Flux.getOwner()
-			local _ = side:get()
+			const _ = side:get()
 			innerEffect = Flux.effect(function()
 				innerRuns += 1
 				side:get()
@@ -2886,11 +2748,11 @@ test(
 		end)
 		src:onUnobserved(function()
 			hookOwnerDuringOff = Flux.getOwner()
-			local _ = side:get()
+			const _ = side:get()
 		end)
 
 		local outerRuns = 0
-		local sc = Flux.scope(function()
+		const sc = Flux.scope(function()
 			Flux.effect(function()
 				outerRuns += 1
 				src:get()
@@ -2923,9 +2785,9 @@ test(
 )
 
 test("dispose · child disposal inside Flux.untrack prunes source observers when no destroys or hooks exist", function()
-	local src = Flux.signal(1)
+	const src = Flux.signal(1)
 	local runs = 0
-	local sc = Flux.scope(function()
+	const sc = Flux.scope(function()
 		Flux.untrack(function()
 			Flux.effect(function()
 				runs += 1
@@ -2934,12 +2796,15 @@ test("dispose · child disposal inside Flux.untrack prunes source observers when
 		end)
 	end)
 	flush()
-	expect(runs == 1 and Graph.isObserved(src), "baseline untracked child effect observes source")
+	expect(runs == 1 and Graph._internal.isObserved(src), "baseline untracked child effect observes source")
 
 	Flux.untrack(function()
 		sc:Destroy()
 	end)
-	expect(not Graph.isObserved(src), "disposing inside Flux.untrack removes observer cleanly with zero zombies")
+	expect(
+		not Graph._internal.isObserved(src),
+		"disposing inside Flux.untrack removes observer cleanly with zero zombies"
+	)
 
 	src:set(2)
 	flush()
@@ -2950,7 +2815,7 @@ end)
 test("dispose · table disposal is array-only with cycle guard and supports userdata destructors", function()
 	-- 1. Plain record tables with function fields must not have arbitrary methods invoked
 	local called = 0
-	local record = {
+	const record = {
 		fn = function()
 			called += 1
 		end,
@@ -2961,7 +2826,7 @@ test("dispose · table disposal is array-only with cycle guard and supports user
 
 	-- 2. Array table with cyclic reference disposes items once without stack overflow
 	local arrayCalled = 0
-	local cyclicArr: { any } = {}
+	const cyclicArr: { any } = {}
 	cyclicArr[1] = function()
 		arrayCalled += 1
 	end
@@ -2970,10 +2835,10 @@ test("dispose · table disposal is array-only with cycle guard and supports user
 	expect(arrayCalled == 1, "cyclic array disposes function once")
 
 	-- 3. Userdata with Destroy / Disconnect / failing Destroy (newproxy available in Luau)
-	local newproxyFn = (_G :: any).newproxy
+	const newproxyFn = (_G :: any).newproxy
 	if newproxyFn ~= nil then
 		local udCount = 0
-		local ud = newproxyFn(true)
+		const ud = newproxyFn(true)
 		getmetatable(ud).__index = {
 			Destroy = function()
 				udCount += 1
@@ -2982,13 +2847,13 @@ test("dispose · table disposal is array-only with cycle guard and supports user
 		Flux.dispose(ud)
 		expect(udCount == 1, "dispose invokes Destroy on userdata")
 
-		local badUd = newproxyFn(true)
+		const badUd = newproxyFn(true)
 		getmetatable(badUd).__index = {
 			Destroy = function()
 				error("ud teardown boom")
 			end,
 		}
-		local warned = env.warnings(function()
+		const warned = env.warnings(function()
 			Flux.dispose(badUd)
 		end)
 		expect(#warned == 1, "failing userdata Destroy is warned without throwing")
@@ -2996,20 +2861,20 @@ test("dispose · table disposal is array-only with cycle guard and supports user
 end)
 
 test("cycles & stabilize · cycle detection rolls back observer graphs cleanly and recovers", function()
-	local hook = Flux.signal(0)
+	const hook = Flux.signal(0)
 	sert.defer(function()
 		hook:Destroy()
 	end)
 	hook:onObserved(function() end)
 
-	local mode = Flux.signal(0)
-	local extra = Flux.signal(1)
-	local multi = Flux.signal(1)
+	const mode = Flux.signal(0)
+	const extra = Flux.signal(1)
+	const multi = Flux.signal(1)
 	local a: any = nil
 	local b: any = nil
 
 	a = Flux.computed(function()
-		local m = mode()
+		const m = mode()
 		if m == 1 then
 			return b() + 1
 		elseif m == 2 then
@@ -3018,7 +2883,7 @@ test("cycles & stabilize · cycle detection rolls back observer graphs cleanly a
 		return extra()
 	end)
 	b = Flux.computed(function()
-		local m = mode()
+		const m = mode()
 		if m == 0 then
 			return 10
 		elseif m == 1 then
@@ -3029,13 +2894,13 @@ test("cycles & stabilize · cycle detection rolls back observer graphs cleanly a
 	end)
 
 	-- Add a second observer to b so upgrade-to-list and multi-observer rollback paths execute too
-	local effA = Flux.effect(function()
-		local _ = pcall(function()
+	const effA = Flux.effect(function()
+		const _ = pcall(function()
 			return a()
 		end)
 	end)
-	local effB = Flux.effect(function()
-		local _ = pcall(function()
+	const effB = Flux.effect(function()
+		const _ = pcall(function()
 			return b()
 		end)
 	end)
@@ -3051,7 +2916,7 @@ test("cycles & stabilize · cycle detection rolls back observer graphs cleanly a
 	flush()
 
 	-- Flip mode -> 1 creates direct a <-> b cycle across subscribe / raise / reconcile
-	local warns1 = env.warnings(function()
+	const warns1 = env.warnings(function()
 		mode:set(1)
 		flush()
 	end)
@@ -3081,27 +2946,27 @@ end)
 
 test("stabilize & nested · unstable computed guard clears compRuns and nested outer deferrals work", function()
 	-- 1. Nested effect reading/writing signal read by outer effect
-	local sigBefore = Flux.signal(1)
-	local sigAfter = Flux.signal(1)
+	const sigBefore = Flux.signal(1)
+	const sigAfter = Flux.signal(1)
 	local outerRuns = 0
-	local outer = Flux.effect(function()
+	const outer = Flux.effect(function()
 		outerRuns += 1
-		local v1 = sigBefore()
+		const v1 = sigBefore()
 		Flux.untrack(function()
-			local _ = Flux.scope(function()
+			const _ = Flux.scope(function()
 				if outerRuns == 1 then
 					sigBefore:set(2) -- Run-1 self-write inside untrack/scope (hits L424-429)
 				end
 			end)
 		end)
-		local inner = Flux.effect(function()
+		const inner = Flux.effect(function()
 			if outerRuns == 1 and v1 == 1 then
 				sigAfter:set(2) -- outer has not read sigAfter yet during first run
 			elseif outerRuns == 2 then
 				sigBefore:set(3) -- outer already read sigBefore -> defers outer effect (hits deferOuterEffect)
 			end
 		end)
-		local _ = sigAfter()
+		const _ = sigAfter()
 		inner:Destroy()
 	end)
 	flush()
@@ -3109,12 +2974,12 @@ test("stabilize & nested · unstable computed guard clears compRuns and nested o
 	outer:Destroy()
 
 	-- 2. Nested effect throwing after writing outer dep still requeues outer (hits L1651)
-	local gate = Flux.signal(0)
+	const gate = Flux.signal(0)
 	local seenGate = 0
-	local eOuter = Flux.effect(function()
+	const eOuter = Flux.effect(function()
 		seenGate = gate()
 		if seenGate == 0 then
-			local eInner = Flux.effect(function()
+			const eInner = Flux.effect(function()
 				gate:set(1)
 				error("inner boom")
 			end)
@@ -3133,9 +2998,9 @@ test(
 	"owner & safe & computed · destroyed withOwner disposes and errors cleanly, safe disposes partial children, computed keeps prev on equals",
 	function()
 		-- 1. withOwner on a destroyed token disposes children and prefixes error when throwing (hits L2933-2941, L2950-2967)
-		local ctx = Flux.context("default")
+		const ctx = Flux.context("default")
 		local capturedTok: any = nil
-		local ctxScope = Flux.scope(function()
+		const ctxScope = Flux.scope(function()
 			ctx:provide("scoped", function()
 				capturedTok = Flux.getOwner()
 			end)
@@ -3151,7 +3016,7 @@ test(
 		end)
 		expect(leakedClean == 1, "work created under destroyed owner disposes immediately")
 
-		local boundReader = ctx:provide("bound-ctx", function()
+		const boundReader = ctx:provide("bound-ctx", function()
 			return Flux.bindContext(function()
 				return ctx:get()
 			end)
@@ -3161,7 +3026,7 @@ test(
 			"bindContext snapshots active context without leaking outside"
 		)
 
-		local okThrow, throwErr = pcall(function()
+		const okThrow, throwErr = pcall(function()
 			Flux.withOwner(capturedTok, function()
 				error("owner boom")
 			end)
@@ -3169,9 +3034,9 @@ test(
 		expect(not okThrow and string.find(tostring(throwErr), "withOwner") ~= nil, "withOwner propagates error")
 
 		-- 2. Flux.safe disposes partial child scopes/cleanups before running fallback (Q1)
-		local trigger = Flux.signal(false)
-		local events = {}
-		local s = Flux.safe(function()
+		const trigger = Flux.signal(false)
+		const events = {}
+		const s = Flux.safe(function()
 			if trigger() then
 				Flux.cleanup(function()
 					table.insert(events, "cleanup")
@@ -3199,17 +3064,17 @@ test(
 		trigger:Destroy()
 
 		-- 3. Flux.computed(fn, equals) keeps previous value reference on equality and runs equals untracked (Q3)
-		local n = Flux.signal(1)
-		local eqDep = Flux.signal(10)
+		const n = Flux.signal(1)
+		const eqDep = Flux.signal(10)
 		local eqRuns = 0
-		local derived = Flux.computed(function()
+		const derived = Flux.computed(function()
 			return { count = n(), tag = if n() == 1 then "first" else "second" }
 		end, function(prev, nxt)
 			eqRuns += 1
-			local _ = eqDep() -- must not subscribe derived
+			const _ = eqDep() -- must not subscribe derived
 			return prev ~= nil and nxt ~= nil and (prev.count :: number) % 2 == (nxt.count :: number) % 2
 		end)
-		local firstTbl = derived()
+		const firstTbl = derived()
 		expect(firstTbl.tag == "first" and eqRuns == 0, "initial computed does not call equals")
 		n:set(3) -- parity stays odd -> equals returns true -> keeps firstTbl
 		expect(derived() == firstTbl and eqRuns == 1, "computed keeps prev identity when equals returns true")
@@ -3218,14 +3083,14 @@ test(
 		expect(derived() == firstTbl and eqRuns == 1, "reads inside equals do not subscribe computed")
 
 		-- Throwing equals enters errored state cleanly (hits L3203)
-		local eqBoom = Flux.computed(function()
+		const eqBoom = Flux.computed(function()
 			return n()
 		end, function()
 			error("equals boom")
 		end)
 		expect(eqBoom() == 3, "initial eqBoom succeeds")
 		n:set(4)
-		local okEqErr = pcall(function()
+		const okEqErr = pcall(function()
 			return eqBoom()
 		end)
 		expect(not okEqErr, "throwing equals propagates error cleanly")
@@ -3241,12 +3106,12 @@ test(
 	"graph · coverage regressions: nested active effect pull, unstable stabilize, computed:update, wrapComputedEquals, and cycle variants",
 	function()
 		-- 1. Nested synchronous effect pull (innerEffect:peek() inside outer effect -> nestedRunning / readThisRunFrom / deferOuterEffect)
-		local sA = Flux.signal(1)
-		local sB = Flux.signal(1)
-		local sC = Flux.signal(1)
-		local sToggle = Flux.signal(true)
-		local pulledC = Flux.computed(function()
-			local _ = sB()
+		const sA = Flux.signal(1)
+		const sB = Flux.signal(1)
+		const sC = Flux.signal(1)
+		const sToggle = Flux.signal(true)
+		const pulledC = Flux.computed(function()
+			const _ = sB()
 			Flux.untrack(function() end)
 			return sC()
 		end)
@@ -3255,15 +3120,15 @@ test(
 		local outerEff: any = nil
 		outerEff = Flux.effect(function()
 			outerRuns += 1
-			local a = sA()
+			const a = sA()
 			if sToggle() then
-				local _ = sB()
+				const _ = sB()
 			else
-				local _ = sC()
+				const _ = sC()
 			end
 			if outerRuns == 2 then
 				-- Run 2 (already subscribed on sA/sB): nested effect pulls synchronously while outerEff is active
-				local innerEff = Flux.effect(function()
+				const innerEff = Flux.effect(function()
 					sA:set(a + 1) -- sA already read this run -> hits readThisRunFrom & deferOuterEffect
 				end)
 				innerEff:peek()
@@ -3271,7 +3136,7 @@ test(
 			elseif outerRuns == 3 then
 				-- Run 3: diverge dependency list so readThisRunFrom hits DIVERGED path
 				sToggle:set(false)
-				local divInner = Flux.effect(function()
+				const divInner = Flux.effect(function()
 					sA:set(10)
 				end)
 				divInner:peek()
@@ -3285,19 +3150,19 @@ test(
 
 		-- Case where pEval ~= pRunning (pulling dormant computed inside active outer effect hits canCheck=false)
 		local outerViaCompRuns = 0
-		local middleComp = Flux.computed(function()
-			local eff2 = Flux.effect(function()
+		const middleComp = Flux.computed(function()
+			const eff2 = Flux.effect(function()
 				sC:set(sC:peek() + 1)
 			end)
 			eff2:peek()
 			eff2:Destroy()
 			return sC:peek()
 		end)
-		local outerViaComp = Flux.effect(function()
+		const outerViaComp = Flux.effect(function()
 			outerViaCompRuns += 1
-			local _ = sC()
+			const _ = sC()
 			if outerViaCompRuns == 2 then
-				local _ = middleComp()
+				const _ = middleComp()
 			end
 		end)
 		flush()
@@ -3313,41 +3178,38 @@ test(
 		sC:Destroy()
 		sToggle:Destroy()
 
-		-- 2. computed:update() across dead/live & clean/stale states
-		local base = Flux.signal(1)
-		local deadComp = Flux.computed(function()
+		-- 2. signal:update() across dead/live states and read-only computed enforcement
+		const base = Flux.signal(1)
+		const deadComp = Flux.computed(function()
 			return base() * 2
 		end)
 		expect(deadComp() == 2, "seed deadComp")
 		base:set(2)
-		deadComp:update() -- dead stale branch
-		expect(deadComp() == 4, "deadComp refreshes after update")
-		deadComp:update() -- dead clean branch
+		expect(deadComp() == 4, "deadComp refreshes on pull")
 
 		local liveHits = 0
-		local liveComp = Flux.computed(function()
+		const liveComp = Flux.computed(function()
 			return base() + 10
 		end)
-		local liveEff = Flux.effect(function()
+		const liveEff = Flux.effect(function()
 			liveHits += 1
-			local _ = liveComp()
+			const _ = liveComp()
 		end)
 		flush()
-		liveComp:update() -- live clean branch (bumps CHANGED / notifies observers)
+		base:update()
 		flush()
-		expect(liveHits == 2, "liveComp:update notifies downstream observers")
+		expect(liveHits == 1, "unchanged derived value does not re-run effect after signal:update()")
 		base:set(3)
-		liveComp:update() -- live stale before flush
 		flush()
-		expect(liveComp() == 13 and liveHits == 3, "liveComp updates cleanly across stale pre-flush update")
+		expect(liveComp() == 13 and liveHits == 2, "liveComp updates cleanly")
 		liveEff:Destroy()
 		liveComp:Destroy()
 		deadComp:Destroy()
 		base:Destroy()
 
 		-- 3. wrapComputedEquals FORCE_COMMIT on initial nil and explicit false comparator with identical value
-		local toggle = Flux.signal(1)
-		local nilInit = Flux.computed(function()
+		const toggle = Flux.signal(1)
+		const nilInit = Flux.computed(function()
 			return if toggle() == 1 then nil else "x"
 		end, function(a, b)
 			return a == b
@@ -3356,17 +3218,17 @@ test(
 		toggle:set(2)
 		expect(nilInit() == "x", "transitions from nil to string cleanly")
 
-		local forceEqSig = Flux.signal(1)
+		const forceEqSig = Flux.signal(1)
 		local eqAlwaysFalseCalls = 0
-		local eqForce = Flux.computed(function()
-			local _ = forceEqSig()
+		const eqForce = Flux.computed(function()
+			const _ = forceEqSig()
 			return 100
 		end, function()
 			return false
 		end)
-		local eqWatch = Flux.effect(function()
+		const eqWatch = Flux.effect(function()
 			eqAlwaysFalseCalls += 1
-			local _ = eqForce()
+			const _ = eqForce()
 		end)
 		flush()
 		forceEqSig:set(2)
@@ -3382,9 +3244,9 @@ test(
 		toggle:Destroy()
 
 		-- 4. stabilize() unstable computed guard clears compRuns and surfaces error cleanly (even from nested flush!)
-		local uSig = Flux.signal(0)
-		local uComp = Flux.computed(function()
-			local v = uSig()
+		const uSig = Flux.signal(0)
+		const uComp = Flux.computed(function()
+			const v = uSig()
 			if v > 0 then
 				Flux.untrack(function()
 					uSig:set(v + 1)
@@ -3392,22 +3254,22 @@ test(
 			end
 			return v
 		end)
-		local uEff = Flux.effect(function()
-			local _ = uComp()
+		const uEff = Flux.effect(function()
+			const _ = uComp()
 		end)
 		flush()
 		uSig:set(1)
-		local warnsStab = env.warnings(flush)
+		const warnsStab = env.warnings(flush)
 		expect(
 			#warnsStab >= 1 and string.find(warnsStab[1], "stabilize", 1, true) ~= nil,
 			"stabilize rerun guard warns and recovers from unstable loop"
 		)
 		-- Also test nested flush() inside an effect hitting L2072-2073 cleanup
-		local nestedSignal = Flux.signal(0)
+		const nestedSignal = Flux.signal(0)
 		local uEffInner: any = nil
-		local nestedWarns = env.warnings(function()
-			local uInner = Flux.computed(function()
-				local v = nestedSignal()
+		const nestedWarns = env.warnings(function()
+			const uInner = Flux.computed(function()
+				const v = nestedSignal()
 				if v > 0 then
 					Flux.untrack(function()
 						nestedSignal:set(v + 1)
@@ -3416,10 +3278,10 @@ test(
 				return v
 			end)
 			uEffInner = Flux.effect(function()
-				local _ = uInner()
+				const _ = uInner()
 			end)
-			local triggerOuter = Flux.signal(0)
-			local driver = Flux.effect(function()
+			const triggerOuter = Flux.signal(0)
+			const driver = Flux.effect(function()
 				if triggerOuter() == 1 then
 					nestedSignal:set(1)
 					Flux.flush()
@@ -3441,13 +3303,13 @@ test(
 		nestedSignal:Destroy()
 
 		-- 5. Cycle variants: direct self-cycle (L560), wasDead goLive rollback (L601-602, L686-694), list rollback (L606-607), and nOld==2/nNew==3 reconcile rollback (L822-825, L858-879)
-		local hookNode = Flux.signal(0)
+		const hookNode = Flux.signal(0)
 		sert.defer(function()
 			hookNode:Destroy()
 		end)
 		hookNode:onObserved(function() end)
 
-		local selfMode = Flux.signal(0)
+		const selfMode = Flux.signal(0)
 		local selfComp: any = nil
 		selfComp = Flux.computed(function()
 			if selfMode() == 1 then
@@ -3455,7 +3317,7 @@ test(
 			end
 			return 1
 		end)
-		local selfEff = Flux.effect(function()
+		const selfEff = Flux.effect(function()
 			pcall(function()
 				return selfComp()
 			end)
@@ -3470,14 +3332,14 @@ test(
 		selfMode:Destroy()
 
 		-- wasDead + multi-dep reconcile + nOld==2 -> nNew==3 rollback + >2 observer list rollback
-		local cGate = Flux.signal(0)
-		local depX = Flux.signal(1)
-		local depY = Flux.signal(2)
-		local depZ = Flux.signal(3)
+		const cGate = Flux.signal(0)
+		const depX = Flux.signal(1)
+		const depY = Flux.signal(2)
+		const depZ = Flux.signal(3)
 		local hubA: any = nil
 		local hubB: any = nil
 		hubA = Flux.computed(function()
-			local g = cGate()
+			const g = cGate()
 			if g == 1 then
 				return depX() + hubB()
 			elseif g == 2 then
@@ -3492,17 +3354,17 @@ test(
 			return 5
 		end)
 		-- Two live observers on hubB so hubB's OBSERVERS becomes a list before hubA tries to subscribe
-		local obsB1 = Flux.effect(function()
+		const obsB1 = Flux.effect(function()
 			pcall(function()
 				return hubB()
 			end)
 		end)
-		local obsB2 = Flux.effect(function()
+		const obsB2 = Flux.effect(function()
 			pcall(function()
 				return hubB()
 			end)
 		end)
-		local obsA1 = Flux.effect(function()
+		const obsA1 = Flux.effect(function()
 			pcall(function()
 				return hubA()
 			end)
@@ -3527,9 +3389,9 @@ test(
 		obsA1:Destroy()
 		local deadA: any = nil
 		local deadB: any = nil
-		local dFlag = Flux.signal(false)
+		const dFlag = Flux.signal(false)
 		deadA = Flux.computed(function()
-			local _ = depX()
+			const _ = depX()
 			if dFlag() then
 				return deadB()
 			end
@@ -3541,10 +3403,10 @@ test(
 			end
 			return 2
 		end)
-		local _ = deadA()
-		local _ = deadB()
+		const _ = deadA()
+		const _ = deadB()
 		dFlag:set(true)
-		local deadWatcher = Flux.effect(function()
+		const deadWatcher = Flux.effect(function()
 			pcall(function()
 				return deadA()
 			end)
@@ -3565,55 +3427,58 @@ test(
 )
 
 test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose", function()
-	local eqNaN = function(a: any, b: any): boolean
+	const eqNaN = function(a: any, b: any): boolean
 		return (a ~= a and b ~= b) or a == b
 	end
 
 	-- 1a. NaN -> NaN SAME_VALUE in stabilize() with idx == last (fixed deps)
-	local s = Flux.signal(0)
-	local fixed = Flux.computed(function()
-		local _ = s()
+	const s = Flux.signal(0)
+	const fixed = Flux.computed(function()
+		const _ = s()
 		return 0 / 0
 	end, eqNaN)
 	local fixedObs = 0
-	local effFixed = Flux.effect(function()
-		local _ = fixed()
+	const effFixed = Flux.effect(function()
+		const _ = fixed()
 		fixedObs += 1
 	end)
 	flush()
-	local verFixed = Graph.version(fixed)
+	const verFixed = Graph._internal.version(fixed)
 	expect(fixedObs == 1 and fixed:peek() ~= fixed:peek(), "fixed NaN initialized")
 	s:set(1)
 	flush()
 	expect(fixedObs == 1, "NaN SAME_VALUE skips downstream in stabilize() with idx == last")
-	expect(Graph.version(fixed) == verFixed and fixed:peek() ~= fixed:peek(), "fixed NaN version and value preserved")
+	expect(
+		Graph._internal.version(fixed) == verFixed and fixed:peek() ~= fixed:peek(),
+		"fixed NaN version and value preserved"
+	)
 	effFixed:Destroy()
 	fixed:Destroy()
 	s:Destroy()
 
 	-- 1b. NaN -> NaN SAME_VALUE in stabilize() with idx ~= last (dynamic deps)
-	local flip = Flux.signal(true)
-	local d1 = Flux.signal(1)
-	local d2 = Flux.signal(2)
-	local dyn = Flux.computed(function()
+	const flip = Flux.signal(true)
+	const d1 = Flux.signal(1)
+	const d2 = Flux.signal(2)
+	const dyn = Flux.computed(function()
 		if flip() then
-			local _ = d1()
+			const _ = d1()
 		else
-			local _ = d2()
+			const _ = d2()
 		end
 		return 0 / 0
 	end, eqNaN)
 	local dynObs = 0
-	local effDyn = Flux.effect(function()
-		local _ = dyn()
+	const effDyn = Flux.effect(function()
+		const _ = dyn()
 		dynObs += 1
 	end)
 	flush()
-	local verDyn = Graph.version(dyn)
+	const verDyn = Graph._internal.version(dyn)
 	flip:set(false)
 	flush()
 	expect(
-		dynObs == 1 and Graph.version(dyn) == verDyn,
+		dynObs == 1 and Graph._internal.version(dyn) == verDyn,
 		"NaN SAME_VALUE with idx ~= last preserves version & skips obs"
 	)
 	expect(dyn:peek() ~= dyn:peek(), "dynamic NaN value preserved")
@@ -3624,75 +3489,81 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 	d2:Destroy()
 
 	-- 1c. NaN -> NaN SAME_VALUE in lazy runComputed()
-	local ls = Flux.signal(0)
-	local lc = Flux.computed(function()
-		local _ = ls()
+	const ls = Flux.signal(0)
+	const lc = Flux.computed(function()
+		const _ = ls()
 		return 0 / 0
 	end, eqNaN)
-	local r1 = lc()
-	local verLazy = Graph.version(lc)
+	const r1 = lc()
+	const verLazy = Graph._internal.version(lc)
 	ls:set(1)
-	local r2 = lc()
-	expect(r1 ~= r1 and r2 ~= r2 and Graph.version(lc) == verLazy, "lazy runComputed preserves NaN via SAME_VALUE")
+	const r2 = lc()
+	expect(
+		r1 ~= r1 and r2 ~= r2 and Graph._internal.version(lc) == verLazy,
+		"lazy runComputed preserves NaN via SAME_VALUE"
+	)
 	lc:Destroy()
 	ls:Destroy()
 
 	-- 2a. FORCE_COMMIT on first-run nil == nil (observed & lazy)
 	local nilObs = 0
-	local cn = Flux.computed(function()
+	const cn = Flux.computed(function()
 		return nil
 	end, function(a, b)
 		return a == b
 	end)
-	local effNil = Flux.effect(function()
-		local _ = cn()
+	const effNil = Flux.effect(function()
+		const _ = cn()
 		nilObs += 1
 	end)
 	flush()
-	expect(nilObs == 1 and Graph.version(cn) > 0, "first-run nil commits via FORCE_COMMIT when observed")
+	expect(nilObs == 1 and Graph._internal.version(cn) > 0, "first-run nil commits via FORCE_COMMIT when observed")
 	effNil:Destroy()
 	cn:Destroy()
 
-	local lcn = Flux.computed(function()
+	const lcn = Flux.computed(function()
 		return nil
 	end, function(a, b)
 		return a == b
 	end)
-	local _ = lcn()
-	expect(Graph.version(lcn) > 0, "first-run nil commits in lazy runComputed")
+	const _ = lcn()
+	expect(Graph._internal.version(lcn) > 0, "first-run nil commits in lazy runComputed")
 	lcn:Destroy()
 
 	-- 2b. FORCE_COMMIT via stabilizeSameSlow on subsequent v == prev when equals returns false
-	local step = Flux.signal(0)
+	const step = Flux.signal(0)
 	local allowSame = false
-	local fc = Flux.computed(function()
-		local _ = step()
+	const fc = Flux.computed(function()
+		const _ = step()
 		return 42
 	end, function()
 		return allowSame
 	end)
 	local fcRuns = 0
-	local effFc = Flux.effect(function()
-		local _ = fc()
+	const effFc = Flux.effect(function()
+		const _ = fc()
 		fcRuns += 1
 	end)
 	flush()
-	local verFc0 = Graph.version(fc)
+	const verFc0 = Graph._internal.version(fc)
 	step:set(1)
 	flush()
-	expect(fcRuns == 2 and Graph.version(fc) > verFc0, "FORCE_COMMIT commits identical value when equals is false")
-	local verFc1 = Graph.version(fc)
+	expect(
+		fcRuns == 2 and Graph._internal.version(fc) > verFc0,
+		"FORCE_COMMIT commits identical value when equals is false"
+	)
+	const verFc1 = Graph._internal.version(fc)
 	allowSame = true
 	step:set(2)
 	flush()
-	expect(fcRuns == 2 and Graph.version(fc) == verFc1, "subsequent equals == true skips commit")
+	expect(fcRuns == 2 and Graph._internal.version(fc) == verFc1, "subsequent equals == true skips commit")
 	effFc:Destroy()
 	fc:Destroy()
 	step:Destroy()
 
 	-- 2c. FORCE_COMMIT via stabilizeSameSlow after prior error / heal
-	local boom = Flux.signal(true)
-	local healed = Flux.computed(function()
+	const boom = Flux.signal(true)
+	const healed = Flux.computed(function()
 		if boom() then
 			error("boom-nil")
 		end
@@ -3702,7 +3573,7 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 	end)
 	local okRead, lastRead: any = true, nil
 	local healCount = 0
-	local effHeal = Flux.effect(function()
+	const effHeal = Flux.effect(function()
 		okRead, lastRead = pcall(healed)
 		if okRead then
 			healCount += 1
@@ -3710,11 +3581,11 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 	end)
 	flush()
 	expect(not okRead and healCount == 0, "prior error propagated before heal")
-	local verPreHeal = Graph.version(healed)
+	const verPreHeal = Graph._internal.version(healed)
 	boom:set(false)
 	flush()
 	expect(
-		okRead and lastRead == nil and healCount == 1 and Graph.version(healed) > verPreHeal,
+		okRead and lastRead == nil and healCount == 1 and Graph._internal.version(healed) > verPreHeal,
 		"FORCE_COMMIT heals after prior error"
 	)
 	effHeal:Destroy()
@@ -3722,7 +3593,7 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 	boom:Destroy()
 
 	-- 3. Self-dispose inside equals
-	local ds = Flux.signal(0)
+	const ds = Flux.signal(0)
 	local dc: any = nil
 	local eqCalls = 0
 	dc = Flux.computed(function()
@@ -3732,7 +3603,7 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		dc:Destroy()
 		return false
 	end)
-	local effSelfDispose = Flux.effect(function()
+	const effSelfDispose = Flux.effect(function()
 		pcall(dc)
 	end)
 	flush()
@@ -3745,21 +3616,21 @@ end)
 
 test("OUTER_ACTIVE & noEffect sentinel · nested effects, flush, disposeChildren & defer paths", function()
 	-- 1. Nested effect creation + nested flush() (canCheck == true in deferOuterEffect)
-	local outerSig = Flux.signal(0)
-	local innerTrigger = Flux.signal(0)
-	local sibling = Flux.signal(0)
+	const outerSig = Flux.signal(0)
+	const innerTrigger = Flux.signal(0)
+	const sibling = Flux.signal(0)
 	local outerRuns = 0
 	local innerRuns = 0
 	local siblingRuns = 0
-	local eSibling = Flux.effect(function()
-		local _ = sibling()
-		local _ = outerSig()
+	const eSibling = Flux.effect(function()
+		const _ = sibling()
+		const _ = outerSig()
 		siblingRuns += 1
 	end)
 	local eInner: any = nil
-	local eOuter = Flux.effect(function()
+	const eOuter = Flux.effect(function()
 		outerRuns += 1
-		local _ = outerSig()
+		const _ = outerSig()
 		if outerRuns == 1 then
 			eInner = Flux.effect(function()
 				innerRuns += 1
@@ -3785,24 +3656,24 @@ test("OUTER_ACTIVE & noEffect sentinel · nested effects, flush, disposeChildren
 	eSibling:Destroy()
 
 	-- 2. Synchronous nested runEffectNow via computed (canCheck == false in deferOuterEffect)
-	local trig2 = Flux.signal(0)
-	local obs2 = Flux.signal(0)
+	const trig2 = Flux.signal(0)
+	const obs2 = Flux.signal(0)
 	local outer2Runs = 0
-	local eSync = Flux.effect(function()
+	const eSync = Flux.effect(function()
 		if trig2() > 0 then
 			obs2:set(obs2:peek() + 1)
 		end
 	end)
-	local cMid = Flux.computed(function()
+	const cMid = Flux.computed(function()
 		if trig2() > 0 then
 			Flux.read(eSync)
 		end
 		return 1
 	end)
-	local eOuter2 = Flux.effect(function()
+	const eOuter2 = Flux.effect(function()
 		outer2Runs += 1
-		local _ = obs2()
-		local _ = cMid()
+		const _ = obs2()
+		const _ = cMid()
 	end)
 	flush()
 	expect(outer2Runs == 1, "initial sync runEffectNow setup")
@@ -3817,17 +3688,17 @@ test("OUTER_ACTIVE & noEffect sentinel · nested effects, flush, disposeChildren
 	eSync:Destroy()
 
 	-- 3. disposeChildren inside an effect writing both tracked/untracked & multi-observer signals
-	local sigCleanup = Flux.signal(0)
-	local sigOther = Flux.signal(0)
+	const sigCleanup = Flux.signal(0)
+	const sigOther = Flux.signal(0)
 	local otherCount = 0
 	local cleanCount = 0
-	local eOther = Flux.effect(function()
-		local _ = sigOther()
+	const eOther = Flux.effect(function()
+		const _ = sigOther()
 		otherCount += 1
 	end)
-	local eClean = Flux.effect(function()
+	const eClean = Flux.effect(function()
 		cleanCount += 1
-		local v = sigCleanup()
+		const v = sigCleanup()
 		Flux.cleanup(function()
 			sigOther:set(v + 10)
 			sigCleanup:set(v + 1)
@@ -3852,300 +3723,9 @@ test("OUTER_ACTIVE & noEffect sentinel · nested effects, flush, disposeChildren
 	sibling:Destroy()
 end)
 
-test(
-	"untrack() zero-arg & retrack() · effect, runComputed, runComputedProtected, stabilize, runEffectNow & safe",
-	function()
-		-- 1. Flux.effect: without retrack() (idx == last & idx > last), with retrack(), and self-write
-		local a = Flux.signal(1)
-		local b = Flux.signal(10)
-		local c = Flux.signal(100)
-		local effIdxLastRuns = 0
-		local effIdxLast = Flux.effect(function()
-			effIdxLastRuns += 1
-			local _ = a()
-			untrack()
-			local _ = b()
-		end)
-		flush()
-		b:set(11)
-		flush()
-		expect(effIdxLastRuns == 1, "effect zero-arg untrack without retrack ignores untracked dep (idx == last)")
-		a:set(2)
-		flush()
-		expect(effIdxLastRuns == 2, "effect keeps prior tracked dep when returning without retrack (idx == last)")
-		effIdxLast:Destroy()
-
-		local expand = Flux.signal(false)
-		local effIdxGtRuns = 0
-		local effIdxGt = Flux.effect(function()
-			effIdxGtRuns += 1
-			local _ = a()
-			if expand() then
-				local _ = c()
-			end
-			untrack()
-			local _ = b()
-		end)
-		flush()
-		expand:set(true)
-		flush()
-		b:set(12)
-		flush()
-		expect(effIdxGtRuns == 2, "effect zero-arg untrack without retrack (idx > last) ignores b")
-		c:set(101)
-		flush()
-		expect(effIdxGtRuns == 3, "effect preserves newly added dep before untrack() (idx > last)")
-		effIdxGt:Destroy()
-
-		local effSelfRuns = 0
-		local effSelf = Flux.effect(function()
-			effSelfRuns += 1
-			local v = a()
-			untrack()
-			if v < 3 then
-				a:set(3) -- hits deferSelf while curIdx < 0 in effect
-			end
-			retrack()
-			local _ = c()
-		end)
-		flush()
-		expect(
-			effSelfRuns == 2 and a:peek() == 3,
-			"effect zero-arg untrack + self-write + retrack preserves re-queue and tracks c"
-		)
-		c:set(102)
-		flush()
-		expect(effSelfRuns == 3, "effect retrack() restores tracking after self-write")
-		effSelf:Destroy()
-
-		-- 2. Lazy runComputed() + runComputedProtected()
-		local ls1 = Flux.signal(1)
-		local ls2 = Flux.signal(10)
-		local ls3 = Flux.signal(100)
-		local lazyExp = Flux.signal(false)
-		local lazyRuns = 0
-		local lc = Flux.computed(function()
-			lazyRuns += 1
-			local v = ls1()
-			if lazyExp() then
-				v += ls3()
-			end
-			untrack()
-			local _ = ls2()
-			return v
-		end)
-		expect(lc() == 1 and lazyRuns == 1, "lazy runComputed initial read")
-		ls2:set(20)
-		expect(lc() == 1 and lazyRuns == 1, "lazy runComputed without retrack ignores ls2 (idx == last)")
-		lazyExp:set(true)
-		expect(lc() == 101 and lazyRuns == 2, "lazy runComputed (idx > last)")
-		ls2:set(30)
-		expect(
-			lc() == 101 and lazyRuns == 2,
-			"lazy runComputed without retrack preserves idx > last without spurious invalidation"
-		)
-		ls3:set(103)
-		expect(lc() == 104 and lazyRuns == 3, "lazy runComputed re-runs on tracked ls3")
-		lc:Destroy()
-
-		local lcSelfRuns = 0
-		local lcSelf = Flux.computed(function()
-			lcSelfRuns += 1
-			local v = ls1()
-			untrack()
-			if v == 1 then
-				ls1:set(2)
-			end
-			retrack()
-			if v == 2 then
-				ls1:set(3)
-			end
-			return v + ls3()
-		end)
-		expect(
-			lcSelf() == 104 and lcSelfRuns == 1 and ls1:peek() == 2,
-			"lazy runComputed treats write inside zero-arg untrack as untracked"
-		)
-		ls3:set(104)
-		expect(lcSelf() == 107 and lcSelfRuns == 3, "lazy runComputed re-runs via selfDirty on write after retrack()")
-		lcSelf:Destroy()
-
-		local protSig = Flux.signal(1)
-		local protThrows = Flux.computed(function()
-			local _ = protSig()
-			untrack()
-			error("protected-untrack-err")
-		end)
-		local wrapOuter = Flux.computed(function()
-			local _ = a()
-			local ok = pcall(protThrows)
-			local _ = c()
-			return ok
-		end)
-		expect(wrapOuter() == false, "runComputedProtected error after zero-arg untrack recovers")
-		c:set(105)
-		expect(wrapOuter() == false, "outer computed still tracks c after inner runComputedProtected throw")
-		wrapOuter:Destroy()
-		protThrows:Destroy()
-		protSig:Destroy()
-
-		-- 3. Live stabilize() without retrack (idx == last & idx > last) + with retrack & self-write
-		local stabExp = Flux.signal(false)
-		local stabCount = 0
-		local lcLive = Flux.computed(function()
-			stabCount += 1
-			local v = a()
-			if stabExp() then
-				v += c()
-			end
-			untrack()
-			return v + b()
-		end)
-		local effLive = Flux.effect(function()
-			local _ = lcLive()
-		end)
-		flush()
-		expect(stabCount == 1, "live stabilize initial run")
-		b:set(99)
-		flush()
-		expect(stabCount == 1, "live stabilize without retrack ignores b (idx == last)")
-		stabExp:set(true)
-		flush()
-		expect(stabCount == 2, "live stabilize idx > last recomputes")
-		b:set(100)
-		flush()
-		expect(stabCount == 2, "live stabilize without retrack ignores b (idx > last)")
-		effLive:Destroy()
-		lcLive:Destroy()
-
-		local liveSig = Flux.signal(0)
-		local lcSelfLiveRuns = 0
-		local lcSelfLive = Flux.computed(function()
-			lcSelfLiveRuns += 1
-			local v = liveSig()
-			untrack()
-			if v == 1 then
-				liveSig:set(2)
-			end
-			retrack()
-			return v + c()
-		end)
-		local effSelfLive = Flux.effect(function()
-			local _ = lcSelfLive()
-		end)
-		flush()
-		expect(lcSelfLiveRuns == 1 and lcSelfLive:peek() == 105, "live stabilize self-write prime")
-		liveSig:set(1)
-		flush()
-		expect(
-			lcSelfLiveRuns == 3 and lcSelfLive:peek() == 107,
-			"live stabilize self-write + retrack converges cleanly"
-		)
-		c:set(106)
-		flush()
-		expect(lcSelfLiveRuns == 4 and lcSelfLive:peek() == 108, "live stabilize tracks c after retrack")
-		effSelfLive:Destroy()
-		lcSelfLive:Destroy()
-		liveSig:Destroy()
-
-		-- 4. runEffectNow synchronous read with zero-arg untrack + retrack
-		local syncRuns = 0
-		local eNow = Flux.effect(function()
-			syncRuns += 1
-			local _ = a()
-			untrack()
-			local _ = b()
-			retrack()
-			local _ = c()
-		end)
-		eNow:get()
-		b:set(200)
-		eNow:get()
-		expect(syncRuns == 1, "runEffectNow ignores untracked b")
-		c:set(107)
-		eNow:get()
-		expect(syncRuns == 2, "runEffectNow tracks c after retrack")
-		eNow:Destroy()
-
-		-- 5. Flux.safe with zero-arg untrack (no retrack idx==last/idx>last, self-write, and error after untrack)
-		local safeExp = Flux.signal(false)
-		local safeRuns = 0
-		local safeNode = Flux.safe(function()
-			safeRuns += 1
-			local v = a()
-			if safeExp() then
-				v += c()
-			end
-			untrack()
-			return v + b()
-		end, -1)
-		expect(safeNode() == 203 and safeRuns == 1, "safe zero-arg untrack initial")
-		b:set(201)
-		expect(safeNode() == 203 and safeRuns == 1, "safe without retrack ignores b (idx == last)")
-		safeExp:set(true)
-		expect(safeNode() == 311 and safeRuns == 2, "safe without retrack handles idx > last")
-		b:set(202)
-		expect(safeNode() == 311 and safeRuns == 2, "safe ignores b after idx > last")
-		safeNode:Destroy()
-
-		local safeSelfSig = Flux.signal(1)
-		local safeSelf = Flux.safe(function()
-			local v = safeSelfSig()
-			untrack()
-			if v == 1 then
-				safeSelfSig:set(2)
-			end
-			return v
-		end, -1)
-		expect(safeSelf() == 1 and safeSelfSig:peek() == 2, "safe handles self-write after zero-arg untrack")
-		safeSelf:Destroy()
-		safeSelfSig:Destroy()
-
-		local rec = Flux.signal(0)
-		local failGate = Flux.signal(true)
-		local safeThrow = Flux.safe(function()
-			local ok = failGate()
-			untrack()
-			local _ = b()
-			if ok then
-				error("safe-after-untrack")
-			end
-			return 777
-		end, function()
-			return rec()
-		end)
-		sert.defer(function()
-			safeThrow:Destroy()
-			failGate:Destroy()
-			rec:Destroy()
-		end)
-		expect(safeThrow() == 0, "safe recovers and evaluates fallback after throw following zero-arg untrack")
-		failGate:set(false)
-		rec:set(1)
-		expect(
-			safeThrow() == 777,
-			"safe normalizes curIdx/susp/evalFromUntrack so fallback recovery signal still tracks and heals"
-		)
-
-		safeThrow:Destroy()
-		failGate:Destroy()
-		rec:Destroy()
-		safeExp:Destroy()
-		stabExp:Destroy()
-		lazyExp:Destroy()
-		ls1:Destroy()
-		ls2:Destroy()
-		ls3:Destroy()
-		expand:Destroy()
-		a:Destroy()
-		b:Destroy()
-		c:Destroy()
-	end
-)
-
 test("subscribe · self-read s == o and rollbackSubRaise across all observer shapes", function()
 	-- Self-read s == o (both computed() and raw() inside self): returns/errors safely without corrupting state
-	local selfMode = Flux.signal(0)
+	const selfMode = Flux.signal(0)
 	local selfNode: any = nil
 	selfNode = Flux.computed(function()
 		if selfMode() == 1 then
@@ -4155,7 +3735,7 @@ test("subscribe · self-read s == o and rollbackSubRaise across all observer sha
 		end
 		return 10
 	end)
-	local selfObs = Flux.effect(function()
+	const selfObs = Flux.effect(function()
 		pcall(selfNode)
 	end)
 	flush()
@@ -4171,12 +3751,12 @@ test("subscribe · self-read s == o and rollbackSubRaise across all observer sha
 	selfMode:Destroy()
 
 	-- rollbackSubRaise across OBSERVERS == false (dead), single observer, and observer list
-	local gate = Flux.signal(0)
-	local base = Flux.signal(1)
+	const gate = Flux.signal(0)
+	const base = Flux.signal(1)
 	local hub: any = nil
 	local bridge: any = nil
 	hub = Flux.computed(function()
-		local b = base()
+		const b = base()
 		if gate() > 0 then
 			return b + bridge()
 		end
@@ -4185,24 +3765,24 @@ test("subscribe · self-read s == o and rollbackSubRaise across all observer sha
 	bridge = Flux.computed(function()
 		return hub() * 2
 	end)
-	local reader = Flux.computed(function()
+	const reader = Flux.computed(function()
 		return hub()
 	end)
-	local _ = reader() -- lazy prime so hub starts dead (OBSERVERS == false)
+	const _ = reader() -- lazy prime so hub starts dead (OBSERVERS == false)
 
 	-- Case 1: OBSERVERS == false
 	gate:set(1)
 	expectError(function()
 		bridge()
 	end)
-	expect(not Graph.isObserved(hub), "rollbackSubRaise on OBSERVERS == false restores dead state")
+	expect(not Graph._internal.isObserved(hub), "rollbackSubRaise on OBSERVERS == false restores dead state")
 	gate:set(0)
 	base:set(2)
 	expect(reader() == 2, "hub & reader continue working cleanly after false-observer rollback")
 
 	-- Case 2: Single observer (OBSERVERS = obs1)
-	local seen1: { number } = {}
-	local obs1 = Flux.effect(function()
+	const seen1: { number } = {}
+	const obs1 = Flux.effect(function()
 		pcall(function()
 			table.insert(seen1, hub())
 		end)
@@ -4219,8 +3799,8 @@ test("subscribe · self-read s == o and rollbackSubRaise across all observer sha
 	expect(seen1[#seen1] == 5, "rollbackSubRaise preserves single observer subscription")
 
 	-- Case 3: Observer list (OBSERVERS = { obs1, obs2 })
-	local seen2: { number } = {}
-	local obs2 = Flux.effect(function()
+	const seen2: { number } = {}
+	const obs2 = Flux.effect(function()
 		pcall(function()
 			table.insert(seen2, hub())
 		end)
@@ -4246,29 +3826,29 @@ test("subscribe · self-read s == o and rollbackSubRaise across all observer sha
 end)
 
 test("stabilize() unstable guard · cycle detection across write paths and negative non-looping tests", function()
-	local function assertUnstableCaught(label: string, setupFn: () -> (any, () -> ()))
-		local trigger, cleanupFn = setupFn()
+	const function assertUnstableCaught(label: string, setupFn: () -> (any, () -> ()))
+		const trigger, cleanupFn = setupFn()
 		sert.defer(cleanupFn)
 		if trigger then
 			trigger:set(1)
 		end
-		local warns = env.warnings(flush)
+		const warns = env.warnings(flush)
 		cleanupFn()
 		expect(#warns >= 1 and string.find(warns[1], "unstable", 1, true) ~= nil, label .. " caught unstable loop")
 	end
 
 	-- Positive 1: direct self-write (markSelf -> markOne)
 	assertUnstableCaught("direct self-write", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
+		const s = Flux.signal(0)
+		const c = Flux.computed(function()
+			const v = s()
 			if v > 0 then
 				s:set(v + 1)
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4280,9 +3860,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 2: write inside untrack(fn)
 	assertUnstableCaught("untrack(fn)", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
+		const s = Flux.signal(0)
+		const c = Flux.computed(function()
+			const v = s()
 			if v > 0 then
 				untrack(function()
 					s:set(v + 1)
@@ -4290,53 +3870,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
-		end)
-		flush()
-		return s, function()
-			e:Destroy()
-			c:Destroy()
-			s:Destroy()
-		end
-	end)
-
-	-- Positive 3: write after zero-arg untrack() WITH retrack()
-	assertUnstableCaught("zero-arg untrack + retrack", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
-			untrack()
-			if v > 0 then
-				s:set(v + 1)
-			end
-			retrack()
-			return v
-		end)
-		local e = Flux.effect(function()
-			local _ = c()
-		end)
-		flush()
-		return s, function()
-			e:Destroy()
-			c:Destroy()
-			s:Destroy()
-		end
-	end)
-
-	-- Positive 4: write after zero-arg untrack() WITHOUT retrack()
-	assertUnstableCaught("zero-arg untrack without retrack", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
-			untrack()
-			if v > 0 then
-				s:set(v + 1)
-			end
-			return v
-		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4348,9 +3883,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 5: write via raw(fn)
 	assertUnstableCaught("raw(fn)", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
+		const s = Flux.signal(0)
+		const c = Flux.computed(function()
+			const v = s()
 			if v > 0 then
 				Flux.raw(function()
 					s:set(v + 1)
@@ -4358,8 +3893,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4371,9 +3906,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 6: write via scope()
 	assertUnstableCaught("scope()", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
+		const s = Flux.signal(0)
+		const c = Flux.computed(function()
+			const v = s()
 			if v > 0 then
 				Flux.scope(function()
 					s:set(v + 1)
@@ -4381,8 +3916,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4394,9 +3929,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 7: write via in-body dispose()
 	assertUnstableCaught("in-body dispose()", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
-			local v = s()
+		const s = Flux.signal(0)
+		const c = Flux.computed(function()
+			const v = s()
 			if v > 0 then
 				Flux.dispose(function()
 					s:set(v + 1)
@@ -4404,8 +3939,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4417,15 +3952,15 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 8: write via wrapComputedEquals
 	assertUnstableCaught("wrapComputedEquals", function()
-		local s = Flux.signal(0)
-		local c = Flux.computed(function()
+		const s = Flux.signal(0)
+		const c = Flux.computed(function()
 			return s()
 		end, function()
 			s:set(s:peek() + 1)
 			return false
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4437,23 +3972,23 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 9: write via flushHooks during reconcile
 	assertUnstableCaught("flushHooks", function()
-		local s = Flux.signal(0)
-		local h = Flux.signal(0)
+		const s = Flux.signal(0)
+		const h = Flux.signal(0)
 		h:onObserved(function()
 			s:set(s:peek() + 1)
 		end)
 		h:onUnobserved(function()
 			s:set(s:peek() + 1)
 		end)
-		local c = Flux.computed(function()
-			local v = s()
+		const c = Flux.computed(function()
+			const v = s()
 			if v > 0 and v % 2 == 1 then
-				local _ = h()
+				const _ = h()
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c()
+		const e = Flux.effect(function()
+			const _ = c()
 		end)
 		flush()
 		return s, function()
@@ -4467,10 +4002,10 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 	-- Positive 10: 2-node disposeChildren cleanup cycle
 	assertUnstableCaught("disposeChildren 2-node cleanup cycle", function()
 		local armed = false
-		local s1 = Flux.signal(0)
-		local s2 = Flux.signal(0)
-		local c1 = Flux.computed(function()
-			local v = s1()
+		const s1 = Flux.signal(0)
+		const s2 = Flux.signal(0)
+		const c1 = Flux.computed(function()
+			const v = s1()
 			if v > 0 then
 				Flux.cleanup(function()
 					if armed then
@@ -4480,8 +4015,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local c2 = Flux.computed(function()
-			local v = s2()
+		const c2 = Flux.computed(function()
+			const v = s2()
 			if v > 0 then
 				Flux.cleanup(function()
 					if armed then
@@ -4491,9 +4026,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = c1()
-			local _ = c2()
+		const e = Flux.effect(function()
+			const _ = c1()
+			const _ = c2()
 		end)
 		flush()
 		s1:set(1)
@@ -4512,9 +4047,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 11: write inside recoverSafe
 	assertUnstableCaught("recoverSafe", function()
-		local s = Flux.signal(0)
-		local sf = Flux.safe(function()
-			local v = s()
+		const s = Flux.signal(0)
+		const sf = Flux.safe(function()
+			const v = s()
 			if v > 0 then
 				error("safe-loop")
 			end
@@ -4523,8 +4058,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			s:set(s:peek() + 1)
 			return 0
 		end)
-		local e = Flux.effect(function()
-			local _ = sf()
+		const e = Flux.effect(function()
+			const _ = sf()
 		end)
 		flush()
 		return s, function()
@@ -4536,19 +4071,19 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 12: multi-height nextH < h oscillation
 	assertUnstableCaught("multi-height nextH < h oscillation", function()
-		local s1 = Flux.signal(0)
-		local low = Flux.computed(function()
+		const s1 = Flux.signal(0)
+		const low = Flux.computed(function()
 			return s1()
 		end)
-		local high = Flux.computed(function()
-			local v = low()
+		const high = Flux.computed(function()
+			const v = low()
 			if v > 0 then
 				s1:set(v + 1)
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = high()
+		const e = Flux.effect(function()
+			const _ = high()
 		end)
 		flush()
 		return s1, function()
@@ -4561,10 +4096,10 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 
 	-- Positive 13: same-height 2-node oscillation
 	assertUnstableCaught("same-height 2-node oscillation", function()
-		local sa = Flux.signal(0)
-		local sb = Flux.signal(0)
-		local ca = Flux.computed(function()
-			local v = sa()
+		const sa = Flux.signal(0)
+		const sb = Flux.signal(0)
+		const ca = Flux.computed(function()
+			const v = sa()
 			if v > 0 then
 				untrack(function()
 					sb:set(v + 1)
@@ -4572,8 +4107,8 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local cb = Flux.computed(function()
-			local v = sb()
+		const cb = Flux.computed(function()
+			const v = sb()
 			if v > 0 then
 				untrack(function()
 					sa:set(v + 1)
@@ -4581,9 +4116,9 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 			end
 			return v
 		end)
-		local e = Flux.effect(function()
-			local _ = ca()
-			local _ = cb()
+		const e = Flux.effect(function()
+			const _ = ca()
+			const _ = cb()
 		end)
 		flush()
 		return sa, function()
@@ -4596,17 +4131,17 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 	end)
 
 	-- Negative (a1): 200 non-looping untrack(fn) writes targeting downstream computed & single same-height computed
-	local drvSig = Flux.signal(0)
-	local downSig = Flux.signal(0)
-	local sameSig = Flux.signal(0)
+	const drvSig = Flux.signal(0)
+	const downSig = Flux.signal(0)
+	const sameSig = Flux.signal(0)
 	local downRuns = 0
 	local sameRuns = 0
-	local sameComp = Flux.computed(function()
+	const sameComp = Flux.computed(function()
 		sameRuns += 1
 		return sameSig()
 	end)
-	local driver = Flux.computed(function()
-		local v = drvSig()
+	const driver = Flux.computed(function()
+		const v = drvSig()
 		if v > 0 then
 			untrack(function()
 				for i = 1, 200 do
@@ -4617,17 +4152,17 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 		end
 		return v
 	end)
-	local downstream = Flux.computed(function()
+	const downstream = Flux.computed(function()
 		downRuns += 1
 		return driver() + downSig()
 	end)
-	local effNeg = Flux.effect(function()
-		local _ = downstream()
-		local _ = sameComp()
+	const effNeg = Flux.effect(function()
+		const _ = downstream()
+		const _ = sameComp()
 	end)
 	flush()
 	drvSig:set(1)
-	local warnsNegA = env.warnings(flush)
+	const warnsNegA = env.warnings(flush)
 	expect(
 		#warnsNegA == 0 and downstream:peek() == 201 and sameComp:peek() == 200,
 		"200 non-looping untrack writes produce no false positive"
@@ -4641,18 +4176,18 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 	sameSig:Destroy()
 
 	-- Negative (a2): 200 non-looping untrack(fn) writes to 200 distinct same-height computeds
-	local batchDrv = Flux.signal(0)
-	local batchSigs = table.create(200)
-	local batchComps = table.create(200)
+	const batchDrv = Flux.signal(0)
+	const batchSigs = table.create(200)
+	const batchComps = table.create(200)
 	for i = 1, 200 do
 		batchSigs[i] = Flux.signal(0)
-		local si = batchSigs[i]
+		const si = batchSigs[i]
 		batchComps[i] = Flux.computed(function()
 			return si()
 		end)
 	end
-	local batchComp = Flux.computed(function()
-		local v = batchDrv()
+	const batchComp = Flux.computed(function()
+		const v = batchDrv()
 		if v > 0 then
 			untrack(function()
 				for i = 1, 200 do
@@ -4662,15 +4197,15 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 		end
 		return v
 	end)
-	local effBatch = Flux.effect(function()
-		local _ = batchComp()
+	const effBatch = Flux.effect(function()
+		const _ = batchComp()
 		for i = 1, 200 do
-			local _ = batchComps[i]()
+			const _ = batchComps[i]()
 		end
 	end)
 	flush()
 	batchDrv:set(7)
-	local warnsNegB = env.warnings(flush)
+	const warnsNegB = env.warnings(flush)
 	expect(
 		#warnsNegB == 0 and batchComps[200]:peek() == 7,
 		"200 distinct same-height untrack writes produce zero false positives"
@@ -4684,10 +4219,10 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 	end
 
 	-- Negative (b): single-run cleanup write during pre-run disposeChildren completes cleanly
-	local cs1 = Flux.signal(0)
-	local cs2 = Flux.signal(0)
-	local cc1 = Flux.computed(function()
-		local v = cs1()
+	const cs1 = Flux.signal(0)
+	const cs2 = Flux.signal(0)
+	const cc1 = Flux.computed(function()
+		const v = cs1()
 		if v == 1 then
 			Flux.cleanup(function()
 				cs2:set(99)
@@ -4695,18 +4230,18 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 		end
 		return v
 	end)
-	local cc2 = Flux.computed(function()
+	const cc2 = Flux.computed(function()
 		return cs2()
 	end)
-	local effCleanNeg = Flux.effect(function()
-		local _ = cc1()
-		local _ = cc2()
+	const effCleanNeg = Flux.effect(function()
+		const _ = cc1()
+		const _ = cc2()
 	end)
 	flush()
 	cs1:set(1)
 	flush()
 	cs1:set(2)
-	local warnsNegC = env.warnings(flush)
+	const warnsNegC = env.warnings(flush)
 	expect(
 		#warnsNegC == 0 and cc2:peek() == 99 and cc1:peek() == 2,
 		"single-run disposeChildren cleanup write causes zero false positives"
@@ -4722,12 +4257,12 @@ test(
 	"Graph bookkeeping & fast/slow paths · live counters, disposeChildren multi-source, createSignal, duplicate reads & setter",
 	function()
 		-- 1. liveSigEquals 0 -> 1 -> 0
-		local sigEq = Flux.signal({ x = 1 }, function(a, b)
+		const sigEq = Flux.signal({ x = 1 }, function(a, b)
 			return a.x == b.x
 		end)
 		local eqRuns = 0
-		local eqEff = Flux.effect(function()
-			local _ = sigEq()
+		const eqEff = Flux.effect(function()
+			const _ = sigEq()
 			eqRuns += 1
 		end)
 		flush()
@@ -4736,10 +4271,10 @@ test(
 		expect(eqRuns == 1, "liveSigEquals skips custom-equal writes")
 		eqEff:Destroy()
 		sigEq:Destroy()
-		local sigPlain = Flux.signal(1)
+		const sigPlain = Flux.signal(1)
 		local plainRuns = 0
-		local plainEff = Flux.effect(function()
-			local _ = sigPlain()
+		const plainEff = Flux.effect(function()
+			const _ = sigPlain()
 			plainRuns += 1
 		end)
 		flush()
@@ -4755,7 +4290,7 @@ test(
 		-- 2. liveDestroys & liveHooks 0 -> 1 -> 0
 		local destroyedCount = 0
 		local hookLog = ""
-		local hs = Flux.signal(1)
+		const hs = Flux.signal(1)
 		hs:onObserved(function()
 			hookLog ..= "O"
 		end)
@@ -4765,8 +4300,8 @@ test(
 		hs:onDestroy(function()
 			destroyedCount += 1
 		end)
-		local he = Flux.effect(function()
-			local _ = hs()
+		const he = Flux.effect(function()
+			const _ = hs()
 		end)
 		sert.defer(function()
 			he:Destroy()
@@ -4779,8 +4314,8 @@ test(
 
 		-- Fast no-hook / no-destroy scope teardown afterwards
 		local fastAfter = 0
-		local fastRoot = Flux.scope(function()
-			local fs = Flux.signal(1)
+		const fastRoot = Flux.scope(function()
+			const fs = Flux.signal(1)
 			Flux.effect(function()
 				fastAfter = fs()
 			end)
@@ -4790,28 +4325,28 @@ test(
 		fastRoot:Destroy()
 
 		-- 3. disposeChildren with 0, 1, and multiple sources (single & multi observer)
-		local ms1 = Flux.signal(1)
-		local ms2 = Flux.signal(2)
-		local ms3 = Flux.signal(3)
+		const ms1 = Flux.signal(1)
+		const ms2 = Flux.signal(2)
+		const ms3 = Flux.signal(3)
 		local zeroRuns, oneRuns, multiRuns = 0, 0, 0
-		local childScope = Flux.scope(function()
-			local cOne = Flux.computed(function()
+		const childScope = Flux.scope(function()
+			const cOne = Flux.computed(function()
 				return ms1() * 10
 			end)
-			local cMulti = Flux.computed(function()
+			const cMulti = Flux.computed(function()
 				return ms1() + ms2() + ms3()
 			end)
 			Flux.effect(function()
 				zeroRuns += 1
 			end)
 			Flux.effect(function()
-				local _ = cOne()
+				const _ = cOne()
 				oneRuns += 1
 			end)
 			Flux.effect(function()
-				local _ = cMulti()
-				local _ = ms2()
-				local _ = ms3()
+				const _ = cMulti()
+				const _ = ms2()
+				const _ = ms3()
 				multiRuns += 1
 			end)
 		end)
@@ -4826,91 +4361,43 @@ test(
 		ms1:Destroy()
 		ms2:Destroy()
 		ms3:Destroy()
-
-		-- 4. createSignal unobserved writes, custom equals on createSignal/createMemo, duplicate reads s() + s()
-		local gUnobs, setUnobs = Flux.createSignal(5)
-		expect(setUnobs(9) == 9 and gUnobs() == 9, "createSignal unobserved write updates value")
-
-		local gEq, setEq = Flux.createSignal(10, function(a, b)
-			return math.abs(a - b) < 2
-		end)
-		local memoRuns = 0
-		local mEq = Flux.createMemo(function()
-			memoRuns += 1
-			return gEq() + gEq()
-		end, function(a, b)
-			return a == b
-		end)
-		expect(mEq() == 20 and memoRuns == 1, "duplicate reads track cleanly")
-		setEq(11)
-		expect(mEq() == 20 and memoRuns == 1, "createSignal custom equals skips close writes")
-		setEq(13)
-		expect(mEq() == 26 and memoRuns == 2, "createSignal custom equals commits distinct write")
-
-		-- 5. Flux.setter on SignalMT and ComputedMT / Node paths
-		local sigNode = Flux.signal(1)
-		local setSigNode = Flux.setter(sigNode)
-		local compNode = Flux.computed(function()
-			return sigNode() * 2
-		end)
-		local setCompNode = Flux.setter(compNode)
-		local wrapperNode = Graph.new(5)
-		local setWrapper = Flux.setter(wrapperNode)
-		local proxyNode = setmetatable({ rawget(wrapperNode :: any, 1) }, { __type = Graph.Node })
-		local setProxy = Flux.setter(proxyNode)
-
-		expect(setSigNode(4) == 4 and sigNode:peek() == 4, "setter updates SignalMT")
-		expect(setCompNode(99) == 99 and compNode:peek() == 99, "setter updates ComputedMT/Node")
-		expect(setWrapper(8) == 8 and wrapperNode:peek() == 8, "setter updates Graph.new Node wrapper")
-		expect(setProxy(12) == 12 and wrapperNode:peek() == 12, "setter updates __type = Node proxy")
-
-		wrapperNode:Destroy()
-		compNode:Destroy()
-		sigNode:Destroy()
-		setSigNode(10)
-		expect(sigNode:peek() == nil, "setter write on disposed signal is safe no-op")
 	end
 )
 
 test(
-	"graph · computed:update matrix, fast-path child teardown, counter transitions, NaN same-value, retrack, and error heal",
+	"graph · computed:update matrix, fast-path child teardown, counter transitions, NaN same-value, and error heal",
 	function()
-		-- 1. computed:update across dead-stale, live-fresh, live-stale, and inside reactive effect
-		local base = Flux.signal(1)
+		-- 1. signal:update() and read-only computed enforcement
+		const base = Flux.signal(1)
 		local compRuns = 0
-		local comp = Flux.computed(function()
+		const comp = Flux.computed(function()
 			compRuns += 1
 			return base() * 10
 		end)
 		expect(comp() == 10 and compRuns == 1)
 		base:set(2)
-		comp:update()
-		expect(comp:peek() == 20 and compRuns == 2, "dead stale computed:update pulls stale value")
+		expect(comp:peek() == 20 and compRuns == 2, "dead stale computed pulls stale value")
 
 		local obsSeen = 0
-		local obs = Flux.effect(function()
+		const obs = Flux.effect(function()
 			obsSeen = comp()
 		end)
 		flush()
 		expect(obsSeen == 20)
-		comp:update() -- live fresh triggers observers / forces notify
+		base:update()
 		flush()
 		base:set(3)
 		local innerSeen = 0
-		local probe = Flux.signal(0)
-		local outerEff = Flux.effect(function()
-			local _ = probe()
-			comp:update() -- pulls live stale inside active reaction while preserving outer tracking
+		const probe = Flux.signal(0)
+		const outerEff = Flux.effect(function()
+			const _ = probe()
 			innerSeen = comp:peek()
 		end)
 		flush()
-		expect(
-			innerSeen == 30 and obsSeen == 30,
-			"live stale computed:update inside effect pulls and preserves tracking"
-		)
+		expect(innerSeen == 30 and obsSeen == 30, "live stale computed:peek inside effect pulls and preserves tracking")
 		probe:set(1)
 		flush()
-		expect(comp:peek() == 30, "outer effect remained tracked after inner comp:update()")
+		expect(comp:peek() == 30, "outer effect remained tracked after inner comp:peek()")
 		outerEff:Destroy()
 		probe:Destroy()
 		obs:Destroy()
@@ -4918,10 +4405,10 @@ test(
 		base:Destroy()
 
 		-- 2. Zero-hook zero-destroy child computed teardown stops upstream reads & resets fast-path counters 2->1->0
-		local up = Flux.signal(1)
+		const up = Flux.signal(1)
 		local childRuns = 0
-		local fastScope = Flux.scope(function()
-			local childComp = Flux.computed(function()
+		const fastScope = Flux.scope(function()
+			const childComp = Flux.computed(function()
 				childRuns += 1
 				return up() + 1
 			end)
@@ -4932,17 +4419,17 @@ test(
 		expect(childRuns == 1, "destroyed child computed without hooks/destroys unlinks cleanly")
 
 		local eqRuns1, eqRuns2 = 0, 0
-		local sEq1 = Flux.signal(1, function(a, b)
+		const sEq1 = Flux.signal(1, function(a, b)
 			return a == b
 		end)
-		local sEq2 = Flux.signal(1, function(a, b)
+		const sEq2 = Flux.signal(1, function(a, b)
 			return math.floor(a) == math.floor(b)
 		end)
-		local d1 = Flux.computed(function()
+		const d1 = Flux.computed(function()
 			eqRuns1 += 1
 			return sEq1()
 		end)
-		local d2 = Flux.computed(function()
+		const d2 = Flux.computed(function()
 			eqRuns2 += 1
 			return sEq2()
 		end)
@@ -4955,7 +4442,7 @@ test(
 		sEq2:Destroy()
 
 		local hookCount = 0
-		local h1, h2 = Flux.signal(1), Flux.signal(2)
+		const h1, h2 = Flux.signal(1), Flux.signal(2)
 		local dCount = 0
 		h1:onObserved(function()
 			hookCount += 1
@@ -4969,11 +4456,11 @@ test(
 		h2:onDestroy(function()
 			dCount += 1
 		end)
-		local e1 = Flux.effect(function()
-			local _ = h1()
+		const e1 = Flux.effect(function()
+			const _ = h1()
 		end)
-		local e2 = Flux.effect(function()
-			local _ = h2()
+		const e2 = Flux.effect(function()
+			const _ = h2()
 		end)
 		sert.defer(function()
 			h1:Destroy()
@@ -4991,15 +4478,15 @@ test(
 		up:Destroy()
 
 		-- 3. Computed NaN consecutive SAME_VALUE suppression -> transitions cleanly back to number
-		local nanSrc = Flux.signal(1 :: any)
-		local nanComp = Flux.computed(function()
-			local v = nanSrc()
+		const nanSrc = Flux.signal(1 :: any)
+		const nanComp = Flux.computed(function()
+			const v = nanSrc()
 			return if v == "nan1" or v == "nan2" then 0 / 0 else v
 		end, function(a, b)
 			return (a ~= a and b ~= b) or a == b
 		end)
 		local nanObsRuns = 0
-		local nanObs = Flux.computed(function()
+		const nanObs = Flux.computed(function()
 			nanObsRuns += 1
 			return nanComp()
 		end)
@@ -5007,7 +4494,7 @@ test(
 		nanSrc:set("nan1")
 		expect(nanObs() ~= nanObs() and nanObsRuns == 2, "transition number->NaN propagates")
 		nanSrc:set("nan2")
-		local _ = nanObs()
+		const _ = nanObs()
 		expect(nanObsRuns == 2, "consecutive NaN suppresses downstream recomputation")
 		nanSrc:set(42)
 		expect(nanObs() == 42 and nanObsRuns == 3, "transition NaN->number propagates")
@@ -5016,18 +4503,18 @@ test(
 		nanSrc:Destroy()
 
 		-- 4. Computed fail -> recover (nFailed/unfail/healed) + nested effect creation + bare untrack/retrack
-		local shouldFail = Flux.signal(true)
-		local failComp = Flux.computed(function()
+		const shouldFail = Flux.signal(true)
+		const failComp = Flux.computed(function()
 			if shouldFail() then
 				error("transient fault")
 			end
 			return 77
 		end)
 		local healSeen = 0
-		local healEff = Flux.effect(function()
+		const healEff = Flux.effect(function()
 			healSeen = failComp()
 		end)
-		local errs = env.warnings(flush)
+		const errs = env.warnings(flush)
 		expect(#errs >= 1 and healSeen == 0, "effect observes initial computed fault cleanly")
 		shouldFail:set(false)
 		flush()
@@ -5035,72 +4522,36 @@ test(
 		healEff:Destroy()
 		failComp:Destroy()
 		shouldFail:Destroy()
-
-		local a, b, c = Flux.signal(1), Flux.signal(10), Flux.signal(100)
-		local innerEff: any = nil
-		local innerRuns, outerRuns = 0, 0
-		local nestedOuter = Flux.effect(function()
-			outerRuns += 1
-			local v1 = a()
-			untrack()
-			local _ = b()
-			retrack()
-			local _ = c()
-			if innerEff == nil then
-				innerEff = Flux.effect(function()
-					innerRuns += 1
-					local _ = a()
-				end)
-			end
-			if v1 == 1 then
-				a:set(2) -- self-write queues outer effect alongside nested effect
-			end
-		end)
-		flush()
-		expect(outerRuns == 2 and innerRuns >= 1, "nested effect creation during outer run + self-requeue runs cleanly")
-		b:set(20)
-		flush()
-		expect(outerRuns == 2, "b read between bare untrack()/retrack() stayed untracked")
-		c:set(200)
-		flush()
-		expect(outerRuns == 3, "c read after bare retrack() remained tracked")
-		if innerEff then
-			innerEff:Destroy()
-		end
-		nestedOuter:Destroy()
-		a:Destroy()
-		b:Destroy()
-		c:Destroy()
 	end
 )
 
 test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycle paths", function()
-	local function makeChain(baseSig: any, depth: number): { any }
-		local nodes = table.create(depth) :: { any }
+	const function makeChain(baseSig: any, depth: number): { any }
+		const nodes = table.create(depth) :: { any }
 		local prev: any = baseSig
 		for i = 1, depth do
-			local dep = prev
-			local n = Flux.computed(function()
+			const dep = prev
+			const n = Flux.computed(function()
 				return dep() + 1
 			end)
 			nodes[i] = n
 			prev = n
 		end
 		for i = 80, depth, 80 do
-			local _ = nodes[i]()
+			const _ = nodes[i]()
 		end
-		local _ = nodes[depth]()
+		const _ = nodes[depth]()
 		return nodes
 	end
 
 	-- 1. Exercise shallow subscribe() growing heapCap past 512 before deeper graphs allocate
-	local sGrow = Flux.signal(0)
-	local growChain = makeChain(sGrow, 520)
-	local topObs = Flux.computed(function()
+	const sGrow = Flux.signal(0)
+	const growChain = makeChain(sGrow, 520)
+	const topObs = Flux.computed(function()
 		return growChain[520]() + 1
 	end)
-	local growEff = Flux.effect(function()
-		local _ = topObs()
+	const growEff = Flux.effect(function()
+		const _ = topObs()
 	end)
 	flush()
 	expect(topObs() == 521, "520-deep chain grows heap via shallow subscribe cleanly")
@@ -5112,8 +4563,8 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	sGrow:Destroy()
 
 	-- 2. Depth 1200 acyclic DAG: build, two heap doublings (512->1024->2048), lazy pull, goLiveIter, stabilize, settleIter, goDeadIter, pullDeadIter, teardown
-	local s1k = Flux.signal(10)
-	local chain1k = makeChain(s1k, 1200)
+	const s1k = Flux.signal(10)
+	const chain1k = makeChain(s1k, 1200)
 	expect(chain1k[1200]() == 1210, "depth=1200 initial chunked pull matches")
 
 	s1k:set(20)
@@ -5122,7 +4573,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	expect(chain1k[1200]() == 1220, "depth=1200 dead pull propagates cleanly")
 
 	local seen1k = 0
-	local eff1k = Flux.effect(function()
+	const eff1k = Flux.effect(function()
 		seen1k = chain1k[1200]()
 	end)
 	flush()
@@ -5143,7 +4594,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	eff1k:Destroy()
 	s1k:set(50)
 	for i = 200, 1000, 200 do
-		local _ = chain1k[i]()
+		const _ = chain1k[i]()
 	end
 	expect(chain1k[1200]() == 1250, "pullDeadIter after goDeadIter on depth=1200 chain")
 
@@ -5153,11 +4604,11 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	s1k:Destroy()
 
 	-- 2b. Non-cyclic deep (>150) height raise across single & multi-observer branches via raiseVisit -> raiseIter
-	local baseA = Flux.signal(1)
-	local baseB = Flux.signal(100)
-	local raiseGate = Flux.signal(false)
-	local chainB = makeChain(baseB, 20)
-	local chainA = table.create(160) :: { any }
+	const baseA = Flux.signal(1)
+	const baseB = Flux.signal(100)
+	const raiseGate = Flux.signal(false)
+	const chainB = makeChain(baseB, 20)
+	const chainA = table.create(160) :: { any }
 	local a160Runs = 0
 	chainA[1] = Flux.computed(function()
 		if raiseGate() then
@@ -5166,7 +4617,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 		return baseA()
 	end)
 	for i = 2, 160 do
-		local prevA = chainA[i - 1]
+		const prevA = chainA[i - 1]
 		if i == 160 then
 			chainA[i] = Flux.computed(function()
 				a160Runs += 1
@@ -5178,22 +4629,22 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 			end)
 		end
 	end
-	local _ = chainA[80]()
-	local _ = chainA[160]()
-	local fan1 = Flux.computed(function()
+	const _ = chainA[80]()
+	const _ = chainA[160]()
+	const fan1 = Flux.computed(function()
 		return chainA[140]()
 	end)
-	local fan2 = Flux.computed(function()
+	const fan2 = Flux.computed(function()
 		return chainA[140]() * 2
 	end)
 	local seenA160, seenFan1, seenFan2 = 0, 0, 0
-	local effMain = Flux.effect(function()
+	const effMain = Flux.effect(function()
 		seenA160 = chainA[160]()
 	end)
-	local effFan1 = Flux.effect(function()
+	const effFan1 = Flux.effect(function()
 		seenFan1 = fan1()
 	end)
-	local effFan2 = Flux.effect(function()
+	const effFan2 = Flux.effect(function()
 		seenFan2 = fan2()
 	end)
 	flush()
@@ -5202,7 +4653,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	raiseGate:set(true)
 	flush()
 	expect(seenA160 == 280 and seenFan1 == 260 and seenFan2 == 520, "deep raiseIter raises all multi-obs heights")
-	local runsBeforeLiveRead = a160Runs
+	const runsBeforeLiveRead = a160Runs
 	expect(chainA[160]() == 280 and a160Runs == runsBeforeLiveRead, "live read after raiseIter uses cached stamp")
 	baseB:set(200)
 	flush()
@@ -5224,7 +4675,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	baseA:Destroy()
 
 	-- 3. Deep (>150) hooks (onObserved / onUnobserved), dirty goLiveIter, goDeadIter states, and multi-observer diamonds
-	local hSig = Flux.signal(1)
+	const hSig = Flux.signal(1)
 	local sigObsCount, sigUnobsCount = 0, 0
 	hSig:onObserved(function()
 		sigObsCount += 1
@@ -5232,7 +4683,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	hSig:onUnobserved(function()
 		sigUnobsCount += 1
 	end)
-	local hChain = makeChain(hSig, 170)
+	const hChain = makeChain(hSig, 170)
 	local midObsCount, midUnobsCount = 0, 0
 	hChain[85]:onObserved(function()
 		midObsCount += 1
@@ -5241,14 +4692,14 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 		midUnobsCount += 1
 	end)
 	-- Add a secondary branch to create multi-observer diamond forks
-	local forkTop = Flux.computed(function()
+	const forkTop = Flux.computed(function()
 		return hChain[160]() + hChain[170]()
 	end)
-	local _ = forkTop()
+	const _ = forkTop()
 	-- Dirty hSig before going live so finishGoLive hits dirty == true (no deps changed yet -> unchanged? write first!)
 	hSig:set(2)
 	local hSeen = 0
-	local hEff = Flux.effect(function()
+	const hEff = Flux.effect(function()
 		hSeen = forkTop()
 	end)
 	sert.defer(function()
@@ -5262,20 +4713,20 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	expect(hSeen == 334 and sigObsCount == 1 and midObsCount == 1, "goLiveIter fires hooks and commits dirty tree")
 
 	-- Error then goDeadIter on deep chain
-	local errGate = Flux.signal(false)
-	local errSig = Flux.signal(5)
-	local errChain = makeChain(errSig, 160)
-	local topErr = Flux.computed(function()
-		local v = errChain[160]()
+	const errGate = Flux.signal(false)
+	const errSig = Flux.signal(5)
+	const errChain = makeChain(errSig, 160)
+	const topErr = Flux.computed(function()
+		const v = errChain[160]()
 		if errGate() then
 			error("deep fault")
 		end
 		return v
 	end)
-	local _ = topErr()
+	const _ = topErr()
 	local errSeen = 0
-	local errEff = Flux.effect(function()
-		local ok, v = pcall(topErr)
+	const errEff = Flux.effect(function()
+		const ok, v = pcall(topErr)
 		if ok then
 			errSeen = v
 		end
@@ -5293,37 +4744,43 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	expect(topErr() == 165, "heals deep errored chain")
 
 	-- pullDeadIter: STALE live dependency, STALE dead dependency, STALE disposed dependency, changed value & unchanged skip
-	local deadSrc = Flux.signal(1)
-	local toggleTarget = Flux.signal(100)
-	local toggleMod = Flux.computed(function()
-		local _ = deadSrc()
+	const deadSrc = Flux.signal(1)
+	const toggleTarget = Flux.signal(100)
+	const toggleMod = Flux.computed(function()
+		const _ = deadSrc()
 		return toggleTarget()
 	end)
-	local cMid = makeChain(toggleMod, 165)
-	local extraBranch = Flux.computed(function()
+	const cMid = makeChain(toggleMod, 165)
+	const extraFail = Flux.signal(false)
+	const extraBranch = Flux.computed(function()
+		if extraFail() then
+			error("stale", 0)
+		end
 		return deadSrc() * 0 + 1
 	end)
 	local deadTailRuns = 0
-	local deadTail = Flux.computed(function()
+	const deadTail = Flux.computed(function()
 		deadTailRuns += 1
-		return cMid[165]() + extraBranch()
+		return cMid[165]() + (extraBranch() or 0)
 	end)
 	for i = 80, 165, 80 do
-		local _ = cMid[i]()
+		const _ = cMid[i]()
 	end
-	local _ = deadTail()
-	-- Dirty via update() -> STALE on dead dep, then on live dep
-	extraBranch:update()
+	const _ = deadTail()
+	-- Dirty via error -> STALE on dead dep, then heal
+	extraFail:set(true)
+	pcall(extraBranch)
+	extraFail:set(false)
 	expect(deadTail() == 266, "pullDeadIter refreshes STALE dead dep")
 
 	-- Make cMid[1] observed separately (live) and mark it dirty with settle/stale
-	local liveTap = Flux.effect(function()
-		local _ = cMid[1]()
+	const liveTap = Flux.effect(function()
+		const _ = cMid[1]()
 	end)
 	flush()
 	deadSrc:set(2) -- toggleMod stays 100, cMid[1] stays live-clean after stabilize or before flush
-	local beforeSkipRuns = deadTailRuns
-	local deadTailVal = deadTail() -- pullDeadIter hits s[OBSERVERS] refresh(s, 0) + unchanged changed stamp!
+	const beforeSkipRuns = deadTailRuns
+	const deadTailVal = deadTail() -- pullDeadIter hits s[OBSERVERS] refresh(s, 0) + unchanged changed stamp!
 	flush()
 	expect(
 		deadTailVal == 266 and deadTailRuns == beforeSkipRuns,
@@ -5332,7 +4789,7 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 
 	-- Now change toggleTarget (100 -> 200) -> pullDeadIter sees changed upstream and recomputes cMid[2..165] & deadTail
 	toggleTarget:set(200)
-	local changedDeadTail = deadTail()
+	const changedDeadTail = deadTail()
 	flush()
 	expect(
 		changedDeadTail == 366 and deadTailRuns == beforeSkipRuns + 1,
@@ -5342,19 +4799,19 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	liveTap:Destroy()
 	-- Destroy extraBranch while dead so goLiveIter hits list == nil and pullDeadIter sees non-live disposed dep
 	extraBranch:Destroy()
-	cMid[1]:update()
-	expect(deadTail() == 365 or deadTail() == 366, "pullDeadIter handles destroyed dead dependency cleanly")
+	toggleTarget:set(201)
+	expect(deadTail() == 366 or deadTail() == 367, "pullDeadIter handles destroyed dead dependency cleanly")
 
 	-- 4. Deep (>150) raiseIter + goLiveIter cycle detection & rollback (single-observer and multi-observer)
-	local cycGate = Flux.signal(false)
-	local cycBase = Flux.signal(1)
-	local cycNodes = table.create(165) :: { any }
+	const cycGate = Flux.signal(false)
+	const cycBase = Flux.signal(1)
+	const cycNodes = table.create(165) :: { any }
 	local cycPrev: any = cycBase
 	for i = 1, 165 do
-		local d = cycPrev
+		const d = cycPrev
 		if i == 1 then
 			cycNodes[i] = Flux.computed(function()
-				local v = d()
+				const v = d()
 				if cycGate() then
 					return v + cycNodes[165]()
 				end
@@ -5368,24 +4825,24 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 		cycPrev = cycNodes[i]
 	end
 	for i = 80, 165, 80 do
-		local _ = cycNodes[i]()
+		const _ = cycNodes[i]()
 	end
-	local _ = cycNodes[165]()
+	const _ = cycNodes[165]()
 
 	-- Test goLiveIter rollback & raiseIter cycle via multi-observer diamond on cycNodes[165]
-	local sideA = Flux.computed(function()
+	const sideA = Flux.computed(function()
 		return cycNodes[165]() + 10
 	end)
-	local sideB = Flux.computed(function()
+	const sideB = Flux.computed(function()
 		return cycNodes[165]() + 20
 	end)
-	local topDia = Flux.computed(function()
+	const topDia = Flux.computed(function()
 		return sideA() + sideB()
 	end)
-	local _ = sideA()
-	local _ = sideB()
-	local _ = topDia()
-	local cycEff = Flux.effect(function()
+	const _ = sideA()
+	const _ = sideB()
+	const _ = topDia()
+	const cycEff = Flux.effect(function()
 		pcall(topDia)
 	end)
 	flush()
@@ -5402,11 +4859,11 @@ test("graph · arbitrary-depth DAGs (>128 and 1200 depth) and iterative lifecycl
 	cycEff:Destroy()
 	-- Re-prime cycNodes[1] while dead with cycGate=true so cycNodes[1] records cycNodes[165] in its sources while both are dead
 	cycGate:set(true)
-	local _ = cycNodes[1]()
-	local tmpEff = Flux.effect(function()
-		local _ = cycNodes[165]()
+	const _ = cycNodes[1]()
+	const tmpEff = Flux.effect(function()
+		const _ = cycNodes[165]()
 	end)
-	local goLiveCycleWarns = env.warnings(flush)
+	const goLiveCycleWarns = env.warnings(flush)
 	cycGate:set(false)
 	expect(#goLiveCycleWarns >= 1, "goLiveIter cycle rollback warns and cleans up stack")
 	tmpEff:Destroy()
@@ -5442,9 +4899,9 @@ test(
 	"graph · unstable heapPushed guard, bare untrack/self-dispose at idx==last, disposeChildren shapes & Node API",
 	function()
 		-- 1. heapPushed + checkCompRun via untrack(fn) inside computed at h == heapMin (both n == 1 and n > 1 signal)
-		local u1 = Flux.signal(0)
-		local c1 = Flux.computed(function()
-			local v = u1()
+		const u1 = Flux.signal(0)
+		const c1 = Flux.computed(function()
+			const v = u1()
 			if v > 0 and v < 150 then
 				untrack(function()
 					u1:set(v + 1)
@@ -5452,12 +4909,12 @@ test(
 			end
 			return v
 		end)
-		local e1 = Flux.effect(function()
-			local _ = c1()
+		const e1 = Flux.effect(function()
+			const _ = c1()
 		end)
 		flush()
 		u1:set(1)
-		local w1 = env.warnings(flush)
+		const w1 = env.warnings(flush)
 		expect(
 			#w1 >= 1 and string.find(w1[1], "unstable", 1, true) ~= nil,
 			"untrack signal write inside computed at heapMin (n==1) triggers unstable guard"
@@ -5466,9 +4923,9 @@ test(
 		c1:Destroy()
 		u1:Destroy()
 
-		local u2 = Flux.signal(0)
-		local c2a = Flux.computed(function()
-			local v = u2()
+		const u2 = Flux.signal(0)
+		const c2a = Flux.computed(function()
+			const v = u2()
 			if v > 0 and v < 150 then
 				untrack(function()
 					u2:set(v + 1)
@@ -5476,16 +4933,16 @@ test(
 			end
 			return v
 		end)
-		local c2b = Flux.computed(function()
+		const c2b = Flux.computed(function()
 			return u2() * 2
 		end)
-		local e2 = Flux.effect(function()
-			local _ = c2a()
-			local _ = c2b()
+		const e2 = Flux.effect(function()
+			const _ = c2a()
+			const _ = c2b()
 		end)
 		flush()
 		u2:set(1)
-		local w2 = env.warnings(flush)
+		const w2 = env.warnings(flush)
 		expect(
 			#w2 >= 1 and string.find(w2[1], "unstable", 1, true) ~= nil,
 			"untrack signal write inside computed at heapMin (n>1) triggers unstable guard"
@@ -5495,48 +4952,18 @@ test(
 		c2b:Destroy()
 		u2:Destroy()
 
-		-- 2. Bare untrack() (without retrack) at end of computed & effect when idx == last (not curNode path)
-		local bSig = Flux.signal(1)
-		local bHidden = Flux.signal(10)
-		local bCompRuns = 0
-		local bComp = Flux.computed(function()
-			bCompRuns += 1
-			local v = bSig()
-			untrack()
-			return v + bHidden()
-		end)
-		local bEffRuns = 0
-		local bEff = Flux.effect(function()
-			bEffRuns += 1
-			local _ = bComp()
-			untrack()
-			local _ = bHidden()
-		end)
-		flush()
-		expect(bCompRuns == 1 and bEffRuns == 1)
-		bHidden:set(20)
-		flush()
-		expect(bCompRuns == 1 and bEffRuns == 1, "bare untrack() at idx==last leaves hidden untracked cleanly")
-		bSig:set(2)
-		flush()
-		expect(bCompRuns == 2 and bEffRuns == 2, "bare untrack() after identical idx==last cleans state cleanly")
-		bEff:Destroy()
-		bComp:Destroy()
-		bSig:Destroy()
-		bHidden:Destroy()
-
-		-- 3. Self-disposing computed and effect when idx == last (DISPOSED_NSRC caught cleanly)
-		local sdSig = Flux.signal(0)
+		-- 2. Self-disposing computed and effect when idx == last (DISPOSED_NSRC caught cleanly)
+		const sdSig = Flux.signal(0)
 		local sdComp: any
 		sdComp = Flux.computed(function()
-			local v = sdSig()
+			const v = sdSig()
 			if v > 0 then
 				sdComp:Destroy()
 			end
 			return v
 		end)
-		local sdHold = Flux.effect(function()
-			local _ = sdComp()
+		const sdHold = Flux.effect(function()
+			const _ = sdComp()
 		end)
 		flush()
 		sdSig:set(1)
@@ -5544,10 +4971,10 @@ test(
 		expect(sdComp:peek() == nil, "self-disposing computed at idx==last reaps cleanly")
 		sdHold:Destroy()
 
-		local seSig = Flux.signal(0)
+		const seSig = Flux.signal(0)
 		local seEff: any
 		seEff = Flux.effect(function()
-			local v = seSig()
+			const v = seSig()
 			if v > 0 then
 				seEff:Destroy()
 			end
@@ -5557,12 +4984,12 @@ test(
 		flush()
 		seSig:set(2)
 		flush()
-		expect(not Graph.isObserved(seSig), "self-disposing effect at idx==last reaps cleanly")
+		expect(not Graph._internal.isObserved(seSig), "self-disposing effect at idx==last reaps cleanly")
 		sdSig:Destroy()
 		seSig:Destroy()
 
 		-- 4. Effect-subscribe cycle attribution in drain & reconcileEffect
-		local ecGate = Flux.signal(0)
+		const ecGate = Flux.signal(0)
 		local ecA: any
 		local ecB: any
 		ecA = Flux.computed(function()
@@ -5574,12 +5001,12 @@ test(
 		ecB = Flux.computed(function()
 			return ecA() + 1
 		end)
-		local _ = ecB()
+		const _ = ecB()
 		ecGate:set(1)
-		local ecEff = Flux.effect(function()
-			local _ = ecA()
+		const ecEff = Flux.effect(function()
+			const _ = ecA()
 		end)
-		local ecWarn = env.warnings(flush)
+		const ecWarn = env.warnings(flush)
 		expect(#ecWarn >= 1, "drain attributes initial effect-subscribe cycle cleanly")
 		ecEff:Destroy()
 		ecGate:set(0)
@@ -5588,7 +5015,7 @@ test(
 		ecGate:Destroy()
 
 		-- 5. 7-slot effects (0,1,2,6 srcs; grow/shrink) & ALL disposeChildren chained shapes + rollbackReconcileTail + defer=false + markList multi-obs
-		local s0, s1, s2, s3, s4, s5, s6 =
+		const s0, s1, s2, s3, s4, s5, s6 =
 			Flux.signal(1),
 			Flux.signal(2),
 			Flux.signal(3),
@@ -5607,9 +5034,9 @@ test(
 		local cZero: any
 		local cChainMulti: any
 		local extComp: any
-		local scDispose = Flux.scope(function()
+		const scDispose = Flux.scope(function()
 			-- 0-source effect
-			Flux.createEffect(function()
+			Flux.effect(function()
 				effSeen += 1
 			end)
 			-- Nested child scope (hits disposeOne branch in disposeChildren fast path)
@@ -5637,9 +5064,9 @@ test(
 			cOne = Flux.computed(function()
 				return s1() + 1
 			end)
-			Flux.createEffect(function()
+			Flux.effect(function()
 				effSeen += cOne()
-				Flux.createEffect(function()
+				Flux.effect(function()
 					nestedEffRuns += 1
 					effSeen += s2()
 				end)
@@ -5648,28 +5075,28 @@ test(
 			cTwo = Flux.computed(function()
 				return s1() + s2()
 			end)
-			Flux.createEffect(function()
+			Flux.effect(function()
 				effSeen += cTwo()
 			end)
 			-- 1-source effect + 0-source chained computed
 			cZero = Flux.computed(function()
 				return 42
 			end)
-			Flux.createEffect(function()
+			Flux.effect(function()
 				effSeen += cZero()
 			end)
 			-- Multi-source effect + chained computed + non-chained signal (disposeMultiEffect + disposeChained)
 			cChainMulti = Flux.computed(function()
 				return s3() + s4()
 			end)
-			Flux.createEffect(function()
+			Flux.effect(function()
 				effSeen += s0() + cChainMulti()
 			end)
 			-- 6-source dynamic grow/shrink effect
-			local wide = Flux.computed(function()
+			const wide = Flux.computed(function()
 				return s1() + s2() + s3() + s4() + s5() + s6()
 			end)
-			Flux.createEffect(function()
+			Flux.effect(function()
 				if s0() > 1 then
 					effSeen += wide() + s1() + s2() + s3() + s4() + s5()
 				else
@@ -5678,7 +5105,7 @@ test(
 			end)
 		end)
 		local extVal = 0
-		local extEff = Flux.effect(function()
+		const extEff = Flux.effect(function()
 			extVal = extComp()
 		end)
 		sert.defer(function()
@@ -5686,15 +5113,14 @@ test(
 		end)
 		flush()
 		expect(extVal == 16, "externally observed computed ran before disposeChildren")
-		local _ = deadPlain()
-		local _ = deadWithChild()
+		const _ = deadPlain()
+		const _ = deadWithChild()
 		s0:set(2)
 		flush()
 		s0:set(1)
 		flush()
 		scDispose:Destroy()
 		extEff:Destroy()
-		cOne:set(999)
 		expect(
 			deadCleanCount == 1
 				and nestedScopeClean == 1
@@ -5705,10 +5131,10 @@ test(
 				and cChainMulti:peek() == nil
 				and deadPlain:peek() == nil
 				and deadWithChild:peek() == nil,
-			"disposeChildren tears down chained/dead/external computeds and scopes and ignores post-dispose writes"
+			"disposeChildren tears down chained/dead/external computeds and scopes cleanly"
 		)
-		local effSeenAfterDispose = effSeen
-		local nestedRunsAfterDispose = nestedEffRuns
+		const effSeenAfterDispose = effSeen
+		const nestedRunsAfterDispose = nestedEffRuns
 		s0:set(10)
 		s1:set(11)
 		s2:set(12)
@@ -5729,16 +5155,16 @@ test(
 		s5:set(6)
 		s6:set(7)
 		expect(
-			not Graph.isObserved(s0)
-				and not Graph.isObserved(s1)
-				and not Graph.isObserved(s3)
-				and not Graph.isObserved(s6),
+			not Graph._internal.isObserved(s0)
+				and not Graph._internal.isObserved(s1)
+				and not Graph._internal.isObserved(s3)
+				and not Graph._internal.isObserved(s6),
 			"disposeChildren cleans 0/1/2/6-source effects and all chained computeds without leaks"
 		)
 
 		-- rollbackReconcileTail (nNew=6 diverging over nOld=6) + defer=false (multi-obs: 1 dirty + 1 effect) + markList (2+ obs)
-		local mGate = Flux.signal(0)
-		local mHead = Flux.signal(1)
+		const mGate = Flux.signal(0)
+		const mHead = Flux.signal(1)
 		local cycY: any
 		local tailComp: any
 		tailComp = Flux.computed(function()
@@ -5750,28 +5176,28 @@ test(
 		cycY = Flux.computed(function()
 			return tailComp() + 1
 		end)
-		local cycYTapped = Flux.effect(function()
+		const cycYTapped = Flux.effect(function()
 			pcall(cycY)
 		end)
-		local mMulti = Flux.computed(function()
+		const mMulti = Flux.computed(function()
 			return mHead() * 3
 		end)
-		local mObs1 = Flux.computed(function()
+		const mObs1 = Flux.computed(function()
 			return mMulti() + 1
 		end)
 		local mObs2Runs = 0
-		local mObsEff = Flux.effect(function()
+		const mObsEff = Flux.effect(function()
 			mObs2Runs += 1
-			local _ = mMulti()
+			const _ = mMulti()
 			pcall(tailComp)
 		end)
-		local mObs1Tap = Flux.effect(function()
-			local _ = mObs1()
+		const mObs1Tap = Flux.effect(function()
+			const _ = mObs1()
 		end)
 		flush()
-		mMulti:set(99) -- markList multi-observer outside effect
-		local inEffMark = Flux.effect(function()
-			mMulti:set(100) -- markList multi-observer inside effect
+		mHead:set(99)
+		const inEffMark = Flux.effect(function()
+			mHead:set(100)
 		end)
 		flush()
 		mHead:set(2)
@@ -5787,37 +5213,35 @@ test(
 			"rollbackReconcileTail and markList multi-observer paths succeed"
 		)
 
-		-- 6. Node API parity: call, get, peek, raw, read, getter across live clean, dead clean, pull, hit, and miss
-		local apiSig = Flux.signal(10)
-		local apiComp = Flux.computed(function()
+		-- 6. Node API parity: call, get, peek, raw, read across live clean, dead clean, pull, hit, and miss
+		const apiSig = Flux.signal(10)
+		const apiComp = Flux.computed(function()
 			return apiSig() * 2
 		end)
-		local apiGetter = Flux.getter(apiComp)
 		expect(apiComp() == 20 and apiComp:get() == 20 and apiComp:peek() == 20)
-		expect(Flux.raw(apiComp) == 20 and Flux.read(apiComp) == 20 and apiGetter() == 20)
-		local apiReader = Flux.effect(function()
-			local _ = apiComp()
-			local _ = apiComp:get()
-			local _ = apiGetter()
-			local _ = Flux.read(apiComp)
+		expect(Flux.raw(apiComp) == 20 and Flux.read(apiComp) == 20)
+		const apiReader = Flux.effect(function()
+			const _ = apiComp()
+			const _ = apiComp:get()
+			const _ = Flux.read(apiComp)
 		end)
 		flush()
 		apiSig:set(25)
 		expect(apiComp() == 50 and apiComp:get() == 50 and apiComp:peek() == 50)
-		expect(Flux.raw(apiComp) == 50 and Flux.read(apiComp) == 50 and apiGetter() == 50)
+		expect(Flux.raw(apiComp) == 50 and Flux.read(apiComp) == 50)
 		apiReader:Destroy()
 		apiComp:Destroy()
 		apiSig:Destroy()
 
 		-- 7. rawFn, untrack(fn) self-cycle, and direct computed write markList (1-obs & N-obs, re==nil & re~=nil)
-		local rawTrig = Flux.signal(1)
-		local rawHidden = Flux.signal(10)
+		const rawTrig = Flux.signal(1)
+		const rawHidden = Flux.signal(10)
 		local rawCleanCount = 0
 		local rawCompRuns = 0
-		local rawComp = Flux.computed(function()
+		const rawComp = Flux.computed(function()
 			rawCompRuns += 1
-			local base = rawTrig()
-			local h = Flux.raw(function()
+			const base = rawTrig()
+			const h = Flux.raw(function()
 				Flux.cleanup(function()
 					rawCleanCount += 1
 				end)
@@ -5837,10 +5261,10 @@ test(
 		expect(rawCleanCount == 2, "raw(fn) cleanup fires on computed Destroy")
 
 		-- live computed calling Flux.raw(throwing) during stabilize(): pEval == nil -> rawFn sets evalNode = active
-		local rawErrSig = Flux.signal(1)
+		const rawErrSig = Flux.signal(1)
 		local rawErrCleaned = 0
-		local rawErrComp = Flux.computed(function()
-			local v = rawErrSig()
+		const rawErrComp = Flux.computed(function()
+			const v = rawErrSig()
 			Flux.cleanup(function()
 				rawErrCleaned += 1
 			end)
@@ -5852,8 +5276,8 @@ test(
 			return v * 10
 		end)
 		local rawErrSeen = 0
-		local rawErrEff = Flux.effect(function()
-			local ok, val = pcall(rawErrComp)
+		const rawErrEff = Flux.effect(function()
+			const ok, val = pcall(rawErrComp)
 			if ok then
 				rawErrSeen = val
 			end
@@ -5861,8 +5285,8 @@ test(
 		flush()
 		expect(rawErrSeen == 10, "live rawErrComp initial value")
 		rawErrSig:set(2)
-		local rawErrWarns = env.warnings(flush)
-		local okRawErr = pcall(rawErrComp.peek, rawErrComp)
+		const rawErrWarns = env.warnings(flush)
+		const okRawErr = pcall(rawErrComp.peek, rawErrComp)
 		expect(
 			#rawErrWarns == 0 and not okRawErr and rawErrCleaned == 2,
 			`raw(fn) throw during stabilize marks active computed ERRORED (warns={#rawErrWarns}, ok={okRawErr}, cleaned={rawErrCleaned})`
@@ -5876,8 +5300,8 @@ test(
 
 		-- withOwner inside computed with raw(fn): pSet == true preserves explicit owner
 		local extClean = 0
-		local extScope = Flux.scope(function() end)
-		local ownerPreserved = Flux.computed(function()
+		const extScope = Flux.scope(function() end)
+		const ownerPreserved = Flux.computed(function()
 			return Flux.withOwner(extScope, function()
 				return Flux.raw(function()
 					Flux.cleanup(function()
@@ -5893,40 +5317,35 @@ test(
 		extScope:Destroy()
 		expect(extClean == 1, "external owner cleanup fires on its Destroy")
 
-		local suspTrig = Flux.signal(1)
+		const suspTrig = Flux.signal(1)
 		local suspRawClean = 0
 		local suspEffRuns = 0
-		local suspEff = Flux.effect(function()
+		const suspEff = Flux.effect(function()
 			suspEffRuns += 1
-			local _ = suspTrig()
-			untrack()
-			Flux.raw(function()
-				Flux.cleanup(function()
-					suspRawClean += 1
+			const _ = suspTrig()
+			Flux.untrack(function()
+				Flux.raw(function()
+					Flux.cleanup(function()
+						suspRawClean += 1
+					end)
+					return rawHidden()
 				end)
-				return rawHidden()
 			end)
 		end)
 		flush()
 		rawHidden:set(30)
 		flush()
-		expect(
-			suspEffRuns == 1 and suspRawClean == 0,
-			"raw(fn) after bare untrack() skips subscription to hidden signal"
-		)
+		expect(suspEffRuns == 1 and suspRawClean == 0, "raw(fn) inside untrack(fn) skips subscription to hidden signal")
 		suspTrig:set(2)
 		flush()
-		expect(
-			suspEffRuns == 2 and suspRawClean == 1,
-			"raw(fn) after bare untrack() attaches cleanup to suspended effect"
-		)
+		expect(suspEffRuns == 2 and suspRawClean == 1, "raw(fn) inside untrack(fn) attaches cleanup to effect")
 		suspEff:Destroy()
-		expect(suspRawClean == 2, "raw(fn) suspended cleanup runs on Destroy")
+		expect(suspRawClean == 2, "raw(fn) untrack cleanup runs on Destroy")
 
 		-- live computed calling Flux.untrack(throwing) during stabilize(): pEval == nil -> sets evalNode = active
-		local untrackErrSig = Flux.signal(1)
-		local untrackErrComp = Flux.computed(function()
-			local v = untrackErrSig()
+		const untrackErrSig = Flux.signal(1)
+		const untrackErrComp = Flux.computed(function()
+			const v = untrackErrSig()
 			if v == 2 then
 				Flux.untrack(function()
 					error("untrack stab boom", 0)
@@ -5935,16 +5354,16 @@ test(
 			return v * 10
 		end)
 		local untrackErrSeen = 0
-		local untrackErrEff = Flux.effect(function()
-			local ok, val = pcall(untrackErrComp)
+		const untrackErrEff = Flux.effect(function()
+			const ok, val = pcall(untrackErrComp)
 			if ok then
 				untrackErrSeen = val
 			end
 		end)
 		flush()
 		untrackErrSig:set(2)
-		local untrackErrWarns = env.warnings(flush)
-		local okUntrackErr = pcall(untrackErrComp.peek, untrackErrComp)
+		const untrackErrWarns = env.warnings(flush)
+		const okUntrackErr = pcall(untrackErrComp.peek, untrackErrComp)
 		expect(
 			#untrackErrWarns == 0 and not okUntrackErr,
 			`untrack(fn) throw during stabilize marks active computed ERRORED (warns={#untrackErrWarns}, ok={okUntrackErr})`
@@ -5956,54 +5375,48 @@ test(
 		untrackErrComp:Destroy()
 		untrackErrSig:Destroy()
 
-		-- Direct computed :set() on 1-observer and N-observer (outside effect & inside running effect)
-		local dBase = Flux.signal(1)
-		local singleSetComp = Flux.computed(function()
-			return dBase() * 2
-		end)
+		-- Direct signal :set() on 1-observer and N-observer (outside effect & inside running effect)
+		const dBase = Flux.signal(1)
 		local singleSeen = 0
-		local singleObs = Flux.effect(function()
-			singleSeen = singleSetComp()
+		const singleObs = Flux.effect(function()
+			singleSeen = dBase()
 		end)
 		flush()
-		singleSetComp:set(77)
+		dBase:set(77)
 		flush()
-		expect(singleSeen == 77, "1-observer computed :set() notifies observer outside effect")
+		expect(singleSeen == 77, "1-observer signal :set() notifies observer outside effect")
 
-		local multiSetComp = Flux.computed(function()
-			return dBase() * 3
-		end)
+		const multiSig = Flux.signal(3)
 		local obsAVal, obsBVal = 0, 0
-		local obsA = Flux.effect(function()
-			obsAVal = multiSetComp()
+		const obsA = Flux.effect(function()
+			obsAVal = multiSig()
 		end)
-		local obsB = Flux.effect(function()
-			obsBVal = multiSetComp()
+		const obsB = Flux.effect(function()
+			obsBVal = multiSig()
 		end)
 		flush()
-		multiSetComp:set(99)
+		multiSig:set(99)
 		flush()
-		expect(obsAVal == 99 and obsBVal == 99, "multi-observer computed :set() outside effect notifies all observers")
+		expect(obsAVal == 99 and obsBVal == 99, "multi-observer signal :set() outside effect notifies all observers")
 
 		local selfWriteRuns = 0
-		local obsC = Flux.effect(function()
+		const obsC = Flux.effect(function()
 			selfWriteRuns += 1
-			local v = multiSetComp()
+			const v = multiSig()
 			if v == 99 then
-				multiSetComp:set(200) -- deferSelf on obsC + markOne on obsA/obsB
+				multiSig:set(200)
 			end
 		end)
 		flush()
 		expect(
 			obsAVal == 200 and obsBVal == 200 and selfWriteRuns == 2,
-			"multi-observer computed :set() inside observing effect defers self and notifies siblings"
+			"multi-observer signal :set() inside observing effect defers self and notifies siblings"
 		)
 		obsC:Destroy()
 		obsB:Destroy()
 		obsA:Destroy()
-		multiSetComp:Destroy()
+		multiSig:Destroy()
 		singleObs:Destroy()
-		singleSetComp:Destroy()
 		dBase:Destroy()
 		rawHidden:Destroy()
 		rawTrig:Destroy()
@@ -6011,13 +5424,13 @@ test(
 
 		-- 8. Additional targeted mutation killers: getMemo dirty slot hit, writeComputed on dirty computed,
 		--    setSignal slow return value, runEffectNow self-requeue via :peek(), and trackSlow diverged dedup / nested divergence
-		local mGate2 = Flux.signal(1)
-		local mSig2 = Flux.signal(10)
-		local mComp2 = Flux.computed(function()
+		const mGate2 = Flux.signal(1)
+		const mSig2 = Flux.signal(10)
+		const mComp2 = Flux.computed(function()
 			return mSig2() * 2
 		end)
 		local mSeen2 = 0
-		local mEff2 = Flux.effect(function()
+		const mEff2 = Flux.effect(function()
 			if mGate2() == 2 then
 				mSig2:set(20)
 			end
@@ -6030,46 +5443,28 @@ test(
 		expect(mSeen2 == 40, "getMemo r[i]==node slot hit pulls dirty computed mid-run")
 		mEff2:Destroy()
 
-		-- writeComputed on dirty computed: no-force equal after pull skips obs, force=true wakes obs,
-		-- and calling comp:set() inside another effect does NOT subscribe caller to comp's upstream signal
-		local wBase = Flux.signal(1)
-		local wComp = Flux.computed(function()
+		-- Signal set slow path return value & read-only computed guard inside effect
+		const wBase = Flux.signal(1)
+		const wComp: any = Flux.computed(function()
 			return math.abs(wBase()) * 2
 		end)
-		local wObsRuns = 0
-		local wObsVal = 0
-		local wObsEff = Flux.effect(function()
-			wObsRuns += 1
-			wObsVal = wComp()
-		end)
-		flush()
-		wBase:set(-1) -- wComp is dirty before flush (pulls 2 == old 2)
-		wComp:set(2) -- pulls wComp -> old == 2 == value without force -> skips observer!
-		flush()
-		expect(wObsRuns == 1 and wObsVal == 2, "writeComputed without force skips when pulled dirty value equals arg")
-		wBase:set(1) -- dirty again (pulls 2)
-		wComp:set(2, true) -- force=true wakes observer
-		flush()
-		expect(wObsRuns == 2 and wObsVal == 2, "writeComputed with force=true notifies observer even when equal")
-
 		local wCallerRuns = 0
-		local wTrig = Flux.signal(0)
-		local wCaller = Flux.effect(function()
+		const wTrig = Flux.signal(0)
+		const wCaller = Flux.effect(function()
 			wCallerRuns += 1
 			if wTrig() > 0 then
-				wBase:set(9) -- dirty wComp inside effect
+				wBase:set(9)
 				expect(wBase:set(9) == 9, "setSignal slow path returns written value")
-				wComp:set(99) -- pulls wComp inside effect without leaking curNode
+				expect(wComp.set == nil, "computed does not expose :set")
 			end
 		end)
 		flush()
 		wTrig:set(1)
 		flush()
-		wBase:set(10) -- wCaller must NOT have subscribed to wBase when wComp:set pulled wComp!
+		wBase:set(10)
 		flush()
-		expect(wCallerRuns == 2, "writeComputed inside effect does not subscribe caller to upstream sources")
+		expect(wCallerRuns == 2, "signal write inside effect does not subscribe caller")
 		wCaller:Destroy()
-		wObsEff:Destroy()
 		wComp:Destroy()
 		wTrig:Destroy()
 		wBase:Destroy()
@@ -6078,12 +5473,12 @@ test(
 		mGate2:Destroy()
 
 		-- runEffectNow self-requeue via e:peek()
-		local rSig = Flux.signal(1)
+		const rSig = Flux.signal(1)
 		local rRuns = 0
 		local rEff: any
 		rEff = Flux.effect(function()
 			rRuns += 1
-			local v = rSig()
+			const v = rSig()
 			if v == 1 then
 				rSig:set(2)
 			end
@@ -6095,28 +5490,28 @@ test(
 		rSig:Destroy()
 
 		-- trackSlow diverged dedup & nested divergence (freeNew == nil)
-		local divGate = Flux.signal(false)
-		local divA = Flux.signal(1)
-		local divB = Flux.signal(2)
-		local divC = Flux.signal(3)
-		local innerDiv = Flux.computed(function()
+		const divGate = Flux.signal(false)
+		const divA = Flux.signal(1)
+		const divB = Flux.signal(2)
+		const divC = Flux.signal(3)
+		const innerDiv = Flux.computed(function()
 			if not divGate() then
 				return divA()
 			end
 			return divC() + divC()
 		end)
-		local outerDiv = Flux.computed(function()
+		const outerDiv = Flux.computed(function()
 			if not divGate() then
 				return divA()
 			end
-			local _ = divB() + divB()
+			const _ = divB() + divB()
 			return Flux.raw(innerDiv)
 		end)
-		local outerDivTap = Flux.effect(function()
-			local _ = outerDiv()
+		const outerDivTap = Flux.effect(function()
+			const _ = outerDiv()
 		end)
-		local innerDivTap = Flux.effect(function()
-			local _ = innerDiv()
+		const innerDivTap = Flux.effect(function()
+			const _ = innerDiv()
 		end)
 		flush()
 		divGate:set(true)
@@ -6137,15 +5532,15 @@ test(
 		divGate:Destroy()
 
 		-- 9. updateNode (:update()), wrapComputedEquals stabilize error attribution, and runEffectNow (:peek()) edge paths
-		local uTbl = { count = 1 }
-		local uSig = Flux.signal(uTbl)
+		const uTbl = { count = 1 }
+		const uSig = Flux.signal(uTbl)
 		local uCompReads = 0
-		local uDead = Flux.computed(function()
+		const uDead = Flux.computed(function()
 			uCompReads += 1
 			return uSig().count
 		end)
 		local uDeadDownRuns = 0
-		local uDeadDown = Flux.computed(function()
+		const uDeadDown = Flux.computed(function()
 			uDeadDownRuns += 1
 			return uDead() * 10
 		end)
@@ -6153,9 +5548,9 @@ test(
 
 		-- Signal :update() inside running effect and inside computed that already read uSig
 		local uSelfEffRuns = 0
-		local uSelfEff = Flux.effect(function()
+		const uSelfEff = Flux.effect(function()
 			uSelfEffRuns += 1
-			local _ = uSig()
+			const _ = uSig()
 			if uSelfEffRuns == 1 then
 				uTbl.count = 2
 				uSig:update()
@@ -6165,101 +5560,19 @@ test(
 		expect(uSelfEffRuns == 2, "signal :update() inside running effect requeues via markSelf")
 		uSelfEff:Destroy()
 
-		local uDeadUpd = Flux.computed(function()
-			local _ = uSig()
-			return uTbl.count
-		end)
-		expect(uDeadUpd() == 2)
-		uTbl.count = 3
-		uDeadUpd:update() -- update() on dead clean computed
-		-- Re-verify calling :update() on a dead computed inside a running effect that already read it
-		local uSelfCompRuns = 0
-		local uSelfComp = Flux.effect(function()
-			uSelfCompRuns += 1
-			local _ = uDead()
-			if uSelfCompRuns == 1 then
-				uDead:update() -- computed :update() inside running effect -> markSelf
-			end
-		end)
-		flush()
-		expect(uSelfCompRuns == 2, "computed :update() inside running effect requeues via markSelf")
-		uSelfComp:Destroy()
-
-		-- Dead dirty computed :update() bumps CHANGED so downstream dead computed recomputes on next read
-		local uSrc = Flux.signal(1)
-		local uMid = Flux.computed(function()
-			return uSrc() + 1
-		end)
-		local uDownRuns = 0
-		local uDown = Flux.computed(function()
-			uDownRuns += 1
-			return uMid() + 10
-		end)
-		expect(uDown() == 12 and uDownRuns == 1)
-		uSrc:set(2) -- uMid is dead & dirty
-		uMid:update() -- marks uMid STALE & bumps uMid[CHANGED]
-		expect(uDown() == 13 and uDownRuns == 2, "dead dirty computed :update() invalidates downstream dead reader")
-
-		-- Live dirty computed :update() called inside another effect pulls cleanly without subscribing caller to uSrc
-		local uLiveObsRuns = 0
-		local uLiveEff = Flux.effect(function()
-			uLiveObsRuns += 1
-			local _ = uMid()
-		end)
-		flush()
-		local callerTrig = Flux.signal(0)
-		local callerRuns = 0
-		local callerEff = Flux.effect(function()
-			callerRuns += 1
-			if callerTrig() == 1 then
-				uSrc:set(5) -- uMid is live dirty
-				uMid:update() -- pulls uMid (6) cleanly without leaking curNode to uSrc!
-			end
-		end)
-		flush()
-		callerTrig:set(1)
-		flush()
-		expect(uLiveObsRuns == 2 and uMid:peek() == 6 and callerRuns == 2, "live dirty :update() pulls & notifies")
-		uSrc:set(7) -- callerEff must NOT re-run since uMid:update() cleared curNode during pull
-		flush()
-		expect(callerRuns == 2, "live dirty :update() inside effect did not subscribe caller to upstream signal")
-		callerEff:Destroy()
-		callerTrig:Destroy()
-
-		-- Live clean computed :update() bumps CHANGED so dead downstream recomputes, and no-op on destroyed/effect/scope
-		local deadAfterCleanRuns = 0
-		local deadAfterClean = Flux.computed(function()
-			deadAfterCleanRuns += 1
-			return uMid() * 2
-		end)
-		expect(deadAfterClean() == 16 and deadAfterCleanRuns == 1)
-		uMid:update() -- live clean bump
-		flush()
-		expect(
-			deadAfterClean() == 16 and deadAfterCleanRuns == 2 and uLiveObsRuns == 4,
-			"live clean :update() wakes observers & bumps version"
-		)
-
-		local uNoopEff = Flux.effect(function() end)
-		local uNoopScope = Flux.scope(function() end)
+		const uNoopEff = Flux.effect(function() end)
+		const uNoopScope = Flux.scope(function() end)
 		uNoopEff:update()
 		uNoopScope:update()
 		uNoopEff:Destroy()
 		uNoopScope:Destroy()
-		uLiveEff:Destroy()
-		deadAfterClean:Destroy()
-		uMid:Destroy() -- destroyed computed :update() no-op
-		uMid:update()
-		uDown:Destroy()
-		uSrc:Destroy()
-		uDeadUpd:Destroy()
 		uDeadDown:Destroy()
 		uDead:Destroy()
 		uSig:Destroy()
 
 		-- wrapComputedEquals throwing error during stabilize() marks computed ERRORED cleanly
-		local eqErrSig = Flux.signal(1)
-		local eqErrComp = Flux.computed(function()
+		const eqErrSig = Flux.signal(1)
+		const eqErrComp = Flux.computed(function()
 			return eqErrSig() * 10
 		end, function(prev, nxt)
 			if nxt == 20 then
@@ -6268,7 +5581,7 @@ test(
 			return prev == nxt
 		end)
 		local eqErrOk, eqErrSeen = true, 0
-		local eqErrEff = Flux.effect(function()
+		const eqErrEff = Flux.effect(function()
 			eqErrOk, eqErrSeen = pcall(eqErrComp)
 		end)
 		sert.defer(function()
@@ -6280,7 +5593,7 @@ test(
 		expect(eqErrOk and eqErrSeen == 10, "baseline eqErrComp")
 		eqErrSig:set(2)
 		env.warnings(flush)
-		local peekOk = pcall(eqErrComp.peek, eqErrComp)
+		const peekOk = pcall(eqErrComp.peek, eqErrComp)
 		expect(not peekOk and not eqErrOk, "wrapComputedEquals error during stabilize marks computed ERRORED")
 		eqErrSig:set(3)
 		flush()
@@ -6290,8 +5603,8 @@ test(
 		eqErrSig:Destroy()
 
 		-- runEffectNow (:peek()) refreshes dirty computed dep and handles self-destruction mid-run
-		local rnSrc = Flux.signal(1)
-		local rnComp = Flux.computed(function()
+		const rnSrc = Flux.signal(1)
+		const rnComp = Flux.computed(function()
 			return rnSrc() * 3
 		end)
 		local rnVal = 0
@@ -6310,7 +5623,7 @@ test(
 		rnSrc:set(3) -- rnComp is dirty before rnEff:peek()
 		rnEff:peek() -- runEffectNow refreshes rnComp -> 9 and rnEff destroys itself mid-run!
 		expect(
-			rnVal == 9 and rnClean == 2 and not Graph.isObserved(rnSrc),
+			rnVal == 9 and rnClean == 2 and not Graph._internal.isObserved(rnSrc),
 			"runEffectNow refreshes dep and self-disposes"
 		)
 		rnComp:Destroy()
@@ -6337,8 +5650,8 @@ test(
 )
 
 test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & dep reconciliation", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -6349,18 +5662,18 @@ test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & 
 	end)
 
 	-- 1. Clean e:peek() while unrelated computed is dirty before flush must NOT run e
-	local unSig = trackNode(Flux.signal(1))
-	local unComp = trackNode(Flux.computed(function()
+	const unSig = trackNode(Flux.signal(1))
+	const unComp = trackNode(Flux.computed(function()
 		return unSig() * 2
 	end))
-	local unObs = trackNode(Flux.effect(function()
-		local _ = unComp()
+	const unObs = trackNode(Flux.effect(function()
+		const _ = unComp()
 	end))
-	local cSig = trackNode(Flux.signal(10))
+	const cSig = trackNode(Flux.signal(10))
 	local cRuns = 0
-	local cEff = trackNode(Flux.effect(function()
+	const cEff = trackNode(Flux.effect(function()
 		cRuns += 1
-		local _ = cSig()
+		const _ = cSig()
 	end))
 	flush()
 	expect(cRuns == 1, "baseline clean effect run count")
@@ -6371,38 +5684,38 @@ test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & 
 	unObs:Destroy()
 
 	-- 2. e:peek() inside Flux.withOwner(extOwner): prior cleanup fires BEFORE body, child owned by e, post-peek child by extOwner
-	local ownSig = trackNode(Flux.signal(1))
-	local phaseLog = {}
+	const ownSig = trackNode(Flux.signal(1))
+	const phaseLog = {}
 	local ownChildClean = 0
 	local extChildClean = 0
-	local ownEff = trackNode(Flux.effect(function()
-		local v = ownSig()
+	const ownEff = trackNode(Flux.effect(function()
+		const v = ownSig()
 		Flux.cleanup(function()
 			table.insert(phaseLog, "cleanup:" .. v)
 		end)
-		local innerC = Flux.computed(function()
+		const innerC = Flux.computed(function()
 			Flux.cleanup(function()
 				ownChildClean += 1
 			end)
 			return v * 3
 		end)
-		local _ = innerC()
+		const _ = innerC()
 		table.insert(phaseLog, "body:" .. v)
 	end))
 	flush()
 	expect(#phaseLog == 1 and phaseLog[1] == "body:1", "initial run logged body")
 	table.clear(phaseLog)
 	ownSig:set(2)
-	local extOwner = trackNode(Flux.scope(function() end))
+	const extOwner = trackNode(Flux.scope(function() end))
 	Flux.withOwner(extOwner, function()
 		ownEff:peek()
-		local postC = Flux.computed(function()
+		const postC = Flux.computed(function()
 			Flux.cleanup(function()
 				extChildClean += 1
 			end)
 			return 99
 		end)
-		local _ = postC()
+		const _ = postC()
 		Flux.cleanup(function()
 			extChildClean += 1
 		end)
@@ -6418,19 +5731,19 @@ test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & 
 	expect(ownChildClean == 2, "e:Destroy() disposed e's own child")
 
 	-- 3a. Nested e2:peek() inside running e1 preserves selfWritten when inner effect doesn't write
-	local s1 = trackNode(Flux.signal(0))
-	local s2 = trackNode(Flux.signal(10))
+	const s1 = trackNode(Flux.signal(0))
+	const s2 = trackNode(Flux.signal(10))
 	local e2Runs = 0
 	local e2Seen = 0
-	local e2 = trackNode(Flux.effect(function()
+	const e2 = trackNode(Flux.effect(function()
 		e2Runs += 1
 		e2Seen = s2()
 	end))
 	local e1Runs = 0
 	local e1Seen = 0
-	local e1 = trackNode(Flux.effect(function()
+	const e1 = trackNode(Flux.effect(function()
 		e1Runs += 1
-		local v = s1()
+		const v = s1()
 		e1Seen = v
 		if v == 2 then
 			s1:set(3)
@@ -6445,16 +5758,16 @@ test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & 
 	expect(e1Runs == 3 and e1Seen == 3 and e2Runs == 2 and e2Seen == 20, "outer selfWritten survived nested e2:peek()")
 
 	-- 3b. Nested e2b:peek() writes e1b's source -> outerFrame.written requeues e1b; subsequent top-level e3:peek() still works
-	local b1 = trackNode(Flux.signal(1))
-	local b2 = trackNode(Flux.signal(1))
-	local e2b = trackNode(Flux.effect(function()
-		local x = b2()
+	const b1 = trackNode(Flux.signal(1))
+	const b2 = trackNode(Flux.signal(1))
+	const e2b = trackNode(Flux.effect(function()
+		const x = b2()
 		if x == 10 then
 			b1:set(3)
 		end
 	end))
 	local b1Runs, b1Seen = 0, 0
-	local e1b = trackNode(Flux.effect(function()
+	const e1b = trackNode(Flux.effect(function()
 		b1Runs += 1
 		b1Seen = b1()
 		if b1Seen == 2 then
@@ -6467,9 +5780,9 @@ test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & 
 	flush()
 	expect(b1Runs == 3 and b1Seen == 3, "outerFrame.written requeued outer effect after nested e2b:peek()")
 
-	local s3 = trackNode(Flux.signal(0))
+	const s3 = trackNode(Flux.signal(0))
 	local s3Runs, s3Seen = 0, 0
-	local e3 = trackNode(Flux.effect(function()
+	const e3 = trackNode(Flux.effect(function()
 		s3Runs += 1
 		s3Seen = s3()
 		if s3Seen == 1 then
@@ -6482,56 +5795,17 @@ test("runEffectNow · clean skip, ownership, cleanup order, nested outerFrame & 
 	flush()
 	expect(s3Runs == 3 and s3Seen == 2, "top-level e3:peek() after nested frame unwinds noEffect cleanly")
 
-	-- 4. e:peek() changing deps inside bare Flux.untrack() of outer effect clears curNew & restores suspRun
-	local uGate = trackNode(Flux.signal(true))
-	local ux1 = trackNode(Flux.signal(1))
-	local ux2 = trackNode(Flux.signal(2))
-	local uIn = trackNode(Flux.effect(function()
-		if uGate() then
-			local _ = ux1()
-		else
-			local _ = ux2()
-		end
-	end))
-	local oA = trackNode(Flux.signal(1))
-	local oB = trackNode(Flux.signal(10))
-	local oRuns, oVal = 0, 0
-	local oPhase = trackNode(Flux.signal(0))
-	local uOut = trackNode(Flux.effect(function()
-		oRuns += 1
-		local _ = oA()
-		if oPhase:peek() == 1 then
-			oPhase:set(2)
-			untrack()
-			uGate:set(false)
-			uIn:peek()
-			retrack()
-		end
-		oVal = oB()
-	end))
-	flush()
-	expect(Graph.isObserved(ux1) and not Graph.isObserved(ux2), "uIn initially tracks ux1")
-	oPhase:set(1)
-	oA:set(2)
-	flush()
-	expect(not Graph.isObserved(ux1) and Graph.isObserved(ux2), "uIn:peek() reconciled deps from ux1 to ux2")
-	expect(oVal == 10 and oRuns == 2, "outer effect completed run after retrack")
-	oB:set(99)
-	flush()
-	expect(oRuns == 3 and oVal == 99, "retrack after uIn:peek() restored suspRun and tracked oB")
 	e1b:Destroy()
 	e2b:Destroy()
 	e3:Destroy()
-	uOut:Destroy()
-	uIn:Destroy()
 	e1:Destroy()
 	e2:Destroy()
 	cEff:Destroy()
 end)
 
-test("updateNode · live/dead dirty & clean paths, self-marking and downstream invalidation", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+test("updateNode · signal update, self-marking and downstream invalidation", function()
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -6541,297 +5815,53 @@ test("updateNode · live/dead dirty & clean paths, self-marking and downstream i
 		end
 	end)
 
-	-- 1. Live dirty comp:update() inside live computed reader pulls comp without subscribing reader to comp's upstream
-	local src = trackNode(Flux.signal(1))
-	local comp = trackNode(Flux.computed(function()
-		return { v = src() * 10 }
+	const src = trackNode(Flux.signal({ v = 1 }))
+	local obsRuns = 0
+	const comp = trackNode(Flux.computed(function()
+		return src().v * 10
 	end))
 	local keepCompSeen = 0
-	local keepEff = trackNode(Flux.effect(function()
-		keepCompSeen = comp().v
-	end))
-	local sA = trackNode(Flux.signal(1))
-	local sB = trackNode(Flux.signal(100))
-	local readerRuns = 0
-	local reader = trackNode(Flux.computed(function()
-		readerRuns += 1
-		local a = sA()
-		comp:update()
-		local b = sB()
-		return a + b + comp:peek().v
-	end))
-	local readerEff = trackNode(Flux.effect(function()
-		local _ = reader()
+	const keepEff = trackNode(Flux.effect(function()
+		obsRuns += 1
+		keepCompSeen = comp()
 	end))
 	flush()
-	expect(keepCompSeen == 10 and readerRuns == 1, "baseline live updateNode")
+	expect(keepCompSeen == 10 and obsRuns == 1, "baseline signal update")
 
-	src:set(2) -- comp is dirty before flush
-	sA:set(2)
+	src:peek().v = 2
+	src:update()
 	flush()
-	expect(reader:peek() == 122 and readerRuns == 2 and keepCompSeen == 20, "comp:update() pulled dirty comp")
-	-- Modify src while sA/sB stay fixed: reader must NOT have subscribed to src
-	src:set(3)
-	flush()
-	expect(readerRuns == 2 and keepCompSeen == 30, "reader did not subscribe to comp's upstream src")
-	sB:set(200)
-	flush()
-	expect(readerRuns == 3 and reader:peek() == 232, "reader preserved trailing sB subscription")
+	expect(keepCompSeen == 20 and obsRuns == 2, "signal:update() invalidates downstream observers")
 
-	-- 2. Live dirty comp:update() where pull(comp) destroys comp's sole observer (refreshes obs & st)
-	local dSrc = trackNode(Flux.signal(1))
-	local soleEff: any = nil
-	local dComp = trackNode(Flux.computed(function()
-		local v = dSrc()
-		if v == 2 and soleEff then
-			soleEff:Destroy()
-		end
-		return v * 5
-	end))
-	soleEff = trackNode(Flux.effect(function()
-		local _ = dComp()
-	end))
-	flush()
-	dSrc:set(2)
-	dComp:update() -- pulls dComp -> destroys soleEff -> comp becomes dead!
-	expect(dComp:peek() == 10 and not Graph.isObserved(dSrc), "pull during update() destroyed sole observer cleanly")
-	dSrc:set(4) -- while dead, dComp must not remain stamped with LIVE_BASE
-	expect(dComp() == 20, "subsequent read after dead transition recomputes instead of reading stale value")
-
-	-- 3. Dead dirty comp:update() stays STALE, bumps CHANGED/epoch, and markSelf works for computed & effect
-	local ddSrc = trackNode(Flux.signal(1))
-	local ddMidRuns = 0
-	local ddMid = trackNode(Flux.computed(function()
-		ddMidRuns += 1
-		return math.abs(ddSrc())
-	end))
-	local ddDownRuns = 0
-	local ddDown = trackNode(Flux.computed(function()
-		ddDownRuns += 1
-		return ddMid() + 100
-	end))
-	expect(ddDown() == 101 and ddMidRuns == 1 and ddDownRuns == 1, "baseline dead dirty")
-	ddSrc:set(2) -- marks ddMid STALE (dead)
-	ddMid:update() -- dead dirty branch (L3128-3134)
-	expect(ddMidRuns == 1, "dead dirty update() did not eagerly recompute ddMid")
-	expect(ddDown() == 102 and ddMidRuns == 2 and ddDownRuns == 2, "ddMid stayed STALE and ddDown recomputed")
-
-	-- Dead dirty inside computed (curNode ~= nil) and inside bare-untracked effect (curNode == nil, runningEffect ~= nil)
-	local msFlag = trackNode(Flux.signal(0))
-	local msSrc = trackNode(Flux.signal(1))
-	local msDead = trackNode(Flux.computed(function()
-		return msSrc()
-	end))
-	local msCompRuns = 0
-	local msComp = trackNode(Flux.computed(function()
-		msCompRuns += 1
-		local v = msDead()
-		if msFlag() == 1 then
-			msSrc:set(2)
-			msDead:update()
-			msFlag:set(0)
+	const sGate = trackNode(Flux.signal(false))
+	const sBox = trackNode(Flux.signal({ n = 1 }))
+	local selfRuns = 0
+	const selfComp = trackNode(Flux.computed(function()
+		selfRuns += 1
+		const v = sBox().n
+		if sGate() then
+			sGate:set(false)
+			sBox:peek().n = 2
+			sBox:update()
 		end
 		return v
 	end))
-	local msCompEff = trackNode(Flux.effect(function()
-		local _ = msComp()
+	const selfEff = trackNode(Flux.effect(function()
+		const _ = selfComp()
 	end))
 	flush()
-	expect(msCompRuns == 1, "msComp baseline")
-	msFlag:set(1)
+	expect(selfRuns == 1, "baseline selfComp")
+	sGate:set(true)
 	flush()
-	expect(msCompRuns == 3 and msComp:peek() == 2, "dead dirty update() marked active computed via markSelf")
-
-	local meFlag = trackNode(Flux.signal(0))
-	local meSrc = trackNode(Flux.signal(1))
-	local meDead = trackNode(Flux.computed(function()
-		return meSrc()
-	end))
-	local meRuns, meSeen = 0, 0
-	local meEff = trackNode(Flux.effect(function()
-		meRuns += 1
-		meSeen = meDead()
-		if meFlag() == 1 then
-			meFlag:set(0)
-			untrack()
-			meSrc:set(2)
-			meDead:update()
-		end
-	end))
-	flush()
-	expect(meRuns == 1 and meSeen == 1, "meEff baseline")
-	meFlag:set(1)
-	flush()
-	expect(meRuns == 3 and meSeen == 2, "dead dirty update() after bare untrack() marked runningEffect via markSelf")
-
-	-- 4. Dead clean comp:update(): does NOT recompute comp on next read, DOES recompute deadDown
-	local dcSrc = trackNode(Flux.signal(5))
-	local dcRuns = 0
-	local dcComp = trackNode(Flux.computed(function()
-		dcRuns += 1
-		return dcSrc() * 2
-	end))
-	local dcDownRuns = 0
-	local dcDown = trackNode(Flux.computed(function()
-		dcDownRuns += 1
-		return dcComp() + 1
-	end))
-	expect(dcDown() == 11 and dcRuns == 1 and dcDownRuns == 1, "dead clean baseline")
-	dcComp:update()
-	expect(dcComp() == 10 and dcRuns == 1, "dead clean update() keeps comp clean (does not mark STALE)")
-	expect(dcDown() == 11 and dcDownRuns == 2 and dcRuns == 1, "dead clean update() bumps CHANGED so dcDown recomputes")
-
-	-- 5. Live clean comp:update() inside computed & bare-untracked effect marks self
-	local lcSrc = trackNode(Flux.signal(1))
-	local lcLive = trackNode(Flux.computed(function()
-		return lcSrc()
-	end))
-	local lcGate = trackNode(Flux.signal(false))
-	local lcCompRuns = 0
-	local lcComp = trackNode(Flux.computed(function()
-		lcCompRuns += 1
-		local v = lcLive()
-		if lcGate() then
-			lcGate:set(false)
-			lcLive:update()
-		end
-		return v
-	end))
-	local lcKeep = trackNode(Flux.effect(function()
-		local _ = lcComp()
-	end))
-	flush()
-	lcGate:set(true)
-	flush()
-	expect(lcCompRuns == 3, "live clean update() marked active computed")
-
-	local leGate = trackNode(Flux.signal(false))
-	local leLive = trackNode(Flux.computed(function()
-		return lcSrc()
-	end))
-	local leRuns = 0
-	local leEff = trackNode(Flux.effect(function()
-		leRuns += 1
-		local _ = leLive()
-		if leGate() then
-			leGate:set(false)
-			untrack()
-			leLive:update()
-		end
-	end))
-	flush()
-	leGate:set(true)
-	flush()
-	expect(leRuns == 3, "live clean update() after bare untrack() marked runningEffect")
+	expect(selfRuns == 3 and selfComp:peek() == 2, "signal:update() inside computed marks self")
 
 	keepEff:Destroy()
-	readerEff:Destroy()
-	msCompEff:Destroy()
-	meEff:Destroy()
-	lcKeep:Destroy()
-	leEff:Destroy()
-end)
-
-test("getter · signal and computed slot hits, dedup and dead/dirty pulls", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
-		table.insert(nodes, x)
-		return x
-	end
-	sert.defer(function()
-		for i = #nodes, 1, -1 do
-			(nodes[i] :: any):Destroy()
-		end
-	end)
-
-	-- 1. Signal getter advances curIdx on matching slot so dropping a trailing dep triggers reconcile properly
-	local s1 = trackNode(Flux.signal(1))
-	local s2 = trackNode(Flux.signal(10))
-	local drop2 = trackNode(Flux.signal(false))
-	local g1 = Flux.getter(s1)
-	local g2 = Flux.getter(s2)
-	local sgRuns, sgVal = 0, 0
-	local sgEff = trackNode(Flux.effect(function()
-		sgRuns += 1
-		sgVal = g1() + if drop2() then 0 else g2()
-	end))
-	flush()
-	expect(sgRuns == 1 and sgVal == 11, "signal getter initial")
-	drop2:set(true)
-	flush()
-	expect(sgRuns == 2 and sgVal == 1 and not Graph.isObserved(s2), "signal getter slot hit allowed trailing dep drop")
-	s1:set(5)
-	flush()
-	expect(sgRuns == 3 and sgVal == 5, "kept s1 getter triggers effect")
-
-	-- 2. Computed getter slot advance (L4119), dedup (L4128), dead clean skip (L4120/L4123), dead dirty pull (L4124)
-	local cBase = trackNode(Flux.signal(2))
-	local cRuns = 0
-	local comp = trackNode(Flux.computed(function()
-		cRuns += 1
-		return cBase() * 10
-	end))
-	local gc = Flux.getter(comp)
-
-	-- Live effect reads gc() twice (L4128 dedup) + s2 via g2, then drops g2
-	local cDrop = trackNode(Flux.signal(false))
-	local cgRuns, cgVal = 0, 0
-	local cgEff = trackNode(Flux.effect(function()
-		cgRuns += 1
-		cgVal = gc() + gc() + if cDrop() then 0 else g2()
-	end))
-	flush()
-	expect(cgRuns == 1 and cgVal == 50 and cRuns == 1, "computed getter live dedup initial")
-	cDrop:set(true)
-	flush()
-	expect(
-		cgRuns == 2 and cgVal == 40 and not Graph.isObserved(s2),
-		"computed getter slot hit allowed trailing dep drop"
-	)
-	cBase:set(3)
-	flush()
-	expect(cgRuns == 3 and cgVal == 60 and cRuns == 2, "computed getter tracked upstream changes")
-	cgEff:Destroy()
-	sgEff:Destroy()
-
-	-- Dead clean & dead dirty computed getter (also inside an outer effect with matching slot!)
-	local dSrc = trackNode(Flux.signal(4))
-	local dCompRuns = 0
-	local dComp = trackNode(Flux.computed(function()
-		dCompRuns += 1
-		return dSrc() * 3
-	end))
-	local gd = Flux.getter(dComp)
-	expect(gd() == 12 and dCompRuns == 1, "dead dirty getter evaluated dComp")
-	expect(gd() == 12 and dCompRuns == 1, "dead clean getter skipped memoSlow at current epoch")
-	dSrc:set(5)
-	expect(gd() == 15 and dCompRuns == 2, "dead dirty getter pulled updated dComp")
-
-	-- Same inside a reactive slot hit when dComp is temporarily dead vs live
-	local slotGate = trackNode(Flux.signal(true))
-	local slotRuns, slotVal = 0, 0
-	local slotEff = trackNode(Flux.effect(function()
-		slotRuns += 1
-		slotVal = gd()
-		if slotGate() then
-			local _ = g1()
-		end
-	end))
-	flush()
-	expect(slotRuns == 1 and slotVal == 15, "slotEff baseline")
-	slotGate:set(false)
-	flush()
-	expect(slotRuns == 2 and not Graph.isObserved(s1), "computed getter curIdx += 2 on matching slot")
-	dSrc:set(6)
-	expect(gd() == 18, "live computed getter reads fresh value")
-	flush()
-	expect(slotRuns == 3 and slotVal == 18, "slotEff ran on dComp update")
-	slotEff:Destroy()
+	selfEff:Destroy()
 end)
 
 test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, and pull reset", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -6841,33 +5871,33 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 		end
 	end)
 
-	local cond = trackNode(Flux.signal(true))
-	local x = trackNode(Flux.signal(1))
+	const cond = trackNode(Flux.signal(true))
+	const x = trackNode(Flux.signal(1))
 	local midRuns = 0
-	local mid = trackNode(Flux.computed(function()
+	const mid = trackNode(Flux.computed(function()
 		midRuns += 1
 		return x() * 10
 	end))
 
 	-- Drop mid once & re-subscribe so mid[CHILDREN] == nil
-	local obs1 = trackNode(Flux.computed(function()
+	const obs1 = trackNode(Flux.computed(function()
 		return if cond() then mid() else 0
 	end))
-	local obs2 = trackNode(Flux.computed(function()
+	const obs2 = trackNode(Flux.computed(function()
 		return if cond() then mid() + 1 else 1
 	end))
-	local obsClean = trackNode(Flux.computed(function()
+	const obsClean = trackNode(Flux.computed(function()
 		return mid() * 2
 	end))
-	local enableClean = trackNode(Flux.signal(false))
-	local e1 = trackNode(Flux.effect(function()
-		local _ = obs1()
+	const enableClean = trackNode(Flux.signal(false))
+	const e1 = trackNode(Flux.effect(function()
+		const _ = obs1()
 	end))
-	local e2 = trackNode(Flux.effect(function()
-		local _ = obs2()
+	const e2 = trackNode(Flux.effect(function()
+		const _ = obs2()
 	end))
 	local cleanSeen = 0
-	local eClean = trackNode(Flux.effect(function()
+	const eClean = trackNode(Flux.effect(function()
 		if enableClean() then
 			cleanSeen = obsClean()
 		end
@@ -6906,8 +5936,8 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 	cond:set(true)
 	flush() -- obs1 is sole observer (obs[OBS1])
 	local cEffSeen = 0
-	local obsEff = trackNode(Flux.effect(function()
-		local c = cond()
+	const obsEff = trackNode(Flux.effect(function()
+		const c = cond()
 		if c then
 			cEffSeen = mid()
 		else
@@ -6927,17 +5957,17 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 
 	-- Case C2: single observer is dirty effect (o1[HEIGHT] == INF) -> must NOT defer
 	obsEff:Destroy()
-	local s2Cond = trackNode(Flux.signal(true))
-	local s2x = trackNode(Flux.signal(1))
+	const s2Cond = trackNode(Flux.signal(true))
+	const s2x = trackNode(Flux.signal(1))
 	local s2MidRuns = 0
-	local s2Mid = trackNode(Flux.computed(function()
+	const s2Mid = trackNode(Flux.computed(function()
 		s2MidRuns += 1
 		return s2x() * 10
 	end))
 	local sEffSeen = 0
-	local sDropEff = trackNode(Flux.effect(function()
+	const sDropEff = trackNode(Flux.effect(function()
 		if s2Cond() then
-			local _ = s2Mid()
+			const _ = s2Mid()
 		end
 	end))
 	flush()
@@ -6945,7 +5975,7 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 	flush() -- drop s2Mid -> s2Mid[CHILDREN] = nil
 	sDropEff:Destroy()
 	s2Cond:set(true)
-	local singleEff = trackNode(Flux.effect(function()
+	const singleEff = trackNode(Flux.effect(function()
 		if s2Cond() then
 			sEffSeen = s2Mid()
 		else
@@ -6961,18 +5991,18 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 	singleEff:Destroy()
 
 	-- Case D: pull(DEFERRED) resets mid[CHILDREN] = false so subsequent batch evaluates eagerly
-	local pCond = trackNode(Flux.signal(true))
-	local px = trackNode(Flux.signal(1))
+	const pCond = trackNode(Flux.signal(true))
+	const px = trackNode(Flux.signal(1))
 	local pMidRuns = 0
-	local pMid = trackNode(Flux.computed(function()
+	const pMid = trackNode(Flux.computed(function()
 		pMidRuns += 1
 		return px() * 10
 	end))
 	local pObsSeen = 0
-	local pObs = trackNode(Flux.computed(function()
+	const pObs = trackNode(Flux.computed(function()
 		return if pCond() then pMid() else -1
 	end))
-	local pEff = trackNode(Flux.effect(function()
+	const pEff = trackNode(Flux.effect(function()
 		pObsSeen = pObs()
 	end))
 	flush()
@@ -6983,14 +6013,14 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 	expect(pMidRuns == 1 and pObsSeen == 10, "Case D baseline")
 
 	-- Batch 1: dirties pObs + px while pCond stays true -> pMid defers, pObs pulls pMid resetting CHILDREN = false
-	local trigPull = trackNode(Flux.signal(0))
-	local pObs2 = trackNode(Flux.computed(function()
-		local _ = trigPull()
+	const trigPull = trackNode(Flux.signal(0))
+	const pObs2 = trackNode(Flux.computed(function()
+		const _ = trigPull()
 		return if pCond() then pMid() else -1
 	end))
 	e1:Destroy()
 	pEff:Destroy()
-	local pEff2 = trackNode(Flux.effect(function()
+	const pEff2 = trackNode(Flux.effect(function()
 		pObsSeen = pObs2()
 	end))
 	flush()
@@ -7009,11 +6039,11 @@ test("stabilize DEFERRED · single/multi-observer defer, clean/effect no-defer, 
 end)
 
 test("stabilize self-dispose · cleanup of curNew, curNode, VALUE and reap", function()
-	local hookLog = {}
+	const hookLog = {}
 	local reactiveInHook = false
-	local s1 = Flux.signal(1)
-	local s2 = Flux.signal(10)
-	local sibSig = Flux.signal(1)
+	const s1 = Flux.signal(1)
+	const s2 = Flux.signal(10)
+	const sibSig = Flux.signal(1)
 	local c: any = nil
 	local cEff: any = nil
 	local sibVal = 0
@@ -7034,19 +6064,19 @@ test("stabilize self-dispose · cleanup of curNew, curNode, VALUE and reap", fun
 	end)
 
 	s1:onUnobserved(function()
-		reactiveInHook = Flux.isReactive()
+		reactiveInHook = Flux.isTracking()
 		table.insert(hookLog, "off")
 	end)
 	c = Flux.computed(function()
-		local v = s1()
+		const v = s1()
 		if v == 2 then
-			local _ = s2() -- diverges curNew ~= nil
+			const _ = s2() -- diverges curNew ~= nil
 			c:Destroy()
 			return "never"
 		end
 		return "secret"
 	end)
-	local sib = Flux.computed(function()
+	const sib = Flux.computed(function()
 		return sibSig() * 7
 	end)
 	cEff = Flux.effect(function()
@@ -7056,26 +6086,26 @@ test("stabilize self-dispose · cleanup of curNew, curNode, VALUE and reap", fun
 		sibVal = sib()
 	end)
 	flush()
-	expect(c:peek() == "secret" and sibVal == 7 and Graph.isObserved(s1), "self-dispose baseline")
+	expect(c:peek() == "secret" and sibVal == 7 and Graph._internal.isObserved(s1), "self-dispose baseline")
 
 	s1:set(2)
 	sibSig:set(2)
 	flush()
 	expect(c:peek() == nil, "self-disposed computed cleared VALUE to nil")
-	expect(not Graph.isObserved(s1) and #hookLog == 1, "self-disposed computed reaped source subscriptions")
+	expect(not Graph._internal.isObserved(s1) and #hookLog == 1, "self-disposed computed reaped source subscriptions")
 	expect(not reactiveInHook, "unobserved hook ran with curNode cleared")
 	expect(sibVal == 14, "sibling computed ran cleanly after c self-disposed")
 
 	-- Confirm curNew did not leak into subsequent computed evaluation
 	sibSig:set(3)
 	flush()
-	expect(sibVal == 21 and Graph.isObserved(sibSig), "curNew was cleared after self-dispose")
+	expect(sibVal == 21 and Graph._internal.isObserved(sibSig), "curNew was cleared after self-dispose")
 	sib:Destroy()
 end)
 
 test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runComputed", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -7086,20 +6116,20 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 	end)
 
 	-- 1. Live computed: value 10 -> throws on 0 -> throws again on -1 -> heals to SAME value 10 on 1
-	local s = trackNode(Flux.signal(1))
-	local c = trackNode(Flux.computed(function()
-		local v = s()
+	const s = trackNode(Flux.signal(1))
+	const c = trackNode(Flux.computed(function()
+		const v = s()
 		if v <= 0 then
 			error("boom-" .. v, 0)
 		end
 		return 10
 	end))
 	local dRuns, dVal, dOk = 0, 0, true
-	local d = trackNode(Flux.computed(function()
+	const d = trackNode(Flux.computed(function()
 		dRuns += 1
 		return c() + 1
 	end))
-	local e = trackNode(Flux.effect(function()
+	const e = trackNode(Flux.effect(function()
 		dOk, dVal = pcall(d)
 	end))
 	flush()
@@ -7118,15 +6148,15 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 	expect(dOk and dVal == 11 and dRuns == 4, "live computed healed downstream back to 11 with same value")
 
 	-- 2. Dead computed fails twice then heals to same value 10
-	local ds = trackNode(Flux.signal(1))
-	local dc = trackNode(Flux.computed(function()
+	const ds = trackNode(Flux.signal(1))
+	const dc = trackNode(Flux.computed(function()
 		if ds() <= 0 then
 			error("dead-boom", 0)
 		end
 		return 10
 	end))
 	local ddRuns = 0
-	local dd = trackNode(Flux.computed(function()
+	const dd = trackNode(Flux.computed(function()
 		ddRuns += 1
 		return dc() + 5
 	end))
@@ -7144,34 +6174,34 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 
 	-- 3. Recover to DIFFERENT value leaves failed entry stale; next same-value run must NOT spuriously heal
 	-- Keep another errored computed live so nFailed > 0 during the check!
-	local otherS = trackNode(Flux.signal(0))
-	local otherErr = trackNode(Flux.computed(function()
+	const otherS = trackNode(Flux.signal(0))
+	const otherErr = trackNode(Flux.computed(function()
 		if otherS() == 0 then
 			error("other-err", 0)
 		end
 		return 99
 	end))
 	local otherOk, otherVal = true, 0
-	local otherEff = trackNode(Flux.effect(function()
+	const otherEff = trackNode(Flux.effect(function()
 		otherOk, otherVal = pcall(otherErr)
 	end))
 	env.warnings(flush)
 	expect(not otherOk, "otherErr active so nFailed > 0")
 
-	local s2 = trackNode(Flux.signal(1))
-	local c2 = trackNode(Flux.computed(function()
-		local v = s2()
+	const s2 = trackNode(Flux.signal(1))
+	const c2 = trackNode(Flux.computed(function()
+		const v = s2()
 		if v == 0 then
 			error("c2-boom", 0)
 		end
 		return if v == 1 then 10 else 20
 	end))
 	local c2DownRuns, c2Seen, c2Ok = 0, 0, true
-	local c2Down = trackNode(Flux.computed(function()
+	const c2Down = trackNode(Flux.computed(function()
 		c2DownRuns += 1
 		return c2() + 100
 	end))
-	local c2Eff = trackNode(Flux.effect(function()
+	const c2Eff = trackNode(Flux.effect(function()
 		c2Ok, c2Seen = pcall(c2Down)
 	end))
 	flush()
@@ -7192,9 +6222,9 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 	expect(otherOk and otherVal == 99, "otherErr healed cleanly with slowCommit preserved")
 
 	-- 4. FORCE_COMMIT computed (equals = allowSame) fails then heals to same value 42 via stabilizeSameSlow -> unfail
-	local fs = trackNode(Flux.signal(1))
+	const fs = trackNode(Flux.signal(1))
 	local allowSame = false
-	local fc = trackNode(Flux.computed(function()
+	const fc = trackNode(Flux.computed(function()
 		if fs() == 0 then
 			error("fc-boom", 0)
 		end
@@ -7203,11 +6233,11 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 		return allowSame
 	end))
 	local fcDownRuns, fcOk, fcVal = 0, true, 0
-	local fcDown = trackNode(Flux.computed(function()
+	const fcDown = trackNode(Flux.computed(function()
 		fcDownRuns += 1
 		return fc() + 1
 	end))
-	local fcEff = trackNode(Flux.effect(function()
+	const fcEff = trackNode(Flux.effect(function()
 		fcOk, fcVal = pcall(fcDown)
 	end))
 	flush()
@@ -7218,15 +6248,15 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 	fs:set(1) -- recovers to 42 with allowSame = false -> FORCE_COMMIT path calls unfail() & clears failed[fc]
 	flush()
 	expect(fcOk and fcVal == 43 and fcDownRuns == 3, "fc healed via FORCE_COMMIT")
-	local prevDown = fcDownRuns
+	const prevDown = fcDownRuns
 	allowSame = true
 	fs:set(2) -- equals=true returns 42 -> must NOT spuriously heal again
 	flush()
 	expect(fcDownRuns == prevDown, "FORCE_COMMIT unfail removed failed[fc] cleanly")
 
 	-- 5. NaN SAME_VALUE computed fails then recovers to NaN -> stabilizes via stabilizeSameSlow & heals
-	local ns = trackNode(Flux.signal(1))
-	local nc = trackNode(Flux.computed(function()
+	const ns = trackNode(Flux.signal(1))
+	const nc = trackNode(Flux.computed(function()
 		if ns() == 0 then
 			error("nan-boom", 0)
 		end
@@ -7235,9 +6265,9 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 		return (a ~= a and b ~= b) or a == b
 	end))
 	local ncOk, ncIsNaN, ncRuns = true, false, 0
-	local ncEff = trackNode(Flux.effect(function()
+	const ncEff = trackNode(Flux.effect(function()
 		ncRuns += 1
-		local ok, v = pcall(nc)
+		const ok, v = pcall(nc)
 		ncOk = ok
 		ncIsNaN = ok and v ~= v
 	end))
@@ -7258,8 +6288,8 @@ test("error healing · finishErrored, unfail, healed, stabilizeSameSlow and runC
 end)
 
 test("notifyObservers · single and multi-observer with and without runningEffect", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -7270,18 +6300,18 @@ test("notifyObservers · single and multi-observer with and without runningEffec
 	end)
 
 	-- 1. Single observer effect: untrack-peek dirty computed mid-effect BEFORE reading it -> deferSelf skips
-	local s = trackNode(Flux.signal(1))
-	local c = trackNode(Flux.computed(function()
+	const s = trackNode(Flux.signal(1))
+	const c = trackNode(Flux.computed(function()
 		return s() * 2
 	end))
+	const t1 = trackNode(Flux.signal(0))
 	local eRuns, eSeen = 0, 0
-	local e = trackNode(Flux.effect(function()
+	const e = trackNode(Flux.effect(function()
 		eRuns += 1
-		if eRuns == 1 then
-			local _ = c() -- subscribe
+		if t1() == 1 then
 			untrack(function()
 				s:set(2)
-				local _ = c:peek() -- notifyObservers(e, c) with x == e, readThisRun == false
+				const _ = c:peek() -- notifyObservers(e, c) with x == e, readThisRun == false
 			end)
 			eSeen = 100
 			return
@@ -7289,21 +6319,24 @@ test("notifyObservers · single and multi-observer with and without runningEffec
 		eSeen = c()
 	end))
 	flush()
+	expect(eRuns == 1 and eSeen == 2, "single observer baseline subscribed to c")
+	t1:set(1)
+	flush()
 	expect(
-		eRuns == 1 and eSeen == 100 and c:peek() == 4,
+		eRuns == 2 and eSeen == 100 and c:peek() == 4,
 		"single observer untrack-peek before read did not self-requeue"
 	)
 
 	-- 2. Two observers o1, o2 with runningEffect == nil: pulling c inside o1 notifies o2 WITHOUT marking o1
-	local s2 = trackNode(Flux.signal(1))
-	local c2 = trackNode(Flux.computed(function()
+	const s2 = trackNode(Flux.signal(1))
+	const c2 = trackNode(Flux.computed(function()
 		return s2() * 10
 	end))
-	local trig = trackNode(Flux.signal(0))
+	const trig = trackNode(Flux.signal(0))
 	local o1Runs, o2Runs, o2Seen = 0, 0, 0
-	local o1 = trackNode(Flux.computed(function()
+	const o1 = trackNode(Flux.computed(function()
 		o1Runs += 1
-		local t = trig()
+		const t = trig()
 		if t == 1 then
 			s2:set(2)
 			return c2:peek()
@@ -7315,14 +6348,14 @@ test("notifyObservers · single and multi-observer with and without runningEffec
 		end
 		return c2()
 	end))
-	local o2 = trackNode(Flux.computed(function()
+	const o2 = trackNode(Flux.computed(function()
 		o2Runs += 1
 		return c2() + 1
 	end))
-	local eo1 = trackNode(Flux.effect(function()
-		local _ = o1()
+	const eo1 = trackNode(Flux.effect(function()
+		const _ = o1()
 	end))
-	local eo2 = trackNode(Flux.effect(function()
+	const eo2 = trackNode(Flux.effect(function()
 		o2Seen = o2()
 	end))
 	flush()
@@ -7337,29 +6370,32 @@ test("notifyObservers · single and multi-observer with and without runningEffec
 	expect(o1Runs == 3 and o2Runs == 3 and o2Seen == 31, "notifyObservers marked o2 but did not re-dirty evalNode o1")
 
 	-- 3. Two observers (eff, obsB) with runningEffect ~= nil: untrack-peek inside eff notifies obsB without self-requeue
-	local ms = trackNode(Flux.signal(1))
-	local mc = trackNode(Flux.computed(function()
+	const ms = trackNode(Flux.signal(1))
+	const mc = trackNode(Flux.computed(function()
 		return ms() * 5
 	end))
+	const mt = trackNode(Flux.signal(0))
 	local obsBSeen = 0
-	local obsB = trackNode(Flux.effect(function()
+	const obsB = trackNode(Flux.effect(function()
 		obsBSeen = mc()
 	end))
 	local effRuns = 0
-	local eff = trackNode(Flux.effect(function()
+	const eff = trackNode(Flux.effect(function()
 		effRuns += 1
-		if effRuns == 1 then
-			local _ = mc()
+		if mt() == 1 then
 			untrack(function()
 				ms:set(2)
-				local _ = mc:peek()
+				const _ = mc:peek()
 			end)
 			return
 		end
-		local _ = mc()
+		const _ = mc()
 	end))
 	flush()
-	expect(effRuns == 1 and obsBSeen == 10, "multi-observer with runningEffect marked obsB without self-requeue")
+	expect(effRuns == 1 and obsBSeen == 5, "multi-observer baseline subscribed both obsB and eff")
+	mt:set(1)
+	flush()
+	expect(effRuns == 2 and obsBSeen == 10, "multi-observer with runningEffect marked obsB without self-requeue")
 
 	e:Destroy()
 	eo1:Destroy()
@@ -7369,8 +6405,8 @@ test("notifyObservers · single and multi-observer with and without runningEffec
 end)
 
 test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -7380,31 +6416,31 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 		end
 	end)
 
-	local ctx = Flux.context("default")
+	const ctx = Flux.context("default")
 
 	-- 1. ownSlow effect wrapper creates child under ctxA outside ctxA & preserves caller ctxB across e:peek() and c:peek()
-	local effSig = trackNode(Flux.signal(1))
+	const effSig = trackNode(Flux.signal(1))
 	local effChildCtx = ""
 	local ctxEff: any = nil
 	local ctxComp: any = nil
 	ctx:provide("ctxA", function()
 		-- Signal with 2 observers inside ctx (tests L2742 h and h ~= SCOPE)
-		local s = trackNode(Flux.signal(42))
-		local c1 = trackNode(Flux.computed(function()
+		const s = trackNode(Flux.signal(42))
+		const c1 = trackNode(Flux.computed(function()
 			return s()
 		end))
 		expect(c1() == 42, "signal created inside ctx reads properly")
 
 		ctxEff = trackNode(Flux.effect(function()
-			local _ = effSig()
-			local child = trackNode(Flux.computed(function()
+			const _ = effSig()
+			const child = trackNode(Flux.computed(function()
 				effChildCtx = ctx:get()
 				return 1
 			end))
 			child()
 		end))
 		ctxComp = trackNode(Flux.computed(function()
-			local _ = effSig()
+			const _ = effSig()
 			return ctx:get()
 		end))
 	end)
@@ -7418,7 +6454,7 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 		effSig:set(3)
 		ctxEff:peek()
 		expect(ctx:get() == "ctxB", "after ctxEff:peek() outer ctxB was restored")
-		local innerCheck = trackNode(Flux.computed(function()
+		const innerCheck = trackNode(Flux.computed(function()
 			return ctx:get()
 		end))
 		expect(innerCheck() == "ctxB", "ownExtra after ctxEff:peek() remains true inside ctxB")
@@ -7428,83 +6464,92 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 	end)
 	ctxEff:Destroy()
 
-	-- 2. reconcileEffect paths: bare untrack drop, diverge-then-self-destroy, diverge-drop with sibling
+	-- 2. reconcileEffect paths: trailing drop, diverge-then-self-destroy, diverge-drop with sibling
 	local rHookCalls = 0
 	local rHookReactive = false
-	local rs1 = trackNode(Flux.signal(1))
+	const rs1 = trackNode(Flux.signal(1))
 	rs1:onUnobserved(function()
 		rHookCalls += 1
-		rHookReactive = Flux.isReactive()
+		rHookReactive = Flux.isTracking()
 	end)
-	local rs2 = trackNode(Flux.signal(2))
-	local rGate = trackNode(Flux.signal(0))
+	const rs2 = trackNode(Flux.signal(2))
+	const rGate = trackNode(Flux.signal(0))
 	local re: any = nil
 	re = trackNode(Flux.effect(function()
-		local g = rGate()
+		const g = rGate()
 		if g == 0 then
-			local _ = rs1()
+			const _ = rs1()
 		elseif g == 1 then
-			untrack() -- leaves curNode == nil while idx ~= last!
+			-- drops rs1 cleanly
 		elseif g == 2 then
-			local _ = rs2() -- diverges curNew ~= nil then self-disposes
+			const _ = rs2() -- diverges curNew ~= nil then self-disposes
 			re:Destroy()
 		end
 	end))
-	local sibSig = trackNode(Flux.signal(1))
+	const sibSig = trackNode(Flux.signal(1))
 	local sibSaw = 0
-	local sibEff = trackNode(Flux.effect(function()
+	const sibEff = trackNode(Flux.effect(function()
 		sibSaw = sibSig()
 	end))
 	flush()
-	expect(Graph.isObserved(rs1), "rs1 initially observed")
+	expect(Graph._internal.isObserved(rs1), "rs1 initially observed")
 
 	rGate:set(1)
 	flush()
 	expect(
-		not Graph.isObserved(rs1) and rHookCalls == 1 and not rHookReactive,
-		"bare-untrack reconcile cleared curNode"
+		not Graph._internal.isObserved(rs1) and rHookCalls == 1 and not rHookReactive,
+		"reconcile cleared curNode across onUnobserved"
 	)
 
 	rGate:set(0)
 	flush()
-	expect(Graph.isObserved(rs1), "rs1 re-subscribed")
+	expect(Graph._internal.isObserved(rs1), "rs1 re-subscribed")
 
 	rGate:set(2) -- re diverges onto rs2 then calls re:Destroy()
 	sibSig:set(10)
 	flush()
-	expect(not Graph.isObserved(rs1) and not Graph.isObserved(rs2) and sibSaw == 10, "diverge + self-destroy reaped")
+	expect(
+		not Graph._internal.isObserved(rs1) and not Graph._internal.isObserved(rs2) and sibSaw == 10,
+		"diverge + self-destroy reaped"
+	)
 	sibSig:set(11)
 	flush()
 	expect(sibSaw == 11, "curNew/evalNode clean after reconcileEffect self-dispose")
 
 	-- Diverge drop onto rs2 with sibling in same flush
-	local rdFlag = trackNode(Flux.signal(true))
-	local rda = trackNode(Flux.signal(1))
-	local rdb = trackNode(Flux.signal(2))
+	const rdFlag = trackNode(Flux.signal(true))
+	const rda = trackNode(Flux.signal(1))
+	const rdb = trackNode(Flux.signal(2))
 	local rdaOff = false
 	rda:onUnobserved(function()
 		rdaOff = true
 	end)
 	local rdSaw = 0
-	local rdEff = trackNode(Flux.effect(function()
+	const rdEff = trackNode(Flux.effect(function()
 		rdSaw = if rdFlag() then rda() else rdb()
 	end))
 	flush()
 	rdFlag:set(false)
 	sibSig:set(12)
 	flush()
-	expect(rdaOff and not Graph.isObserved(rda) and Graph.isObserved(rdb) and rdSaw == 2 and sibSaw == 12)
+	expect(
+		rdaOff
+			and not Graph._internal.isObserved(rda)
+			and Graph._internal.isObserved(rdb)
+			and rdSaw == 2
+			and sibSaw == 12
+	)
 
 	-- 3. rawFn active ~= runningEffect vs active == computed
-	local rawSig = trackNode(Flux.signal(1))
-	local rawGate = trackNode(Flux.signal(false))
-	local rawMid = trackNode(Flux.computed(function()
+	const rawSig = trackNode(Flux.signal(1))
+	const rawGate = trackNode(Flux.signal(false))
+	const rawMid = trackNode(Flux.computed(function()
 		return rawSig() * 10
 	end))
 	local rawEffRuns, rawEffSeen = 0, 0
-	local rawEff = trackNode(Flux.effect(function()
+	const rawEff = trackNode(Flux.effect(function()
 		rawEffRuns += 1
-		local g = rawGate()
+		const g = rawGate()
 		rawEffSeen = rawMid()
 		if g and rawEffSeen == 10 then
 			Flux.raw(function()
@@ -7519,16 +6564,16 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 	flush()
 	expect(rawEffRuns == 3 and rawEffSeen == 20, "raw() inside effect allows mid write to requeue runningEffect")
 
-	local rcSig = trackNode(Flux.signal(1))
-	local rcGate = trackNode(Flux.signal(false))
-	local rcMid = trackNode(Flux.computed(function()
+	const rcSig = trackNode(Flux.signal(1))
+	const rcGate = trackNode(Flux.signal(false))
+	const rcMid = trackNode(Flux.computed(function()
 		return rcSig() * 10
 	end))
 	local rcCompRuns = 0
-	local rcComp = trackNode(Flux.computed(function()
+	const rcComp = trackNode(Flux.computed(function()
 		rcCompRuns += 1
-		local g = rcGate()
-		local v = rcMid()
+		const g = rcGate()
+		const v = rcMid()
 		if g and v == 10 then
 			Flux.raw(function()
 				rcSig:set(2)
@@ -7537,8 +6582,8 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 		end
 		return v
 	end))
-	local rcKeep = trackNode(Flux.effect(function()
-		local _ = rcComp()
+	const rcKeep = trackNode(Flux.effect(function()
+		const _ = rcComp()
 	end))
 	flush()
 	expect(rcCompRuns == 1 and rcComp:peek() == 10, "raw() in computed baseline")
@@ -7547,23 +6592,23 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 	expect(rcCompRuns == 2 and rcComp:peek() == 10 and rcMid:peek() == 20, "raw() inside computed blocks self-dirtying")
 
 	-- 4. wrapComputedEquals evalNode during stabilize() equals(prev, v)
-	local eqSig = trackNode(Flux.signal(1))
-	local eqMid = trackNode(Flux.computed(function()
+	const eqSig = trackNode(Flux.signal(1))
+	const eqMid = trackNode(Flux.computed(function()
 		return eqSig() * 10
 	end))
 	local eqRuns = 0
-	local eqComp = trackNode(Flux.computed(function()
+	const eqComp = trackNode(Flux.computed(function()
 		eqRuns += 1
 		return eqMid()
 	end, function(prev, nxt)
 		if nxt == 20 then
 			eqSig:set(3)
-			local _ = eqMid:peek()
+			const _ = eqMid:peek()
 		end
 		return prev == nxt
 	end))
-	local eqKeep = trackNode(Flux.effect(function()
-		local _ = eqComp()
+	const eqKeep = trackNode(Flux.effect(function()
+		const _ = eqComp()
 	end))
 	flush()
 	eqSig:set(2)
@@ -7578,8 +6623,8 @@ test("ownSlow, reconcileEffect, rawFn & wrapComputedEquals evalNode", function()
 end)
 
 test("finishGoDead · live higher-height node going dead during active lower-height batch", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -7589,24 +6634,24 @@ test("finishGoDead · live higher-height node going dead during active lower-hei
 		end
 	end)
 
-	local s = trackNode(Flux.signal(1))
-	local u = trackNode(Flux.signal(1))
-	local lo = trackNode(Flux.computed(function()
+	const s = trackNode(Flux.signal(1))
+	const u = trackNode(Flux.signal(1))
+	const lo = trackNode(Flux.computed(function()
 		return s() * 10
 	end))
 	local hiRuns = 0
-	local hi = trackNode(Flux.computed(function()
+	const hi = trackNode(Flux.computed(function()
 		hiRuns += 1
 		return lo() + 1
 	end))
-	local other = trackNode(Flux.computed(function()
+	const other = trackNode(Flux.computed(function()
 		return math.abs(u()) * 2
 	end))
-	local hiEff = trackNode(Flux.effect(function()
-		local _ = hi()
+	const hiEff = trackNode(Flux.effect(function()
+		const _ = hi()
 	end))
-	local otherEff = trackNode(Flux.effect(function()
-		local _ = other()
+	const otherEff = trackNode(Flux.effect(function()
+		const _ = other()
 	end))
 	flush()
 	expect(hiRuns == 1 and hi:peek() == 11, "finishGoDead baseline")
@@ -7621,13 +6666,13 @@ test("finishGoDead · live higher-height node going dead during active lower-hei
 	expect(hi() == 31 and hiRuns == 3, "Case A: dead hi recomputed cleanly after upstream write")
 
 	-- Case B1: st <= LIVE_MAX_IDLE (hi is LIVE CLEAN, height 2) goes dead during active height-1 batch; verify `epoch += 1` (L980)
-	local hiEff2 = trackNode(Flux.effect(function()
-		local _ = hi()
+	const hiEff2 = trackNode(Flux.effect(function()
+		const _ = hi()
 	end))
 	flush() -- hi[HEIGHT] == 2, hi[STAMP] == 2 + LIVE_BASE
-	local deadSrc = trackNode(Flux.signal(1))
+	const deadSrc = trackNode(Flux.signal(1))
 	local deadXRuns = 0
-	local deadX = trackNode(Flux.computed(function()
+	const deadX = trackNode(Flux.computed(function()
 		deadXRuns += 1
 		return deadSrc() * 100
 	end))
@@ -7639,8 +6684,8 @@ test("finishGoDead · live higher-height node going dead during active lower-hei
 	expect(deadX() == 200 and deadXRuns == 2, "Case B1: finishGoDead epoch increment prevented stale epoch match")
 
 	-- Case B2: verify `node[STAMP] = epoch - 1` (L981) vs `epoch + 1` or deleted stamp assignment
-	local hiEff3 = trackNode(Flux.effect(function()
-		local _ = hi()
+	const hiEff3 = trackNode(Flux.effect(function()
+		const _ = hi()
 	end))
 	flush()
 	expect(hiRuns == 3, "hi re-observed without recomputing")
@@ -7654,16 +6699,16 @@ test("finishGoDead · live higher-height node going dead during active lower-hei
 	)
 
 	-- Case C: DEFERRED computed dropped cleanly during stabilize() evaluates fresh afterwards
-	local dCond = trackNode(Flux.signal(true))
-	local dx = trackNode(Flux.signal(1))
-	local dMid = trackNode(Flux.computed(function()
+	const dCond = trackNode(Flux.signal(true))
+	const dx = trackNode(Flux.signal(1))
+	const dMid = trackNode(Flux.computed(function()
 		return dx() * 10
 	end))
-	local dObs = trackNode(Flux.computed(function()
+	const dObs = trackNode(Flux.computed(function()
 		return if dCond() then dMid() else 0
 	end))
-	local dKeep = trackNode(Flux.effect(function()
-		local _ = dObs()
+	const dKeep = trackNode(Flux.effect(function()
+		const _ = dObs()
 	end))
 	flush()
 	dCond:set(false)
@@ -7683,8 +6728,8 @@ test("finishGoDead · live higher-height node going dead during active lower-hei
 end)
 
 test("flushRecoverFast, recover, runComputed & pull edge cases", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -7697,9 +6742,9 @@ test("flushRecoverFast, recover, runComputed & pull edge cases", function()
 	-- 1. flushRecoverFast clears anyReruns / passes when an effect runs > GUARD_PASSES (32) passes and then throws
 	local frCount = 0
 	local frMode = 0
-	local frSig = trackNode(Flux.signal(0))
-	local frEff = trackNode(Flux.effect(function()
-		local v = frSig()
+	const frSig = trackNode(Flux.signal(0))
+	const frEff = trackNode(Flux.effect(function()
+		const v = frSig()
 		if frMode == 1 then
 			if v < 35 then
 				frSig:set(v + 1)
@@ -7721,58 +6766,59 @@ test("flushRecoverFast, recover, runComputed & pull edge cases", function()
 	-- If flushRecoverFast did not reset passes = 0 / clearRerunState(), running 75 more passes hits GUARD_PASSES / RERUN_LIMIT sooner or carries stale cycles[frEff]
 	frMode = 2
 	frSig:set(0)
-	local warnings = env.warnings(flush)
+	const warnings = env.warnings(flush)
 	expect(#warnings == 0 and frCount == 76, "flushRecoverFast reset anyReruns/cycles and passes")
 	frEff:Destroy()
 
-	-- 2. recover: bare untrack() throw, diverge-throw with sibling, live computed self-disposing sole obs then throw, ctx throw
-	local us = trackNode(Flux.signal(0))
-	local uEff = trackNode(Flux.effect(function()
+	-- 2. recover: untrack(fn) throw, diverge-throw with sibling, live computed self-disposing sole obs then throw, ctx throw
+	const us = trackNode(Flux.signal(0))
+	const uEff = trackNode(Flux.effect(function()
 		if us() == 1 then
-			untrack()
-			error("untrack-throw", 0)
+			untrack(function()
+				error("untrack-throw", 0)
+			end)
 		end
 	end))
 	flush()
 	us:set(1)
-	local uWarns = env.warnings(flush)
-	expect(#uWarns == 1, "recover captured error thrown after bare untrack()")
+	const uWarns = env.warnings(flush)
+	expect(#uWarns == 1, "recover captured error thrown inside untrack(fn)")
 	uEff:Destroy()
 
 	-- Diverge then throw alongside sibling effect
-	local ds1 = trackNode(Flux.signal(1))
-	local ds2 = trackNode(Flux.signal(2))
-	local dFlip = trackNode(Flux.signal(false))
-	local sibS = trackNode(Flux.signal(1))
+	const ds1 = trackNode(Flux.signal(1))
+	const ds2 = trackNode(Flux.signal(2))
+	const dFlip = trackNode(Flux.signal(false))
+	const sibS = trackNode(Flux.signal(1))
 	local sibSeen = 0
-	local dErrEff = trackNode(Flux.effect(function()
+	const dErrEff = trackNode(Flux.effect(function()
 		if dFlip() then
-			local _ = ds2()
+			const _ = ds2()
 			error("div-throw", 0)
 		end
-		local _ = ds1()
+		const _ = ds1()
 	end))
-	local dSibEff = trackNode(Flux.effect(function()
+	const dSibEff = trackNode(Flux.effect(function()
 		sibSeen = sibS()
 	end))
 	flush()
 	dFlip:set(true)
 	sibS:set(9)
-	local divWarns = env.warnings(flush)
+	const divWarns = env.warnings(flush)
 	expect(
-		#divWarns == 1 and sibSeen == 9 and Graph.isObserved(ds2) and not Graph.isObserved(ds1),
+		#divWarns == 1 and sibSeen == 9 and Graph._internal.isObserved(ds2) and not Graph._internal.isObserved(ds1),
 		"recover reconciled deps up to throw, cleared curNew & ran sibling"
 	)
 	dErrEff:Destroy()
 	sibS:set(10)
 	flush()
-	expect(sibSeen == 10 and Graph.isObserved(sibS), "curNew/state clean after recover")
+	expect(sibSeen == 10 and Graph._internal.isObserved(sibS), "curNew/state clean after recover")
 	dSibEff:Destroy()
 
 	-- Live computed destroys its own sole observer then throws during stabilize() -> warns as unhandled
-	local soTrig = trackNode(Flux.signal(false))
+	const soTrig = trackNode(Flux.signal(false))
 	local soEff: any = nil
-	local soComp = trackNode(Flux.computed(function()
+	const soComp = trackNode(Flux.computed(function()
 		if soTrig() then
 			if soEff then
 				soEff:Destroy()
@@ -7786,20 +6832,20 @@ test("flushRecoverFast, recover, runComputed & pull edge cases", function()
 	end))
 	flush()
 	soTrig:set(true)
-	local orphanWarns = env.warnings(flush)
+	const orphanWarns = env.warnings(flush)
 	expect(#orphanWarns >= 1, "recover warned when throwing computed had lost its observers")
 
 	-- Recover inside nested flush with Context preserves pCtx/pExtra for sibling effect
-	local ctx = Flux.context("def")
-	local innerFail = trackNode(Flux.signal(false))
-	local innerEff = trackNode(Flux.effect(function()
+	const ctx = Flux.context("def")
+	const innerFail = trackNode(Flux.signal(false))
+	const innerEff = trackNode(Flux.effect(function()
 		if innerFail() then
 			error("inner-ctx-boom", 0)
 		end
 	end))
 	local sibCtxSaw = ""
-	local sibTrig = trackNode(Flux.signal(0))
-	local sibCtxEff = trackNode(Flux.effect(function()
+	const sibTrig = trackNode(Flux.signal(0))
+	const sibCtxEff = trackNode(Flux.effect(function()
 		if sibTrig() == 1 then
 			sibCtxSaw = ctx:get()
 		end
@@ -7808,27 +6854,27 @@ test("flushRecoverFast, recover, runComputed & pull edge cases", function()
 	ctx:provide("outer", function()
 		innerFail:set(true)
 		sibTrig:set(1)
-		local cw = env.warnings(flush)
+		const cw = env.warnings(flush)
 		expect(#cw == 1, "nested flush error suppressed cleanly")
 		expect(ctx:get() == "outer", "nested flush preserved outer context")
 	end)
-	expect(sibCtxSaw == "outer", "sibling effect in flush after recover still saw outer context")
+	expect(sibCtxSaw == "def", "root sibling effect in flush after recover sees root default")
 	innerEff:Destroy()
 	sibCtxEff:Destroy()
 
 	-- 3. runComputed dead pull inside withOwner & bare untrack, plus ERRORED live computed inside bare untrack
-	local ext = trackNode(Flux.scope(function() end))
-	local rcDeadTrig = trackNode(Flux.signal(1))
+	const ext = trackNode(Flux.scope(function() end))
+	const rcDeadTrig = trackNode(Flux.signal(1))
 	local rcChildClean, rcPostClean = 0, 0
-	local rcDead = trackNode(Flux.computed(function()
-		local v = rcDeadTrig()
-		local rcChild = Flux.computed(function()
+	const rcDead = trackNode(Flux.computed(function()
+		const v = rcDeadTrig()
+		const rcChild = Flux.computed(function()
 			Flux.cleanup(function()
 				rcChildClean += 1
 			end)
 			return v
 		end)
-		local _ = rcChild()
+		const _ = rcChild()
 		return v * 2
 	end))
 	Flux.withOwner(ext, function()
@@ -7843,58 +6889,37 @@ test("flushRecoverFast, recover, runComputed & pull edge cases", function()
 	rcDead:Destroy()
 	expect(rcChildClean == 1, "rcDead:Destroy() disposed rcDead's child")
 
-	-- Pull dead computed calling bare untrack() from top-level, then create child at top level -> susp cleared
-	local buTrig = trackNode(Flux.signal(1))
-	local buChildClean = 0
-	local buComp = trackNode(Flux.computed(function()
-		local v = buTrig()
-		untrack()
-		Flux.cleanup(function()
-			buChildClean += 1
-		end)
-		return v
-	end))
-	expect(buComp() == 1, "bare untrack inside top-level dead computed")
-	local afterChildClean = 0
-	expectError(function()
-		Flux.cleanup(function()
-			afterChildClean += 1
-		end)
-	end, "outside a reactive owner")
-	expect(buChildClean == 0 and afterChildClean == 0, "susp was cleared after top-level runComputed")
-	buComp:Destroy()
-	expect(buChildClean == 1, "buComp:Destroy() ran buComp's cleanup")
-
-	-- Live ERRORED computed read inside bare untrack() & raw() of effect must rethrow cached error without re-running
-	local leTrig = trackNode(Flux.signal(false))
+	-- Live ERRORED computed read inside untrack(fn) & raw() of effect must rethrow cached error without re-running
+	const leTrig = trackNode(Flux.signal(false))
 	local leRuns = 0
-	local leErrComp = trackNode(Flux.computed(function()
+	const leErrComp = trackNode(Flux.computed(function()
 		leRuns += 1
 		if leTrig() then
 			error("cached-err", 0)
 		end
 		return 7
 	end))
-	local leKeep = trackNode(Flux.effect(function()
+	const leKeep = trackNode(Flux.effect(function()
 		pcall(leErrComp)
 	end))
 	flush() -- leErrComp is now live & observed by leKeep
 	leTrig:set(true)
 	env.warnings(flush) -- stabilize() marks live leErrComp ERRORED
-	local leRunsAfterErr = leRuns
+	const leRunsAfterErr = leRuns
 	local caughtMsg, caughtRawMsg = "", ""
-	local leReader = trackNode(Flux.effect(function()
+	const leReader = trackNode(Flux.effect(function()
 		Flux.raw(function()
-			local ok, err = pcall(leErrComp)
+			const ok, err = pcall(leErrComp)
 			if not ok then
 				caughtRawMsg = tostring(err)
 			end
 		end)
-		untrack()
-		local ok, err = pcall(leErrComp)
-		if not ok then
-			caughtMsg = tostring(err)
-		end
+		untrack(function()
+			const ok, err = pcall(leErrComp)
+			if not ok then
+				caughtMsg = tostring(err)
+			end
+		end)
 	end))
 	flush()
 	expect(
@@ -7908,8 +6933,8 @@ test("flushRecoverFast, recover, runComputed & pull edge cases", function()
 end)
 
 test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIter & goLiveIter", function()
-	local nodes: { any } = {}
-	local function trackNode<T>(x: T): T
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
 		table.insert(nodes, x)
 		return x
 	end
@@ -7920,36 +6945,36 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 	end)
 
 	-- 1. pullDeadIter (depth 138): math.abs head + extra trailing source s2 on top node
-	local s0 = trackNode(Flux.signal(1))
-	local s2 = trackNode(Flux.signal(10))
+	const s0 = trackNode(Flux.signal(1))
+	const s2 = trackNode(Flux.signal(10))
 	local headRuns = 0
 	local cur: any = trackNode(Flux.computed(function()
 		headRuns += 1
 		return math.abs(s0())
 	end))
 	for _ = 2, 137 do
-		local prev = cur
+		const prev = cur
 		cur = trackNode(Flux.computed(function()
 			return prev() + 1
 		end))
 	end
 	local topDeadRuns = 0
-	local topPrev = cur
-	local topDead = trackNode(Flux.computed(function()
+	const topPrev = cur
+	const topDead = trackNode(Flux.computed(function()
 		topDeadRuns += 1
 		return topPrev() + s2()
 	end))
 
 	-- Reader checks r1(), topDead(), r2() to verify pNode restoration (L1876)
-	local r1 = trackNode(Flux.signal(1))
-	local r2 = trackNode(Flux.signal(100))
+	const r1 = trackNode(Flux.signal(1))
+	const r2 = trackNode(Flux.signal(100))
 	local rCompRuns = 0
-	local rComp = trackNode(Flux.computed(function()
+	const rComp = trackNode(Flux.computed(function()
 		rCompRuns += 1
 		return r1() + topDead() + r2()
 	end))
 	local rEffSeen = 0
-	local rEff = trackNode(Flux.effect(function()
+	const rEff = trackNode(Flux.effect(function()
 		rEffSeen = rComp()
 	end))
 	flush()
@@ -7971,16 +6996,16 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 	expect(rCompRuns == 2 and rEffSeen == 1 + (5 + 136 + 20) + 200, "rComp still tracked r2 after pullDeadIter")
 
 	-- Deep dead chain reading a LIVE dirty computed mid-batch (L1849 s[OBSERVERS])
-	local lmSig = trackNode(Flux.signal(1))
-	local lmLive = trackNode(Flux.computed(function()
+	const lmSig = trackNode(Flux.signal(1))
+	const lmLive = trackNode(Flux.computed(function()
 		return lmSig() * 10
 	end))
-	local lmKeep = trackNode(Flux.effect(function()
-		local _ = lmLive()
+	const lmKeep = trackNode(Flux.effect(function()
+		const _ = lmLive()
 	end))
 	local lmChain: any = lmLive
 	for _ = 1, 136 do
-		local prev = lmChain
+		const prev = lmChain
 		lmChain = trackNode(Flux.computed(function()
 			return prev() + 1
 		end))
@@ -7993,35 +7018,35 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 	lmKeep:Destroy()
 
 	-- 2. settleIter (depth 138 live chain): pNode restore & error propagation (st == ERRORED)
-	local ls = trackNode(Flux.signal(1))
-	local throwAt5 = trackNode(Flux.signal(false))
+	const ls = trackNode(Flux.signal(1))
+	const throwAt5 = trackNode(Flux.signal(false))
 	local lcur: any = trackNode(Flux.computed(function()
-		local v = ls()
+		const v = ls()
 		if throwAt5() and v == 5 then
 			error("deep-live-err", 0)
 		end
 		return v
 	end))
 	for _ = 2, 138 do
-		local prev = lcur
+		const prev = lcur
 		lcur = trackNode(Flux.computed(function()
 			return prev() + 1
 		end))
 	end
-	local sr1 = trackNode(Flux.signal(1))
-	local sr2 = trackNode(Flux.signal(10))
+	const sr1 = trackNode(Flux.signal(1))
+	const sr2 = trackNode(Flux.signal(10))
 	local lKeepOk, lKeepVal = true, 0
-	local lKeep = trackNode(Flux.effect(function()
+	const lKeep = trackNode(Flux.effect(function()
 		lKeepOk, lKeepVal = pcall(lcur)
 	end))
 	local srCompRuns = 0
-	local srComp = trackNode(Flux.computed(function()
+	const srComp = trackNode(Flux.computed(function()
 		srCompRuns += 1
 		return sr1() + lcur() + sr2()
 	end))
 	local srSeen = 0
-	local srKeep = trackNode(Flux.effect(function()
-		local ok, v = pcall(srComp)
+	const srKeep = trackNode(Flux.effect(function()
+		const ok, v = pcall(srComp)
 		if ok then
 			srSeen = v
 		end
@@ -8043,7 +7068,7 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 	env.warnings(flush)
 	expect(not lKeepOk, "deep live chain errored")
 	sr1:set(3) -- dirty srComp; reading srComp pulls lcur which is ERRORED
-	local okErr = pcall(srComp)
+	const okErr = pcall(srComp)
 	expect(not okErr, "settleIter preserved ERRORED error cleanly")
 	flush()
 	throwAt5:set(false)
@@ -8054,17 +7079,17 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 	srKeep:Destroy()
 
 	-- 3. raiseVisit & raiseIter: single & multi-observer cycle cleanup + valid subsequent height raise + mid-batch stamp reset
-	local function testRaiseCase(deep: boolean)
-		local label = if deep then "deep" else "shallow"
-		local cycGate = trackNode(Flux.signal(0))
-		local base = trackNode(Flux.signal(1))
+	const function testRaiseCase(deep: boolean)
+		const label = if deep then "deep" else "shallow"
+		const cycGate = trackNode(Flux.signal(0))
+		const base = trackNode(Flux.signal(1))
 		-- Build bottom chain of height `chainLen` so when cycHead subscribes to tail, tail triggers raiseVisit / raiseIter
 		local tail: any = trackNode(Flux.computed(function()
 			return base()
 		end))
-		local chainLen = if deep then 135 else 2
+		const chainLen = if deep then 135 else 2
 		for _ = 2, chainLen do
-			local prev = tail
+			const prev = tail
 			tail = trackNode(Flux.computed(function()
 				return prev() + 1
 			end))
@@ -8073,7 +7098,7 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 		local cycA: any = nil
 		local cycB: any = nil
 		cycA = trackNode(Flux.computed(function()
-			local g = cycGate()
+			const g = cycGate()
 			if g == 1 then
 				return cycB() + 1
 			elseif g == 2 then
@@ -8082,9 +7107,9 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 			return 1
 		end))
 		local upChain: any = cycA
-		local upLen = if deep then 132 else 0
+		const upLen = if deep then 132 else 0
 		for _ = 1, upLen do
-			local prev = upChain
+			const prev = upChain
 			upChain = trackNode(Flux.computed(function()
 				return prev() + 1
 			end))
@@ -8093,14 +7118,14 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 		cycB = trackNode(Flux.computed(function()
 			return upChain() + 1
 		end))
-		local extraObs = trackNode(Flux.computed(function()
+		const extraObs = trackNode(Flux.computed(function()
 			return upChain() + 2
 		end))
-		local topA = trackNode(Flux.computed(function()
+		const topA = trackNode(Flux.computed(function()
 			return cycB() + extraObs()
 		end))
 		local topOk, topErr: any = true, nil
-		local eTop = trackNode(Flux.effect(function()
+		const eTop = trackNode(Flux.effect(function()
 			topOk, topErr = pcall(topA)
 		end))
 		flush()
@@ -8116,8 +7141,8 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 
 		-- Immediately perform valid height raise on the same nodes (g == 2 -> reads tall chain tail) -> must succeed!
 		cycGate:set(2)
-		local okWarns = env.warnings(flush)
-		local expectedUp = 1 + (chainLen - 1) + 100 + upLen
+		const okWarns = env.warnings(flush)
+		const expectedUp = 1 + (chainLen - 1) + 100 + upLen
 		expect(
 			#okWarns == 0 and topOk and topA() == (expectedUp + 1) + (expectedUp + 2),
 			`{label} raise succeeded after cycle cleanup`
@@ -8126,28 +7151,28 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 		-- Mid-batch height raise of a clean node (L518 / L580 node[STAMP] = h + LIVE_BASE):
 		-- Create fresh clean chain `x` (initially height 1 -> gate reads tall after raise) during a batch
 		eTop:Destroy()
-		local rSig = trackNode(Flux.signal(1))
+		const rSig = trackNode(Flux.signal(1))
 		local tall: any = trackNode(Flux.computed(function()
 			return rSig() * 10
 		end))
 		for _ = 2, (if deep then 136 else 4) do
-			local prev = tall
+			const prev = tall
 			tall = trackNode(Flux.computed(function()
 				return prev() + 1
 			end))
 		end
-		local xGate = trackNode(Flux.signal(false))
-		local xMid = trackNode(Flux.computed(function()
+		const xGate = trackNode(Flux.signal(false))
+		const xMid = trackNode(Flux.computed(function()
 			return if xGate() then tall() else rSig()
 		end))
-		local xTop = trackNode(Flux.computed(function()
+		const xTop = trackNode(Flux.computed(function()
 			return xMid() + 1000
 		end))
-		local xKeep = trackNode(Flux.effect(function()
-			local _ = xTop()
+		const xKeep = trackNode(Flux.effect(function()
+			const _ = xTop()
 		end))
-		local tKeep = trackNode(Flux.effect(function()
-			local _ = tall()
+		const tKeep = trackNode(Flux.effect(function()
+			const _ = tall()
 		end))
 		flush()
 
@@ -8155,7 +7180,7 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 		xGate:set(true)
 		flush()
 		rSig:set(2)
-		local val = xTop()
+		const val = xTop()
 		expect(val == 20 + ((if deep then 136 else 4) - 1) + 1000, `{label} xTop settled cleanly after height raise`)
 		flush()
 		xKeep:Destroy()
@@ -8165,9 +7190,9 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 	testRaiseCase(true)
 
 	-- 4. goLiveIter (depth 138): signal hook firing + multi-source at depth 135 + height raise + goDead cleanup
-	local glSig = trackNode(Flux.signal(7))
-	local glSig2 = trackNode(Flux.signal(3))
-	local glHookLog = {}
+	const glSig = trackNode(Flux.signal(7))
+	const glSig2 = trackNode(Flux.signal(3))
+	const glHookLog = {}
 	glSig:onObserved(function()
 		table.insert(glHookLog, "on")
 	end)
@@ -8180,7 +7205,7 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 		return glSig()
 	end))
 	for _ = 2, 134 do
-		local prev = aChain
+		const prev = aChain
 		aChain = trackNode(Flux.computed(function()
 			return prev() + 1
 		end))
@@ -8189,35 +7214,3255 @@ test("deep iterative traversals · pullDeadIter, settleIter, raiseVisit/raiseIte
 		return glSig2()
 	end))
 	for _ = 2, 10 do
-		local prev = bChain
+		const prev = bChain
 		bChain = trackNode(Flux.computed(function()
 			return prev() + 1
 		end))
 	end
 	-- Multi-source dead computed combining bChain (low) then aChain (tall -> triggers sh >= p[HEIGHT] height raise!)
-	local combo = trackNode(Flux.computed(function()
+	const combo = trackNode(Flux.computed(function()
 		return bChain() + aChain()
 	end))
 	local glCur: any = combo
 	for _ = 1, 5 do
-		local prev = glCur
+		const prev = glCur
 		glCur = trackNode(Flux.computed(function()
 			return prev() + 1
 		end))
 	end
-	expect(not Graph.isObserved(glSig) and #glHookLog == 0, "goLiveIter initially dead")
+	expect(not Graph._internal.isObserved(glSig) and #glHookLog == 0, "goLiveIter initially dead")
 	local glSeen = 0
-	local glEff = trackNode(Flux.effect(function()
+	const glEff = trackNode(Flux.effect(function()
 		glSeen = glCur()
 	end))
 	flush()
 	expect(
-		Graph.isObserved(glSig) and #glHookLog == 1 and glHookLog[1] == "on" and glSeen == (3 + 9) + (7 + 133) + 5,
+		Graph._internal.isObserved(glSig)
+			and #glHookLog == 1
+			and glHookLog[1] == "on"
+			and glSeen == (3 + 9) + (7 + 133) + 5,
 		"goLiveIter subscribed deep DAG, fired hook, and raised height"
 	)
 	glEff:Destroy()
 	expect(
-		not Graph.isObserved(glSig) and #glHookLog == 2 and glHookLog[2] == "off",
+		not Graph._internal.isObserved(glSig) and #glHookLog == 2 and glHookLog[2] == "off",
 		"goDeadIter unsubscribed deep DAG and fired unobserved hook"
 	)
 end)
+
+test(
+	"graph 0.6 · unfail reset, selfDirty RERUN_LIMIT, multi-return provide, debug.info, here, and offDestroy",
+	function()
+		-- 1. unfail resets on new ~= prevVal + re-fail/same-val recovery + disposeOne on failed computed
+		const gate = Flux.signal("ok1")
+		const comp = Flux.computed(function()
+			const g = gate()
+			if g == "boom" then
+				error("comp-boom", 0)
+			end
+			return if g == "ok2" then 200 else 100
+		end)
+		local downRuns, downOk, downVal = 0, true, 0
+		const down = Flux.computed(function()
+			downRuns += 1
+			return comp() + 1
+		end)
+		const keep = Flux.effect(function()
+			downOk, downVal = pcall(down)
+		end)
+		flush()
+		expect(downOk and downVal == 101 and downRuns == 1, "unfail reset baseline")
+
+		gate:set("boom")
+		env.warnings(flush)
+		expect(not downOk, "first error observed")
+
+		gate:set("ok2") -- recovers with new (200) ~= prevVal (100): clears failed entry and propagates 201
+		flush()
+		expect(downOk and downVal == 201 and downRuns == 3, "recovered with new ~= prevVal cleanly")
+
+		gate:set("boom") -- fails again from 200
+		env.warnings(flush)
+		expect(not downOk, "second failure observed")
+
+		gate:set("ok2") -- recovers with new (200) == prevVal (200): must still unfail & heal downstream
+		flush()
+		expect(downOk and downVal == 201 and downRuns == 5, "recovered with same value after prior new~=prevVal reset")
+
+		-- disposeOne on a failed computed cleans nFailed / slowCommit without breaking subsequent same-value runs
+		const dispGate = Flux.signal(true)
+		const dispFail = Flux.computed(function()
+			if dispGate() then
+				error("dispose-fail", 0)
+			end
+			return 1
+		end)
+		const dispKeep = Flux.effect(function()
+			pcall(dispFail)
+		end)
+		env.warnings(flush)
+		dispFail:Destroy()
+		dispKeep:Destroy()
+		gate:set("ok1")
+		flush()
+		expect(downOk and downVal == 101, "downstream unaffected after disposing an errored sibling computed")
+		keep:Destroy()
+		comp:Destroy()
+		down:Destroy()
+		gate:Destroy()
+		dispGate:Destroy()
+
+		-- 2. selfDirty pulled computed enforces RERUN_LIMIT
+		const loopSig = Flux.signal(0)
+		const loopComp = Flux.computed(function()
+			const v = loopSig()
+			loopSig:set(v + 1)
+			return v
+		end)
+		expectError(function()
+			loopComp()
+		end, "cyclic or unstable computed")
+		loopComp:Destroy()
+		loopSig:Destroy()
+
+		-- 3. Context:provide preserves multi-return values (including intermediate nil)
+		const ctx = Flux.context("default")
+		const r1, r2, r3, r4 = ctx:provide("custom", function()
+			expect(ctx:get() == "custom", "context active during multi-return provide")
+			return 10, nil, ctx:get(), true
+		end)
+		expect(r1 == 10 and r2 == nil and r3 == "custom" and r4 == true, "Context:provide preserved 4 return values")
+		expect(ctx:get() == "default", "Context:provide restored previous context")
+
+		-- 4. debug.info on context-captured effect points to user function (no ownSlow closure wrapper)
+		const thisSource = debug.info(1, "s")
+		local capturedEff: any = nil
+		ctx:provide("eff-ctx", function()
+			local seenCtx
+			capturedEff = Flux.effect(function()
+				seenCtx = ctx:get()
+			end)
+			flush()
+			expect(seenCtx == "eff-ctx", "context-captured effect still sees provided context")
+		end)
+		const innerEff = rawget(capturedEff :: any, 1)
+		expect(
+			debug.info(innerEff[1], "s") == thisSource,
+			"context-captured effect keeps user fn identity for debug.info"
+		)
+		capturedEff:Destroy()
+
+		-- 5. Flux.here() runs inside captured owner while alive and becomes a no-op after owner Destroy()
+		local hereRan, cleanedCount = 0, 0
+		local ownerFn: any = nil
+		const sHere = Flux.scope(function()
+			ownerFn = Flux.here()
+		end)
+		ownerFn(function()
+			hereRan += 1
+			Flux.cleanup(function()
+				cleanedCount += 1
+			end)
+		end)
+		expect(hereRan == 1 and cleanedCount == 0, "here() attached cleanup to live owner")
+		sHere:Destroy()
+		expect(cleanedCount == 1, "owner Destroy ran here()-attached cleanup")
+		ownerFn(function()
+			hereRan += 1
+		end)
+		expect(hereRan == 1, "here() is a no-op after owner is destroyed")
+
+		-- 6. Graph._internal.offDestroy detaches single callback while leaving siblings intact
+		const log = {}
+		const n1 = Flux.signal(1)
+		const fnA = function(oldVal)
+			table.insert(log, `A:{oldVal}`)
+		end
+		const fnB = function(oldVal)
+			table.insert(log, `B:{oldVal}`)
+		end
+		n1:onDestroy(fnA)
+		n1:onDestroy(fnB)
+		Graph._internal.offDestroy(n1, fnA)
+		n1:Destroy()
+		expect(#log == 1 and log[1] == "B:1", "offDestroy removed fnA from signal while running fnB")
+
+		const cLog = {}
+		const cNode = Flux.computed(function()
+			return 7
+		end)
+		const _ = cNode()
+		const cA = function()
+			table.insert(cLog, "A")
+		end
+		const cB = function()
+			table.insert(cLog, "B")
+		end
+		cNode:onDestroy(cA)
+		cNode:onDestroy(cB)
+		Graph._internal.offDestroy(cNode, cA)
+		cNode:Destroy()
+		expect(#cLog == 1 and cLog[1] == "B", "offDestroy removed cA from computed while running cB")
+	end
+)
+
+test(
+	"graph · re-entrant signal disposal, nested throwing effect selfWritten, Clean proxies, and root bindContext",
+	function()
+		-- 1. Re-entrant signal disposal inside owned cleanup and onDestroy does not underflow liveHooks/liveSigEquals or double-run onDestroy
+		local eqRuns = 0
+		const sig = Flux.signal(1, function(a, b)
+			eqRuns += 1
+			return a == b
+		end)
+		local destroyRuns = 0
+		sig:onObserved(function() end)
+		sig:onUnobserved(function() end)
+		Flux.withOwner(sig, function()
+			Flux.cleanup(function()
+				sig:Destroy()
+			end)
+		end)
+		sig:onDestroy(function()
+			destroyRuns += 1
+			sig:Destroy()
+		end)
+		sig:Destroy()
+		sig:Destroy()
+		expect(destroyRuns == 1, "re-entrant signal disposal runs onDestroy exactly once")
+
+		-- Verify liveSigEquals and liveHooks remain balanced (subsequent equals and hooks still fire)
+		local eqAfter = 0
+		const sig2 = Flux.signal(1, function(a, b)
+			eqAfter += 1
+			return a == b
+		end)
+		local obs2 = 0
+		sig2:onObserved(function()
+			obs2 += 1
+		end)
+		const watcher = Flux.effect(function()
+			sig2()
+		end)
+		flush()
+		sig2(1)
+		expect(
+			obs2 == 1 and eqAfter >= 1,
+			`hooks and custom equals stay active after signal disposal (obs2={obs2}, eqAfter={eqAfter})`
+		)
+		watcher:Destroy()
+		sig2:Destroy()
+
+		-- 2. Nested throwing effect via pcall(inner:get()) preserves outer selfWritten state
+		const depA = Flux.signal(0)
+		const depB = Flux.signal(0)
+		local innerRuns = 0
+		const innerThrow = Flux.effect(function()
+			innerRuns += 1
+			const b = depB()
+			if b < 10 then
+				depB(b + 1)
+				error("inner effect boom", 0)
+			end
+		end)
+		local outerRuns = 0
+		const outer = Flux.effect(function()
+			outerRuns += 1
+			const a = depA()
+			if a == 0 then
+				depA(1)
+			end
+			pcall(function()
+				innerThrow:get()
+			end)
+		end)
+		const warned = env.warnings(flush)
+		expect(#warned >= 0, "flush completes cleanly after caught inner effect error")
+		expect(outerRuns == 2, `outer selfWritten requeue preserved after nested throwing effect (got {outerRuns})`)
+		expect(depA:peek() == 1, "outer ran second pass with depA == 1")
+		outer:Destroy()
+		innerThrow:Destroy()
+
+		-- Also verify when outer did NOT self-write, a throwing inner that self-wrote does NOT spuriously requeue outer
+		const depC = Flux.signal(0)
+		const depD = Flux.signal(0)
+		const innerSelfThrow = Flux.effect(function()
+			const d = depD()
+			depD(d + 1)
+			error("inner self boom", 0)
+		end)
+		local outerCleanRuns = 0
+		const outerClean = Flux.effect(function()
+			outerCleanRuns += 1
+			depC()
+			pcall(function()
+				innerSelfThrow:get()
+			end)
+		end)
+		env.warnings(flush)
+		expect(
+			outerCleanRuns == 1,
+			`throwing inner selfWritten does not spuriously requeue outer (got {outerCleanRuns})`
+		)
+		outerClean:Destroy()
+		innerSelfThrow:Destroy()
+		depA:Destroy()
+		depB:Destroy()
+		depC:Destroy()
+		depD:Destroy()
+
+		-- 3. Clean.isCleanable on throwing-__index proxies and Clean.clean on throwing RBXScriptConnection
+		const throwingMT = {
+			__index = function(_self, key)
+				error(`missing key {tostring(key)}`, 0)
+			end,
+		}
+		const strictProxy = setmetatable({}, throwingMT)
+		local arrayRan = 0
+		const arrayProxy = setmetatable({
+			function()
+				arrayRan += 1
+			end,
+		}, throwingMT)
+		local destroyRan = 0
+		const destroyProxy = setmetatable({
+			destroy = function()
+				destroyRan += 1
+			end,
+		}, throwingMT)
+		expect(
+			not Graph._internal.isCleanable(strictProxy),
+			"strict throwing-__index proxy is not cleanable and does not throw"
+		)
+		expect(Graph._internal.isCleanable(arrayProxy), "array-backed strict proxy is cleanable")
+		expect(Graph._internal.isCleanable(destroyProxy), "destroy-method strict proxy is cleanable")
+		Flux.dispose(arrayProxy)
+		Flux.dispose(destroyProxy)
+		expect(arrayRan == 1 and destroyRan == 1, "arrayProxy and destroyProxy dispose cleanly")
+
+		if not env.IS_ROBLOX then
+			const badConn = setmetatable({
+				Connected = true,
+				Disconnect = function()
+					error("disconnect boom", 0)
+				end,
+			}, { __type = "RBXScriptConnection" })
+			const connWarned = env.warnings(function()
+				Flux.dispose(badConn)
+			end)
+			expect(
+				#connWarned == 1 and string.find(connWarned[1], "disconnect boom", 1, true) ~= nil,
+				"throwing RBXScriptConnection:Disconnect is warned cleanly"
+			)
+		end
+
+		-- 4. bindContext at root (curCtx == nil) preserves root defaults against later caller provide
+		const ctx = Flux.context("root-default")
+		const rootBound = Flux.bindContext(function()
+			return ctx:get()
+		end)
+		expect(rootBound() == "root-default", "root-bound fn sees default when no provide is active")
+		const isolated = ctx:provide("later", rootBound)
+		expect(isolated == "root-default", "root-bound fn preserves root defaults inside caller provide")
+	end
+)
+
+test("Flux.isTracking and Flux.isReactive distinguish execution tracking from reactive sources", function()
+	const sig = Flux.signal(1)
+	const comp = Flux.computed(function()
+		return sig() * 2
+	end)
+	const getter = function()
+		return sig()
+	end
+	expect(not Flux.isTracking(), "isTracking is false outside tracked computation")
+	expect(Flux.isReactive(sig), "isReactive is true for Signal")
+	expect(Flux.isReactive(comp), "isReactive is true for computed Node")
+	expect(Flux.isReactive(getter), "isReactive is true for getter function")
+	expect(not Flux.isReactive(123), "isReactive is false for numbers")
+	expect(not Flux.isReactive("hello"), "isReactive is false for strings")
+	expect(not Flux.isReactive({}), "isReactive is false for plain tables")
+	expect(not Flux.isReactive(nil), "isReactive is false for nil")
+
+	local insideComp = false
+	local insideUntrack = true
+	const checkNode = Flux.computed(function()
+		insideComp = Flux.isTracking()
+		insideUntrack = Flux.untrack(function()
+			return Flux.isTracking()
+		end)
+		return sig()
+	end)
+	expect(checkNode() == 1, "checkNode reads sig")
+	expect(insideComp == true and insideUntrack == false, "isTracking tracks computed body and pauses inside untrack")
+
+	checkNode:Destroy()
+	comp:Destroy()
+	sig:Destroy()
+end)
+
+test("getter · signal and computed slot hits, dedup and dead/dirty pulls", function()
+	const nodes: { any } = {}
+	const function trackNode<T>(x: T): T
+		table.insert(nodes, x)
+		return x
+	end
+	sert.defer(function()
+		for i = #nodes, 1, -1 do
+			(nodes[i] :: any):Destroy()
+		end
+	end)
+
+	-- 1. Signal getter advances curIdx on matching slot so dropping a trailing dep triggers reconcile properly
+	const s1 = trackNode(Flux.signal(1))
+	const s2 = trackNode(Flux.signal(10))
+	const drop2 = trackNode(Flux.signal(false))
+	const g1 = Flux.getter(s1)
+	const g2 = Flux.getter(s2)
+	local sgRuns, sgVal = 0, 0
+	const sgEff = trackNode(Flux.effect(function()
+		sgRuns += 1
+		sgVal = g1() + if drop2() then 0 else g2()
+	end))
+	flush()
+	expect(sgRuns == 1 and sgVal == 11, "signal getter initial")
+	drop2:set(true)
+	flush()
+	expect(
+		sgRuns == 2 and sgVal == 1 and not Graph._internal.isObserved(s2),
+		"signal getter slot hit allowed trailing dep drop"
+	)
+	s1:set(5)
+	flush()
+	expect(sgRuns == 3 and sgVal == 5, "kept s1 getter triggers effect")
+
+	-- 2. Computed getter slot advance, dedup, dead clean skip, and dead dirty pull
+	const cBase = trackNode(Flux.signal(2))
+	local cRuns = 0
+	const comp = trackNode(Flux.computed(function()
+		cRuns += 1
+		return cBase() * 10
+	end))
+	const gc = Flux.getter(comp)
+	const cDrop = trackNode(Flux.signal(false))
+	local cgRuns, cgVal = 0, 0
+	const cgEff = trackNode(Flux.effect(function()
+		cgRuns += 1
+		cgVal = gc() + gc() + if cDrop() then 0 else g2()
+	end))
+	flush()
+	expect(cgRuns == 1 and cgVal == 50 and cRuns == 1, "computed getter live dedup initial")
+	cDrop:set(true)
+	flush()
+	expect(
+		cgRuns == 2 and cgVal == 40 and not Graph._internal.isObserved(s2),
+		"computed getter slot hit allowed trailing dep drop"
+	)
+	cBase:set(3)
+	flush()
+	expect(cgRuns == 3 and cgVal == 60 and cRuns == 2, "computed getter tracked upstream changes")
+	cgEff:Destroy()
+	sgEff:Destroy()
+
+	const dSrc = trackNode(Flux.signal(4))
+	local dCompRuns = 0
+	const dComp = trackNode(Flux.computed(function()
+		dCompRuns += 1
+		return dSrc() * 3
+	end))
+	const gd = Flux.getter(dComp)
+	expect(gd() == 12 and dCompRuns == 1, "dead dirty getter evaluated dComp")
+	expect(gd() == 12 and dCompRuns == 1, "dead clean getter skipped memoSlow at current epoch")
+	dSrc:set(5)
+	expect(gd() == 15 and dCompRuns == 2, "dead dirty getter pulled updated dComp")
+
+	const slotGate = trackNode(Flux.signal(true))
+	local slotRuns, slotVal = 0, 0
+	const slotEff = trackNode(Flux.effect(function()
+		slotRuns += 1
+		slotVal = gd()
+		if slotGate() then
+			const _ = g1()
+		end
+	end))
+	flush()
+	expect(slotRuns == 1 and slotVal == 15, "slotEff baseline")
+	slotGate:set(false)
+	flush()
+	expect(slotRuns == 2 and not Graph._internal.isObserved(s1), "computed getter curIdx += 2 on matching slot")
+	dSrc:set(6)
+	expect(gd() == 18, "live computed getter reads fresh value")
+	flush()
+	expect(slotRuns == 3 and slotVal == 18, "slotEff ran on dComp update")
+	slotEff:Destroy()
+end)
+
+test("hooks & wake · onUnobserved fires on signal/nested-computed teardown and requeue triggers wakeHook", function()
+	local sigObs, sigUnobs = 0, 0
+	const s = Flux.signal(1)
+	s:onObserved(function()
+		sigObs += 1
+	end)
+	s:onUnobserved(function()
+		sigUnobs += 1
+	end)
+	const e1 = Flux.effect(function()
+		const _ = s()
+	end)
+	flush()
+	expect(sigObs == 1 and sigUnobs == 0, "signal observed once")
+	s:Destroy()
+	expect(sigUnobs == 1, "direct signal Destroy fires onUnobserved")
+	e1:Destroy()
+
+	local compObs, compUnobs = 0, 0
+	const base = Flux.signal(10)
+	local nestedComp: any = nil
+	const outerEff = Flux.effect(function()
+		nestedComp = Flux.computed(function()
+			return base() * 2
+		end)
+		nestedComp:onObserved(function()
+			compObs += 1
+		end)
+		nestedComp:onUnobserved(function()
+			compUnobs += 1
+		end)
+		const _ = nestedComp()
+	end)
+	flush()
+	expect(compObs == 1 and compUnobs == 0, "nested computed observed once")
+	outerEff:Destroy()
+	expect(compUnobs == 1, "nested computed teardown under hookDepth > 0 still fires onUnobserved")
+	base:Destroy()
+
+	const sWake = Flux.signal(0)
+	local wakeCalls = 0
+	const prevWake = Graph._internal.setWake(function()
+		wakeCalls += 1
+	end)
+	const okWake, errWake = pcall(function()
+		local wakeRuns = 0
+		const wakeEff = Flux.effect(function()
+			wakeRuns += 1
+			if sWake() == 0 then
+				sWake:set(1)
+			end
+		end)
+		wakeCalls = 0
+		wakeEff:peek()
+		expect(wakeRuns == 1 and Graph._internal.hasPending(), "peek ran self-writing effect and requeued it")
+		expect(wakeCalls >= 1, "requeue outside flush invokes wakeHook when work remains pending")
+		wakeEff:Destroy()
+	end)
+	Graph._internal.setWake(prevWake)
+	sWake:Destroy()
+	if not okWake then
+		error(errWake, 0)
+	end
+end)
+
+test(
+	"graph · -O2 fast-path regressions: track first-read, target-pointer cycles, stabilize chain/gap, drain & teardown",
+	function()
+		-- 1. track() first-read fast path (idx == E_SRC1 / SRC1 skipping runId/SEEN):
+		--    (a) duplicate read on 2nd access catches read #1 cleanly
+		const getA, setA = Flux.createSignal(1)
+		const getB, _setB = Flux.createSignal(10)
+		local dupCompRuns = 0
+		const dupComp = Flux.createMemo(function()
+			dupCompRuns += 1
+			return getA() + getA()
+		end)
+		local dupObserved = 0
+		const s1 = Flux.scope(function()
+			Flux.createEffect(function()
+				dupObserved = dupComp() + getA() + getA()
+			end)
+		end)
+		flush()
+		expect(dupCompRuns == 1 and dupObserved == 4, "first-read duplicate dedupes on computed and effect")
+		setA(2)
+		flush()
+		expect(dupCompRuns == 2 and dupObserved == 8, "subsequent update runs deduplicated computed once")
+		s1:Destroy()
+
+		--    (b) self-write readThisRun immediately after 1st read (while curRun == -1)
+		const getSelf, setSelf = Flux.createSignal(0)
+		local selfEffRuns = 0
+		const s2 = Flux.scope(function()
+			Flux.createEffect(function()
+				selfEffRuns += 1
+				const v = getSelf()
+				if v < 2 then
+					setSelf(v + 1)
+				end
+			end)
+		end)
+		flush()
+		expect(selfEffRuns == 3 and getSelf() == 2, "readThisRun catches self-write after single first-read")
+		s2:Destroy()
+
+		--    (c) divergence right after 1st read + post-divergence sequential appends (new and stampedRun == run)
+		const getMode, setMode = Flux.createSignal(true)
+		const getC, setC = Flux.createSignal(100)
+		const getD, setD = Flux.createSignal(1000)
+		local divVal = 0
+		const divMemo = Flux.createMemo(function()
+			if getMode() then
+				return getA() + getB()
+			end
+			return getC() + getD() + getB()
+		end)
+		const s3 = Flux.scope(function()
+			Flux.createEffect(function()
+				divVal = divMemo()
+			end)
+		end)
+		flush()
+		expect(divVal == 12, "initial branch matches")
+		setMode(false)
+		flush()
+		expect(divVal == 1110, "post-divergence multi-append matches")
+		setC(200)
+		setD(2000)
+		flush()
+		expect(divVal == 2210, "subscribed post-divergence sources propagate")
+		s3:Destroy()
+
+		-- 2. Target-pointer cycle detection in raiseVisit / raiseIter (2-node, 3-node, inverted dead heights, >128 depth)
+		local toggle = Flux.signal(false)
+		local cycA: any = nil
+		local cycB: any = nil
+		local cycC: any = nil
+		-- Pre-build inverted heights on dead nodes: h(cycA) > h(cycB) > h(cycC)
+		const ladderBase = Flux.signal(1)
+		local ladder: any = ladderBase
+		for _ = 1, 6 do
+			const prev = ladder
+			ladder = Flux.computed(function()
+				return prev() + 1
+			end)
+		end
+		cycA = Flux.computed(function()
+			if toggle() then
+				return cycB() + 1
+			end
+			return ladder()
+		end)
+		cycB = Flux.computed(function()
+			if toggle() then
+				return cycC() + 1
+			end
+			return ladderBase() + 1
+		end)
+		cycC = Flux.computed(function()
+			if toggle() then
+				return cycA() + 1
+			end
+			return 1
+		end)
+		-- Establish live heights so cycA has higher height than cycB and cycC, then go dead
+		const initEff = Flux.effect(function()
+			const _ = cycA()
+			const _2 = cycB()
+			const _3 = cycC()
+		end)
+		flush()
+		initEff:Destroy()
+		-- Now toggle to form a 3-node dead cycle with inverted initial heights, then promote via goLive
+		toggle(true)
+		local cycErr = false
+		const cycEff = Flux.effect(function()
+			const _ = cycA()
+		end)
+		const cycWarns = env.warnings(flush)
+		cycErr = #cycWarns > 0
+		expect(cycErr, "3-node dead cycle with inverted initial heights detected on goLive")
+		cycEff:Destroy()
+		-- Recover cleanly after rollback
+		toggle(false)
+		const okEff = Flux.effect(function()
+			const _ = cycA()
+		end)
+		flush()
+		expect(cycA:peek() == 7, "graph recovers cleanly after cycle rollback")
+		okEff:Destroy()
+
+		-- Deep cycle (>128 depth hitting raiseIter)
+		local deepCycleOn = Flux.signal(false)
+		local deepHead: any = nil
+		local deepTail: any = nil
+		deepHead = Flux.computed(function()
+			if deepCycleOn() and deepTail ~= nil then
+				return deepTail() + 1
+			end
+			return ladderBase()
+		end)
+		local curDeep: any = deepHead
+		for _ = 1, 140 do
+			const prev = curDeep
+			curDeep = Flux.computed(function()
+				return prev() + 1
+			end)
+		end
+		deepTail = curDeep
+		const deepEff = Flux.effect(function()
+			const _ = deepTail()
+		end)
+		flush()
+		expect(deepTail:peek() == 141, "deep chain >128 stabilizes cleanly")
+		deepCycleOn(true)
+		const deepWarns = env.warnings(flush)
+		expect(#deepWarns > 0, "deep cycle (>128) detected via raiseIter target-pointer check")
+		deepEff:Destroy()
+
+		-- 3. stabilize() chain continuation with children vs false vs observer disposal + sparse height gap
+		const gapSrc = Flux.signal(1)
+		local childCleanups = 0
+		const withChild = Flux.computed(function()
+			const v = gapSrc()
+			Flux.cleanup(function()
+				childCleanups += 1
+			end)
+			return v * 2
+		end)
+		const afterChild = Flux.computed(function()
+			return withChild() + 1
+		end)
+		-- Build a 200-node ladder to create a sparse height jump from h=1 to h=202
+		local tall: any = gapSrc
+		for _ = 1, 200 do
+			const prev = tall
+			tall = Flux.computed(function()
+				return prev() + 1
+			end)
+		end
+		local gapOut = 0
+		const gapEff = Flux.effect(function()
+			gapOut = afterChild() + tall()
+		end)
+		flush()
+		expect(gapOut == 204 and childCleanups == 0, "initial chain + tall ladder values match")
+		gapSrc(2)
+		flush()
+		expect(
+			gapOut == 207 and childCleanups == 1,
+			"chain node with children disposes cleanups and sparse gap stabilizes"
+		)
+		gapEff:Destroy()
+
+		-- 4. drain() hoisted hasEffContext toggling mid-flush + multi-source signal-only subscription & LIFO/non-LIFO teardown
+		const ctxMid = Flux.context("default")
+		const ctxTrig = Flux.signal(0)
+		local innerSeen = ""
+		const sCtx = Flux.scope(function()
+			Flux.createEffect(function()
+				if ctxTrig() == 1 then
+					ctxMid:provide("mid-flush", function()
+						Flux.createEffect(function()
+							innerSeen = ctxMid:get()
+						end)
+					end)
+				end
+			end)
+		end)
+		flush()
+		ctxTrig(1)
+		flush()
+		expect(
+			innerSeen == "mid-flush",
+			"effect created with Context:provide mid-flush reads provided context in drainCtx"
+		)
+		sCtx:Destroy()
+
+		-- 5. createSignal default (setSignalFast) vs custom equals (setSignal) + nil writes + force=true
+		const gFast, sFast = Flux.createSignal(1 :: number?)
+		local fastRuns = 0
+		const sFastScope = Flux.scope(function()
+			Flux.createEffect(function()
+				const _ = gFast()
+				fastRuns += 1
+			end)
+		end)
+		flush()
+		sFast(1)
+		flush()
+		expect(fastRuns == 1, "setSignalFast skips equal write")
+		sFast(1, true)
+		flush()
+		expect(fastRuns == 2, "setSignalFast propagates force=true")
+		sFast(nil)
+		flush()
+		expect(fastRuns == 3 and gFast() == nil, "setSignalFast propagates nil write")
+		sFastScope:Destroy()
+
+		const gEq, sEq = Flux.createSignal({ v = 1 }, function(a, b)
+			return a.v == b.v
+		end)
+		local eqRuns = 0
+		const sEqScope = Flux.scope(function()
+			Flux.createEffect(function()
+				const _ = gEq()
+				eqRuns += 1
+			end)
+		end)
+		flush()
+		sEq({ v = 1 })
+		flush()
+		expect(eqRuns == 1, "custom equals skips equivalent table")
+		sEq({ v = 2 })
+		flush()
+		expect(eqRuns == 2 and gEq().v == 2, "custom equals propagates changed table")
+		sEqScope:Destroy()
+
+		-- 6. disposeChildList / disposeMultiEffect fast obs==j unlinking with non-LIFO middle disposal
+		const m1, setM1 = Flux.createSignal(1)
+		const m2, setM2 = Flux.createSignal(2)
+		const m3, setM3 = Flux.createSignal(3)
+		local midRuns = 0
+		local keepRuns = 0
+		const sMulti = Flux.scope(function()
+			Flux.createEffect(function()
+				const _ = m1() + m2()
+				keepRuns += 1
+			end)
+			const mid = Flux.effect(function()
+				const _ = m1() + m2() + m3()
+				midRuns += 1
+			end)
+			Flux.createEffect(function()
+				const _ = m1() + m3()
+				keepRuns += 1
+			end)
+			flush()
+			mid:Destroy()
+		end)
+		setM1(10)
+		setM2(20)
+		setM3(30)
+		flush()
+		expect(
+			midRuns == 1 and keepRuns == 4,
+			"middle effect unlinks cleanly while sibling multi-source effects keep firing"
+		)
+		sMulti:Destroy()
+		setM1(100)
+		flush()
+		expect(keepRuns == 4, "disposeChildList/disposeMultiEffect cleanly unlinks all remaining effects")
+	end
+)
+
+test(
+	"graph · 0.6.0 kernel regressions: cycle height repair, curCtx hooks, dynamic dispose hooks, FORCE_COMMIT, safe, here, Clean, Frame",
+	function()
+		-- 1. Cycle rollback preserves sibling observer heights (both shallow rollbackSubRaise and deep >128 goLiveIter)
+		do
+			const flag = Flux.signal(false)
+			const b = Flux.signal(1)
+			local s: any
+			const o = Flux.computed(function()
+				return if flag() then s() else 1
+			end)
+			const rootObs = Flux.computed(function()
+				return o() + b()
+			end)
+			const y = Flux.computed(function()
+				return rootObs()
+			end)
+			s = Flux.computed(function()
+				return y()
+			end)
+			const x = Flux.computed(function()
+				return rootObs() * 10
+			end)
+			local xSeen = 0
+			const e1 = Flux.effect(function()
+				const _ = s()
+			end)
+			const e2 = Flux.effect(function()
+				xSeen = x()
+			end)
+			flush()
+			expect(xSeen == 20, "baseline sibling observer")
+			flag:set(true)
+			env.warnings(flush)
+			flag:set(false)
+			b:set(2)
+			flush()
+			expect(xSeen == 30, "sibling observer updates after cycle rollback (b=2)")
+			b:set(3)
+			flush()
+			expect(xSeen == 40, "sibling observer keeps updating (b=3)")
+			e1:Destroy()
+			e2:Destroy()
+			x:Destroy()
+			s:Destroy()
+			y:Destroy()
+			rootObs:Destroy()
+			o:Destroy()
+			b:Destroy()
+			flag:Destroy()
+		end
+
+		-- 2. flushHooks & runUnobservedNow keep Graph.curCtx synced with Context._internal.current()
+		do
+			const Ctx = Flux.context("default")
+			const Other = Flux.context("other-default")
+			const sig = Flux.signal(1)
+			sig:onUnobserved(function()
+				Other:provide("inner", function() end)
+			end)
+			const eff = Flux.effect(function()
+				const _ = sig()
+			end)
+			flush()
+			local seenDirect = ""
+			local capturedComp: any
+			Ctx:provide("provided", function()
+				eff:Destroy()
+				seenDirect = Ctx:get()
+				capturedComp = Flux.computed(function()
+					return Ctx:get()
+				end)
+			end)
+			expect(seenDirect == "provided" and capturedComp() == "provided", "flushHooks preserves outer curCtx")
+			capturedComp:Destroy()
+			sig:Destroy()
+
+			-- Stale context must not leak into hook
+			const sig2 = Flux.signal(1)
+			local hookDirect = ""
+			local hookCompVal = ""
+			sig2:onUnobserved(function()
+				hookDirect = Ctx:get()
+				const sc = Flux.scope(function()
+					const hc = Flux.computed(function()
+						return Ctx:get()
+					end)
+					hookCompVal = hc()
+				end)
+				sc:Destroy()
+			end)
+			const eff2 = Flux.effect(function()
+				const _ = sig2()
+			end)
+			flush()
+			Ctx:provide("leaked", function()
+				eff2:Destroy()
+			end)
+			expect(hookDirect == "default" and hookCompVal == "default", "hook sees root default without curCtx leak")
+			sig2:Destroy()
+		end
+
+		-- 3. disposeChildList fast path honors dynamically registered onDestroy / onUnobserved
+		do
+			const dep = Flux.signal(1)
+			local siblingDestroyed = false
+			local depUnobs = false
+			const sc = Flux.scope(function()
+				const sib = Flux.computed(function()
+					return dep() + 1
+				end)
+				Flux.effect(function()
+					const _ = dep()
+					Flux.cleanup(function()
+						sib:onDestroy(function()
+							siblingDestroyed = true
+						end)
+						dep:onUnobserved(function()
+							depUnobs = true
+						end)
+					end)
+				end)
+			end)
+			flush()
+			sc:Destroy()
+			expect(
+				siblingDestroyed and depUnobs,
+				"disposeChildList switches to slow path when cleanup registers hooks/destroys"
+			)
+			dep:Destroy()
+		end
+
+		-- 4. runComputed / runComputedProtected do not revive VALUE after reconcile hook destroys node
+		do
+			const a = Flux.signal(true)
+			const b = Flux.signal(10)
+			local c: any
+			c = Flux.computed(function()
+				if a() then
+					return b()
+				end
+				return 999
+			end)
+			const eff = Flux.effect(function()
+				const _ = c()
+			end)
+			flush()
+			b:onUnobserved(function()
+				c:Destroy()
+			end)
+			a:set(false)
+			expect(c() == nil and c:peek() == nil, "destroyed computed stays nil after reconcile hook destroys it")
+			eff:Destroy()
+			a:Destroy()
+			b:Destroy()
+		end
+
+		-- 5. Self-writing effect calling self:Destroy() does not requeue or crash runaway
+		do
+			const count = Flux.signal(0)
+			local eff: any
+			eff = Flux.effect(function()
+				const v = count()
+				count:set(v + 1)
+				eff:Destroy()
+			end)
+			flush()
+			expect(not Graph._internal.isStale(eff), "destroyed self-writing effect is not requeued stale")
+			count:Destroy()
+		end
+
+		-- 6. wrapComputedEquals never leaks internal sentinel to onObserved hooks
+		do
+			const a = Flux.signal(false)
+			const b = Flux.signal(1)
+			local leaked: any = "unset"
+			local c: any
+			c = Flux.computed(function()
+				if a() then
+					const _ = b()
+				end
+				return nil
+			end, function()
+				return false
+			end)
+			b:onObserved(function()
+				leaked = c:peek()
+			end)
+			const eff = Flux.effect(function()
+				const _ = c()
+			end)
+			flush()
+			a:set(true)
+			flush()
+			expect(leaked == nil, "custom equals computed never leaks sentinel table to hooks")
+			eff:Destroy()
+			c:Destroy()
+			a:Destroy()
+			b:Destroy()
+		end
+
+		-- 7. Flux.safe skips fallback when tryFn destroys owning scope before throwing
+		do
+			local fallbackRan = false
+			local leakedEffRuns = 0
+			const ping = Flux.signal(0)
+			local safeNode: any
+			local sc: any
+			sc = Flux.scope(function()
+				safeNode = Flux.safe(function()
+					sc:Destroy()
+					error("boom", 0)
+				end, function()
+					fallbackRan = true
+					Flux.effect(function()
+						const _ = ping()
+						leakedEffRuns += 1
+					end)
+					return "fb"
+				end)
+			end)
+			expect(
+				safeNode() == nil and not fallbackRan and leakedEffRuns == 0,
+				"safe skips fallback on disposed owner"
+			)
+			ping:set(1)
+			flush()
+			expect(leakedEffRuns == 0, "no leaked effect from disposed safe")
+			ping:Destroy()
+		end
+
+		-- 8. Flux.here() errors outside an owner and freezes Context handles
+		do
+			expectError(function()
+				Flux.here()
+			end, "must be called inside a reactive scope or effect")
+			const Ctx: any = Flux.context("frozen-default")
+			expectError(function()
+				Ctx.default = "hacked"
+			end)
+		end
+
+		-- 9. Clean rejects empty metatable proxies without teardown
+		do
+			const fakeProxy = setmetatable({}, { __index = { x = 1 } })
+			expect(not Graph._internal.isCleanable(fakeProxy), "metatable proxy with no teardown is not cleanable")
+		end
+
+		-- 10. Frame.luau lazy wakeup, disconnect, and manual-mode re-arm guard
+		do
+			const Frame = require("../../src/Frame")
+			const Clock = Flux.Clock
+			const prevManual = Clock.isManual()
+			local listeners: { (number) -> () } = {}
+			const fakeSignal = {
+				Connect = function(_self: any, fn: (number) -> ())
+					table.insert(listeners, fn)
+					return {
+						Disconnect = function()
+							const idx = table.find(listeners, fn)
+							if idx then
+								table.remove(listeners, idx)
+							end
+						end,
+					}
+				end,
+			}
+			Clock.manual(false)
+			Frame._internal.setSignal(fakeSignal)
+			expect(not Frame._internal.isConnected(), "Frame stays disconnected while idle")
+
+			const s = Flux.signal(0)
+			local seen = 0
+			const e = Flux.effect(function()
+				seen = s()
+				if seen == 2 then
+					Clock.manual(true)
+				end
+			end)
+			expect(Frame._internal.isConnected(), "pending effect wakes Frame connection")
+			listeners[1](1 / 60)
+			expect(seen == 0 and not Frame._internal.isConnected(), "Frame disconnects once idle after flush")
+
+			-- Manual-mode switch inside stepFrame must NOT re-arm wake hooks
+			s:set(2)
+			expect(Frame._internal.isConnected(), "signal write wakes Frame")
+			listeners[1](1 / 60)
+			expect(
+				seen == 2 and Clock.isManual() and not Frame._internal.isConnected(),
+				"manual switch inside stepFrame disconnects cleanly"
+			)
+			s:set(3)
+			expect(not Frame._internal.isConnected(), "subsequent writes in manual mode do not reconnect Frame")
+
+			-- Leaving manual mode with pending work wakes Frame immediately; leaving idle arms wake hooks
+			Frame.init()
+			Clock.manual(false)
+			expect(Frame._internal.isConnected(), "leaving manual mode with pending work connects Frame")
+			listeners[1](1 / 60)
+			expect(seen == 3 and not Frame._internal.isConnected(), "drains pending work and disconnects")
+			Clock.manual(true)
+			Clock.manual(false)
+			expect(not Frame._internal.isConnected(), "leaving manual mode while idle arms wake without connecting")
+
+			-- Binding a signal while pending work exists connects immediately
+			Clock.manual(true)
+			s:set(4)
+			Clock.manual(false)
+			Frame._internal.setSignal(fakeSignal)
+			expect(Frame._internal.isConnected(), "setSignal connects immediately when pending work exists")
+			listeners[1](1 / 60)
+			expect(seen == 4 and not Frame._internal.isConnected(), "flushes pending work and disconnects")
+
+			e:Destroy()
+			s:Destroy()
+			Frame._internal.setSignal(nil)
+			Clock.manual(prevManual)
+			flush()
+		end
+	end
+)
+
+test(
+	"graph · 0.6.0 review fixes: forceCommitNode across reconcile, disposeChildList dynamic hooks, mt.__refresh",
+	function()
+		-- 1a. forceCommitNode survives reconcile onUnobserved reading another custom-equals computed (stabilize, runComputedProtected, runComputed)
+		do
+			const gate = Flux.signal(true)
+			const gateComp = Flux.computed(function()
+				return gate()
+			end)
+			const dropDep = Flux.signal(0)
+			const otherSig = Flux.signal(0)
+			const otherObj = { n = 0 }
+			const otherComp = Flux.computed(function()
+				const _ = otherSig()
+				return otherObj
+			end, function()
+				return false
+			end)
+			dropDep:onUnobserved(function()
+				otherSig:set(otherSig:peek() + 1)
+				const _ = otherComp()
+			end)
+
+			-- Height 1 (exercises stabilize + runComputedProtected)
+			const outerObj = { n = 0 }
+			const outerComp = Flux.computed(function()
+				if gate() then
+					const _ = dropDep()
+				end
+				return outerObj
+			end, function()
+				return false
+			end)
+			local effRuns = 0
+			const eff = Flux.effect(function()
+				const _ = outerComp()
+				effRuns += 1
+			end)
+			flush()
+			expect(effRuns == 1, "baseline live custom-equals computed")
+
+			-- Stabilize path: reconcile drops dropDep, hook pulls otherComp, outerComp must still force-commit
+			gate:set(false)
+			flush()
+			expect(effRuns == 2, "stabilize preserves forceCommitNode across reconcile onUnobserved")
+
+			-- Pull (runComputedProtected, height == 1) path
+			gate:set(true)
+			flush()
+			expect(effRuns == 3, "re-subscribed dropDep")
+			gate:set(false)
+			const _ = outerComp()
+			flush()
+			expect(effRuns == 4, "runComputedProtected preserves forceCommitNode across reconcile onUnobserved")
+
+			eff:Destroy()
+			outerComp:Destroy()
+
+			-- Height 2 (exercises runComputed via guarded(settle))
+			const outerDeepObj = { n = 0 }
+			const outerDeep = Flux.computed(function()
+				if gateComp() then
+					const _ = dropDep()
+				end
+				return outerDeepObj
+			end, function()
+				return false
+			end)
+			local deepRuns = 0
+			const deepEff = Flux.effect(function()
+				const _ = outerDeep()
+				deepRuns += 1
+			end)
+			gate:set(true)
+			flush()
+			const baselineDeep = deepRuns
+			gate:set(false)
+			const _ = outerDeep()
+			flush()
+			expect(deepRuns == baselineDeep + 1, "runComputed preserves forceCommitNode across reconcile onUnobserved")
+
+			deepEff:Destroy()
+			outerDeep:Destroy()
+			otherComp:Destroy()
+			dropDep:Destroy()
+			otherSig:Destroy()
+			gateComp:Destroy()
+			gate:Destroy()
+		end
+
+		-- 1b. reconcile onUnobserved destroying outer custom-equals computed clears forceCommitNode without leaking node
+		do
+			const collect = if env.IS_ROBLOX then nil else (_G :: any).collectgarbage
+			for _, mode in { "stabilize", "pullProtected", "pullSettle" } do
+				const weak = setmetatable({}, { __mode = "v" })
+				do
+					const gate = Flux.signal(true)
+					const gateComp = Flux.computed(function()
+						return gate()
+					end)
+					const dropDep = Flux.signal(0)
+					const outerObj = { n = 0 }
+					local outerComp: any
+					dropDep:onUnobserved(function()
+						outerComp:Destroy()
+					end)
+					outerComp = Flux.computed(function()
+						if if mode == "pullSettle" then gateComp() else gate() then
+							const _ = dropDep()
+						end
+						return outerObj
+					end, function()
+						return false
+					end)
+					weak.inner = rawget(outerComp, 1)
+					local effRuns = 0
+					const eff = Flux.effect(function()
+						const _ = outerComp()
+						effRuns += 1
+					end)
+					flush()
+					expect(effRuns == 1, `baseline before reconcile-destroy ({mode})`)
+					gate:set(false)
+					if mode ~= "stabilize" then
+						const _ = outerComp()
+					end
+					flush()
+					expect(
+						outerComp:peek() == nil and effRuns == 1,
+						`reconcile-destroy leaves outer disposed without error ({mode})`
+					)
+					eff:Destroy()
+					dropDep:Destroy()
+					gateComp:Destroy()
+					gate:Destroy()
+				end
+				if collect ~= nil then
+					pcall(collect, "collect")
+					expect(weak.inner == nil, `forceCommitNode does not retain destroyed computed ({mode})`)
+				end
+			end
+		end
+
+		-- 2a. disposeChildList fast-path: nested scope cleanup registering sibling onDestroy + dep:onUnobserved
+		do
+			const dep = Flux.signal(1)
+			local effDestroyed = 0
+			local compDestroyed = 0
+			local depUnobserved = 0
+			local eff: any
+			local deadComp: any
+			const sc = Flux.scope(function()
+				eff = Flux.effect(function()
+					const _ = dep()
+				end)
+				deadComp = Flux.computed(function()
+					return dep() + 1
+				end)
+				const _ = deadComp()
+				Flux.scope(function()
+					Flux.cleanup(function()
+						eff:onDestroy(function()
+							effDestroyed += 1
+						end)
+						deadComp:onDestroy(function()
+							compDestroyed += 1
+						end)
+						dep:onUnobserved(function()
+							depUnobserved += 1
+						end)
+					end)
+				end)
+			end)
+			flush()
+			sc:Destroy()
+			expect(
+				effDestroyed == 1 and compDestroyed == 1 and depUnobserved == 1,
+				"nested scope cleanup dynamic hooks/destroys fire for earlier siblings in disposeChildList fast path"
+			)
+			dep:Destroy()
+		end
+
+		-- 2a2. disposeChildList fast-path: computed-with-children cleanup registering sibling onDestroy + dep:onUnobserved
+		do
+			const dep = Flux.signal(1)
+			local effDestroyed = 0
+			local depUnobserved = 0
+			local eff: any
+			const sc = Flux.scope(function()
+				eff = Flux.effect(function()
+					const _ = dep()
+				end)
+				const compWithChild = Flux.computed(function()
+					Flux.cleanup(function()
+						eff:onDestroy(function()
+							effDestroyed += 1
+						end)
+						dep:onUnobserved(function()
+							depUnobserved += 1
+						end)
+					end)
+					return 1
+				end)
+				const _ = compWithChild()
+			end)
+			flush()
+			sc:Destroy()
+			expect(
+				effDestroyed == 1 and depUnobserved == 1,
+				"computed-with-children cleanup dynamic hooks/destroys fire for earlier siblings"
+			)
+			dep:Destroy()
+		end
+
+		-- 2b. disposeChildList fast-path: effect child cleanup registering eff:onDestroy + sibling hooks
+		do
+			const dep = Flux.signal(1)
+			local effDestroyed = 0
+			local siblingDestroyed = 0
+			local depUnobserved = 0
+			local eff: any
+			local siblingEff: any
+			const sc = Flux.scope(function()
+				siblingEff = Flux.effect(function()
+					const _ = dep()
+				end)
+				eff = Flux.effect(function()
+					const _ = dep()
+					Flux.cleanup(function()
+						eff:onDestroy(function()
+							effDestroyed += 1
+						end)
+						siblingEff:onDestroy(function()
+							siblingDestroyed += 1
+						end)
+						dep:onUnobserved(function()
+							depUnobserved += 1
+						end)
+					end)
+				end)
+			end)
+			flush()
+			sc:Destroy()
+			expect(
+				effDestroyed == 1 and siblingDestroyed == 1 and depUnobserved == 1,
+				"effect child cleanup registering eff:onDestroy runs eff.destroys and drains earlier siblings"
+			)
+			dep:Destroy()
+		end
+
+		-- 3. mt.__refresh hook in Flux.raw and Flux.read on custom Node subclasses
+		do
+			const sig = Flux.signal(0)
+			local refreshes = 0
+			const CustomMT = table.clone(Graph._internal.Node)
+			CustomMT.__index = CustomMT
+			CustomMT.__type = Graph._internal.Node
+			CustomMT.__refresh = function(_obj: any)
+				refreshes += 1
+				sig:set(refreshes)
+			end
+			const wrapper = setmetatable({ rawget(sig :: any, 1) }, CustomMT)
+
+			expect(Flux.raw(wrapper) == 1 and refreshes == 1, "Flux.raw invokes mt.__refresh before peekData")
+			local seen = 0
+			const eff = Flux.effect(function()
+				seen = Flux.read(wrapper)
+			end)
+			flush()
+			expect(seen == 2 and refreshes == 2, "Flux.read invokes mt.__refresh and subscribes to inner node")
+			sig:set(99)
+			flush()
+			expect(
+				seen == 3 and refreshes == 3,
+				"effect subscribed via Flux.read re-runs and refreshes on signal write"
+			)
+			eff:Destroy()
+			sig:Destroy()
+		end
+
+		-- 4. onDestroy on already-destroyed node invokes immediately (untracked, error-isolated) without leaking liveDestroys
+		do
+			const deadSig = Flux.signal(1)
+			deadSig:Destroy()
+			local ran, tracked = 0, true
+			const probe = Flux.signal(0)
+			const comp = Flux.computed(function()
+				deadSig:onDestroy(function()
+					ran += 1
+					tracked = Flux.isTracking()
+					const _ = probe()
+				end)
+				return 1
+			end)
+			expect(comp() == 1 and ran == 1 and not tracked, "onDestroy on dead node runs immediately and untracked")
+			probe(1)
+			expect(comp() == 1 and ran == 1, "dead onDestroy read did not subscribe enclosing computed")
+			const errs = env.warnings(function()
+				deadSig:onDestroy(function()
+					error("late boom")
+				end)
+			end)
+			expect(#errs == 1, "throwing onDestroy on dead node warns instead of propagating")
+			comp:Destroy()
+			probe:Destroy()
+		end
+
+		-- 5. getOwner() inside root-bound Flux.bindContext under provide preserves nil (root) context
+		do
+			const Theme = Flux.context("default")
+			const captureOwner = Flux.bindContext(function()
+				return Flux.getOwner()
+			end)
+			local captured: any = nil
+			const s = Theme:provide("dark", function()
+				return Flux.scope(function()
+					captured = captureOwner()
+				end)
+			end)
+			const readBack = Flux.withOwner(captured, function()
+				return Theme:get()
+			end)
+			expect(readBack == "default", `getOwner in root-bound bindContext preserves root default, got {readBack}`)
+			s:Destroy()
+		end
+
+		-- 6. Flux.getter and Node metamethods invoke mt.__refresh on custom Node subclasses
+		do
+			const sig = Flux.signal(0)
+			local refreshes = 0
+			const CustomMT = table.clone(Graph._internal.Node)
+			CustomMT.__index = CustomMT
+			CustomMT.__type = Graph._internal.Node
+			CustomMT.__refresh = function(_obj: any)
+				refreshes += 1
+				sig:set(refreshes)
+			end
+			const wrapper: any = setmetatable({ rawget(sig :: any, 1) }, CustomMT)
+			const getWrapper = Flux.getter(wrapper)
+			expect(getWrapper() == 1 and refreshes == 1, "Flux.getter invokes mt.__refresh")
+			expect(wrapper + 10 == 12 and refreshes == 2, "Node.__add invokes mt.__refresh")
+			expect(tostring(wrapper) == "3" and refreshes == 3, "Node.__tostring invokes mt.__refresh")
+			expect(-wrapper == -4 and refreshes == 4, "Node.__unm invokes mt.__refresh")
+			sig:Destroy()
+		end
+	end
+)
+
+test("cleanup · self-disposal in Flux.cleanup stops re-evaluation across all 6 reaction paths", function()
+	-- 1. runComputedProtected (direct pull of unobserved computed)
+	do
+		const sig = Flux.signal(1)
+		local runs = 0
+		local comp: any = nil
+		local sc: any = nil
+		sc = Flux.scope(function()
+			comp = Flux.computed(function()
+				runs += 1
+				Flux.cleanup(function(_, destroyed)
+					if not destroyed then
+						sc:Destroy()
+					end
+				end)
+				return sig()
+			end)
+		end)
+		expect(comp() == 1 and runs == 1, "initial pull runs computed once")
+		sig:set(2)
+		expect(comp() == nil and runs == 1, "runComputedProtected aborts when cleanup disposes computed")
+		sig:Destroy()
+	end
+
+	-- 2. runComputed (live computed refreshed via runEffectNow -> refresh)
+	do
+		const sig = Flux.signal(1)
+		local compRuns = 0
+		local effRuns = 0
+		local comp: any = nil
+		local sc: any = nil
+		sc = Flux.scope(function()
+			comp = Flux.computed(function()
+				compRuns += 1
+				Flux.cleanup(function(_, destroyed)
+					if not destroyed then
+						sc:Destroy()
+					end
+				end)
+				return sig()
+			end)
+		end)
+		const eff = Flux.effect(function()
+			effRuns += 1
+			const _ = comp()
+		end)
+		flush()
+		expect(compRuns == 1 and effRuns == 1, "initial live computed and effect ran once")
+		sig:set(2)
+		eff:get()
+		expect(compRuns == 1, "runComputed aborts when cleanup disposes computed during refresh")
+		eff:Destroy()
+		sig:Destroy()
+	end
+
+	-- 3. checkDeferOrDispose / stabilize (live computed stabilized during flush)
+	do
+		const sig = Flux.signal(1)
+		local compRuns = 0
+		local comp: any = nil
+		local sc: any = nil
+		sc = Flux.scope(function()
+			comp = Flux.computed(function()
+				compRuns += 1
+				Flux.cleanup(function(_, destroyed)
+					if not destroyed then
+						sc:Destroy()
+					end
+				end)
+				return sig()
+			end)
+		end)
+		const eff = Flux.effect(function()
+			const _ = comp()
+		end)
+		flush()
+		expect(compRuns == 1, "stabilize baseline run")
+		sig:set(2)
+		flush()
+		expect(compRuns == 1, "stabilize skips disposed computed after checkDeferOrDispose")
+		eff:Destroy()
+		sig:Destroy()
+	end
+
+	-- 4. runEffectNow (direct e:get() pull of effect)
+	do
+		const sig = Flux.signal(1)
+		local runs = 0
+		local sc: any = nil
+		local eff: any = nil
+		sc = Flux.scope(function()
+			eff = Flux.effect(function()
+				runs += 1
+				Flux.cleanup(function(_, destroyed)
+					if not destroyed then
+						sc:Destroy()
+					end
+				end)
+				const _ = sig()
+			end)
+		end)
+		flush()
+		expect(runs == 1, "runEffectNow baseline run")
+		sig:set(2)
+		eff:get()
+		expect(runs == 1, "runEffectNow aborts when cleanup disposes effect")
+		sig:Destroy()
+	end
+
+	-- 5. drain (standard flush effect path)
+	do
+		const sig = Flux.signal(1)
+		local runs = 0
+		local sc: any = nil
+		sc = Flux.scope(function()
+			Flux.effect(function()
+				runs += 1
+				Flux.cleanup(function(_, destroyed)
+					if not destroyed then
+						sc:Destroy()
+					end
+				end)
+				const _ = sig()
+			end)
+		end)
+		flush()
+		expect(runs == 1, "drain baseline run")
+		sig:set(2)
+		flush()
+		expect(runs == 1, "drain skips disposed effect after cleanup")
+		sig:Destroy()
+	end
+
+	-- 6. drainCtx (context-aware flush effect path)
+	do
+		const Ctx = Flux.context("default")
+		const sig = Flux.signal(1)
+		local runs = 0
+		local sc: any = nil
+		Ctx:provide("active", function()
+			sc = Flux.scope(function()
+				Flux.effect(function()
+					runs += 1
+					Flux.cleanup(function(_, destroyed)
+						if not destroyed then
+							sc:Destroy()
+						end
+					end)
+					const _ = sig()
+				end)
+			end)
+		end)
+		flush()
+		expect(runs == 1, "drainCtx baseline run")
+		sig:set(2)
+		flush()
+		expect(runs == 1, "drainCtx skips disposed effect after cleanup")
+		sig:Destroy()
+	end
+end)
+
+test("runEffectNow · upstream refresh disposing effect aborts loop without nil source crash", function()
+	const sig = Flux.signal(1)
+	local eff: any = nil
+	local effRuns = 0
+	const c1 = Flux.computed(function()
+		const v = sig()
+		if v == 2 and eff then
+			eff:Destroy()
+		end
+		return v
+	end)
+	const c2 = Flux.computed(function()
+		return sig() * 10
+	end)
+	eff = Flux.effect(function()
+		effRuns += 1
+		const _ = c1() + c2()
+	end)
+	flush()
+	expect(effRuns == 1, "effect subscribed to both c1 and c2")
+
+	sig:set(2)
+	eff:get()
+	expect(effRuns == 1, "disposing effect during refresh(c1) aborts before indexing cleared c2 slot")
+
+	c1:Destroy()
+	c2:Destroy()
+	sig:Destroy()
+end)
+
+test("flush · synchronous flush inside e:get() preserves outer requeue without re-entrancy", function()
+	-- 1. Write during stabilize() targeting e1 while e1 calls flush() inside e1:get()
+	do
+		const a = Flux.signal(1)
+		const b = Flux.signal(1)
+		const c = Flux.computed(function()
+			const bv = b()
+			if bv == 2 then
+				a:set(2)
+			end
+			return bv
+		end)
+		const keepC = Flux.effect(function()
+			const _ = c()
+		end)
+		local seen = {}
+		local depth = 0
+		local maxDepth = 0
+		local e1: any = nil
+		e1 = Flux.effect(function()
+			depth += 1
+			if depth > maxDepth then
+				maxDepth = depth
+			end
+			const av = a()
+			table.insert(seen, av)
+			if av == 10 then
+				b:set(2)
+				flush()
+			end
+			depth -= 1
+		end)
+		flush()
+		expect(#seen == 1 and seen[1] == 1, "baseline e1 run")
+
+		a:set(10)
+		e1:get()
+		expect(maxDepth == 1, "e1 did not re-enter synchronously during flush() inside e1:get()")
+		flush()
+		expect(
+			#seen == 3 and seen[2] == 10 and seen[3] == 2,
+			`e1 requeued and re-ran after stabilize() wrote its dep, got {#seen} runs`
+		)
+
+		e1:Destroy()
+		keepC:Destroy()
+		c:Destroy()
+		a:Destroy()
+		b:Destroy()
+	end
+
+	-- 2. Effect e2 running during flush() inside e1:get() writing e1's dep defers instead of re-entering e1
+	do
+		const a = Flux.signal(1)
+		const b = Flux.signal(1)
+		const e2 = Flux.effect(function()
+			const bv = b()
+			if bv == 2 then
+				a:set(3)
+			end
+		end)
+		local seen = {}
+		local depth = 0
+		local maxDepth = 0
+		local e1: any = nil
+		e1 = Flux.effect(function()
+			depth += 1
+			if depth > maxDepth then
+				maxDepth = depth
+			end
+			const av = a()
+			table.insert(seen, av)
+			if av == 10 then
+				b:set(2)
+				flush()
+			end
+			depth -= 1
+		end)
+		flush()
+		a:set(10)
+		e1:get()
+		expect(maxDepth == 1, "e1 did not re-enter when e2 wrote e1 dep during flush()")
+		flush()
+		expect(#seen == 3 and seen[3] == 3, "e1 re-ran after e2 wrote its dep during flush()")
+
+		e1:Destroy()
+		e2:Destroy()
+		a:Destroy()
+		b:Destroy()
+	end
+
+	-- 3. Computed c directly observed by e1 changing during stabilize() inside flush() does not re-enter e1
+	do
+		const b = Flux.signal(1)
+		const c = Flux.computed(function()
+			return b() * 10
+		end)
+		local seen = {}
+		local depth = 0
+		local maxDepth = 0
+		local e1: any = nil
+		e1 = Flux.effect(function()
+			depth += 1
+			if depth > maxDepth then
+				maxDepth = depth
+			end
+			const cv = c()
+			table.insert(seen, cv)
+			if cv == 20 then
+				b:set(3)
+				flush()
+			end
+			depth -= 1
+		end)
+		flush()
+		b:set(2)
+		e1:get()
+		expect(maxDepth == 1, "e1 did not re-enter when observed computed stabilized during flush()")
+		flush()
+		expect(#seen == 3 and seen[2] == 20 and seen[3] == 30, "e1 re-ran with stabilized computed value")
+
+		e1:Destroy()
+		c:Destroy()
+		b:Destroy()
+	end
+end)
+
+test("wake · ERRORED live computed recovering on direct read wakes frame hook", function()
+	const sig = Flux.signal(1)
+	local shouldFail = false
+	const comp = Flux.computed(function()
+		const v = sig()
+		if shouldFail then
+			error("transient boom")
+		end
+		return v * 10
+	end)
+	local seen = 0
+	const eff = Flux.effect(function()
+		seen = comp()
+	end)
+	flush()
+	expect(seen == 10, "baseline live computed value")
+
+	shouldFail = true
+	sig:set(2)
+	env.warnings(flush)
+	expect(not Graph._internal.hasPending(), "queue is idle after errored flush")
+
+	shouldFail = false
+	local wakes = 0
+	const prevWake = Graph._internal.setWake(function()
+		wakes += 1
+	end)
+	const ok, err = pcall(function()
+		const recovered = comp()
+		expect(recovered == 20, "direct read recovers ERRORED live computed")
+		expect(Graph._internal.hasPending(), "recovering live computed queues observing effect")
+		expect(wakes >= 1, `recovering live computed invokes wakeHook, got {wakes}`)
+		flush()
+		expect(seen == 20, "observing effect runs with recovered value")
+	end)
+	Graph._internal.setWake(prevWake)
+	eff:Destroy()
+	comp:Destroy()
+	sig:Destroy()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("createSignal · custom equals enforces comparator semantics without leaking global state", function()
+	local eqCalls = 0
+	const get, set = Flux.createSignal(10, function(a: number, b: number)
+		eqCalls += 1
+		return math.floor(a) == math.floor(b)
+	end)
+	local runs = 0
+	local last = 0
+	const getAlways, setAlways = Flux.createSignal("same", function()
+		return false
+	end)
+	local alwaysRuns = 0
+	const getNil, setNil = Flux.createSignal("x" :: string?, function(a: string?, b: string?)
+		return a == b
+	end)
+	local nilRuns = 0
+
+	const sc = Flux.scope(function()
+		Flux.createEffect(function()
+			runs += 1
+			last = get()
+		end)
+		Flux.createEffect(function()
+			alwaysRuns += 1
+			const _ = getAlways()
+		end)
+		Flux.createEffect(function()
+			nilRuns += 1
+			const _ = getNil()
+		end)
+	end)
+	flush()
+	expect(runs == 1 and last == 10, "baseline createSignal effect run")
+
+	set(10.7)
+	flush()
+	expect(runs == 1 and get() == 10 and eqCalls == 1, "equal write suppressed by custom comparator")
+
+	set(11.2)
+	flush()
+	expect(runs == 2 and last == 11.2 and eqCalls == 2, "unequal write updates and notifies")
+
+	set(11.9, true)
+	flush()
+	expect(runs == 3 and last == 11.9 and eqCalls == 2, "force=true skips custom comparator and notifies")
+
+	-- Custom comparator returning false even when raw a == b still notifies
+	setAlways("same")
+	flush()
+	expect(alwaysRuns == 2, "custom comparator returning false notifies even for identical raw value")
+
+	-- Nullable custom comparator handles nil cleanly
+	setNil(nil)
+	flush()
+	expect(nilRuns == 2 and getNil() == nil, "custom comparator handles nil transition")
+	setNil(nil)
+	flush()
+	expect(nilRuns == 2, "custom comparator suppresses duplicate nil")
+
+	sc:Destroy()
+end)
+
+test("dispose · mixed tables clean numeric items without destroying dictionary metadata keys", function()
+	local fnCalls = 0
+	local ownerDestroyed = 0
+	const ownerScope = Flux.scope(function()
+		Flux.cleanup(function()
+			ownerDestroyed += 1
+		end)
+	end)
+	local metaDestroyed = 0
+	const metaHandle = {
+		Destroy = function()
+			metaDestroyed += 1
+		end,
+	}
+
+	Flux.dispose({
+		function()
+			fnCalls += 1
+		end,
+		owner = ownerScope,
+		meta = metaHandle,
+	} :: any)
+
+	expect(fnCalls == 1, "numeric entry in mixed table is cleaned")
+	expect(ownerDestroyed == 0 and metaDestroyed == 0, "string-keyed fields on mixed table are not destroyed")
+
+	-- Also verify custom __iter mixed tables only clean numeric entries
+	local customFnCalls = 0
+	const customMixed = setmetatable({
+		function()
+			customFnCalls += 1
+		end,
+		owner = ownerScope,
+	}, {
+		__iter = function(self)
+			return next, self, nil
+		end,
+	})
+	Flux.dispose(customMixed :: any)
+	expect(customFnCalls == 1 and ownerDestroyed == 0, "custom __iter mixed table cleans numeric entries only")
+
+	ownerScope:Destroy()
+	expect(ownerDestroyed == 1, "owner scope remained intact until explicitly destroyed")
+end)
+
+test(
+	"safe · synchronous reset() inside fallback warns without recursing, while deferred/event reset() retries",
+	function()
+		local shouldFail = true
+		local tries = 0
+		local savedReset: (() -> ())? = nil
+		local syncReset = true
+
+		const guarded = Flux.safe(function()
+			tries += 1
+			if shouldFail then
+				error("transient boom", 0)
+			end
+			return `ok:{tries}`
+		end, function(_err, reset)
+			savedReset = reset
+			if syncReset then
+				reset()
+			end
+			return "fallback"
+		end)
+
+		const warned = env.warnings(function()
+			expect(guarded:get() == "fallback", "synchronous reset() inside fallback returns fallback value cleanly")
+		end)
+		expect(#warned == 1, `synchronous reset() emits one warning, got {#warned}`)
+		expect(string.find(warned[1], "reset()", 1, true) ~= nil, `warning mentions reset(): {warned[1]}`)
+		expect(tries == 1, "synchronous reset() does not recurse infinitely or re-run tryFn")
+
+		-- Deferred reset() retries normally
+		syncReset = false
+		shouldFail = false
+		env.task.defer(function()
+			assert(savedReset ~= nil, "reset callback captured")
+			savedReset()
+		end)
+		env.settle()
+		expect(guarded:get() == "ok:2", "deferred reset() retries tryFn and recovers")
+
+		-- Event-style reset() retries after a subsequent failure
+		shouldFail = true
+		const gate = Flux.signal(0)
+		local eventTries = 0
+		local eventReset: (() -> ())? = nil
+		const guarded2 = Flux.safe(function()
+			const _ = gate()
+			eventTries += 1
+			if shouldFail then
+				error("event boom", 0)
+			end
+			return `recovered:{eventTries}`
+		end, function(_err, reset)
+			eventReset = reset
+			return "err-ui"
+		end)
+		expect(guarded2:get() == "err-ui" and eventTries == 1, "initial failure renders fallback")
+		shouldFail = false
+		assert(eventReset ~= nil, "event reset captured")
+		eventReset()
+		expect(guarded2:get() == "recovered:2", "calling reset() outside fallback retries and recovers")
+
+		guarded:Destroy()
+		guarded2:Destroy()
+		gate:Destroy()
+	end
+)
+
+test("computed · c:peek() and Flux.raw(c) after upstream write inside effect preserve normal flush re-runs", function()
+	-- 1. Run-1 direct c:peek() and Flux.raw(c)
+	for _, useRaw in { false, true } do
+		const s = Flux.signal(1)
+		const c = Flux.computed(function()
+			return s() * 10
+		end)
+		local runs, seen = 0, 0
+		const e = Flux.effect(function()
+			runs += 1
+			seen = c()
+			if seen == 10 then
+				s:set(2)
+				const _ = if useRaw then Flux.raw(c) else c:peek()
+			end
+		end)
+		flush()
+		expect(
+			runs == 2 and seen == 20 and c:peek() == 20,
+			`run-1 {if useRaw then "raw" else "peek"} re-ran effect: runs={runs}, seen={seen}`
+		)
+		e:Destroy()
+		c:Destroy()
+		s:Destroy()
+	end
+
+	-- 2. Run-2 c:peek() while already subscribed to c
+	const s2 = Flux.signal(1)
+	const trig = Flux.signal(0)
+	const c2 = Flux.computed(function()
+		return s2() * 10
+	end)
+	local runs2, seen2 = 0, 0
+	const e2 = Flux.effect(function()
+		runs2 += 1
+		const t = trig()
+		seen2 = c2()
+		if t == 1 and seen2 == 10 then
+			s2:set(3)
+			const _ = c2:peek()
+		end
+	end)
+	flush()
+	expect(runs2 == 1 and seen2 == 10, "run-2 baseline")
+	trig:set(1)
+	flush()
+	expect(runs2 == 3 and seen2 == 30 and c2:peek() == 30, `run-2 peek re-ran effect: runs={runs2}, seen={seen2}`)
+	e2:Destroy()
+	c2:Destroy()
+	trig:Destroy()
+	s2:Destroy()
+
+	-- 3. Flux.untrack c:peek() and Flux.untrack(c) after reading c()
+	for _, useCall in { false, true } do
+		const s3 = Flux.signal(1)
+		const c3 = Flux.computed(function()
+			return s3() * 10
+		end)
+		local runs3, seen3 = 0, 0
+		const e3 = Flux.effect(function()
+			runs3 += 1
+			seen3 = c3()
+			if seen3 == 10 then
+				Flux.untrack(function()
+					s3:set(2)
+					if useCall then
+						const _ = c3()
+					else
+						const _ = c3:peek()
+					end
+				end)
+			end
+		end)
+		flush()
+		expect(
+			runs3 == 2 and seen3 == 20 and c3:peek() == 20,
+			`untrack {if useCall then "call" else "peek"} re-ran effect: runs={runs3}, seen={seen3}`
+		)
+		e3:Destroy()
+		c3:Destroy()
+		s3:Destroy()
+	end
+
+	-- 4. Nested inner effect calling c:peek() or c() marks outer effect without looping inner
+	for _, innerTracked in { false, true } do
+		const s4 = Flux.signal(1)
+		const c4 = Flux.computed(function()
+			return s4() * 10
+		end)
+		local outerRuns, outerSeen, innerRuns, innerSeen = 0, 0, 0, 0
+		local inner: any = nil
+		const outer = Flux.effect(function()
+			outerRuns += 1
+			outerSeen = c4()
+			if outerSeen == 10 then
+				s4:set(2)
+				inner:peek()
+			end
+		end)
+		inner = Flux.effect(function()
+			innerRuns += 1
+			innerSeen = if innerTracked then c4() else c4:peek()
+		end)
+		flush()
+		expect(
+			outerRuns == 2 and outerSeen == 20 and innerSeen == 20 and innerRuns == 1,
+			`nested inner ({innerTracked}): outerRuns={outerRuns}, outerSeen={outerSeen}, innerRuns={innerRuns}, innerSeen={innerSeen}`
+		)
+		outer:Destroy()
+		inner:Destroy()
+		c4:Destroy()
+		s4:Destroy()
+	end
+
+	-- 5. First read of c() AFTER writing upstream signal does not spuriously re-run
+	const s5 = Flux.signal(1)
+	const c5 = Flux.computed(function()
+		return s5() * 10
+	end)
+	local runs5, seen5 = 0, 0
+	const e5 = Flux.effect(function()
+		runs5 += 1
+		if s5:peek() == 1 then
+			s5:set(2)
+		end
+		seen5 = c5()
+	end)
+	flush()
+	expect(runs5 == 1 and seen5 == 20, `first read after write runs once: runs={runs5}, seen={seen5}`)
+	e5:Destroy()
+	c5:Destroy()
+	s5:Destroy()
+
+	-- 6. Second tracked read of c() after upstream write still re-runs because first read saw stale value
+	const s6 = Flux.signal(1)
+	const c6 = Flux.computed(function()
+		return s6() * 10
+	end)
+	local runs6, first6, second6 = 0, 0, 0
+	const e6 = Flux.effect(function()
+		runs6 += 1
+		first6 = c6()
+		if first6 == 10 then
+			s6:set(2)
+		end
+		second6 = c6()
+	end)
+	flush()
+	expect(
+		runs6 == 2 and first6 == 20 and second6 == 20,
+		`second read after stale first read re-ran: runs={runs6}, first={first6}, second={second6}`
+	)
+	e6:Destroy()
+	c6:Destroy()
+	s6:Destroy()
+
+	-- 7. Downstream computed c pulling upstream u already read by active effect e (c(), c:peek(), and u:peek())
+	for _, mode in { "tracked", "peekC", "peekU", "throwAfterPull" } do
+		const su = Flux.signal(1)
+		const u = Flux.computed(function()
+			return su() * 10
+		end)
+		const cd = Flux.computed(function()
+			const uv = if mode == "peekU" then u:peek() else u()
+			if mode == "throwAfterPull" and uv == 20 then
+				error("downstream boom", 0)
+			end
+			return uv + 1
+		end)
+		local dRuns, seenU, seenC = 0, 0, 0
+		const ed = Flux.effect(function()
+			dRuns += 1
+			seenU = u()
+			if seenU == 10 then
+				su:set(2)
+			end
+			if mode == "peekC" then
+				seenC = cd:peek()
+			elseif mode == "throwAfterPull" then
+				const ok, val = pcall(function()
+					return cd()
+				end)
+				if ok then
+					seenC = val
+				end
+			else
+				seenC = cd()
+			end
+		end)
+		flush()
+		const expectedC = if mode == "throwAfterPull" then 0 else 21
+		expect(
+			dRuns == 2 and seenU == 20 and seenC == expectedC and u:peek() == 20,
+			`downstream computed ({mode}) re-ran effect: runs={dRuns}, seenU={seenU}, seenC={seenC}`
+		)
+		ed:Destroy()
+		cd:Destroy()
+		u:Destroy()
+		su:Destroy()
+	end
+
+	-- 8. Downstream computed c pulling upstream u that e did NOT read earlier does not spuriously re-run e
+	const su8 = Flux.signal(1)
+	const u8 = Flux.computed(function()
+		return su8() * 10
+	end)
+	const c8 = Flux.computed(function()
+		return u8() + 1
+	end)
+	local runs8, seen8 = 0, 0
+	const e8 = Flux.effect(function()
+		runs8 += 1
+		if su8:peek() == 1 then
+			su8:set(2)
+		end
+		seen8 = c8()
+	end)
+	flush()
+	expect(runs8 == 1 and seen8 == 21, `downstream first read after write runs once: runs={runs8}, seen={seen8}`)
+	e8:Destroy()
+	c8:Destroy()
+	u8:Destroy()
+	su8:Destroy()
+end)
+
+test(
+	"stabilizeSameSlow & markChanged · nested flush marks outer effects on custom-equals force-commit and error heal",
+	function()
+		-- 1. Custom equals same-identity force-commit inside nested flush
+		const s = Flux.signal(1)
+		const box = { v = 0 }
+		const c = Flux.computed(function()
+			box.v = s()
+			return box
+		end, function()
+			return false
+		end)
+		const keepLive = Flux.effect(function()
+			const _ = c()
+		end)
+		flush()
+
+		local outerRuns, lastSeen = 0, 0
+		const outer = Flux.effect(function()
+			outerRuns += 1
+			const cur = c()
+			lastSeen = cur.v
+			if lastSeen == 1 then
+				s:set(2)
+				flush()
+			end
+		end)
+		outer:peek()
+		flush()
+		expect(
+			outerRuns == 2 and lastSeen == 2 and box.v == 2,
+			`same-identity force-commit re-ran outer effect: outerRuns={outerRuns}, lastSeen={lastSeen}`
+		)
+		outer:Destroy()
+		keepLive:Destroy()
+		c:Destroy()
+		s:Destroy()
+
+		-- 2. Error healing (same value before/after error) inside nested flush via markChanged
+		const bad = Flux.signal(false)
+		const healComp = Flux.computed(function()
+			if bad() then
+				error("boom", 0)
+			end
+			return 42
+		end)
+		const liveObs = Flux.effect(function()
+			const _ = pcall(function()
+				return healComp()
+			end)
+		end)
+		flush()
+		bad:set(true)
+		flush()
+
+		local healOuterRuns = 0
+		local healLastOk = false
+		local healLastVal: any = nil
+		const healOuter = Flux.effect(function()
+			healOuterRuns += 1
+			const ok, val = pcall(function()
+				return healComp()
+			end)
+			healLastOk, healLastVal = ok, val
+			if not ok then
+				bad:set(false)
+				flush()
+			end
+		end)
+		healOuter:peek()
+		flush()
+		expect(
+			healOuterRuns == 2 and healLastOk and healLastVal == 42,
+			`error heal inside nested flush re-ran outer effect: runs={healOuterRuns}, ok={healLastOk}, val={healLastVal}`
+		)
+		healOuter:Destroy()
+		liveObs:Destroy()
+		healComp:Destroy()
+		bad:Destroy()
+	end
+)
+
+test("signal · custom equals runs untracked and restores curNode on error", function()
+	-- 1. Flux.signal custom equals does not subscribe caller effect to signals read inside equals
+	const hidden1 = Flux.signal(10)
+	const s1 = Flux.signal(0, function(a, b)
+		const _ = hidden1()
+		return a == b
+	end)
+	local runs1 = 0
+	const e1 = Flux.effect(function()
+		runs1 += 1
+		s1:set(1)
+	end)
+	flush()
+	expect(runs1 == 1 and s1:peek() == 1, "Flux.signal equals baseline")
+	hidden1:set(20)
+	flush()
+	expect(runs1 == 1, `Flux.signal equals ran untracked: runs={runs1}`)
+	e1:Destroy()
+	s1:Destroy()
+	hidden1:Destroy()
+
+	-- 2. Flux.createSignal custom equals does not subscribe caller effect
+	const hidden2 = Flux.signal(10)
+	const get2, set2 = Flux.createSignal(0, function(a, b)
+		const _ = hidden2()
+		return a == b
+	end)
+	local runs2 = 0
+	const e2 = Flux.effect(function()
+		runs2 += 1
+		set2(1)
+	end)
+	flush()
+	expect(runs2 == 1 and get2() == 1, "Flux.createSignal equals baseline")
+	hidden2:set(20)
+	flush()
+	expect(runs2 == 1, `Flux.createSignal equals ran untracked: runs={runs2}`)
+	e2:Destroy()
+	hidden2:Destroy()
+
+	-- 3. Throwing equals propagates error and restores curNode cleanly for both signal and createSignal
+	const after1 = Flux.signal(1)
+	const badSig = Flux.signal(0, function()
+		error("eq boom 1", 0)
+	end)
+	local err1Runs, err1Caught = 0, ""
+	const errEff1 = Flux.effect(function()
+		err1Runs += 1
+		const ok, err = pcall(function()
+			badSig:set(1)
+		end)
+		if not ok then
+			err1Caught = tostring(err)
+		end
+		const _ = after1()
+	end)
+	flush()
+	expect(err1Runs == 1 and string.find(err1Caught, "eq boom 1", 1, true) ~= nil, "signal equals error propagated")
+	after1:set(2)
+	flush()
+	expect(err1Runs == 2, "curNode restored after throwing Flux.signal equals")
+	errEff1:Destroy()
+	badSig:Destroy()
+	after1:Destroy()
+
+	const after2 = Flux.signal(1)
+	const _, badSet2 = Flux.createSignal(0, function()
+		error("eq boom 2", 0)
+	end)
+	local err2Runs, err2Caught = 0, ""
+	const errEff2 = Flux.effect(function()
+		err2Runs += 1
+		const ok, err = pcall(function()
+			badSet2(1)
+		end)
+		if not ok then
+			err2Caught = tostring(err)
+		end
+		const _ = after2()
+	end)
+	flush()
+	expect(
+		err2Runs == 1 and string.find(err2Caught, "eq boom 2", 1, true) ~= nil,
+		"createSignal equals error propagated"
+	)
+	after2:set(2)
+	flush()
+	expect(err2Runs == 2, "curNode restored after throwing Flux.createSignal equals")
+	errEff2:Destroy()
+	after2:Destroy()
+end)
+
+test("perf invariants · outerEpoch guard and readThisRunFrom short-circuit preserve outer re-runs", function()
+	-- 1. Computed read inside effect writes a signal upstream of an earlier computed read -> outer effect must re-run
+	do
+		const src = Flux.signal(1)
+		const a = Flux.computed(function()
+			return src() * 10
+		end)
+		local wrote = false
+		const b = Flux.computed(function()
+			if not wrote then
+				wrote = true
+				src:set(2)
+				return a() + 1
+			end
+			return a() + 1
+		end)
+		local seen: { number } = {}
+		const eff = Flux.effect(function()
+			const va = a()
+			const vb = b()
+			table.insert(seen, va * 1000 + vb)
+		end)
+		flush()
+		expect(
+			#seen == 2 and seen[1] == 10021 and seen[2] == 20021,
+			`outerEpoch must invalidate on write inside computed: got {#seen} runs ({seen[1]}, {seen[2]})`
+		)
+		eff:Destroy()
+		b:Destroy()
+		a:Destroy()
+		src:Destroy()
+	end
+
+	-- 2. Effect writes before pulling a computed that re-evaluates an earlier read (effEpoch ~= epoch)
+	do
+		const gate = Flux.signal(1)
+		const a = Flux.computed(function()
+			return gate() * 3
+		end)
+		const b = Flux.computed(function()
+			return a() + 1
+		end)
+		local seenA: { number } = {}
+		local bumped = false
+		const eff = Flux.effect(function()
+			const va = a()
+			table.insert(seenA, va)
+			if not bumped then
+				bumped = true
+				gate:set(2)
+				const _ = b()
+			end
+		end)
+		flush()
+		expect(
+			#seenA == 2 and seenA[1] == 3 and seenA[2] == 6,
+			`pre-write effEpoch check: {#seenA} ({seenA[1]}, {seenA[2]})`
+		)
+		eff:Destroy()
+		b:Destroy()
+		a:Destroy()
+		gate:Destroy()
+	end
+
+	-- 3. Depth-2 nested effects (outer -> inner -> computed -> write upstream of both outer and inner)
+	do
+		const s = Flux.signal(1)
+		const a = Flux.computed(function()
+			return s() * 5
+		end)
+		local tripped = false
+		const c = Flux.computed(function()
+			if not tripped then
+				tripped = true
+				s:set(2)
+			end
+			return a()
+		end)
+		local outerSeen: { number } = {}
+		local innerSeen: { number } = {}
+		local innerEff: any = nil
+		const outerEff = Flux.effect(function()
+			const va = a()
+			table.insert(outerSeen, va)
+			if innerEff == nil then
+				innerEff = Flux.effect(function()
+					const innerA = a()
+					table.insert(innerSeen, innerA)
+					const _ = c()
+				end)
+				innerEff:get()
+			end
+		end)
+		flush()
+		expect(
+			#outerSeen == 2 and outerSeen[1] == 5 and outerSeen[2] == 10,
+			`depth-2 nested effect outerEpoch=-1 re-queues outer: {#outerSeen} ({outerSeen[1]}, {outerSeen[2]})`
+		)
+		expect(
+			#innerSeen == 2 and innerSeen[1] == 5 and innerSeen[2] == 10,
+			`depth-2 activeEffects re-queues inner: {#innerSeen} ({innerSeen[1]}, {innerSeen[2]})`
+		)
+		if innerEff then
+			innerEff:Destroy()
+		end
+		outerEff:Destroy()
+		c:Destroy()
+		a:Destroy()
+		s:Destroy()
+	end
+
+	-- 4. Diverged effect (curIdx == DIVERGED): untouched computed does NOT spuriously re-run, read computed DOES
+	do
+		const sw = Flux.signal(true)
+		const x = Flux.signal(1)
+		const y = Flux.signal(10)
+		const z = Flux.signal(100)
+		const cx = Flux.computed(function()
+			return x() + 1
+		end)
+		const cy = Flux.computed(function()
+			return y() + 1
+		end)
+		const cz = Flux.computed(function()
+			return z() + 1
+		end)
+		local touchedUntouched = false
+		const untouchedWriter = Flux.computed(function()
+			if not sw() and not touchedUntouched then
+				touchedUntouched = true
+				z:set(101)
+				return cz()
+			end
+			return 0
+		end)
+		local runs = 0
+		local lastX = 0
+		const eff = Flux.effect(function()
+			runs += 1
+			if sw() then
+				const _ = cy()
+				lastX = cx()
+			else
+				-- Read order diverges from previous run (curIdx -> DIVERGED); cz was never read by eff (seen < run)
+				lastX = cx()
+				const _ = untouchedWriter()
+			end
+		end)
+		flush()
+		expect(runs == 1 and lastX == 2, "diverged baseline")
+		sw:set(false)
+		flush()
+		expect(
+			runs == 2 and lastX == 2,
+			`diverged effect must not spuriously re-run on untouched computed: runs={runs}, lastX={lastX}`
+		)
+
+		-- Paired positive case: diverged effect reads cx, then a nested computed also reads cx
+		-- (advancing cx[SEEN] > run) and writes x; readThisRunFrom must still report read (seen >= run).
+		local wroteX = false
+		const readWriter = Flux.computed(function()
+			if not sw() and not wroteX then
+				wroteX = true
+				const _ = cx()
+				x:set(2)
+				return 1
+			end
+			return 0
+		end)
+		local posRuns = 0
+		local posLastX = 0
+		sw:set(true)
+		flush()
+		const posEff = Flux.effect(function()
+			posRuns += 1
+			if sw() then
+				const _ = cy()
+				posLastX = cx()
+			else
+				posLastX = cx()
+				const _ = readWriter()
+			end
+		end)
+		flush()
+		expect(posRuns == 1 and posLastX == 2, "diverged positive baseline")
+		sw:set(false)
+		flush()
+		expect(
+			posRuns == 3 and posLastX == 3,
+			`diverged effect must re-run when read computed has seen > run: runs={posRuns}, lastX={posLastX}`
+		)
+		posEff:Destroy()
+		readWriter:Destroy()
+		eff:Destroy()
+		untouchedWriter:Destroy()
+		cz:Destroy()
+		cy:Destroy()
+		cx:Destroy()
+		z:Destroy()
+		y:Destroy()
+		x:Destroy()
+		sw:Destroy()
+	end
+end)
+
+test("perf invariants · ACTIVATING bottom-up goLive/goLiveIter cycle rollback and deep DAG heights", function()
+	-- 1. Deep (> ITER_DEPTH = 128) diamond DAG activates glitch-free with exact topological order
+	do
+		const s1 = Flux.signal(1)
+		const s2 = Flux.signal(2)
+		local a: any = Flux.computed(function()
+			return s1() + s2()
+		end)
+		local b: any = Flux.computed(function()
+			return s2() * 2
+		end)
+		local evals = 0
+		for _ = 1, 150 do
+			const pa, pb = a, b
+			a = Flux.computed(function()
+				evals += 1
+				return pa() + 1
+			end)
+			b = Flux.computed(function()
+				evals += 1
+				return pa() - pb()
+			end)
+		end
+		local lastSum = 0
+		const eff = Flux.effect(function()
+			lastSum = a() + b()
+		end)
+		flush()
+		expect(evals == 300, `deep DAG initial build evals={evals}`)
+		evals = 0
+		s1:set(3)
+		s2:set(5)
+		flush()
+		expect(evals == 300, `deep DAG glitch-free single propagation evals={evals}`)
+		const expectedA = 3 + 5 + 150
+		expect(a:peek() == expectedA and lastSum ~= 0, `deep DAG values preserved: a={a:peek()}`)
+		eff:Destroy()
+		s1:Destroy()
+		s2:Destroy()
+	end
+
+	-- 2. Cycle bridging already-live computed P -> dead A -> dead A2 -> live X (downstream of P) rolls back cleanly
+	do
+		const toggle = Flux.signal(false)
+		const base = Flux.signal(1)
+		local a: any
+		local p: any
+		local x: any
+		p = Flux.computed(function()
+			if toggle() then
+				return a()
+			end
+			return base()
+		end)
+		x = Flux.computed(function()
+			return p() + 10
+		end)
+		const a2 = Flux.computed(function()
+			return x() + 1
+		end)
+		a = Flux.computed(function()
+			return a2() + 1
+		end)
+		-- Populate dead subgraph a -> a2 -> x before forming cycle
+		expect(a() == 13, "dead subgraph baseline before cycle")
+		local observedX = 0
+		const eff = Flux.effect(function()
+			observedX = x()
+		end)
+		flush()
+		expect(observedX == 11, "live P -> X baseline")
+		expect(
+			not Graph._internal.isObserved(a) and not Graph._internal.isObserved(a2),
+			"dead subgraph unobserved before cycle"
+		)
+
+		toggle:set(true)
+		const ok, err = pcall(function()
+			return p()
+		end)
+		expect(not ok and string.find(tostring(err), "circular", 1, true) ~= nil, `expected cycle error, got: {err}`)
+		-- Second read while toggle is still true must still report the circular error (finishErrored stamped ERRORED)
+		const ok2, err2 = pcall(function()
+			return p()
+		end)
+		expect(
+			not ok2 and string.find(tostring(err2), "circular", 1, true) ~= nil,
+			`repeated read during active cycle must still error, got: ok={ok2}, err={err2}`
+		)
+		expect(
+			not Graph._internal.isObserved(a) and not Graph._internal.isObserved(a2),
+			"rollback left dead subgraph cleanly unobserved (no leaked ACTIVATING)"
+		)
+
+		-- Graph recovers cleanly once cycle toggle is cleared
+		toggle:set(false)
+		base:set(5)
+		flush()
+		expect(observedX == 15, `live graph recovered after cycle rollback: observedX={observedX}`)
+		eff:Destroy()
+		a:Destroy()
+		a2:Destroy()
+		x:Destroy()
+		p:Destroy()
+		base:Destroy()
+		toggle:Destroy()
+	end
+
+	-- 3. Deep (> ITER_DEPTH) dead cycle activates via goLiveIter, detects back-edge, and rolls back cleanly
+	do
+		const gate = Flux.signal(false)
+		local head: any
+		local cur: any = Flux.computed(function()
+			if gate() then
+				return head()
+			end
+			return 0
+		end)
+		const nodes: { any } = { cur }
+		for _ = 1, 140 do
+			const prev = cur
+			cur = Flux.computed(function()
+				return prev() + 1
+			end)
+			table.insert(nodes, cur)
+		end
+		head = cur
+		expect(head() == 140, "deep dead chain baseline")
+		gate:set(true)
+		-- Populate dead cyclic edge cur -> head (dead pull returns cached value), then activate via goLiveIter (>128)
+		const _ = head()
+		const eff = Flux.effect(function()
+			const _ = head()
+		end)
+		const ok, err = pcall(function()
+			eff:get()
+		end)
+		expect(
+			not ok and string.find(tostring(err), "circular", 1, true) ~= nil,
+			`deep dead cycle activates via goLiveIter and reports circular dependency, got: {err}`
+		)
+		for _, n in nodes do
+			expect(not Graph._internal.isObserved(n), "deep rollback leaves no node stuck as observed/ACTIVATING")
+		end
+		eff:Destroy()
+		for _, n in nodes do
+			n:Destroy()
+		end
+		gate:Destroy()
+	end
+
+	-- 4. Deep (> ITER_DEPTH) dead cycle rollback with hasHooks == true (exercises goLiveIter raiseVisit/repairHeights rollback)
+	do
+		const gate = Flux.signal(false)
+		const tallSeed = Flux.signal(1)
+		local tall: any = tallSeed
+		for _ = 1, 20 do
+			const prevTall = tall
+			tall = Flux.computed(function()
+				return prevTall() + 1
+			end)
+		end
+		local head: any
+		local cur: any = Flux.computed(function()
+			if gate() then
+				return head()
+			end
+			return 0
+		end)
+		const nodes: { any } = { cur }
+		for i = 1, 140 do
+			const prev = cur
+			if i == 70 then
+				cur = Flux.computed(function()
+					return prev() + tall()
+				end)
+			else
+				cur = Flux.computed(function()
+					return prev() + 1
+				end)
+			end
+			table.insert(nodes, cur)
+		end
+		head = cur
+		-- Keep hasHooks == true while activating the deep dead cycle
+		head:onObserved(function() end)
+		expect(head() == 139 + 21, "deep hooked dead chain baseline")
+		gate:set(true)
+		const _ = head()
+		const eff = Flux.effect(function()
+			const _ = head()
+		end)
+		const ok, err = pcall(function()
+			eff:get()
+		end)
+		expect(
+			not ok and string.find(tostring(err), "circular", 1, true) ~= nil,
+			`deep hooked dead cycle must report circular error, got: {err}`
+		)
+		for _, n in nodes do
+			expect(not Graph._internal.isObserved(n), "deep hooked rollback leaves no node stuck observed")
+		end
+		head:onObserved(nil)
+		eff:Destroy()
+		for _, n in nodes do
+			n:Destroy()
+		end
+		gate:Destroy()
+		tallSeed:Destroy()
+	end
+
+	-- 5. Dead cycle activated via flush() (exercises drain() inline goLive rollback path)
+	do
+		const gate = Flux.signal(false)
+		local head: any
+		const c1 = Flux.computed(function()
+			if gate() then
+				return head()
+			end
+			return 1
+		end)
+		const c2 = Flux.computed(function()
+			return c1() + 1
+		end)
+		head = c2
+		expect(head() == 2, "flush cycle baseline")
+		gate:set(true)
+		const _ = head()
+		const eff = Flux.effect(function()
+			const _ = head()
+		end)
+		const warns = env.warnings(flush)
+		expect(
+			#warns == 1 and string.find(warns[1], "circular", 1, true) ~= nil,
+			`drain() inline goLive rollback must report circular error via flush(), got {#warns} warns`
+		)
+		expect(
+			not Graph._internal.isObserved(c1) and not Graph._internal.isObserved(c2),
+			"drain() rollback leaves dead cycle nodes cleanly unobserved"
+		)
+		eff:Destroy()
+		c2:Destroy()
+		c1:Destroy()
+		gate:Destroy()
+	end
+end)
+
+test(
+	"perf invariants · review regressions (runComputedProtected cycle, suspend flush, deferOuterEffect, stabilizeNested)",
+	function()
+		-- 1. runComputedProtected reconcile cycle inside pcall does not corrupt outer curIdx/curNew, leak livePull, or skip finishErrored
+		do
+			const keep = Flux.signal(1)
+			const trigger = Flux.signal(false)
+			local a: any
+			local x: any
+			local innerEff: any = nil
+			a = Flux.computed(function()
+				if trigger() then
+					if innerEff == nil then
+						innerEff = Flux.effect(function()
+							const _ = x()
+						end)
+						innerEff:get()
+					end
+					return x() + 1
+				end
+				return 10
+			end)
+			x = Flux.computed(function()
+				return a() + 100
+			end)
+			expect(a() == 10, "dormant baseline")
+			local caught: any = nil
+			local caughtSecond: any = nil
+			local seenKeep = 0
+			local outerRuns = 0
+			const outer = Flux.effect(function()
+				outerRuns += 1
+				seenKeep = keep()
+				if trigger() then
+					const ok1, err1 = pcall(function()
+						return a()
+					end)
+					caught = if not ok1 then tostring(err1) else nil
+					const ok2, err2 = pcall(function()
+						return a()
+					end)
+					caughtSecond = if not ok2 then tostring(err2) else nil
+				end
+			end)
+			flush()
+			expect(outerRuns == 1 and seenKeep == 1, "outer baseline")
+			trigger:set(true)
+			env.warnings(flush)
+			expect(
+				caught ~= nil and string.find(caught, "circular", 1, true) ~= nil,
+				`expected cycle error on first pcall(a), got: {caught}`
+			)
+			expect(
+				caughtSecond ~= nil and string.find(caughtSecond, "circular", 1, true) ~= nil,
+				`expected cycle error on repeated pcall(a) in same epoch (finishErrored), got: {caughtSecond}`
+			)
+			-- Verify livePull did not leak: a dormant computed must see isLiveTracking() == false
+			local dormantSawLive: boolean? = nil
+			const probe = Flux.computed(function()
+				dormantSawLive = Graph._internal.isLiveTracking()
+				return 1
+			end)
+			expect(probe() == 1 and dormantSawLive == false, `livePull leaked after reconcile cycle: {dormantSawLive}`)
+			-- Verify outer effect kept its subscription to keep (curIdx/curNew were not corrupted)
+			trigger:set(false)
+			keep:set(2)
+			flush()
+			expect(seenKeep == 2, `outer effect must stay subscribed to keep after caught cycle: seenKeep={seenKeep}`)
+			if innerEff ~= nil then
+				innerEff:Destroy()
+			end
+			outer:Destroy()
+			probe:Destroy()
+			x:Destroy()
+			a:Destroy()
+			trigger:Destroy()
+			keep:Destroy()
+		end
+
+		-- 2. Re-entrant flush() from suspend sites (isolate, onObserved, dispose, custom equals) inside a non-effect computed pull
+		do
+			const s1 = Flux.signal(1)
+			const s2 = Flux.signal(10)
+			const side = Flux.signal(0)
+			local sideRuns = 0
+			const sideEff = Flux.effect(function()
+				const _ = side()
+				sideRuns += 1
+			end)
+			flush()
+			expect(sideRuns == 1, "side effect baseline")
+
+			const eqSig = Flux.signal(0, function(a: number, b: number)
+				side:set(side:peek() + 1)
+				flush()
+				return a == b
+			end)
+			const hookedSig = Flux.signal(0)
+			hookedSig:onObserved(function()
+				side:set(side:peek() + 1)
+				flush()
+			end)
+			local hookedEff: any = nil
+			local didWork = false
+			const c = Flux.computed(function()
+				const v1 = s1()
+				if not didWork then
+					didWork = true
+					-- (a) isolate calling flush()
+					Graph._internal.isolate(function()
+						side:set(side:peek() + 1)
+						flush()
+					end)
+					-- (b) dispose cleanup calling flush()
+					Flux.dispose(function()
+						side:set(side:peek() + 1)
+						flush()
+					end)
+					-- (c) custom signal equals calling flush()
+					eqSig:set(1)
+					-- (d) onObserved hook calling flush()
+					hookedEff = Flux.effect(function()
+						const _ = hookedSig()
+					end)
+					hookedEff:get()
+				end
+				const v2 = s2()
+				return v1 + v2
+			end)
+			expect(c() == 11, "computed survives suspend-site flush() calls")
+			expect(sideRuns == 5, `all four suspend-site flushes drained sideEff: sideRuns={sideRuns}`)
+			s1:set(2)
+			expect(c() == 12, "enclosing computed retained s1 after suspend-site flushes")
+			s2:set(20)
+			expect(c() == 22, "enclosing computed retained s2 after suspend-site flushes")
+
+			hookedSig:onObserved(nil)
+			if hookedEff ~= nil then
+				hookedEff:Destroy()
+			end
+			sideEff:Destroy()
+			c:Destroy()
+			hookedSig:Destroy()
+			eqSig:Destroy()
+			side:Destroy()
+			s2:Destroy()
+			s1:Destroy()
+		end
+
+		-- 3. deferOuterEffect notifies activeEffects[e] when the same effect also occupies outerEff
+		do
+			const arm = Flux.signal(false)
+			const sigA = Flux.signal(1)
+			const sigB = Flux.signal(10)
+			const trig2 = Flux.signal(0)
+			const trig3 = Flux.signal(0)
+			local e1Runs = 0
+			local lastB = 0
+			local reentered = false
+			local wroteB = false
+
+			const e2 = Flux.effect(function()
+				const t = trig2()
+				if t == 1 then
+					sigA:set(2)
+				end
+			end)
+			const e3 = Flux.effect(function()
+				const t = trig3()
+				if t == 1 and not wroteB then
+					wroteB = true
+					sigB:set(20)
+				end
+			end)
+			const c = Flux.computed(function()
+				const t = trig3()
+				if t == 1 then
+					e3:get()
+				end
+				return t
+			end)
+			local e1: any
+			e1 = Flux.effect(function()
+				e1Runs += 1
+				const armed = arm()
+				const a = sigA()
+				if not armed then
+					-- Baseline run so e1 observes both sigA and sigB
+					lastB = sigB()
+					return
+				end
+				if a == 1 and not reentered then
+					reentered = true
+					trig2:set(1)
+					e2:get() -- writes sigA, requeuing outer e1 (STAMP = 0)
+					trig3:set(1)
+					e1:get() -- synchronous self-reentry: outer e1 in outerSlot (sigB not read), inner e1 runs
+				else
+					lastB = sigB()
+					const _ = c() -- c runs e3:get() while inner e1 is in activeEffects[e1] with frame[4] == false
+				end
+			end)
+			flush()
+			expect(lastB == 10 and e1Runs == 1, "self-reentrant baseline")
+			arm:set(true)
+			flush()
+			expect(
+				lastB == 20 and e1Runs >= 4,
+				`self-reentrant effect must receive deferred sigB write via activeEffects[e1]: lastB={lastB}, runs={e1Runs}`
+			)
+			e1:Destroy()
+			c:Destroy()
+			e3:Destroy()
+			e2:Destroy()
+			trig3:Destroy()
+			trig2:Destroy()
+			sigB:Destroy()
+			sigA:Destroy()
+			arm:Destroy()
+		end
+
+		-- 4. stabilizeNested parity: multi-observer fan-out + forceCommitNode error recovery inside nested flush
+		do
+			const src = Flux.signal(1)
+			const failFlag = Flux.signal(true)
+			const mid = Flux.computed(function()
+				if failFlag() then
+					error("mid-boom", 0)
+				end
+				return src() * 10
+			end)
+			const d1 = Flux.computed(function()
+				const ok, v = pcall(function()
+					return mid()
+				end)
+				return if ok then v + 1 else -1
+			end)
+			const d2 = Flux.computed(function()
+				const ok, v = pcall(function()
+					return mid()
+				end)
+				return if ok then v + 2 else -2
+			end)
+			local outD1, outD2, outMid, e3Runs = 0, 0, 0, 0
+			const e3 = Flux.effect(function()
+				e3Runs += 1
+				outD1 = d1()
+				outD2 = d2()
+				const ok, v = pcall(function()
+					return mid()
+				end)
+				outMid = if ok then v else -99
+			end)
+			local outerRuns = 0
+			local outerSeen = 0
+			local flipped = false
+			const e1 = Flux.effect(function()
+				outerRuns += 1
+				const ok, v = pcall(function()
+					return mid()
+				end)
+				outerSeen = if ok then v else -99
+				if not flipped then
+					flipped = true
+					failFlag:set(false)
+					src:set(2)
+					flush() -- enters stabilizeNested with nestedRunning > 0 and multi-observer fan-out on mid
+				end
+			end)
+			flush()
+			expect(
+				outMid == 20 and outD1 == 21 and outD2 == 22 and outerSeen == 20 and outerRuns == 2 and e3Runs >= 2,
+				`stabilizeNested multi-observer fan-out + recovery mismatch: outMid={outMid}, outD1={outD1}, outD2={outD2}, outerSeen={outerSeen}, outerRuns={outerRuns}, e3Runs={e3Runs}`
+			)
+			e1:Destroy()
+			e3:Destroy()
+			d2:Destroy()
+			d1:Destroy()
+			mid:Destroy()
+			failFlag:Destroy()
+			src:Destroy()
+		end
+	end
+)
+
+test("pullGraph releases pooled stack and busy flag after a computed throws", function()
+	const collect = if env.IS_ROBLOX then nil else (_G :: any).collectgarbage
+	const weak: { [number]: any } = setmetatable({}, { __mode = "v" }) :: any
+	const flag = Flux.signal(true)
+	do
+		const src = Flux.signal(1)
+		const mid = Flux.computed(function()
+			if flag() then
+				error("pull boom", 0)
+			end
+			return src() * 10
+		end)
+		const leaf = Flux.computed(function()
+			return mid() + 1
+		end)
+		weak[1] = rawget(mid :: any, 1)
+		weak[2] = rawget(leaf :: any, 1)
+		const ok = pcall(function()
+			return leaf()
+		end)
+		expect(not ok, "pulling through throwing computed should error")
+		leaf:Destroy()
+		mid:Destroy()
+		src:Destroy()
+	end
+	if type(collect) == "function" then
+		collect("collect")
+		collect("collect")
+		expect(weak[1] == nil and weak[2] == nil, "pullGraph pool must not retain errored computed nodes")
+	end
+	flag:set(false)
+	const src2 = Flux.signal(5)
+	const c2 = Flux.computed(function()
+		return src2() * 2
+	end)
+	expect(c2() == 10, "subsequent pullGraph should succeed after prior error")
+	c2:Destroy()
+	src2:Destroy()
+	flag:Destroy()
+end)
+
+test(
+	"graph · setter after Destroy with custom equals is safe, unowned createEffect warns, untrack forwards args",
+	function()
+		const sig = Flux.signal({ x = 1 }, function(a: { x: number }, b: { x: number })
+			return a.x == b.x
+		end)
+		const setSig = Flux.setter(sig)
+		sig:Destroy()
+		const ok, err = pcall(setSig, { x = 2 })
+		expect(ok, `setter on destroyed signal with custom equals must not throw, got {err}`)
+
+		-- Variadic untrack forwards args without allocating a closure
+		const a = Flux.signal(10)
+		const out1, out2 = Flux.untrack(function(x: number, y: string): (number, string)
+			return a() + x, y .. "!"
+		end, 5, "ok")
+		expect(out1 == 15 and out2 == "ok!", "untrack forwards variadic args and multi-return values")
+		a:Destroy()
+
+		-- Unowned createEffect emits a warning
+		const warnings = env.warnings(function()
+			Flux.createEffect(function() end)
+		end)
+		expect(
+			#warnings == 1
+				and string.find(warnings[1], "Flux.createEffect called outside an owning scope", 1, true) ~= nil,
+			`expected unowned createEffect warning, got {warnings[1]}`
+		)
+	end
+)

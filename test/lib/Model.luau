@@ -1,13 +1,13 @@
 --!nonstrict
-local env = require("./env")
-local Flux = env.Flux
+const env = require("./env")
+const Flux = env.Flux
 
-local Model = {}
+const Model = {}
 
 function Model.isolated(body: (owners: { any }) -> ())
 	assert(type(body) == "function", "Model.isolated expects a function")
-	local owners = {}
-	local ok, err = pcall(body, owners)
+	const owners = {}
+	const ok, err = pcall(body, owners)
 	for index = #owners, 1, -1 do
 		owners[index]:Destroy()
 	end
@@ -24,7 +24,7 @@ function Model.ops(g: any, weights: { { any } }): { any }
 end
 
 function Model.reader(owner: any, effect: boolean, read: () -> any): any
-	local reader = { effect = effect, runs = 0, checkedRuns = 0, value = nil, node = nil }
+	const reader = { effect = effect, runs = 0, checkedRuns = 0, value = nil, node = nil }
 	Flux.withOwner(owner, function()
 		reader.node = (if effect then Flux.effect else Flux.computed)(function()
 			reader.runs += 1

@@ -1,196 +1,171 @@
 --!strict
-local Bind = require("./Bind")
-local Compat = require("./Compat")
-local Graph = require("./Graph")
-local Type = require("./Type")
+--!optimize 2
+--[[
+Declarative Roblox instance creation (`new`), hydration (`edit`), root mounting (`mount`), per-class `Defaults`,
+global `Flags`, `Find` selectors, and component prop helpers (`own`, `prop`, `split`, `splitOwn`, `takeChildren`,
+`merge`).
 
-local IS_ROBLOX = Compat.isRoblox
-local Color3 = Compat.Color3
-local Enum = Compat.Enum
-local Vector3 = Compat.Vector3
-local compatTypeof = Compat.typeof
-local task = Compat.task
-local warn = Compat.warn
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation)
+]]
 
-local dispose = Graph.dispose
-local get = Graph.Node.get
-local isolate = Graph.isolate
-local isNode = Graph.isNode
-local newNode: (init: any, equals: any?) -> Graph.Node<any> = Graph.new
-local effect = Graph.effect
-local getOwner = Graph.getOwner
-local cleanup = Graph.cleanup
-local bindContext = Graph.bindContext
+const Bind = require("./Bind")
+const Compat = require("./Compat")
+const Flags = require("./Flags")
+const Graph = require("./Graph")
+const Type = require("./Type")
 
-local bindFrom = Bind.from
-local bindTo = Bind.to
-local releaseBinding = Bind.release
-local attachToBinding = Bind.attach
-local isModel = Bind.isModel
-local onChanged = Bind.onChanged
-local onTagChanged = Bind.onTagChanged
-local setAttribute = Bind.setAttribute
-local setProperty = Bind.setProperty
+const IS_ROBLOX, Color3, Enum, Vector3 = Compat.isRoblox, Compat.Color3, Compat.Enum, Compat.Vector3
+const compatTypeof, task, warn = Compat.typeof, Compat.task, Compat.warn
+const dispose, effect, getOwner = Graph.dispose, Graph.effect, Graph.getOwner
+const cleanup, bindContext, isNode, untrack = Graph.cleanup, Graph.bindContext, Graph.isNode, Graph.untrack
+const gi = Graph._internal
+const get, isolate, suspend, snapshot, restore, kindOf =
+	gi.Node.get, gi.isolate, gi.suspend, gi.snapshot, gi.restore, gi.kindOf
+const newNode: (init: any, equals: any?) -> Graph.Node<any> = gi.new
+const bindFrom, bindTo, bindToFn, releaseBinding = Bind.from, Bind.to, Bind.toFn, Bind.release
+const attachToBinding, isModel, onChanged, onTagChanged = Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged
+const setAttribute, setProperty = Bind.setAttribute, Bind.setProperty
 
-local kindOf = Graph.kindOf
+-- Defaults & Find -----------------------------------------------------------------------------------------------------
 
--- Flags & Defaults ----------------------------------------------------------------------------------------------------
-
-local Flags = {
-	--[[
-	Controls whether [`Flux.new`](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function) applies the
-	per-class [`Flux.Defaults`](https://flux.kohl.gg/guide/roblox/defaults) table to new instances (`true` by default).
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/defaults#disabling-defaults)
-	]]
-	defaults = true,
-}
-
-local Defaults: { [string]: { [string]: unknown } } = {}
-if Color3 ~= nil and Enum ~= nil and Vector3 ~= nil then
-	local WHITE = Color3.new(1, 1, 1)
-	local BLACK = Color3.new(0, 0, 0)
-
-	local function guiBase(extra: { [string]: unknown }?): { [string]: unknown }
-		local t: { [string]: unknown } = {
-			BackgroundColor3 = WHITE,
-			BorderColor3 = BLACK,
-			BorderSizePixel = 0,
-		}
-		if extra then
-			for k, v in extra do
-				t[k] = v
-			end
-		end
-		return t
+const function buildDefaults(): { [string]: { [string]: unknown } }
+	if Color3 == nil or Enum == nil or Vector3 == nil then
+		return {}
 	end
-
-	local function textBase(extra: { [string]: unknown }?): { [string]: unknown }
-		local t = guiBase(extra)
-		t.Font = Enum.Font.SourceSans
-		t.Text = ""
-		t.TextColor3 = BLACK
-		return t
-	end
-
-	Defaults = {
-		Part = {
-			Material = Enum.Material.SmoothPlastic,
-			Size = Vector3.new(1, 1, 1),
-			Anchored = true,
-		},
-		BillboardGui = {
-			ResetOnSpawn = false,
-			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		},
-		ScreenGui = {
-			ResetOnSpawn = false,
-			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		},
-		SurfaceGui = {
-			ResetOnSpawn = false,
-			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-			PixelsPerStud = 50,
-			SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud,
-		},
-		Frame = guiBase(),
-		ImageButton = guiBase({ AutoButtonColor = false }),
-		ImageLabel = guiBase(),
-		VideoFrame = guiBase(),
-		ViewportFrame = guiBase(),
-		ScrollingFrame = guiBase({ ScrollBarImageColor3 = BLACK }),
-		TextBox = textBase({ ClearTextOnFocus = false }),
-		TextButton = textBase({ AutoButtonColor = false }),
-		TextLabel = textBase(),
-		UIListLayout = { SortOrder = Enum.SortOrder.LayoutOrder },
-		UIGridLayout = { SortOrder = Enum.SortOrder.LayoutOrder },
-		UITableLayout = { SortOrder = Enum.SortOrder.LayoutOrder },
-		UIPageLayout = { SortOrder = Enum.SortOrder.LayoutOrder },
+	const WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+	const gui: { [string]: unknown } = { BackgroundColor3 = WHITE, BorderColor3 = BLACK, BorderSizePixel = 0 }
+	const txt = table.clone(gui)
+	txt.Font, txt.Text, txt.TextColor3 = Enum.Font.SourceSans, "", BLACK
+	const out: { [string]: { [string]: unknown } } = {
+		Part = { Material = Enum.Material.SmoothPlastic, Size = Vector3.new(1, 1, 1), Anchored = true },
 	}
-end
-
--- Find ----------------------------------------------------------------------------------------------------------------
-
-local FIND_SYMBOL: any = table.freeze({ type = "Symbol" })
-local rawGame: any = game
-
-local function indexParent(instance: Instance): Instance?
-	return instance.Parent
-end
-
-local function queryFirst(instance: Instance, query: string): Instance?
-	return instance:QueryDescendants(query)[1]
-end
-
-local function findPath(instance: Instance, pathStr: string): Instance?
-	local cur: Instance = instance
-	for _, segment in string.split(pathStr, ".") do
-		if segment == "" then
-			continue
+	const groups: { { any } } = {
+		{
+			{ "BillboardGui", "ScreenGui", "SurfaceGui" },
+			{ ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling },
+		},
+		{ { "Frame", "ImageButton", "ImageLabel", "VideoFrame", "ViewportFrame", "ScrollingFrame" }, gui },
+		{ { "TextBox", "TextButton", "TextLabel" }, txt },
+		{
+			{ "UIListLayout", "UIGridLayout", "UITableLayout", "UIPageLayout" },
+			{ SortOrder = Enum.SortOrder.LayoutOrder },
+		},
+	}
+	for _, g in groups do
+		for _, n in g[1] do
+			out[n] = table.clone(g[2])
 		end
-		local nextInst = if segment == "Parent" or segment == "^" then cur.Parent else cur:FindFirstChild(segment)
-		if not nextInst then
-			return nil
-		end
-		cur = nextInst
 	end
-	return cur
+	out.SurfaceGui.PixelsPerStud, out.SurfaceGui.SizingMode = 50, Enum.SurfaceGuiSizingMode.PixelsPerStud
+	out.ImageButton.AutoButtonColor, out.ScrollingFrame.ScrollBarImageColor3 = false, BLACK
+	out.TextBox.ClearTextOnFocus, out.TextButton.AutoButtonColor = false, false
+	return out
 end
 
-local function makeSelector(find: any): any
-	local fn = if type(find) ~= "string"
+--[[
+Mutable table of per-class default properties applied by
+[`Flux.new`](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function).
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/defaults)
+]]
+const Defaults: { [string]: { [string]: unknown } } = buildDefaults()
+const FIND_SYMBOL: any, rawGame: any = table.freeze({ type = "Symbol" }), game
+const PROP_DEFAULT: any = table.freeze({ type = "PropDefault" })
+
+const function makeSelector(find: any): any
+	const fn = if type(find) ~= "string"
 		then find
 		elseif IS_ROBLOX then rawGame[find]
-		else function(instance: any, query: string): any
-			return instance[find](instance, query)
+		else function(inst: any, q: string): any
+			return inst[find](inst, q)
 		end
 	return function(query: string)
-		return function(properties: Type.Map<any>)
-			return { FIND_SYMBOL, fn, properties, query }
+		return function(props: Type.Map<any>)
+			return { FIND_SYMBOL, fn, props, query }
 		end
 	end
 end
-
+const function push<T>(list: { T }?, v: T): { T }
+	const out = list or {}
+	out[#out + 1] = v
+	return out
+end
+const function isDefaultSpec(s: any): boolean
+	return type(s) == "table" and rawget(s, 1) == PROP_DEFAULT
+end
+const function isKeyList(g: { [any]: any }): boolean
+	return g[1] ~= nil and g[1] ~= true and not isDefaultSpec(g[1])
+end
+const function isFiniteInt(k: any): boolean
+	return type(k) == "number" and k == math.floor(k) and math.abs(k) ~= math.huge
+end
+const function rawAddTag(inst: Instance, tag: string)
+	inst:AddTag(tag)
+end
+const function rawRemoveTag(inst: Instance, tag: string)
+	inst:RemoveTag(tag)
+end
+const function isPlainTbl(v: any): boolean
+	return type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v)
+end
 --- @ignore
 type Fallback<Name> = index<Type.Editable & { [string]: Instance }, Name>
 
-export type Selection = { any }
-export type ClassSelector = <T>(className: T | keyof<Type.Editable>) -> (Type.EditProperties<Fallback<T>>) -> Selection
--- A name, path or query says nothing about the class it finds, so its property table is untyped.
-export type QuerySelector = (query: string) -> (Type.Map<any>) -> Selection
-export type ParentSelector = () -> (Type.Map<any>) -> Selection
+--[[
+Result type returned by `Flux.Find` selectors when placed as children inside `Flux.edit`.
 
-local function warnFind(query: string?, value: any)
-	local desc = if query == nil then "a Find selector" else `query "{query}"`
-	warn(`[Flux] Instance expected for {desc}, got {compatTypeof(value)}`)
-end
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+]]
+export type Selection = { read __fluxSelection: true }
 
-local function resolveFind(
-	applied: { any },
-	instance: Instance,
-	applyProps: (Instance, Type.Map<any>, ...any) -> ...any
-)
-	local query = applied[4]
-	local result = applied[2](instance, query)
-	local properties = applied[3]
-	local kind = kindOf(result)
+--[[
+Class-matched `Flux.Find` selector accepting typed properties for `className`.
 
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
+]]
+export type ClassSelector = <T>(
+	className: T | keyof<Type.Editable>
+) -> (properties: Type.Properties<Fallback<T>>) -> Selection
+
+--[[
+Name, path, or query `Flux.Find` selector returning a property-table applier.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
+]]
+export type QuerySelector = (query: string) -> ({ read [string | number]: any }) -> Selection
+
+--[[
+Zero-argument parent `Flux.Find` selector (`Find.Parent() { ... }`).
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
+]]
+export type ParentSelector = () -> ({ read [string | number]: any }) -> Selection
+
+const function resolveFind(applied: { any }, inst: Instance, apply: (Instance, Type.Map<any>, ...any) -> ...any)
+	const q, res, props = applied[4], applied[2](inst, applied[4]), applied[3]
+	const kind, who = kindOf(res), if q == nil then "a Find selector" else `query "{q}"`
 	if kind == "Instance" then
-		applyProps(result, properties)
+		apply(res, props)
 	elseif kind == "table" then
-		for _, item in result do
+		for _, item in res do
 			if kindOf(item) == "Instance" then
-				applyProps(item, properties)
+				apply(item, props)
 			else
-				warnFind(query, item)
+				warn(`[Flux] Instance expected for {who}, got {compatTypeof(item)}`)
 			end
 		end
 	else
-		warnFind(query, result)
+		warn(`[Flux] Instance expected for {who}, got {compatTypeof(res)}`)
 	end
 end
 
-local Find = table.freeze({
+--[[
+Instance selectors (`Child`, `Descendant`, `Ancestor`, `Path`, `Query`) for hydrating trees inside
+[`Flux.edit`](https://flux.kohl.gg/guide/roblox/hydration).
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+]]
+const Find = table.freeze({
 	--[[
 	Selects the first ancestor named `name` via
 	[`Instance:FindFirstAncestor`](https://create.roblox.com/docs/reference/engine/classes/Instance#FindFirstAncestor)
@@ -240,13 +215,13 @@ local Find = table.freeze({
 	]]
 	ChildIsA = makeSelector("FindFirstChildWhichIsA") :: ClassSelector,
 	--[[
-	Selects the first descendant named `name` via `Instance:FindFirstChild(name, true)` and applies the property
-	table to it.
+	Selects the first descendant named `name` via `Instance:FindFirstChild(name, true)` and applies the property table
+	to it.
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 	]]
-	Descendant = makeSelector(function(instance: Instance, name: string): Instance?
-		return instance:FindFirstChild(name, true)
+	Descendant = makeSelector(function(i: Instance, n: string): Instance?
+		return i:FindFirstChild(n, true)
 	end) :: QuerySelector,
 	--[[
 	Selects the target's [`Instance.Parent`](https://create.roblox.com/docs/reference/engine/classes/Instance#Parent)
@@ -254,20 +229,30 @@ local Find = table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 	]]
-	Parent = makeSelector(indexParent) :: ParentSelector,
+	Parent = makeSelector(function(i: Instance): Instance?
+		return i.Parent
+	end) :: ParentSelector,
 	--[[
 	Walks a `.`-separated child path from the target (`Parent` or `^` climbs to `Instance.Parent`) and applies the
 	property table to the final [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance).
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 	]]
-	Path = makeSelector(findPath) :: QuerySelector,
+	Path = makeSelector(function(inst: Instance, pathStr: string): Instance?
+		local cur: Instance? = inst
+		for _, seg in string.split(pathStr, ".") do
+			if seg ~= "" and cur ~= nil then
+				cur = if seg == "Parent" or seg == "^" then cur.Parent else cur:FindFirstChild(seg)
+			end
+		end
+		return cur
+	end) :: QuerySelector,
 	--[[
 	Selects every descendant matching a Roblox query string via
 	[`Instance:QueryDescendants`](https://create.roblox.com/docs/reference/engine/classes/Instance#QueryDescendants)
 	and applies the property table to each match.
 
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 	]]
 	Query = makeSelector("QueryDescendants") :: QuerySelector,
 	--[[
@@ -275,559 +260,530 @@ local Find = table.freeze({
 	[`Instance:QueryDescendants`](https://create.roblox.com/docs/reference/engine/classes/Instance#QueryDescendants)
 	and applies the property table to it.
 
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 	]]
-	QueryFirst = makeSelector(queryFirst) :: QuerySelector,
+	QueryFirst = makeSelector(function(i: Instance, q: string): Instance?
+		return i:QueryDescendants(q)[1]
+	end) :: QuerySelector,
 })
 
--- Split ---------------------------------------------------------------------------------------------------------------
+-- Split, Own, Prop, Merge, TakeChildren -------------------------------------------------------------------------------
 
--- A handle returned by `Flux.portal(target, children)` that mounts UI into `target`.
 --- @ignore
 export type Portal = Bind.Portal
--- A component schema marker returned by `Flux.prop(default)`.
 --- @ignore
 export type DefaultProp<T> = Type.DefaultProp<T>
 
--- `T` with every property optional.
---- @ignore
+--[[
+`T` with every property optional.
+
+[Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
+]]
 export type Partial<T> = Type.Partial<T>
 
--- The members of `T` a `split` group named by `G` receives. Required members stay required. When the names are only known as `string` (an unannotated array), every member is optional.
---- @ignore
+--[[
+Members of `T` that a `split` group named by `G` receives. Required members stay required; when key names are only
+known as `string` (an unannotated array), every member becomes optional.
+
+[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
+]]
 export type Pick<T, G> = Type.Pick<T, G>
--- The members of `T` that no `split` group took: properties forwarded to the root instance.
---- @ignore
+
+--[[
+Members of `T` that no `split` group claimed: properties forwarded to the root instance.
+
+[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
+]]
 export type Omit<T, G> = Type.Omit<T, G>
 
-local PROP_DEFAULT: any = table.freeze({ type = "PropDefault" })
-local mergeSources: { [any]: { n: number, [number]: any } } = setmetatable({}, { __mode = "k" })
+const schemasWithDefaults: { [any]: boolean } = setmetatable({}, { __mode = "k" })
+const takenOrderFrom: { [any]: number } = setmetatable({}, { __mode = "k" })
 
-local MergeMT: { [string]: any } = {
-	__index = function(self: any, key: any): any
-		local sources = mergeSources[self]
-		if sources == nil then
-			return nil
-		end
-		for index = sources.n, 1, -1 do
-			local source = sources[index]
-			if source ~= nil then
-				local value = source[key]
-				if value ~= nil then
-					return value
-				end
+const function merge(...: any): any
+	const merged = {}
+	for i = 1, select("#", ...) do
+		const src = select(i, ...)
+		if src ~= nil then
+			if type(src) ~= "table" then
+				error(`Flux.merge expects tables or nil, got {compatTypeof(src)}`, 2)
 			end
-		end
-		return nil
-	end,
-	__newindex = function()
-		error("Flux.merge tables are read-only", 2)
-	end,
-	__len = function(self: any): number
-		local sources = mergeSources[self]
-		if sources == nil then
-			return 0
-		end
-		local maxLen = 0
-		for index = 1, sources.n do
-			local source = sources[index]
-			if source ~= nil then
-				local len = #source
-				if len > maxLen then
-					maxLen = len
-				end
+			for k, v in src do
+				merged[k] = v
 			end
-		end
-		return maxLen
-	end,
-	__iter = function(self: any)
-		local sources = mergeSources[self]
-		local snap: { [any]: any } = {}
-		if sources ~= nil then
-			for index = 1, sources.n do
-				local source = sources[index]
-				if source ~= nil then
-					for key, value in source do
-						snap[key] = value
-					end
-				end
-			end
-		end
-		return next, snap
-	end,
-}
-
-local function merge(...: any): any
-	local count = select("#", ...)
-	for index = 1, count do
-		local source = select(index, ...)
-		if source ~= nil and type(source) ~= "table" then
-			error(`Flux.merge expects tables or nil, got {compatTypeof(source)}`, 2)
 		end
 	end
-	local proxy = setmetatable({}, MergeMT)
-	mergeSources[proxy] = table.pack(...)
-	return proxy
+	return table.freeze(merged)
 end
-
-type MergeProps = <A, B, C, D>(a: A & {}, b: (B & {})?, c: (C & {})?, d: (D & {})?) -> Type.MergeTables<A, B, C, D>
-
-local function clonePlainDefault(value: any, seen: { [any]: any }?): any
-	if type(value) ~= "table" or getmetatable(value) ~= nil or table.isfrozen(value) then
-		return value
-	end
-	if seen and seen[value] ~= nil then
-		return seen[value]
-	end
-	local copy = table.clone(value)
-	local nextSeen = seen
-	if nextSeen ~= nil then
-		nextSeen[value] = copy
-	end
-	for k, v in copy do
-		if type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v) then
-			if nextSeen == nil then
-				nextSeen = { [value] = copy }
+const function prop(...: any): any
+	const d = if select("#", ...) > 0 then select(1, ...) else nil
+	return if d == nil then true else table.freeze({ PROP_DEFAULT, d })
+end
+const function own(...: { [string]: any }): any
+	const schema = {}
+	local hasDefaults = false
+	for i = 1, select("#", ...) do
+		const part: any = select(i, ...)
+		if part ~= nil then
+			if type(part) ~= "table" then
+				error(`Flux.own expected table at argument #{i}, got {compatTypeof(part)}`, 2)
 			end
-			copy[k] = clonePlainDefault(v, nextSeen)
+			for k, v in part do
+				schema[k], hasDefaults = v, hasDefaults or isDefaultSpec(v)
+			end
+		end
+	end
+	schemasWithDefaults[schema] = hasDefaults
+	return table.freeze(schema)
+end
+const function clonePlainDefault(v: any, seen: { [any]: any }?): any
+	if not isPlainTbl(v) then
+		return v
+	elseif seen and seen[v] ~= nil then
+		return seen[v]
+	end
+	const copy = table.clone(v)
+	local ns = seen
+	if ns then
+		ns[v] = copy
+	end
+	for k, sv in copy do
+		if isPlainTbl(sv) then
+			ns = ns or { [v] = copy }
+			copy[k] = clonePlainDefault(sv, ns)
 		end
 	end
 	return copy
 end
-
-local function isKeyList(group: { [any]: any }): boolean
-	local first = group[1]
-	if first == nil then
-		return false
+const function applyDefaults(target: { [any]: any }, schema: { [any]: any }, owners: { [any]: number }?, idx: number?)
+	local has = schemasWithDefaults[schema]
+	if has == nil then
+		has = false
+		for _, spec in schema do
+			if isDefaultSpec(spec) then
+				has = true
+				break
+			end
+		end
+		if table.isfrozen(schema) then
+			schemasWithDefaults[schema] = has
+		end
 	end
-	return first ~= true and (type(first) ~= "table" or rawget(first, 1) ~= PROP_DEFAULT)
-end
-
-local function applySchemaDefaults(own: { [any]: any }, schema: { [any]: any })
-	for key, spec in schema do
-		if own[key] == nil and type(spec) == "table" and rawget(spec, 1) == PROP_DEFAULT then
-			own[key] = clonePlainDefault(rawget(spec, 2))
+	if has then
+		for k, spec in schema do
+			if target[k] == nil and (owners == nil or owners[k] == idx) and isDefaultSpec(spec) then
+				target[k] = clonePlainDefault(rawget(spec, 2))
+			end
 		end
 	end
 end
-
-local function split(props: any, keys: any, ...: any): ...any
-	if keys == nil and select("#", ...) == 0 then
-		if type(props) ~= "table" then
+const function split(props: any, keys: any, ...: any): ...any
+	const extra, isTbl = select("#", ...), type(props) == "table"
+	if extra == 0 and keys == nil then
+		if not isTbl then
 			return {}
-		elseif getmetatable(props) ~= nil then
-			local out: { [any]: any } = {}
-			for key, value in props do
-				out[key] = value
-			end
-			return out
+		elseif getmetatable(props) == nil then
+			return table.clone(props)
 		end
-		return table.clone(props)
-	elseif select("#", ...) == 0 then
-		if type(keys) ~= "table" then
-			return {}, split(props, nil)
+		const out: { [any]: any } = {}
+		for k, v in props do
+			out[k] = v
 		end
-		local own = {}
-		local rest = {}
-		if isKeyList(keys) then
-			if type(props) == "table" then
-				for _, key in keys do
-					local val = props[key]
-					if val ~= nil then
-						own[key] = val
-					end
-				end
-				for key, value in props do
-					if own[key] == nil then
-						rest[key] = value
-					end
-				end
+		return out
+	elseif extra == 0 and type(keys) == "table" and not isKeyList(keys) then
+		const own, rest = {}, {}
+		if isTbl then
+			for k, v in props do
+				const dst = if keys[k] ~= nil then own else rest
+				dst[k] = v
 			end
-		else
-			if type(props) == "table" then
-				for key, value in props do
-					local target = if keys[key] ~= nil then own else rest
-					target[key] = value
-				end
-			end
-			applySchemaDefaults(own, keys)
 		end
+		applyDefaults(own, keys, nil, nil)
 		return own, rest
 	end
-
-	local groups = table.pack(keys, ...)
-	local count = groups.n
-	local owners: { [any]: number } = {}
-	local isSchemaGroup: { [number]: boolean } = {}
-	local results: any = {}
-
-	for index = 1, count do
-		results[index] = {}
-		local group = groups[index]
-		if type(group) ~= "table" then
-			isSchemaGroup[index] = false
-			continue
-		end
-		local keyList = isKeyList(group)
-		isSchemaGroup[index] = not keyList
-		if keyList then
-			for _, key in group do
-				if owners[key] == nil then
-					owners[key] = index
-				end
-			end
-		else
-			for key in group do
-				if owners[key] == nil then
-					owners[key] = index
+	const groups = table.pack(keys, ...)
+	const count, owners: { [any]: number }, isSchema: { [number]: boolean }, results: any = groups.n, {}, {}, {}
+	for i = 1, count do
+		const g = groups[i]
+		const kl = type(g) ~= "table" or isKeyList(g)
+		results[i], isSchema[i] = {}, not kl
+		if type(g) == "table" then
+			for k, v in g do
+				const name = if kl then v else k
+				if owners[name] == nil then
+					owners[name] = i
 				end
 			end
 		end
 	end
-
-	local rest = {}
+	const rest = {}
 	results[count + 1] = rest
-	if type(props) == "table" then
-		for key, value in props do
-			local owner = owners[key]
-			local target = if owner ~= nil then results[owner] else rest
-			target[key] = value
+	if isTbl then
+		for k, v in props do
+			const o = owners[k]
+			const dst = if o ~= nil then results[o] else rest
+			dst[k] = v
 		end
 	end
-
-	for index = 1, count do
-		if isSchemaGroup[index] then
-			local group = groups[index]
-			local target = results[index]
-			for key, spec in group do
-				if
-					owners[key] == index
-					and target[key] == nil
-					and type(spec) == "table"
-					and rawget(spec, 1) == PROP_DEFAULT
-				then
-					target[key] = clonePlainDefault(rawget(spec, 2))
-				end
-			end
+	for i = 1, count do
+		if isSchema[i] then
+			applyDefaults(results[i], groups[i], owners, i)
 		end
 	end
-
 	return table.unpack(results, 1, count + 1)
 end
-
-type Split =
-	(<T>(props: T) -> Type.CloneProps<T>)
-	& (<T, G>(props: T, keys: G) -> (Pick<T, G>, Omit<T, G>))
-	& (<T>(props: T, first: { [any]: any }, second: { [any]: any }, ...{ [any]: any }) -> ...Partial<T>)
-
--- Marks a key in a component prop schema at runtime; pair with a type cast (`Flux.prop() :: Flux.Reactive<string>`)
--- or pass a `default` value (`Flux.prop(16)`).
-type Prop = (() -> any) & (<T>(default: T) -> Type.DefaultProp<T>)
-
-local function prop(...: any): any
-	if select("#", ...) == 0 then
+const function isTakeableChild(v: any, seen: { [any]: boolean }?): boolean
+	if kindOf(v) == "Instance" then
+		return (v :: Instance):IsA("GuiObject")
+	elseif isNode(v) or Bind.isPortal(v) then
 		return true
+	elseif type(v) ~= "table" or isModel(v) or rawget(v, 1) == FIND_SYMBOL or (seen and seen[v]) then
+		return false
 	end
-	local default = select(1, ...)
-	if default == nil then
-		return true
+	const ns = seen or {}
+	ns[v] = true
+	local ok = false
+	for k, sv in v do
+		if not isFiniteInt(k) or not isTakeableChild(sv, ns) then
+			ns[v] = nil
+			return false
+		end
+		ok = true
 	end
-	return table.freeze({ PROP_DEFAULT, default })
+	ns[v] = nil
+	return ok
+end
+const function sortedIntKeys(tbl: { [any]: any }, filter: boolean, rest: { [any]: any }?): { number }
+	const keys: { number } = {}
+	local n, last, sorted = 0, -math.huge, true
+	for k, v in tbl do
+		if not filter or (isFiniteInt(k) and isTakeableChild(v, nil)) then
+			n += 1
+			keys[n], sorted, last = k, sorted and k >= last, k
+		elseif rest then
+			rest[k] = v
+		end
+	end
+	if n > 1 and not sorted then
+		table.sort(keys)
+	end
+	return keys
+end
+const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen: { [any]: boolean }?)
+	if kindOf(child) == "Instance" then
+		const place = #taken + 1
+		Bind.setAutoOrder(child, orderFrom + place)
+		taken[place] = child
+	elseif isNode(child) or Bind.isPortal(child) then
+		taken[#taken + 1] = child
+	elseif not (seen and seen[child]) then
+		const ns = seen or {}
+		ns[child] = true
+		for _, k in sortedIntKeys(child, false, nil) do
+			appendOrdered(taken, child[k], orderFrom, ns)
+		end
+		ns[child] = nil
+	end
+end
+const function takeChildren(props: any, orderFrom: number?): ({ any }, { [any]: any })
+	if props == nil then
+		return {}, {}
+	elseif type(props) ~= "table" then
+		error(`Flux.takeChildren expects a table or nil, got {compatTypeof(props)}`, 2)
+	end
+	const rest: { [any]: any } = {}
+	const keys = sortedIntKeys(props, true, rest)
+	const taken = table.create(#keys)
+	for place, key in keys do
+		if orderFrom ~= nil then
+			appendOrdered(taken, props[key], orderFrom, nil)
+		else
+			taken[place] = props[key]
+		end
+	end
+	if orderFrom ~= nil and #taken > 0 then
+		takenOrderFrom[taken] = orderFrom
+	end
+	return taken, rest
 end
 
-type Own = <A, B, C, D>(a: (A & {})?, b: (B & {})?, c: (C & {})?, d: (D & {})?) -> Type.MergeOwn<A, B, C, D>
+-- Tags ----------------------------------------------------------------------------------------------------------------
 
-local function own(...: { [string]: any }): any
-	local schema = {}
-	for index = 1, select("#", ...) do
-		local part: any = select(index, ...)
-		if part ~= nil then
-			if type(part) ~= "table" then
-				error(`Flux.own expected table at argument #{index}, got {compatTypeof(part)}`, 2)
+const WEAK_V: any = table.freeze({ __mode = "v" })
+const tagCounts: { [Instance]: { [string]: number } } = setmetatable({}, { __mode = "k" })
+const namedTagClaims: { [Instance]: { [string]: (inst: Instance, strip: boolean) -> () } } = setmetatable(
+	{},
+	{ __mode = "k" }
+)
+
+const function setTagCount(inst: Instance, tag: string, on: boolean, apply: boolean)
+	const counts = tagCounts[inst]
+	const prev = counts and counts[tag]
+	if on then
+		const c = counts or {}
+		tagCounts[inst], c[tag] = c, (prev or 0) + 1
+		if apply and not prev then
+			isolate(rawAddTag, inst, tag)
+		end
+	elseif prev and prev > 1 then
+		(counts :: { [string]: number })[tag] = prev - 1
+	else
+		if counts then
+			counts[tag] = nil
+			if next(counts) == nil then
+				tagCounts[inst] = nil
 			end
-			for key, value in part do
-				schema[key] = value
+		end
+		if apply then
+			isolate(rawRemoveTag, inst, tag)
+		end
+	end
+end
+const function stripTag(inst: Instance, tag: string)
+	const c = tagCounts[inst]
+	if (not c or not c[tag]) and inst:HasTag(tag) then
+		isolate(rawRemoveTag, inst, tag)
+	end
+end
+const function dropClaim(inst: Instance, tag: string, expected: ((Instance, boolean) -> ())?, strip: boolean)
+	const claims = namedTagClaims[inst]
+	const rel = claims and claims[tag]
+	if rel and (expected == nil or rel == expected) then
+		claims[tag] = nil
+		if next(claims) == nil then
+			namedTagClaims[inst] = nil
+		end
+		rel(inst, strip)
+	end
+end
+const function claimTag(inst: Instance, tag: string, rel: (Instance, boolean) -> (), clean: { any })
+	const claims = namedTagClaims[inst] or {}
+	namedTagClaims[inst], claims[tag] = claims, rel
+	clean[#clean + 1] = function()
+		dropClaim(inst, tag, rel, false)
+	end
+end
+const function holdStaticTag(inst: Instance, tag: string, clean: { any }, named: boolean)
+	setTagCount(inst, tag, true, true)
+	local released = false
+	const function rel(target: Instance, strip: boolean)
+		if not released then
+			released = true
+			setTagCount(target, tag, false, strip)
+		end
+	end
+	if named then
+		claimTag(inst, tag, rel, clean)
+	else
+		clean[#clean + 1] = function()
+			rel(inst, false)
+		end
+	end
+end
+const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any }, seenTags: { [string]: boolean }?)
+	if seenTags then
+		if seenTags[tag] then
+			return
+		end
+		seenTags[tag] = true
+	end
+	dropClaim(inst, tag, nil, true)
+	const modelNode: any = if isModel(val) then val[2] else nil
+	const made: Graph.Node<any>? = if modelNode == nil and type(val) == "function" then isolate(newNode, val) else nil
+	if modelNode ~= nil then
+		val = modelNode
+	elseif made ~= nil then
+		val, clean[#clean + 1] = made, made
+	end
+	if isNode(val) then
+		const node = val :: Graph.Node<any>
+		const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
+		local active, disposed, disconnect: (() -> ())? = false, false, nil
+		const function sync(nextOn: boolean, apply: boolean)
+			const target = instRef[1]
+			if target == nil then
+				return
+			end
+			if not disposed and nextOn ~= active then
+				active = nextOn
+				setTagCount(target, tag, nextOn, apply)
+			elseif not disposed and apply and not nextOn then
+				stripTag(target, tag)
+			end
+		end
+		sync(not not node:peek(), true)
+		const eff = isolate(effect, function()
+			sync(not not get(node), true)
+		end)
+		clean[#clean + 1] = eff
+		if modelNode ~= nil then
+			const initial = inst:HasTag(tag)
+			if initial then
+				sync(true, false)
+			end
+			modelNode:set(initial)
+			disconnect = Bind.bindDestroy(
+				modelNode,
+				onTagChanged(inst, tag, function(h)
+					sync(h, false)
+					modelNode:set(h)
+				end)
+			)
+			clean[#clean + 1] = disconnect
+		end
+		claimTag(inst, tag, function(target: Instance, strip: boolean)
+			if not disposed then
+				disposed = true
+				if disconnect then
+					disconnect()
+				end
+				eff:Destroy()
+				if made then
+					made:Destroy()
+				end
+				if active then
+					active = false
+					setTagCount(target, tag, false, strip)
+				end
+			end
+		end, clean)
+	elseif val then
+		holdStaticTag(inst, tag, clean, true)
+	else
+		stripTag(inst, tag)
+	end
+end
+const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [string]: boolean }?)
+	if type(val) == "string" then
+		holdStaticTag(inst, val, clean, false)
+		return
+	elseif isModel(val) then
+		error("__TAG does not accept Flux.model; wrap named tags as __TAG = { TagName = Flux.model(node) }", 0)
+	elseif type(val) == "function" then
+		val = isolate(newNode, val)
+		clean[#clean + 1] = val
+	end
+	if isNode(val) then
+		const node = val :: Graph.Node<any>
+		const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
+		local curSet: { [string]: boolean }, disposed = {}, false
+		const function diffTags(nextSet: { [string]: boolean }, apply: boolean)
+			const target = instRef[1]
+			if target == nil then
+				curSet = nextSet
+				return
+			end
+			for t in nextSet do
+				if not curSet[t] then
+					setTagCount(target, t, true, apply)
+				end
+			end
+			for t in curSet do
+				if not nextSet[t] then
+					setTagCount(target, t, false, apply)
+				end
+			end
+			curSet = nextSet
+		end
+		const function update(newTag: string | { string })
+			if disposed then
+				return
+			end
+			const nextSet: { [string]: boolean } = {}
+			if type(newTag) == "table" then
+				for _, t in newTag do
+					if type(t) == "string" then
+						nextSet[t] = true
+					end
+				end
+			elseif type(newTag) == "string" then
+				nextSet[newTag] = true
+			end
+			diffTags(nextSet, true)
+		end
+		update(node:peek())
+		clean[#clean + 1] = isolate(effect, function()
+			update(get(node))
+		end)
+		clean[#clean + 1] = function()
+			if not disposed then
+				disposed = true
+				diffTags({}, false)
+			end
+		end
+	elseif type(val) == "table" then
+		for k, v in val do
+			if type(k) == "number" then
+				bindTag(inst, v, clean, seenTags)
+			elseif type(k) == "string" then
+				bindNamedTag(inst, k, v, clean, seenTags)
 			end
 		end
 	end
-	return table.freeze(schema)
 end
 
 -- Edit & Construct ----------------------------------------------------------------------------------------------------
 
-local function bindModel(node: any, instance: Instance, property: string, _CLEAN: { any }, isAttribute: boolean)
-	table.insert(_CLEAN, bindTo(node, instance, property, isAttribute))
-	local _, disconnect = bindFrom(node, instance, property, isAttribute)
-	table.insert(_CLEAN, disconnect)
-	attachToBinding(instance, property, isAttribute, disconnect)
-end
+--- @ignore
+type EditPlan = {
+	props: Type.Map<any>,
+	keys: { number }?,
+	signals: { any }?,
+	prefixEvents: { any }?,
+	nested: { [number]: EditPlan }?,
+}
+--- @ignore
+type EditState = {
+	parent: any,
+	seenProps: { [any]: boolean }?,
+	seenAttrs: { [any]: boolean }?,
+	seenTags: { [string]: boolean }?,
+	clean: { any },
+	actions: { any }?,
+	refs: { any }?,
+	isNew: boolean?,
+	className: string?,
+}
+--- @ignore
+type ConstructorMap = { [any]: (properties: Type.Map<any>) -> Instance }
+--- @ignore
+type MergeProps = <A, B, C, D>(a: A & {}, b: (B & {})?, c: (C & {})?, d: (D & {})?) -> Type.MergeTables<A, B, C, D>
+--- @ignore
+type Split = <T, G1, G2, G3>(
+	props: T,
+	g1: G1?,
+	g2: G2?,
+	g3: G3?,
+	...{ [any]: any }
+) -> (Type.SplitFirst<T, G1>, Type.SplitSecond<T, G1, G2>, Type.SplitThird<T, G1, G2, G3>, ...Type.SplitRest<
+	T,
+	G1,
+	G2,
+	G3
+>)
+--- @ignore
+type SplitOwn = <T, G>(props: T, schema: G) -> (Type.Pick<T, G>, Type.Omit<T, G>)
+--- @ignore
+type TakeChildren = <T>(props: T, orderFrom: number?) -> (Type.Children, Type.CloneProps<T>)
+--- @ignore
+type Prop = (() -> any) & (<T>(default: T) -> Type.DefaultProp<T>)
+--- @ignore
+type Own =
+	(<A>(a: A & {}) -> A)
+	& (<A, B, C, D>(a: A & {}, b: B & {}, c: (C & {})?, d: (D & {})?) -> Type.MergeOwn<A, B, C, D>)
 
-local tagCounts: { [Instance]: { [string]: number } } = setmetatable({}, { __mode = "k" })
+const pooledState: EditState = { parent = nil, clean = {} }
+local stateInUse, freeClean: { any }? = false, {}
+const classSignalKeys: { [string]: { [string]: boolean } } = {}
+const DIRECTIVES: { [string]: boolean } = { __TAG = true, __ATTR = true, __CLEAN = true, __EVENT = true, __REF = true }
 
-local function rawAddTag(instance: Instance, tag: string)
-	instance:AddTag(tag)
-end
-
-local function rawRemoveTag(instance: Instance, tag: string)
-	instance:RemoveTag(tag)
-end
-
-local function addTagRef(instance: Instance, tag: string)
-	local counts = tagCounts[instance]
-	if not counts then
-		counts = {}
-		tagCounts[instance] = counts
-	end
-	local count = counts[tag]
-	counts[tag] = (count or 0) + 1
-	if not count then
-		isolate(rawAddTag, instance, tag)
-	end
-end
-
-local function decrementTagRef(instance: Instance, tag: string): boolean
-	local counts = tagCounts[instance]
-	local count = if counts then counts[tag] else nil
-	if count and count > 1 then
-		counts[tag] = count - 1
-		return false
-	end
-	if counts then
-		counts[tag] = nil
-		if next(counts) == nil then
-			tagCounts[instance] = nil
-		end
-	end
-	return true
-end
-
-local function removeTagRef(instance: Instance, tag: string)
-	if decrementTagRef(instance, tag) then
-		isolate(rawRemoveTag, instance, tag)
-	end
-end
-
-local function releaseTagRefOnly(instance: Instance, tag: string)
-	decrementTagRef(instance, tag)
-end
-
-local function bindTag(instance: Instance, tagValue: any, _CLEAN: { any })
-	if type(tagValue) == "string" then
-		addTagRef(instance, tagValue)
-		local released = false
-		table.insert(_CLEAN, function()
-			if not released then
-				released = true
-				releaseTagRefOnly(instance, tagValue)
-			end
-		end)
-		return
-	elseif isModel(tagValue) then
-		error("__TAG does not accept Flux.model; use _tag_Name = Flux.model(node) for a two-way tag", 0)
-	elseif type(tagValue) == "function" then
-		tagValue = newNode(tagValue)
-		table.insert(_CLEAN, tagValue)
-	end
-
-	if isNode(tagValue) then
-		local node = tagValue :: Graph.Node<any>
-		local currentSet: { [string]: boolean } = {}
-		local disposed = false
-
-		local function updateTags(newTag: string | { string })
-			if disposed then
-				return
-			end
-			local newSet: { [string]: boolean } = {}
-			if type(newTag) == "table" then
-				for _, tag in newTag do
-					newSet[tag] = true
-				end
-			elseif type(newTag) == "string" then
-				newSet[newTag] = true
-			end
-			for tag in newSet do
-				if not currentSet[tag] then
-					addTagRef(instance, tag)
-				end
-			end
-			for tag in currentSet do
-				if not newSet[tag] then
-					removeTagRef(instance, tag)
-				end
-			end
-			currentSet = newSet
-		end
-
-		updateTags(node:peek())
-		table.insert(
-			_CLEAN,
-			effect(function()
-				updateTags(get(node))
-			end)
-		)
-		table.insert(_CLEAN, function()
-			if disposed then
-				return
-			end
-			disposed = true
-			for tag in currentSet do
-				releaseTagRefOnly(instance, tag)
-			end
-			table.clear(currentSet)
-		end)
-	elseif type(tagValue) == "table" then
-		for _, value in tagValue do
-			bindTag(instance, value, _CLEAN)
-		end
-	end
-end
-
-local function stripUnmanagedTag(instance: Instance, tag: string)
-	local counts = tagCounts[instance]
-	if (not counts or not counts[tag]) and instance:HasTag(tag) then
-		isolate(rawRemoveTag, instance, tag)
-	end
-end
-
-local namedTagClaims: { [Instance]: { [string]: (strip: boolean) -> () } } = setmetatable({}, { __mode = "k" })
-
-local function releaseNamedTag(instance: Instance, tag: string)
-	local claims = namedTagClaims[instance]
-	if not claims then
-		return
-	end
-	local release = claims[tag]
-	if not release then
-		return
-	end
-	claims[tag] = nil
-	if next(claims) == nil then
-		namedTagClaims[instance] = nil
-	end
-	release(true)
-end
-
-local function cleanupNamedTag(instance: Instance, tag: string, release: (strip: boolean) -> ())
-	local claims = namedTagClaims[instance]
-	if claims and claims[tag] == release then
-		claims[tag] = nil
-		if next(claims) == nil then
-			namedTagClaims[instance] = nil
-		end
-		release(false)
-	end
-end
-
-local function claimNamedTag(instance: Instance, tag: string, release: (strip: boolean) -> (), _CLEAN: { any })
-	local claims = namedTagClaims[instance]
-	if not claims then
-		claims = {}
-		namedTagClaims[instance] = claims
-	end
-	claims[tag] = release
-	table.insert(_CLEAN, function()
-		cleanupNamedTag(instance, tag, release)
-	end)
-end
-
-local function bindNamedTag(instance: Instance, tag: string, tagValue: any, _CLEAN: { any })
-	if isModel(tagValue) then
-		local modelNode = tagValue[2]
-		bindNamedTag(instance, tag, modelNode, _CLEAN)
-		modelNode:set(instance:HasTag(tag))
-		local disconnect = Bind.bindDestroy(
-			modelNode,
-			onTagChanged(instance, tag, function(hasTag)
-				modelNode:set(hasTag)
-			end)
-		)
-		table.insert(_CLEAN, disconnect)
-		local claims = namedTagClaims[instance]
-		local prevRelease = claims and claims[tag]
-		if prevRelease then
-			local wrappedRelease = function(strip: boolean)
-				disconnect()
-				prevRelease(strip)
-			end
-			claims[tag] = wrappedRelease
-			table.insert(_CLEAN, function()
-				cleanupNamedTag(instance, tag, wrappedRelease)
-			end)
-		end
-		return
-	end
-
-	releaseNamedTag(instance, tag)
-
-	local made: Graph.Node<any>? = nil
-	if type(tagValue) == "function" then
-		made = newNode(tagValue)
-		tagValue = made
-		table.insert(_CLEAN, made)
-	end
-
-	if isNode(tagValue) then
-		local node = tagValue :: Graph.Node<any>
-		local active = not not node:peek()
-		if active then
-			addTagRef(instance, tag)
-		else
-			stripUnmanagedTag(instance, tag)
-		end
-		local eff = effect(function()
-			local shouldHave = not not get(node)
-			if shouldHave ~= active then
-				active = shouldHave
-				if shouldHave then
-					addTagRef(instance, tag)
-				else
-					removeTagRef(instance, tag)
-				end
-			elseif not shouldHave then
-				stripUnmanagedTag(instance, tag)
-			end
-		end)
-		table.insert(_CLEAN, eff)
-		claimNamedTag(instance, tag, function(strip: boolean)
-			eff:Destroy()
-			if made then
-				made:Destroy()
-			end
-			if active then
-				active = false
-				if strip then
-					removeTagRef(instance, tag)
-				else
-					releaseTagRefOnly(instance, tag)
-				end
-			end
-		end, _CLEAN)
-	elseif tagValue then
-		addTagRef(instance, tag)
-		local released = false
-		claimNamedTag(instance, tag, function(strip: boolean)
-			if not released then
-				released = true
-				if strip then
-					removeTagRef(instance, tag)
-				else
-					releaseTagRefOnly(instance, tag)
-				end
-			end
-		end, _CLEAN)
-	else
-		stripUnmanagedTag(instance, tag)
-	end
-end
-
-local function applyBindingOrValue(
-	instance: Instance,
+const function applyVal(
+	inst: Instance,
 	name: any,
-	value: any,
-	isAttribute: boolean,
-	seen: { [any]: boolean }?,
-	_CLEAN: { any }
+	val: any,
+	isAttr: boolean,
+	seen: any,
+	clean: { any },
+	isNew: boolean?
 )
 	if seen then
 		if seen[name] then
@@ -835,532 +791,504 @@ local function applyBindingOrValue(
 		end
 		seen[name] = true
 	end
-
-	local made = nil
-	if type(value) == "function" then
-		value = newNode(value)
-		made = value
-		table.insert(_CLEAN, value)
-	end
-
-	if isModel(value) then
-		if not isAttribute and name == "LayoutOrder" then
-			Bind.pinOrder(instance)
-		end
-		bindModel(value[2], instance, name, _CLEAN, isAttribute)
-	elseif isNode(value) then
-		if not isAttribute and name == "LayoutOrder" then
-			Bind.pinOrder(instance)
-		end
-		table.insert(_CLEAN, bindTo(value, instance, name, isAttribute))
-		if made then
-			attachToBinding(instance, name, isAttribute, made)
-		end
-	elseif isAttribute then
-		releaseBinding(instance, name, true)
-		isolate(setAttribute, instance, name, value)
+	if type(val) == "function" then
+		clean[#clean + 1] = bindToFn(val, inst, name, isAttr, isNew)
+	elseif isModel(val) then
+		const node = val[2]
+		clean[#clean + 1] = bindTo(node, inst, name, isAttr)
+		const _, disc = bindFrom(node, inst, name, isAttr)
+		clean[#clean + 1] = disc
+		attachToBinding(inst, name, isAttr, disc)
+	elseif isNode(val) then
+		clean[#clean + 1] = bindTo(val, inst, name, isAttr, isNew)
 	else
-		releaseBinding(instance, name, false)
-		isolate(setProperty, instance, name, value)
-		if name == "LayoutOrder" then
-			Bind.pinOrder(instance)
+		if not isNew then
+			releaseBinding(inst, name, isAttr)
 		end
+		const sa, s1, s2, s3, s4, s5, s6 = suspend()
+		if isAttr then
+			setAttribute(inst, name, val)
+		else
+			(inst :: any)[name] = val
+		end
+		restore(sa, s1, s2, s3, s4, s5, s6)
+	end
+	if not isAttr and name == "LayoutOrder" then
+		Bind.pinOrder(inst)
 	end
 end
-
-local function connectChanged(
-	instance: Instance,
+const function connectChanged(
+	inst: Instance,
 	name: string,
-	isAttribute: boolean,
+	isAttr: boolean,
 	isTag: boolean,
-	value: any,
-	label: string,
-	_CLEAN: { any }
+	val: any,
+	lbl: string,
+	clean: { any }
 )
-	if isNode(value) then
+	if isNode(val) then
 		error(
-			`{label} is a node: use Flux.model(node) for two-way binding or Flux.property(instance, prop) to follow a property`,
+			`{lbl} is a node: use Flux.model(node) for two-way binding or Flux.property(instance, prop) to follow a property`,
 			0
 		)
-	elseif type(value) ~= "function" then
-		error(`{label} expects a function called with the new value, got {compatTypeof(value)}`, 0)
+	elseif type(val) ~= "function" then
+		error(`{lbl} expects a function called with the new value, got {compatTypeof(val)}`, 0)
+	elseif not isAttr and not isTag and kindOf((inst :: any)[name]) == "RBXScriptSignal" then
+		error(`{lbl} is an event, not a property: connect \`{name}\` as a top-level key`, 0)
 	end
-	local rawInstance: any = instance
-	if not isAttribute and not isTag and kindOf(rawInstance[name]) == "RBXScriptSignal" then
-		error(`{label} is an event, not a property: connect \`{name}\` as a top-level key`, 0)
-	end
-	if isTag then
-		table.insert(_CLEAN, onTagChanged(instance, name, bindContext(value)))
-	else
-		table.insert(_CLEAN, onChanged(instance, name, isAttribute, bindContext(value)))
-	end
+	const bound = bindContext(val)
+	clean[#clean + 1] = if isTag then onTagChanged(inst, name, bound) else onChanged(inst, name, isAttr, bound)
 end
-
-local function applyPrefixKey(
-	instance: Instance,
-	property: string,
-	value: any,
-	seenAttrs: { [any]: boolean }?,
-	seenProps: { [any]: boolean }?,
-	_CLEAN: { any }
-)
-	local second = string.byte(property, 2)
-	if second == 97 and string.sub(property, 1, 6) == "_attr_" then
-		local attrName = string.sub(property, 7)
-		if attrName == "" then
-			error('attribute name after "_attr_" cannot be empty', 0)
+const function isSignalKey(inst: Instance, rawInst: any, prop: string, state: EditState): boolean
+	if IS_ROBLOX then
+		const cls = state.className or inst.ClassName
+		state.className = cls
+		const known = classSignalKeys[cls] or {}
+		classSignalKeys[cls] = known
+		local hit = known[prop]
+		if hit == nil then
+			hit = kindOf(rawInst[prop]) == "RBXScriptSignal"
+			known[prop] = hit
 		end
-		applyBindingOrValue(instance, attrName, value, true, seenAttrs, _CLEAN)
-		return
-	elseif second == 116 and string.sub(property, 1, 5) == "_tag_" then
-		local tagName = string.sub(property, 6)
-		if tagName == "" then
-			error('tag name after "_tag_" cannot be empty', 0)
+		return hit
+	end
+	const s = rawInst[prop]
+	return s ~= nil and (type(s) == "table" or type(s) == "userdata") and kindOf(s) == "RBXScriptSignal"
+end
+const function stripReq(prop: string, prefix: string, label: string): string
+	const n = string.sub(prop, #prefix + 1)
+	if n == "" then
+		error(`{label} name after "{prefix}" cannot be empty`, 0)
+	end
+	return n
+end
+const function disposeCleanList(clean: { any })
+	for i = 1, #clean do
+		dispose(clean[i])
+	end
+	table.clear(clean)
+end
+const function pushPrefixEvent(prefixEvents: { any }?, key: string, b2: number, val: any): { any }
+	const isAttr = b2 == 95 and string.sub(key, 1, 7) == "__attr_"
+	const isTag = not isAttr and b2 == 95 and string.sub(key, 1, 6) == "__tag_"
+	const name = if isAttr
+		then stripReq(key, "__attr_", "attribute")
+		elseif isTag then stripReq(key, "__tag_", "tag")
+		else string.sub(key, 2)
+	const pe = prefixEvents or {}
+	const idx = #pe
+	pe[idx + 1], pe[idx + 2], pe[idx + 3], pe[idx + 4], pe[idx + 5] = name, isAttr, isTag, val, `"{key}"`
+	return pe
+end
+const function collectNestedPlans(
+	inst: Instance,
+	props: Type.Map<any>,
+	state: EditState,
+	nestedKeys: { number },
+	seen: { [any]: boolean }?,
+	collect: (Instance, Type.Map<any>, EditState, { [any]: boolean }?) -> EditPlan?
+): { [number]: EditPlan }
+	if state.seenProps == nil then
+		const seenMap: { [any]: boolean } = {}
+		for k in props do
+			if type(k) ~= "number" then
+				seenMap[k] = true
+			end
 		end
+		state.seenProps = seenMap
+	end
+	table.sort(nestedKeys)
+	const np: { [number]: EditPlan }, visited = {}, seen or {}
+	visited[props] = true
+	for i = #nestedKeys, 1, -1 do
+		const k = nestedKeys[i]
+		np[k] = collect(inst, props[k], state, visited) :: any
+	end
+	visited[props] = nil
+	return np
+end
+const function collectProps(
+	inst: Instance,
+	props: Type.Map<any>,
+	state: EditState,
+	seen: { [any]: boolean }?
+): EditPlan?
+	if seen and seen[props] then
+		return nil
+	end
+	const clean, seenProps, rawInst: any, isNew = state.clean, state.seenProps, inst, state.isNew
+	if props.__CLEAN ~= nil then
+		clean[#clean + 1] = props.__CLEAN
+	end
+	if props.Parent ~= nil and (seenProps == nil or not seenProps.Parent) then
 		if seenProps then
-			if seenProps[property] then
-				return
+			seenProps.Parent = true
+		end
+		state.parent = props.Parent
+	end
+	local signals: { any }?, prefixEvents: { any }?, childKeys: { number }?, nestedKeys: { number }? =
+		nil, nil, nil, nil
+	local isSusp, sa, s3, s1: any, s2: any, s4: any, s5: any, s6: any = false, false, false, nil, nil, nil, nil, nil
+	const function resumeIfSuspended()
+		if isSusp then
+			isSusp = false
+			restore(sa, s1, s2, s3, s4, s5, s6)
+		end
+	end
+	for key, val in props do
+		const pt = type(key)
+		if pt == "number" and isFiniteInt(key) then
+			const isInst = kindOf(val) == "Instance"
+			const isTbl = not isInst and type(val) == "table" and not isModel(val)
+			if isInst or isTbl or type(val) == "function" then
+				childKeys = push(childKeys, key)
+				if isTbl and rawget(val, 1) ~= FIND_SYMBOL and not Bind.isPortal(val) and not isNode(val) then
+					nestedKeys = push(nestedKeys, key)
+				end
 			end
-			seenProps[property] = true
-		end
-		bindNamedTag(instance, tagName, value, _CLEAN)
-		return
-	end
-
-	if second == nil then
-		error('property name after "_" cannot be empty', 0)
-	end
-	local name = string.sub(property, 2)
-	local isAttr = false
-	local isTag = false
-	if second == 95 then
-		if string.sub(property, 1, 7) == "__attr_" then
-			name = string.sub(property, 8)
-			if name == "" then
-				error('attribute name after "__attr_" cannot be empty', 0)
-			end
-			isAttr = true
-		elseif string.sub(property, 1, 6) == "__tag_" then
-			name = string.sub(property, 7)
-			if name == "" then
-				error('tag name after "__tag_" cannot be empty', 0)
-			end
-			isTag = true
-		end
-	end
-	if seenProps then
-		if seenProps[property] then
-			return
-		end
-		seenProps[property] = true
-	end
-	connectChanged(instance, name, isAttr, isTag, value, `"{property}"`, _CLEAN)
-end
-
-local function applyDirectives(
-	instance: Instance,
-	properties: Type.Map<any>,
-	seenAttrs: { [any]: boolean }?,
-	_CLEAN: { any }
-)
-	local _ATTR = properties.__ATTR
-	if _ATTR then
-		for attrName, attrVal in _ATTR do
-			applyBindingOrValue(instance, attrName, attrVal, true, seenAttrs, _CLEAN)
-		end
-	end
-
-	local _TAG = properties.__TAG
-	if _TAG then
-		bindTag(instance, _TAG, _CLEAN)
-	end
-
-	local _EVENT = properties.__EVENT
-	if _EVENT then
-		local _EVENT_ATTR = _EVENT.__ATTR
-		local _EVENT_TAG = _EVENT.__TAG
-		for property, value in _EVENT do
-			if property == "__ATTR" or property == "__TAG" then
+			continue
+		elseif pt == "string" then
+			const b1 = string.byte(key, 1)
+			if b1 == 95 then
+				const b2 = string.byte(key, 2)
+				if b2 == 95 and DIRECTIVES[key] then
+					continue
+				elseif b2 == 97 and string.sub(key, 1, 6) == "_attr_" then
+					resumeIfSuspended()
+					state.seenAttrs = state.seenAttrs or {}
+					applyVal(inst, stripReq(key, "_attr_", "attribute"), val, true, state.seenAttrs, clean, isNew)
+				elseif b2 == 116 and string.sub(key, 1, 5) == "_tag_" then
+					resumeIfSuspended()
+					state.seenTags = state.seenTags or {}
+					bindNamedTag(inst, stripReq(key, "_tag_", "tag"), val, clean, state.seenTags)
+				elseif b2 == nil then
+					error('property name after "_" cannot be empty', 0)
+				else
+					prefixEvents = pushPrefixEvent(prefixEvents, key, b2, val)
+				end
+				continue
+			elseif b1 == 80 and key == "Parent" then
 				continue
 			end
-			connectChanged(instance, property, false, false, value, `__EVENT.{property}`, _CLEAN)
 		end
-		if _EVENT_ATTR then
-			for attribute, value in _EVENT_ATTR do
-				connectChanged(instance, attribute, true, false, value, `__EVENT.__ATTR.{attribute}`, _CLEAN)
+		const vt = type(val)
+		if vt ~= "function" and (vt ~= "table" or (not isNode(val) and not isModel(val))) then
+			if seenProps == nil or not seenProps[key] then
+				if seenProps then
+					seenProps[key] = true
+				end
+				if not isNew then
+					releaseBinding(inst, key, false)
+				end
+				if not isSusp then
+					sa, s1, s2, s3, s4, s5, s6 = suspend()
+					isSusp = true
+				end
+				rawInst[key] = val
+				if key == "LayoutOrder" then
+					Bind.pinOrder(inst)
+				end
 			end
+			continue
 		end
-		if _EVENT_TAG then
-			for tag, value in _EVENT_TAG do
-				connectChanged(instance, tag, false, true, value, `__EVENT.__TAG.{tag}`, _CLEAN)
-			end
+		resumeIfSuspended()
+		if vt == "function" and isSignalKey(inst, rawInst, key, state) then
+			const sg = signals or {}
+			signals = sg
+			sg[#sg + 1], sg[#sg + 2] = rawInst[key], val
+			continue
+		end
+		applyVal(inst, key, val, false, seenProps, clean, isNew)
+	end
+	resumeIfSuspended()
+	if props.__ATTR then
+		state.seenAttrs = state.seenAttrs or {}
+		for k, v in props.__ATTR do
+			applyVal(inst, k, v, true, state.seenAttrs, clean, isNew)
 		end
 	end
+	if props.__TAG then
+		state.seenTags = state.seenTags or {}
+		bindTag(inst, props.__TAG, clean, state.seenTags)
+	end
+	local nestedPlans: { [number]: EditPlan }? = nil
+	if childKeys then
+		table.sort(childKeys)
+		if nestedKeys then
+			nestedPlans = collectNestedPlans(inst, props, state, nestedKeys, seen, collectProps)
+		end
+	elseif signals == nil and prefixEvents == nil and props.__EVENT == nil and props.__REF == nil then
+		return nil
+	end
+	return { props = props, keys = childKeys, signals = signals, prefixEvents = prefixEvents, nested = nestedPlans }
 end
 
-local function finalizeEdit(
-	instance: Instance,
-	properties: Type.Map<any>,
-	childKeys: { number }?,
-	actions: { any }?,
-	signals: { any }?,
-	parent: any,
-	seenAttrs: { [any]: boolean }?,
-	seenProps: { [any]: boolean }?,
-	_CLEAN: { any },
-	isRoot: boolean,
-	applyEdit: (
-		Instance,
-		Type.Map<any>,
-		{ [any]: boolean }?,
-		{ [any]: boolean }?,
-		{ any }?,
-		boolean?,
-		{ any }?
-	) -> any,
-	findEdit: (Instance, Type.Map<any>) -> Instance
-): any
-	if childKeys then
-		if #childKeys > 1 then
-			table.sort(childKeys)
-		end
-		for _, key in childKeys do
-			local child: any = properties[key]
+local editInstance: (instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?) -> Instance
+
+const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
+	if plan == nil then
+		return
+	end
+	const props, clean = plan.props, state.clean
+	if plan.keys then
+		const nested, orderBase = plan.nested, takenOrderFrom[props]
+		for _, key in plan.keys do
+			const child: any = props[key]
 			if kindOf(child) == "Instance" then
-				Bind.placeChildOrder(instance, child)
-				child.Parent = instance
+				Bind.placeChildOrder(inst, child)
+				child.Parent = inst
 			elseif type(child) == "function" then
-				if actions == nil then
-					actions = {}
-				end
-				table.insert(actions :: { any }, child)
+				state.actions = push(state.actions, child)
 			elseif isNode(child) then
-				table.insert(_CLEAN, Bind.children(child, instance))
+				clean[#clean + 1] = Bind.children(child, inst, if orderBase ~= nil then orderBase + key else nil)
 			elseif Bind.isPortal(child) then
-				table.insert(_CLEAN, Bind.mountPortal(child))
+				clean[#clean + 1] = Bind.mountPortal(child)
 			elseif rawget(child, 1) == FIND_SYMBOL then
-				resolveFind(child, instance, findEdit)
-			else
-				local nestedParent = applyEdit(instance, child, seenAttrs, seenProps, _CLEAN, false, actions)
-				if parent == nil and nestedParent ~= nil then
-					parent = nestedParent
+				resolveFind(child, inst, editInstance)
+			elseif nested then
+				applyChildren(inst, nested[key], state)
+			end
+		end
+	end
+	if plan.signals then
+		for i = 1, #plan.signals, 2 do
+			clean[#clean + 1] = plan.signals[i]:Connect(bindContext(plan.signals[i + 1]))
+		end
+	end
+	if plan.prefixEvents then
+		const pe = plan.prefixEvents
+		for i = 1, #pe, 5 do
+			connectChanged(inst, pe[i], pe[i + 1], pe[i + 2], pe[i + 3], pe[i + 4], clean)
+		end
+	end
+	if props.__EVENT then
+		for k, v in props.__EVENT do
+			if k == "__ATTR" or k == "__TAG" then
+				for sk, sv in v do
+					connectChanged(inst, sk, k == "__ATTR", k == "__TAG", sv, `__EVENT.{k}.{sk}`, clean)
 				end
+			else
+				connectChanged(inst, k, false, false, v, `__EVENT.{k}`, clean)
 			end
 		end
 	end
-
-	local _REF: any = properties.__REF
-	if _REF then
-		if type(_REF) == "function" then
-			local callRef: (Instance) -> any = _REF
-			local refClean = callRef(instance)
-			if refClean ~= nil then
-				table.insert(_CLEAN, refClean)
+	if props.__REF then
+		state.refs = push(state.refs, props.__REF)
+	end
+end
+const function runEdit(
+	inst: Instance,
+	props: Type.Map<any>,
+	clean: { any },
+	defaults: any,
+	isNew: boolean?,
+	cls: string?
+)
+	const usingPool = not stateInUse
+	const state: EditState = if usingPool
+		then pooledState
+		else { parent = nil, clean = clean, isNew = isNew, className = cls } :: EditState
+	if usingPool then
+		stateInUse = true
+		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.className =
+			nil, nil, nil, nil, clean, nil, nil, isNew, cls
+	end
+	const plan = collectProps(inst, props, state)
+	if defaults ~= nil and type(props) == "table" then
+		const seen = state.seenProps or props
+		const rawInst: any, hasFF, hasF = inst, seen.FontFace ~= nil, seen.Font ~= nil
+		const sa, s1, s2, s3, s4, s5, s6 = suspend()
+		for k, v in defaults do
+			if seen[k] == nil and not (k == "Font" and hasFF) and not (k == "FontFace" and hasF) then
+				rawInst[k] = v
 			end
-		elseif isNode(_REF) then
-			_REF:set(instance)
+		end
+		restore(sa, s1, s2, s3, s4, s5, s6)
+	end
+	applyChildren(inst, plan, state)
+	const refs, parent, actions = state.refs, state.parent, state.actions
+	if usingPool then
+		table.clear(state)
+		stateInUse = false
+	end
+	if refs then
+		for _, r in refs do
+			if type(r) == "function" then
+				const rc = untrack(r :: (Instance) -> any, inst)
+				if rc ~= nil then
+					clean[#clean + 1] = rc
+				end
+			elseif isNode(r) then
+				r:set(inst)
+			end
 		end
 	end
-
-	if signals then
-		for index = 1, #signals, 2 do
-			local connected: any = signals[index]:Connect(bindContext(signals[index + 1]))
-			table.insert(_CLEAN, connected)
-		end
-	end
-
-	if not isRoot then
-		return parent
-	end
-
-	local madeParent = nil
-	if type(parent) == "function" then
-		parent = newNode(parent)
-		madeParent = parent
-		table.insert(_CLEAN, parent)
-	end
-	local parentIsNode = isNode(parent)
-	local hasActions = actions ~= nil and #actions > 0
+	const parentIsFn, hasActions = type(parent) == "function", actions ~= nil and #actions > 0
+	const parentIsDyn = parentIsFn or isNode(parent)
 	local cleaned = false
-
-	if parentIsNode or next(_CLEAN) ~= nil or hasActions then
-		local function cleanAll()
-			cleaned = true
-			dispose(_CLEAN)
-			table.clear(_CLEAN)
+	if parentIsDyn or clean[1] ~= nil or hasActions then
+		const function cleanAll()
+			if not cleaned then
+				cleaned = true
+				disposeCleanList(clean)
+			end
 		end
-		table.insert(_CLEAN, instance.Destroying:Once(cleanAll))
+		clean[#clean + 1] = inst.Destroying:Once(cleanAll)
 		if getOwner() then
 			cleanup(cleanAll)
 		end
 	end
-
-	if parent then
-		if parentIsNode then
-			table.insert(_CLEAN, bindTo(parent, instance, "Parent", false))
-			if madeParent then
-				attachToBinding(instance, "Parent", false, madeParent)
+	if parent ~= nil then
+		if parentIsDyn then
+			const unbind = if parentIsFn
+				then bindToFn(parent, inst, "Parent", false, isNew)
+				else bindTo(parent, inst, "Parent", false, isNew)
+			if cleaned then
+				unbind()
+			else
+				clean[#clean + 1] = unbind
 			end
 		else
-			releaseBinding(instance, "Parent", false)
-			isolate(setProperty, instance, "Parent", parent)
+			if not isNew then
+				releaseBinding(inst, "Parent", false)
+			end
+			isolate(setProperty, inst, "Parent", parent)
 		end
 	end
-
 	if hasActions and actions ~= nil and not cleaned then
 		for _, action in actions do
-			table.insert(_CLEAN, task.defer(bindContext(action), instance))
+			clean[#clean + 1] = task.defer(bindContext(action), inst)
 		end
 	end
-
-	return nil
 end
-
-local function ensureFlattenSeen(
-	properties: Type.Map<any>,
-	existingAttrs: { [any]: boolean }?,
-	existingProps: { [any]: boolean }?
-): ({ [any]: boolean }, { [any]: boolean })
-	if existingAttrs and existingProps then
-		return existingAttrs, existingProps
-	end
-	local nextAttrs: { [any]: boolean } = existingAttrs or {}
-	local _ATTR = properties.__ATTR
-	if _ATTR then
-		for attrName in _ATTR do
-			nextAttrs[attrName] = true
-		end
-	end
-	local nextProps: { [any]: boolean } = existingProps or {}
-	for key in properties do
-		if type(key) ~= "number" then
-			nextProps[key] = true
-			if type(key) == "string" and string.sub(key, 1, 6) == "_attr_" then
-				nextAttrs[string.sub(key, 7)] = true
-			end
-		end
-	end
-	return nextAttrs, nextProps
-end
-
-local editInstance: (instance: Instance, properties: Type.Map<any>) -> Instance
-
-local function edit(
-	instance: Instance,
-	properties: Type.Map<any>,
-	seenAttrs: { [any]: boolean }?,
-	seenProps: { [any]: boolean }?,
-	_CLEAN: { any },
-	isRoot: boolean,
-	actions: { any }?
-): any
-	local signals: { any }? = nil
-	local childKeys: { number }? = nil
-	local hasFlatten = false
-	local rawInstance: any = instance
-	local applyEdit: any = edit
-	local _USER_CLEAN = properties.__CLEAN
-	if _USER_CLEAN ~= nil then
-		table.insert(_CLEAN, _USER_CLEAN)
-	end
-	if properties.__ATTR ~= nil and seenAttrs == nil then
-		seenAttrs = {}
-	end
-	local parent = properties.Parent
-	if parent and seenProps then
-		if seenProps.Parent then
-			parent = nil
-		else
-			seenProps.Parent = true
-		end
-	end
-	for property, value in properties do
-		if
-			property == "Parent"
-			or property == "__TAG"
-			or property == "__ATTR"
-			or property == "__CLEAN"
-			or property == "__EVENT"
-			or property == "__REF"
-		then
-			continue
-		end
-		local propType = type(property)
-		if propType == "string" then
-			if string.byte(property) == 95 then
-				applyPrefixKey(instance, property, value, seenAttrs, seenProps, _CLEAN)
-				continue
-			end
-		elseif propType == "number" and property == math.floor(property) then
-			if kindOf(value) == "Instance" or type(value) == "function" then
-				childKeys = childKeys or {}
-				table.insert(childKeys :: { number }, property)
-			elseif type(value) == "table" then
-				if not isModel(value) then
-					if rawget(value, 1) ~= FIND_SYMBOL and not Bind.isPortal(value) and not isNode(value) then
-						hasFlatten = true
-					end
-					childKeys = childKeys or {}
-					table.insert(childKeys :: { number }, property)
-				end
-			end
-			continue
-		end
-		if type(value) == "function" then
-			local signal = rawInstance[property]
-			if kindOf(signal) == "RBXScriptSignal" then
-				signals = signals or {}
-				table.insert(signals :: { any }, signal)
-				table.insert(signals :: { any }, value)
-				continue
-			end
-		end
-		applyBindingOrValue(instance, property, value, false, seenProps, _CLEAN)
-	end
-	applyDirectives(instance, properties, seenAttrs, _CLEAN)
-	if hasFlatten then
-		seenAttrs, seenProps = ensureFlattenSeen(properties, seenAttrs, seenProps)
-		if isRoot and actions == nil then
-			actions = {}
-		end
-	end
-	return finalizeEdit(
-		instance,
-		properties,
-		childKeys,
-		actions,
-		signals,
-		parent,
-		seenAttrs,
-		seenProps,
-		_CLEAN,
-		isRoot,
-		applyEdit,
-		editInstance
-	)
-end
-
-function editInstance(instance: Instance, properties: Type.Map<any>): Instance
-	Compat.requireRoblox("Flux.edit")
-	local clean = {}
-	local ok, err = (pcall :: (any) -> (boolean, any))(function()
-		edit(instance, properties, nil, nil, clean, true, nil)
-	end)
+const function runProtectedEdit(
+	inst: Instance,
+	props: Type.Map<any>,
+	defaults: any,
+	isNew: boolean,
+	cls: string?
+): Instance
+	const clean, prevPool = freeClean or {}, stateInUse
+	freeClean = nil
+	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
+	const ok, err = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, isNew, cls)
 	if not ok then
-		dispose(clean)
-		table.clear(clean)
+		if not prevPool then
+			table.clear(pooledState)
+		end
+		stateInUse = prevPool
+		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
+		disposeCleanList(clean)
+		if isNew then
+			inst:Destroy()
+		end
 		error(err, 0)
 	end
-	return instance
-end
-
-local function assign(instance: Instance, values: { [string]: unknown }?)
-	if values then
-		local rawInstance: any = instance
-		for key, value in values do
-			rawInstance[key] = value
-		end
+	if clean[1] == nil then
+		freeClean = clean
 	end
+	return inst
 end
-
-local function new(className: string, properties: any): Instance
+function editInstance(instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?): Instance
+	Compat.requireRoblox("Flux.edit")
+	return runProtectedEdit(instance, properties, defaults, false, nil)
+end
+const function construct(className: string, properties: any): Instance
 	Compat.requireRoblox("Flux.new")
-	local instance = Compat.Instance.new(className)
-	assign(instance, if Flags.defaults then Defaults[className] else nil)
-	local ok, res = pcall(editInstance, instance, properties)
-	if not ok then
-		instance:Destroy()
-		error(res, 0)
-	end
+	const inst = runProtectedEdit(
+		Compat.Instance.new(className),
+		properties,
+		if Flags.defaults then Defaults[className] else nil,
+		true,
+		className
+	)
 	if getOwner() then
-		cleanup(instance)
+		cleanup(inst)
 	end
-	return res
+	return inst
 end
 
-local EMPTY_PORTALS: { any } = table.freeze({} :: { any })
+const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
+	__index = function(self: ConstructorMap, class: string)
+		if type(class) ~= "string" then
+			error(`String expected, got {typeof(class)}`, 3)
+		end
+		self[class] = function(props: Type.Map<any>): Instance
+			return construct(class, props)
+		end
+		return self[class]
+	end,
+})
 
-local function collectMountedPortals(item: any, into: { any })
-	while isNode(item) do
-		item = get(item)
-	end
-	if item == nil then
-		return
-	elseif Bind.isPortal(item) then
-		table.insert(into, item)
-	elseif type(item) == "table" and kindOf(item) ~= "Instance" then
-		for _, child in item do
-			collectMountedPortals(child, into)
+const EMPTY_PORTALS: { any } = table.freeze({} :: { any })
+const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean }?)
+	if into ~= nil then
+		while isNode(item) do
+			item = get(item)
 		end
 	end
-end
-
-local function mountTopPortals(item: any)
 	if item == nil then
 		return
 	elseif Bind.isPortal(item) then
-		cleanup(Bind.mountPortal(item))
-	elseif isNode(item) then
-		local portalData: { portals: any?, nextPortals: any? } = {}
+		if into ~= nil then
+			into[#into + 1] = item
+		else
+			Bind.mountPortal(item)
+		end
+	elseif into == nil and isNode(item) then
+		const pd: { portals: any?, nextPortals: any? } = {}
 		local stopped = false
-		local function stopAll()
-			if stopped then
-				return
+		cleanup(function()
+			if not stopped then
+				stopped = true
+				Bind.syncPortals(pd, EMPTY_PORTALS, 0)
 			end
-			stopped = true
-			Bind.syncPortals(portalData, EMPTY_PORTALS, 0)
-		end
-		cleanup(stopAll)
-		local eff = effect(function()
-			if stopped then
-				return
-			end
-			local desired: { any } = {}
-			collectMountedPortals(item, desired)
-			Bind.syncPortals(portalData, desired, #desired)
 		end)
-		eff:peek()
-	elseif type(item) == "table" and kindOf(item) ~= "Instance" then
+		effect(function()
+			if not stopped then
+				const d: { any } = {}
+				walkPortals(item, d, nil)
+				Bind.syncPortals(pd, d, #d)
+			end
+		end):peek()
+	elseif type(item) == "table" and kindOf(item) ~= "Instance" and not (seen and seen[item]) then
+		const ns = seen or {}
+		ns[item] = true
 		for _, child in item do
-			mountTopPortals(child)
+			walkPortals(child, into, ns)
 		end
+		ns[item] = nil
 	end
 end
-
-local function mount(fn: () -> any, target: Graph.Reactive<Instance?>?): () -> ()
+const function mount(fn: () -> unknown, target: Graph.Reactive<Instance?>?): () -> ()
 	if type(fn) ~= "function" then
 		error(`Flux.mount expects a function, got {compatTypeof(fn)}`, 2)
-	elseif target ~= nil and kindOf(target) ~= "Instance" and not Graph.isDynamic(target) then
+	elseif target ~= nil and kindOf(target) ~= "Instance" and not gi.isDynamic(target) then
 		error(`Flux.mount expects an Instance target, reactive target, or nil, got {compatTypeof(target)}`, 2)
 	end
-
-	local root = Graph.scope(function()
-		local result = fn()
+	const root = Graph.scope(function()
+		const result = fn()
 		if target ~= nil then
-			cleanup(Bind.mountPortal(Bind.portal(target, result)))
+			Bind.mountPortal(Bind.portal(target, result :: any))
 		elseif result ~= nil then
-			mountTopPortals(result)
+			walkPortals(result, nil, nil)
 		end
 	end)
-
-	local done = false
-	local targetConn: RBXScriptConnection? = nil
-	local function disconnectTarget()
+	local done, targetConn: RBXScriptConnection? = false, nil
+	const function dropTarget()
 		if targetConn ~= nil then
 			targetConn:Disconnect()
 			targetConn = nil
 		end
 	end
-	local function unmount()
-		if done then
-			return
+	const function unmount()
+		if not done then
+			done = true
+			dropTarget()
+			root:Destroy()
 		end
-		done = true
-		disconnectTarget()
-		root:Destroy()
 	end
-
-	root:onDestroy(disconnectTarget)
+	root:onDestroy(dropTarget)
 	if target ~= nil and kindOf(target) == "Instance" then
 		targetConn = (target :: Instance).Destroying:Once(unmount)
 	end
@@ -1368,16 +1296,46 @@ local function mount(fn: () -> any, target: Graph.Reactive<Instance?>?): () -> (
 end
 
 return table.freeze({
-	edit = editInstance,
-	new = new,
 	--[[
-	Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into `target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function. Never destroys `target`.
+	Applies reactive properties, events, children, and directives to an existing
+	[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance). Guards against cyclic child tables
+	to prevent stack overflow.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#the-flux-edit-function)
+	]]
+	edit = function<T>(instance: T & Instance)
+		return function(properties: Type.Properties<T>): T
+			return editInstance(instance, properties :: any) :: any
+		end
+	end,
+	--[[
+	Creates a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) of `className` with
+	its per-class [defaults](https://flux.kohl.gg/guide/roblox/defaults) and applies a table of properties, events,
+	children, and directives. Guards against cyclic child tables to prevent stack overflow.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function)
+	]]
+	new = function<T>(className: T | keyof<Type.Creatable>)
+		return Constructors[className] :: (Type.Properties<Type.Resolve<T>>) -> Type.Resolve<T>
+	end,
+	--- @ignore
+	_internal = table.freeze({ construct = construct, edit = editInstance }),
+	--[[
+	Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into
+	`target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function. Never
+	destroys `target`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#mounting-a-root-flux-mount)
 	]]
 	mount = mount,
 	portal = Bind.portal,
 	Flags = Flags,
+	--[[
+	Mutable table of per-class default properties applied by
+	[`Flux.new`](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function).
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/defaults)
+	]]
 	Defaults = Defaults,
 	Find = Find,
 	--[[
@@ -1386,18 +1344,36 @@ return table.freeze({
 	to preserve exact `Pick` and `Omit` types on a single group.
 
 	```luau
-	local OWN = {
+	const OWN = {
 		label = Flux.prop() :: Flux.Reactive<string>,
 		onClick = Flux.prop() :: ((...any) -> ())?,
 	}
-	local own, rest = Flux.split(props, OWN)
+	const own, rest = Flux.split(props, OWN)
 	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]
 	split = split :: Split,
 	--[[
-	Marks a key in a component prop schema for `Flux.split`; cast a bare call to declare the type (`Flux.prop() :: Flux.Reactive<string>`), or pass `default` (`Flux.prop(16)`) to fill missing/`nil` values automatically.
+	Partitions `props` into `(own, rest)` for a single `Flux.own` schema. Supports optional `props` and
+	`Flux.prop(default)` defaults.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
+	]]
+	splitOwn = split :: SplitOwn,
+	--[[
+	Extracts integer-keyed children into a sorted dense array and returns `(children, rest)` without mutating `props`,
+	keeping non-`GuiObject` instances such as layouts and padding in `rest`. Guards against cyclic child tables to
+	prevent stack overflow. When `orderFrom` is provided, sets `LayoutOrder = orderFrom + index` on extracted
+	`GuiObject`s whose `LayoutOrder` is still `0`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#accepting-children)
+	]]
+	takeChildren = takeChildren :: TakeChildren,
+	--[[
+	Marks a key in a component prop schema for `Flux.split`. Cast a bare call to declare the type
+	(`Flux.prop() :: Flux.Reactive<string>`), or pass `default` (`Flux.prop(16)`) to fill missing or `nil` values
+	automatically.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]
@@ -1409,8 +1385,8 @@ return table.freeze({
 	]]
 	own = own :: Own,
 	--[[
-	Returns a shallow read-only live view merging 1-4 prop tables left-to-right where the rightmost non-`nil` value wins
-	per key. Nest `{ base, rest }` arrays or chain `Flux.edit` to combine children and directives instead.
+	Returns a frozen shallow snapshot merging 1 to 4 prop tables left-to-right so the rightmost non-`nil` value wins per
+	key. Nest `{ base, rest }` arrays or chain `Flux.edit` to combine children and directives instead.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#merging-props-with-flux-merge)
 	]]
