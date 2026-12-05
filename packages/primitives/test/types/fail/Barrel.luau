@@ -1,0 +1,112 @@
+--!strict
+--[[
+	Compile-fail checks for the FluxPrimitives barrel. Lint requires a type error on each marked line.
+]]
+
+const FluxPrimitives = require("../../../src")
+
+-- Touch a real export first so missing-key checks stay active across large barrel tables.
+const _helper = FluxPrimitives.LayerHost.nonexistent -- expect-error: LayerHost has no such member
+const _missing = FluxPrimitives.nonexistent -- expect-error: barrel has no such export
+const _noMaterial = FluxPrimitives.Material -- expect-error: Material does not exist here
+const _noTheme = FluxPrimitives.Theme -- expect-error: Theme belongs in Material, not FluxPrimitives
+const _noTesting = FluxPrimitives.Testing -- expect-error: Testing is internal and not exported on the public barrel
+const _noCompat = FluxPrimitives.Compat -- expect-error: Compat was removed; use Flux.Compat
+const _noPresence = FluxPrimitives.Presence -- expect-error: Presence was removed
+const _noFocusWithinPressed = FluxPrimitives.FocusWithin.pressed -- expect-error: FocusWithin.pressed moved to Testing seam
+const _noLayerHostMeasure = FluxPrimitives.LayerHost.measure -- expect-error: pruned Geometry re-export from LayerHost
+const _noDragPointer = FluxPrimitives.Drag.pointer -- expect-error: pruned Pointer re-export from Drag
+
+const _noChildren = FluxPrimitives.Children -- expect-error: Children moved to Flux.takeChildren
+const _noClockSlot = FluxPrimitives.ClockSlot -- expect-error: ClockSlot moved to Flux.Clock.slot
+const _noHere = FluxPrimitives.Here -- expect-error: Here moved to Flux.here
+const _noSurfaceFade = FluxPrimitives.SurfaceFade -- expect-error: SurfaceFade moved up to Material
+const _noSearch = FluxPrimitives.Search -- expect-error: Search moved up to Material
+const _noTransient = FluxPrimitives.Transient -- expect-error: Transient moved up to Material
+const _noOverlayGroup = FluxPrimitives.OverlayGroup -- expect-error: OverlayGroup folded into Overlay
+const _noSelectionImage = FluxPrimitives.SelectionImage -- expect-error: SelectionImage folded into FocusScope
+const _noPathGuard = FluxPrimitives.PathGuard -- expect-error: PathGuard moved up to Material
+const _noInsetSpace = FluxPrimitives.Overlay.insetSpace -- expect-error: insetSpace moved up to Material
+const _noHotkeyRecorder = FluxPrimitives.Hotkeys.recorder -- expect-error: Hotkeys.recorder moved up to material-tools
+const _noWindowMinimized = FluxPrimitives.WindowManager.minimized -- expect-error: WindowManager has no minimized presenter
+
+const _leakedCtrlProps: FluxPrimitives.ControllableProps<boolean> = nil :: any -- expect-error: *Props aliases are not exported
+const _leakedOpenProps: FluxPrimitives.OpenProps = nil :: any -- expect-error: *Props aliases are not exported
+const _leakedSearchProps: FluxPrimitives.SearchProps = nil :: any -- expect-error: *Props aliases are not exported
+
+const _badLayerName = FluxPrimitives.LayerHost.get("notALayer") -- expect-error: unknown LayerName
+const _badLayerOpts = FluxPrimitives.LayerHost.get("window", "bad") -- expect-error: options is Options?
+const _badLayerInsets = FluxPrimitives.LayerHost.get("window", { insets = "topbar" }) -- expect-error: insets is Enum.ScreenInsets
+
+const _badVariants = FluxPrimitives.Variants.new("bad") -- expect-error: requires Definition
+const _typedVariants = FluxPrimitives.Variants.new({
+	base = { height = 40 },
+	variants = { variant = { filled = {}, tonal = {} } },
+})
+const _badVariantAxis = _typedVariants({ variant = "ghost" }) -- expect-error: unknown literal axis value
+
+const _badProvide = FluxPrimitives.Pressable.provide({ hitTarget = "big" }, function() end) -- expect-error: hitTarget is Reactive<number>
+const _badFeedbackKind = FluxPrimitives.Pressable.emitFeedback({ kind = "bounce", sound = true, haptics = false }) -- expect-error: kind is "press" | "hover"
+
+const _badGate = FluxPrimitives.LayoutReady.registerGate("pending") -- expect-error: gate is () -> boolean
+const _badSecondary = FluxPrimitives.Secondary.attach(Instance.new("Frame"), function() end, { longPress = 0.5 }) -- expect-error: longPress is boolean?
+const _badPointer = FluxPrimitives.Pointer.follow(nil :: any, function() end, nil, { axis = "z" }) -- expect-error: axis is PointerAxis
+
+const _badAdjust = FluxPrimitives.Adjust.drag({
+	targets = {},
+	area = Instance.new("Frame"),
+	onMove = function() end,
+	onStart = 123, -- expect-error: onStart is () -> ()
+})
+
+const _badDurOpts: FluxPrimitives.DurationFormatOptions = { units = "2" } -- expect-error: units is number?
+const _badFwOpts: FluxPrimitives.FocusWithinOptions = { except = Instance.new("Frame") } -- expect-error: except is { GuiObject }?
+const _badFsOpts: FluxPrimitives.FocusScopeOptions = { trap = "yes" } -- expect-error: trap is boolean?
+const _badPopAttachOpts: FluxPrimitives.PopperAttachOptions = { side = "diagonal" } -- expect-error: side is PopperSide?
+const _badTrackProp: number = FluxPrimitives.Geometry.track(Instance.new("Frame"), "Name"):get() -- expect-error: Frame.Name is string, not number
+
+const _ = {
+	_helper,
+	_missing,
+	_noMaterial,
+	_noTheme,
+	_noTesting,
+	_noCompat,
+	_noPresence,
+	_noFocusWithinPressed,
+	_noLayerHostMeasure,
+	_noDragPointer,
+	_noChildren,
+	_noClockSlot,
+	_noHere,
+	_noSurfaceFade,
+	_noSearch,
+	_noTransient,
+	_noOverlayGroup,
+	_noSelectionImage,
+	_noPathGuard,
+	_noInsetSpace,
+	_noHotkeyRecorder,
+	_noWindowMinimized,
+	_leakedCtrlProps,
+	_leakedOpenProps,
+	_leakedSearchProps,
+	_badLayerName,
+	_badLayerOpts,
+	_badLayerInsets,
+	_badVariants,
+	_badVariantAxis,
+	_badProvide,
+	_badFeedbackKind,
+	_badGate,
+	_badSecondary,
+	_badPointer,
+	_badAdjust,
+	_badDurOpts,
+	_badFwOpts,
+	_badFsOpts,
+	_badPopAttachOpts,
+	_badTrackProp,
+}
+
+return nil

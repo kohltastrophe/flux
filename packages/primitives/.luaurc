@@ -1,0 +1,8 @@
+{
+	"languageMode": "strict",
+	"aliases": {
+		"sert": "./.sert/sert/src",
+		"flux": "../../src",
+		"flux-primitives": "./src"
+	}
+}

@@ -1,0 +1,392 @@
+--!nonstrict
+local Helpers
+if game ~= nil then
+	Helpers =
+		require(game:GetService("ReplicatedStorage"):WaitForChild("FluxPrimitives.unit"):WaitForChild("Helpers")) :: any
+else
+	Helpers = require("./Helpers")
+end
+
+const Flux = Helpers.Flux
+const FluxPrimitives = Helpers.FluxPrimitives
+const Overlay = FluxPrimitives.Overlay
+const DismissableLayer = FluxPrimitives.DismissableLayer
+
+const test = Helpers.test
+const ctest = Helpers.ctest
+const expect = Helpers.expect
+const settle = Helpers.settle
+
+test("overlay · hold, modal counting, openStamp, whenGone, and group lifecycle", function()
+	local released = 0
+	const scope, exiting = Flux.scope(function()
+		const ex = Flux.signal(false)
+		Overlay.hold(ex, function()
+			return function()
+				released += 1
+			end
+		end)
+		return ex
+	end)
+	expect.eq(released, 0)
+	exiting:set(true)
+	Flux.flush()
+	expect.eq(released, 1, "exiting releases attach once")
+	scope:Destroy()
+	expect.eq(released, 1, "cleanup does not double-release")
+
+	const firstSurface = Helpers.fakeElement(0, 0, 200, 120)
+	const secondSurface = Helpers.fakeElement(0, 0, 200, 120)
+	const uncount1 = Overlay.countModal(firstSurface)
+	expect.eq(Overlay.modalOpen:get(), true)
+	expect.eq(Overlay.foremostModal:get(), firstSurface)
+
+	const uncount2 = Overlay.countModal(secondSurface)
+	expect.eq(Overlay.foremostModal:get(), secondSurface)
+
+	uncount2()
+	uncount2()
+	expect.eq(Overlay.foremostModal:get(), firstSurface)
+	uncount1()
+	expect.eq(Overlay.modalOpen:get(), false)
+	expect.eq(Overlay.foremostModal:get(), nil)
+
+	const s1 = Overlay.openStamp()
+	const s2 = Overlay.openStamp()
+	expect(s2 > s1, "openStamp increases strictly")
+
+	local goneCalls = 0
+	const elem = Flux.signal(nil :: any)
+	const goneScope = Flux.scope(function()
+		return Overlay.whenGone(elem, function()
+			goneCalls += 1
+		end)
+	end)
+	elem:set({ ok = true })
+	Flux.flush()
+	expect.eq(goneCalls, 0)
+	elem:set(nil)
+	Helpers.drain()
+	expect.eq(goneCalls, 1, "whenGone fires once one deferred tick after element clears")
+	goneScope:Destroy()
+
+	local cancelledCalls = 0
+	const cancelElem = Flux.signal("shown" :: any)
+	const cancelScope = Flux.scope(function()
+		return Overlay.whenGone(cancelElem, function()
+			cancelledCalls += 1
+		end)
+	end)
+	cancelElem:set(nil)
+	Flux.flush()
+	cancelScope:Destroy()
+	Helpers.drain()
+	expect.eq(cancelledCalls, 0, "destroying watch scope before drain cancels pending callback")
+
+	const group = Overlay.group()
+	const closed = {}
+	expect.eq(Overlay.currentGroup(), nil)
+	const leaveOutside = Overlay.joinGroup(function()
+		table.insert(closed, "outside")
+	end)
+	const leaves = Overlay.provideGroup(group, function()
+		expect.eq(Overlay.currentGroup(), group)
+		const first = Overlay.joinGroup(function()
+			table.insert(closed, "first")
+		end)
+		const second = Overlay.joinGroup(function()
+			table.insert(closed, "second")
+		end)
+		return { first, second }
+	end)
+	expect.eq(group.count(), 2)
+	leaveOutside()
+	leaves[1]()
+	leaves[1]()
+	expect.eq(group.count(), 1, "idempotent leave drops only once")
+	Overlay.joinGroup(function()
+		error("fails to close")
+	end, group)
+	const third = Overlay.joinGroup(function()
+		table.insert(closed, "third")
+	end, group)
+	const ok = pcall(group.closeAll)
+	expect(ok, "failing closeAll member does not halt remaining closes")
+	expect.eq(closed, { "third", "second" }, "closes newest first without leaking outside group")
+	third()
+	leaves[2]()
+end)
+
+test("overlay · closeFloats respects tooltipsOnly and open stamps", function()
+	const owner = Helpers.fakeElement(0, 0, 100, 100)
+	const other = Helpers.fakeElement(0, 0, 100, 100)
+	function other:IsDescendantOf()
+		return false
+	end
+	function owner:IsDescendantOf(target)
+		return target == owner
+	end
+	const log = {}
+	local stopTip1: () -> ()
+	local stopMenu: () -> ()
+	local stopTip2: () -> ()
+	stopTip1 = Overlay.float(function()
+		return other
+	end, function()
+		table.insert(log, "tip1")
+		stopTip1()
+	end, true, 10)
+	stopMenu = Overlay.float(function()
+		return other
+	end, function()
+		table.insert(log, "menu")
+		stopMenu()
+	end, false, 15)
+	stopTip2 = Overlay.float(function()
+		return other
+	end, function()
+		table.insert(log, "tip2")
+		stopTip2()
+	end, true, 25)
+
+	Overlay.closeFloats(owner :: any, true, 20)
+	expect.eq(log, { "tip1" }, "tooltipsOnly=true leaves non-tooltips and newer stamps open")
+
+	Overlay.closeFloats(owner :: any, false, 20)
+	expect.eq(log, { "tip1", "menu" }, "non-tooltip <= stamp closes; newer stamp stays")
+
+	stopTip1()
+	stopMenu()
+	stopTip2()
+
+	Helpers.Testing.seam("Overlay").reset()
+	expect.eq(Overlay.modalOpen:get(), false)
+end)
+
+ctest("overlay · closeFloats keeps floats owned by over itself or its descendants", function()
+	const closed = { false, false, false, false }
+	const built = Helpers.mount(function(gui)
+		const ownerFrame = Flux.new "Frame" { Name = "Owner", Parent = gui, Size = UDim2.fromOffset(80, 80) }
+		const childFrame = Flux.new "Frame" { Name = "Child", Parent = ownerFrame, Size = UDim2.fromOffset(40, 40) }
+		const siblingFrame = Flux.new "Frame" { Name = "Sibling", Parent = gui, Size = UDim2.fromOffset(80, 80) }
+		return { owner = ownerFrame, child = childFrame, sibling = siblingFrame }
+	end).built
+
+	const stopExact = Overlay.float(function()
+		return built.owner
+	end, function()
+		closed[1] = true
+	end)
+	const stopChild = Overlay.float(function()
+		return built.child
+	end, function()
+		closed[2] = true
+	end)
+	Overlay.float(function()
+		return built.sibling
+	end, function()
+		closed[3] = true
+	end)
+	Overlay.float(function()
+		return nil
+	end, function()
+		closed[4] = true
+	end)
+
+	Overlay.closeFloats(built.owner)
+	expect.eq(closed[1], false, "float whose owner equals over stays open")
+	expect.eq(closed[2], false, "float whose owner is a descendant of over stays open")
+	expect.eq(closed[3], true, "float owned by an unrelated sibling closes")
+	expect.eq(closed[4], true, "float with nil owner closes")
+
+	stopExact()
+	stopChild()
+end)
+
+ctest("overlay · holdModal stacks DismissableLayer, counts modal, joins Overlay group, and dismisses", function()
+	const m = Helpers.mount(function(gui)
+		const exiting = Flux.signal(false)
+		const surface = Flux.new "Frame" {
+			Name = "DialogCard",
+			Size = UDim2.fromOffset(220, 140),
+			Parent = gui,
+		} :: Frame
+		const group = Overlay.group()
+		local closed = 0
+		Overlay.holdModal(exiting, surface, {
+			group = group,
+			close = function()
+				closed += 1
+				exiting:set(true)
+			end,
+		})
+		return {
+			exiting = exiting,
+			surface = surface,
+			group = group,
+			getClosed = function()
+				return closed
+			end,
+		}
+	end)
+	const built = m.built
+	expect.eq(Overlay.modalOpen:get(), true)
+	expect.eq(Overlay.foremostModal:get(), built.surface)
+	expect.eq(built.group.count(), 1)
+	expect(Helpers.catcher(m.gui) ~= nil, "non-passthrough catcher active")
+
+	expect.eq(DismissableLayer.dismissTop(), true)
+	settle()
+	expect.eq(built.getClosed(), 1)
+	expect.eq(Overlay.modalOpen:get(), false)
+	expect.eq(Helpers.catcher(m.gui), nil)
+	expect.eq(built.group.count(), 0)
+end)
+
+test("overlay · reactive exiting getters, pre-exiting skip, mock closeFloats, and owner auto-cleanup", function()
+	Helpers.Testing.reset()
+	const exited = Flux.signal(true)
+	local attached = 0
+	const holdScope = Flux.scope(function()
+		Overlay.hold(exited, function()
+			attached += 1
+			return function() end
+		end)
+	end)
+	expect.eq(attached, 0, "pre-exiting hold skips attach")
+	holdScope:Destroy()
+
+	const flag = Flux.signal(false)
+	local released = 0
+	const getterScope = Flux.scope(function()
+		Overlay.hold(function()
+			return flag:get()
+		end, function()
+			attached += 1
+			return function()
+				released += 1
+			end
+		end)
+	end)
+	expect.eq(attached, 1)
+	flag:set(true)
+	Flux.flush()
+	expect.eq(released, 1, "reactive getter exiting triggers release once")
+	getterScope:Destroy()
+	expect.eq(released, 1)
+
+	-- Owner auto-cleanup on float, countModal, and joinGroup.
+	const group = Overlay.group()
+	const surface = Helpers.fakeElement(0, 0, 100, 100)
+	local closed = 0
+	const scoped = Flux.scope(function()
+		Overlay.countModal(surface)
+		Overlay.float(function()
+			return surface :: any
+		end, function()
+			closed += 1
+		end)
+		Overlay.joinGroup(function()
+			closed += 1
+		end, group)
+	end)
+	expect.eq(Overlay.modalOpen:get(), true)
+	expect.eq(group.count(), 1)
+	scoped:Destroy()
+	expect.eq(Overlay.modalOpen:get(), false, "scope teardown releases countModal")
+	expect.eq(group.count(), 0, "scope teardown removes group entry")
+	group.closeAll()
+	Overlay.closeFloats(nil)
+	expect.eq(closed, 0, "auto-cleaned float and group entry do not fire after scope teardown")
+
+	-- closeFloats tolerates mock owners lacking IsDescendantOf and closed float handles.
+	const mockOver: any = {}
+	local floatClosed = 0
+	Overlay.float(function()
+		return mockOver
+	end, function()
+		floatClosed += 1
+	end)
+	Overlay.closeFloats(mockOver)
+	expect.eq(floatClosed, 0, "identical mock owner stays open")
+	Overlay.closeFloats({} :: any)
+	expect.eq(floatClosed, 1, "distinct mock owner without IsDescendantOf closes")
+end)
+
+test("Overlay.holdModal coordinates float closing, group membership, and modal counting", function()
+	const exiting = Flux.signal(false)
+	const group = Overlay.group()
+	local floatClosed = 0
+	local modalClosed = 0
+	const surface: any = {
+		IsDescendantOf = function()
+			return false
+		end,
+	}
+	const stopFloat = Overlay.float(function()
+		return {} :: any
+	end, function()
+		floatClosed += 1
+	end)
+	const scoped = Flux.scope(function()
+		Overlay.holdModal(exiting, surface, {
+			close = function()
+				modalClosed += 1
+			end,
+			group = group,
+			dismissable = true,
+		})
+	end)
+	Flux.flush()
+	expect.eq(floatClosed, 1, "holdModal closes open floats on mount")
+	expect.eq(Overlay.modalOpen:get(), true, "holdModal increments modal count while open")
+	expect.eq(group.count(), 1, "holdModal joins provided overlay group")
+
+	group.closeAll()
+	expect.eq(modalClosed, 1, "group.closeAll invokes holdModal close callback")
+
+	exiting:set(true)
+	Flux.flush()
+	expect.eq(Overlay.modalOpen:get(), false, "holdModal releases modal count on exit")
+	expect.eq(group.count(), 0, "holdModal leaves group on exit")
+
+	scoped:Destroy()
+	stopFloat()
+end)
+
+test("overlay · hold does not track exiting in caller scope and whenGone cancels on same-frame remount", function()
+	const exiting = Flux.signal(false)
+	local outerRuns = 0
+	local released = 0
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			outerRuns += 1
+			Overlay.hold(exiting, function()
+				return function()
+					released += 1
+				end
+			end)
+		end)
+	end)
+	Flux.flush()
+	expect.eq(outerRuns, 1)
+	exiting:set(true)
+	Flux.flush()
+	expect.eq(outerRuns, 1, "Overlay.hold must not subscribe outer reaction to exiting")
+	expect.eq(released, 1, "Overlay.hold releases once on exit")
+	scope:Destroy()
+
+	const el = Flux.signal("mounted" :: string?)
+	local goneCalls = 0
+	const w = Overlay.whenGone(el, function()
+		goneCalls += 1
+	end)
+	Flux.flush()
+	el:set(nil)
+	Flux.flush()
+	el:set("remounted")
+	Flux.flush()
+	Helpers.Clock.drain()
+	expect.eq(goneCalls, 0, "whenGone does not fire when element remounts before deferred callback")
+	w:Destroy()
+end)

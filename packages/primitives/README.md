@@ -1,0 +1,81 @@
+# FluxPrimitives
+
+Headless UI primitives, shared Roblox coordinators, and text formatters for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+) in `--!strict` Luau.
+
+Use it directly to build custom game HUDs and Studio plugins without design-system styling, or pair it with a higher-level UI library so dialogs, menus, windows, hotkeys, and touch-safe layers coordinate globally. All stateful handles unify on `:Destroy()` (`Flux.Cleanable`).
+
+## Quick Start
+
+```luau
+--!strict
+const Players = game:GetService("Players")
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
+const Flux = FluxPrimitives.Flux
+
+const gui = Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("ScreenGui")
+const open = Flux.signal(false)
+
+const _unmount = Flux.mount(function()
+	const button = Flux.new("TextButton")({ Text = "Menu", Size = UDim2.fromOffset(120, 36) })
+	FluxPrimitives.Pressable.new(button, {
+		onPress = function()
+			open:set(not open:peek())
+		end,
+	})
+	return {
+		button,
+		FluxPrimitives.LayerHost.portal(
+			"popover",
+			Flux.show(open, function()
+				const panel = Flux.new("Frame")({ Size = UDim2.fromOffset(200, 120) })
+				FluxPrimitives.DismissableLayer.new(panel, {
+					inside = { button },
+					onDismiss = function()
+						open:set(false)
+					end,
+				})
+				return panel
+			end)
+		),
+	}
+end, gui)
+```
+
+## Modules
+
+- **Core re-export and coordinators:** `Flux` (package resolution shim for Roblox `Core` child, pesde `roblox_packages`, Wally/Rojo sibling, and standalone Luau `@flux`, re-exporting core types), `LayerHost` portals (`base` through `drag` Z-order tiers), `WindowManager`, `DismissableLayer`, `Overlay` modal and float coordination, `FocusScope` (`FocusScope.new`), `CoreGui` (`hide({ resetButton = true })`), `TouchControls`, `Hotkeys`, `Secondary`, `Ticker`, and `UserLookup`.
+- **Interaction, pointer, and layout:** `Pressable` (with ambient `Pressable.provide` config), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `FocusWithin`, `RovingFocus` (`RovingFocus.new`), `Popper`, `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) rows, `rowSize` for variable heights), `Visible`, and `TextMeasure`.
+- **Headless state, handles, and formatters:** `Variants` (`Variants.new`), `Controllable`, `Draft`, `DateMath`, `Fuzzy`, `Handles`, `LookupCache`, `FrameBudget`, `ValueList`, and `Format` (`Duration`, `Number`, `Relative`, `Rich`, `TimeOfDay`).
+
+See the [`FluxPrimitives` API reference](https://flux.kohl.gg/api/FluxPrimitives) for full module exports, options, and types.
+
+## Installation
+
+FluxPrimitives requires `Flux` (`0.6.0` or newer) beside it:
+
+- **Wally:** Add `FluxPrimitives = "kohltastrophe/flux-primitives@0.5.2"` and `Flux = "kohltastrophe/flux@0.5.2"` to `wally.toml`.
+- **pesde (Roblox):** Install the Wally packages directly:
+  ```sh
+  pesde add wally#kohltastrophe/flux
+  pesde add wally#kohltastrophe/flux-primitives
+  ```
+- **Rojo, `dist-primitives`, or `.rbxm`:** Download `FluxPrimitives.rbxm` beside `Flux.rbxm` from [Releases](https://github.com/kohltastrophe/flux/releases), or pull the `dist-primitives` branch into your Rojo tree under the same parent as `Flux` (such as `ReplicatedStorage`).
+
+## Development
+
+Run commands from the `flux` repository root:
+
+| Task | Command |
+| :--- | :--- |
+| Fetch pinned toolkit and `luau` | `python3 tools/sert.py --root packages/primitives fetch` |
+| Run lint, type checks, and audits | `python3 tools/sert.py --root packages/primitives lint` |
+| Run headless unit specs | `python3 tools/sert.py --root packages/primitives run` |
+| Check headless line coverage | `python3 tools/sert.py --root packages/primitives run --coverage && python3 tools/sert.py --root packages/primitives coverage --min 90` |
+| Run Studio UI suite | `python3 tools/sert.py --root packages/primitives studio --suite ui` |
+| Stage and build `.rbxm` package | `python3 .github/scripts/stage_roblox_pkg.py --package packages/primitives --out build/primitives --smoke && rojo build build/primitives/default.project.json --output FluxPrimitives.rbxm` |
+
+## License
+
+MIT. See [LICENSE.md](https://github.com/kohltastrophe/flux/blob/main/packages/primitives/LICENSE.md).
