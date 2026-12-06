@@ -1,0 +1,19 @@
+[package]
+name = "kohltastrophe/flux-inspect"
+description = "Roblox Instance reflection, explorer adapters, and value codecs for Flux."
+authors = ["Kohl <hi@kohl.gg>"]
+version = "0.5.2"
+license = "MIT"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+exclude = ["**"]
+include = [
+	"src",
+	"src/**",
+	"default.project.json",
+	"wally.toml",
+	"LICENSE.md",
+]
+
+[dependencies]
+Flux = "kohltastrophe/flux@0.6.0"
