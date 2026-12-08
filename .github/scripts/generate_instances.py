@@ -11,7 +11,7 @@ def fields(names):
 
 def main():
     print(f"Fetching API Dump from: {JSON_URL}")
-    with urllib.request.urlopen(JSON_URL) as response:
+    with urllib.request.urlopen(JSON_URL, timeout=30) as response:
         classes = json.load(response)["Classes"]
 
     creatable, plugin_only = [], []

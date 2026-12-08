@@ -11,6 +11,14 @@ __pycache__/
 /.sert/
 /sert.local.toml
 /build/
+/packages/*/.sert/
+/packages/*/sert.local.toml
+/packages/*/build/
+/packages/*/coverage.out
+/packages/*/coverage.json
+/packages/*/coverage-table.txt
+/packages/*/test/__pycache__/
+/packages/*/tools/__pycache__/
 
 # plexer's local graph cache — regenerable, not committed (run `plexer build`).
 /plexer/

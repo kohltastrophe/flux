@@ -10,7 +10,7 @@
 # Work against a sert checkout: put `[override] sert = "../sert"` in sert.local.toml (gitignored).
 
 [sert]
-version = "0.2.1"
+version = "0.4.0"
 
 [test]
 specs = ["test/**/*.spec.luau"]
@@ -29,6 +29,13 @@ exclude = ["src/Type"]
 [lint]
 paths = ["src", "test"]
 solvers = ["new"]
+extra = [
+	["python3", "test/style_audit.py", "src"],
+]
+
+[lint.rules]
+prefer_const = true
+paths = ["src"]
 
 [types]
 pass = ["test/types"]
@@ -37,8 +44,22 @@ fail = ["test/types/fail"]
 [release]
 prefix = "v"
 versions = [
-	{ file = "wally.toml", key = "package.version" },
 	{ file = ".luaudocs/guide/introduction/getting-started.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = "skills/flux/metadata.json", pattern = '"version": "([^"]+)"' },
+	{ file = "skills/flux/SKILL.md", pattern = 'version: "([^"]+)"' },
+	{ file = "skills/flux/references/packages.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = "skills/flux/references/packages.md", pattern = 'FluxPrimitives = "kohltastrophe/flux-primitives@([^"]+)"' },
+	{ file = "skills/flux/references/packages.md", pattern = 'FluxInspect = "kohltastrophe/flux-inspect@([^"]+)"' },
+	{ file = "packages/primitives/wally.toml", key = "package.version" },
+	{ file = "packages/primitives/README.md", pattern = 'kohltastrophe/flux-primitives@([^"]+)' },
+	{ file = "packages/primitives/README.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = "packages/inspect/wally.toml", key = "package.version" },
+	{ file = "packages/inspect/README.md", pattern = 'kohltastrophe/flux-inspect@([^"]+)' },
+	{ file = "packages/inspect/README.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = ".luaudocs/guide/packages/primitives.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = ".luaudocs/guide/packages/primitives.md", pattern = 'FluxPrimitives = "kohltastrophe/flux-primitives@([^"]+)"' },
+	{ file = ".luaudocs/guide/packages/inspect.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = ".luaudocs/guide/packages/inspect.md", pattern = 'FluxInspect = "kohltastrophe/flux-inspect@([^"]+)"' },
 ]
 
 [cloud]

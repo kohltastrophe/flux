@@ -8,13 +8,18 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and package only; no GitHub release, Wally, or Creator Store publish
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -27,15 +32,39 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
+    outputs:
+      releasable: ${{ steps.changes.outputs.releasable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Detect changes
+        id: changes
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "src=true" >> "$GITHUB_OUTPUT"
+            echo "releasable=true" >> "$GITHUB_OUTPUT"
+          else
+            if git diff --name-only "$base" HEAD -- src/ | grep -q .; then
+              echo "src=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "src=false" >> "$GITHUB_OUTPUT"
+            fi
+            if git log --format='%s%n%b' "$base..HEAD" | grep -Eq '^(feat|fix|perf|security)(\([^)]*\))?(!)?:|^[a-z]+(\([^)]*\))?!:|^BREAKING[ -]CHANGE:|^chore(\(release\))?:[[:space:]]*release[[:space:]]|^Revert "'; then
+              echo "releasable=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "releasable=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Conventional Commits and version check
         uses: kohltastrophe/release@v1
         with:
           mode: check
 
-      - uses: kohltastrophe/sert/actions/setup@v0.2.1
+      - uses: kohltastrophe/sert/actions/setup@v0.4.0
 
       - name: sert lint
         run: python3 tools/sert.py lint
@@ -46,9 +75,68 @@ jobs:
       - name: Standalone Luau (codegen)
         run: luau --codegen test/standalone.luau
 
-      - name: Check llms.txt
-        if: "github.event_name != 'push' || startsWith(github.event.head_commit.message, 'chore: release')"
-        run: npx --yes luaudocs@latest llms --check
+      - name: Check docs and llms.txt
+        run: npx --yes luaudocs@0.6.0 check
+
+      - name: Flux skill tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s skills/flux/tests -v
+
+      - name: Flux skill gold benchmarks
+        run: PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/tests/benchmark/grade.py --gold
+
+      - name: audit_flux (test/types)
+        run: PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning test/types
+
+      - name: Verify companion Flux dependency floors
+        run: |
+          python3 - <<'PY'
+          import re, tomllib
+          from pathlib import Path
+
+          ver_re = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
+
+          def parse_ver(raw: str, label: str) -> tuple[int, int, int]:
+              m = ver_re.match(raw)
+              assert m, f"invalid semver for {label}: {raw!r}"
+              return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+          root_wally = tomllib.loads(Path("wally.toml").read_text())["package"]["version"]
+          root_maj, root_min, _ = parse_ver(root_wally, "root")
+
+          for pkg in ("packages/primitives", "packages/inspect"):
+              wally_dep = tomllib.loads(Path(f"{pkg}/wally.toml").read_text())["dependencies"]["Flux"]
+              m_w = re.match(r"^kohltastrophe/flux@(.+)$", wally_dep)
+              assert m_w, f"{pkg}/wally.toml invalid Flux dep: {wally_dep!r}"
+              wally_ver = m_w.group(1)
+
+              dep_maj, dep_min, _ = parse_ver(wally_ver, f"{pkg} Flux dep")
+              if root_maj == 0:
+                  ok_floor = (
+                      (dep_maj == 0 and root_min <= dep_min <= root_min + 1)
+                      or (dep_maj == 1 and dep_min == 0)
+                  )
+                  assert ok_floor, (
+                      f"{pkg} Flux floor {wally_ver} out of range for 0.x root {root_wally}; "
+                      "keep >= root minor (or pre-bump next 0.(minor+1)/1.0.0) to prevent singleton splits"
+                  )
+              else:
+                  ok_floor = dep_maj == root_maj or (dep_maj == root_maj + 1 and dep_min == 0)
+                  assert ok_floor, (
+                      f"{pkg} Flux floor {wally_ver} major incompatible with root {root_wally}"
+                  )
+          print(f"companion Flux floors ok (root {root_wally})")
+          PY
+
+      - name: Verify companion Flux.luau shim parity
+        run: python3 .github/scripts/stage_roblox_pkg.py --check-shim-parity
+
+      - name: Package sanity check (flux)
+        run: |
+          rojo build default.project.json --output "$RUNNER_TEMP/Flux.rbxm"
+          rojo build .github/model.project.json --output "$RUNNER_TEMP/Flux-Model.rbxm"
+          wally package --list
+          wally package --output "$RUNNER_TEMP/wally-flux.zip"
+          [ "$(stat -c %s "$RUNNER_TEMP/wally-flux.zip")" -le 2097152 ]
 
       - name: sert run
         run: python3 tools/sert.py run --coverage
@@ -63,7 +151,7 @@ jobs:
         run: python3 tools/sert.py audit --no-run
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: "!startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release')"
+        if: "steps.changes.outputs.src == 'true' && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release') && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore(release):')"
         with:
           path: |
             .sert/mutate
@@ -73,10 +161,10 @@ jobs:
             sert-mutate-${{ runner.os }}-
 
       - name: sert mutate
-        if: "!startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release')"
+        if: "steps.changes.outputs.src == 'true' && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release') && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore(release):')"
         run: python3 tools/sert.py mutate --no-coverage-run --min 85
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: coverage-badge
@@ -84,14 +172,104 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  check-primitives:
+    name: FluxPrimitives Lint, Test & Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: kohltastrophe/sert/actions/setup@v0.4.0
+
+      - name: Fetch FluxPrimitives test toolkit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/sert.py --root packages/primitives fetch
+
+      - name: sert lint (primitives)
+        run: python3 tools/sert.py --root packages/primitives lint
+
+      - name: audit_flux (primitives)
+        run: PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/primitives/src
+
+      - name: sert run (primitives)
+        run: python3 tools/sert.py --root packages/primitives run --coverage
+
+      - name: sert run codegen (primitives)
+        run: python3 tools/sert.py --root packages/primitives run --codegen
+
+      - name: sert coverage (primitives)
+        run: python3 tools/sert.py --root packages/primitives coverage --min 90
+
+      - name: sert audit (primitives)
+        run: python3 tools/sert.py --root packages/primitives audit --no-run
+
+      - name: Package sanity check (primitives)
+        run: |
+          python3 .github/scripts/stage_roblox_pkg.py --package packages/primitives --out "$RUNNER_TEMP/stage-primitives" --smoke
+          rojo build "$RUNNER_TEMP/stage-primitives/default.project.json" --output "$RUNNER_TEMP/FluxPrimitives.rbxm"
+          env -C "$RUNNER_TEMP/stage-primitives" wally package --list
+          env -C "$RUNNER_TEMP/stage-primitives" wally package --output "$RUNNER_TEMP/wally-primitives.zip"
+          [ "$(stat -c %s "$RUNNER_TEMP/wally-primitives.zip")" -le 2097152 ]
+
+  check-inspect:
+    name: FluxInspect Lint, Test & Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: kohltastrophe/sert/actions/setup@v0.4.0
+
+      - name: Fetch FluxInspect test toolkit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/sert.py --root packages/inspect fetch
+
+      - name: sert lint (inspect)
+        run: python3 tools/sert.py --root packages/inspect lint
+
+      - name: audit_flux (inspect)
+        run: PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/inspect/src
+
+      - name: Standalone Luau (inspect)
+        run: luau packages/inspect/test/standalone.luau
+
+      - name: Standalone Luau codegen (inspect)
+        run: luau --codegen packages/inspect/test/standalone.luau
+
+      - name: sert run (inspect)
+        run: python3 tools/sert.py --root packages/inspect run --coverage
+
+      - name: sert run codegen (inspect)
+        run: python3 tools/sert.py --root packages/inspect run --codegen
+
+      - name: sert coverage (inspect)
+        run: python3 tools/sert.py --root packages/inspect coverage --min 90
+
+      - name: sert audit (inspect)
+        run: python3 tools/sert.py --root packages/inspect audit --no-run
+
+      - name: Package sanity check (inspect)
+        run: |
+          python3 .github/scripts/stage_roblox_pkg.py --package packages/inspect --out "$RUNNER_TEMP/stage-inspect" --smoke
+          rojo build "$RUNNER_TEMP/stage-inspect/default.project.json" --output "$RUNNER_TEMP/FluxInspect.rbxm"
+          env -C "$RUNNER_TEMP/stage-inspect" wally package --list
+          env -C "$RUNNER_TEMP/stage-inspect" wally package --output "$RUNNER_TEMP/wally-inspect.zip"
+          [ "$(stat -c %s "$RUNNER_TEMP/wally-inspect.zip")" -le 2097152 ]
+
   cloud:
-    name: Cloud Execution & llms.txt
-    needs: check
+    name: Cloud Execution
+    needs: [check, check-primitives, check-inspect]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: testing
     permissions:
-      contents: write
+      contents: read
     timeout-minutes: 30
     concurrency:
       group: luau-execution
@@ -99,31 +277,42 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: kohltastrophe/sert/actions/setup@v0.2.1
+      - uses: kohltastrophe/sert/actions/setup@v0.4.0
 
-      - name: sert cloud
+      - name: Fetch sub-package toolkits
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/sert.py --root packages/primitives fetch
+          python3 tools/sert.py --root packages/inspect fetch
+
+      - name: sert cloud (flux)
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
           ROBLOX_UNIVERSE_ID: ${{ secrets.ROBLOX_UNIVERSE_ID || secrets.ROBLOX_TEST_UNIVERSE_ID }}
           ROBLOX_PLACE_ID: ${{ secrets.ROBLOX_PLACE_ID || secrets.ROBLOX_TEST_PLACE_ID }}
         run: python3 tools/sert.py cloud
 
-      - name: Update llms.txt
-        if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore: release')"
-        run: npx --yes luaudocs@latest llms
+      - name: sert cloud (primitives)
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ROBLOX_UNIVERSE_ID: ${{ secrets.ROBLOX_UNIVERSE_ID || secrets.ROBLOX_TEST_UNIVERSE_ID }}
+          ROBLOX_PLACE_ID: ${{ secrets.ROBLOX_PLACE_ID || secrets.ROBLOX_TEST_PLACE_ID }}
+        run: python3 tools/sert.py --root packages/primitives cloud
 
-      - name: Commit llms.txt
-        if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore: release')"
-        uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0
-        with:
-          commit_message: "docs: update llms.txt"
-          file_pattern: "llms.txt"
+      - name: sert cloud (inspect)
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ROBLOX_UNIVERSE_ID: ${{ secrets.ROBLOX_UNIVERSE_ID || secrets.ROBLOX_TEST_UNIVERSE_ID }}
+          ROBLOX_PLACE_ID: ${{ secrets.ROBLOX_PLACE_ID || secrets.ROBLOX_TEST_PLACE_ID }}
+        run: python3 tools/sert.py --root packages/inspect cloud
 
   badge:
     name: Update Coverage Badge
     needs: [check, cloud]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
@@ -154,3 +343,205 @@ jobs:
             commit=$(git commit-tree "$tree" $parent -m "$msg")
             git push origin "$commit:refs/heads/badges"
           fi
+
+  prepare:
+    needs: [check, check-primitives, check-inspect, cloud]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.dry_run == true || github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check.outputs.releasable == 'true')
+    uses: kohltastrophe/release/.github/workflows/release.yml@v1
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    with:
+      publish: false
+    secrets: inherit
+
+  release:
+    name: Build and publish
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 30
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: CompeyDev/setup-rokit@1d9390883f7ebce19d48f5b8d006e11d387c92ab # v0.2.1
+        with:
+          version: v1.2.0
+
+      - name: Build the release assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p dist
+
+          python3 .github/scripts/stage_roblox_pkg.py --package packages/primitives --out "$RUNNER_TEMP/stage-primitives" --smoke
+          python3 .github/scripts/stage_roblox_pkg.py --package packages/inspect --out "$RUNNER_TEMP/stage-inspect" --smoke
+
+          rojo build default.project.json --output dist/Flux.rbxm
+          rojo build .github/model.project.json --output dist/Flux-Model.rbxm
+          rojo build "$RUNNER_TEMP/stage-primitives/default.project.json" --output dist/FluxPrimitives.rbxm
+          rojo build "$RUNNER_TEMP/stage-inspect/default.project.json" --output dist/FluxInspect.rbxm
+
+          package_wally() {
+            local pkg_dir="$1"
+            local artifact="$2"
+            env -C "$pkg_dir" wally package --list
+            rm -f "$RUNNER_TEMP/wally.zip"
+            env -C "$pkg_dir" wally package --output "$RUNNER_TEMP/wally.zip"
+            local size
+            size=$(stat -c %s "$RUNNER_TEMP/wally.zip")
+            echo "Wally package ($pkg_dir): $size bytes (the registry refuses more than 2 MiB)"
+            [ "$size" -le 2097152 ]
+            cp "$RUNNER_TEMP/wally.zip" "dist/$artifact"
+          }
+
+          package_wally "." "Flux-$VERSION-package.zip"
+          package_wally "$RUNNER_TEMP/stage-primitives" "FluxPrimitives-$VERSION-package.zip"
+          package_wally "$RUNNER_TEMP/stage-inspect" "FluxInspect-$VERSION-package.zip"
+
+      - name: Create GitHub release
+        uses: kohltastrophe/release@v1
+        with:
+          mode: publish
+          title: Flux {version}
+          checksums: dist/SHA256SUMS
+          files: |
+            dist/Flux.rbxm
+            dist/Flux-{version}-package.zip
+            dist/FluxPrimitives.rbxm
+            dist/FluxPrimitives-{version}-package.zip
+            dist/FluxInspect.rbxm
+            dist/FluxInspect-{version}-package.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Update dist branches
+        if: needs.prepare.outputs.should_release == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          update_dist() {
+            local branch="$1"
+            local tree_ref="$2"
+            local label="$3"
+            local parent=""
+            if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+              git fetch --no-tags origin "refs/heads/$branch:refs/heads/$branch"
+              parent="-p refs/heads/$branch"
+            fi
+            local idx="$RUNNER_TEMP/dist-$branch.idx"
+            rm -f "$idx"
+            git ls-tree -r "$tree_ref" -- default.project.json src | GIT_INDEX_FILE="$idx" git update-index --index-info
+            if [ "$branch" != "dist" ]; then
+              local blob
+              blob=$(git show "$tree_ref/src/Flux.luau" | python3 .github/scripts/stage_roblox_pkg.py --rewrite-shim | git hash-object -w --stdin)
+              GIT_INDEX_FILE="$idx" git update-index --cacheinfo "100644,$blob,src/Flux.luau"
+            fi
+            local tree
+            tree=$(GIT_INDEX_FILE="$idx" git write-tree)
+            rm -f "$idx"
+            if [ -z "$parent" ] || [ "$(git rev-parse "refs/heads/$branch^{tree}")" != "$tree" ]; then
+              local commit
+              commit=$(git commit-tree "$tree" $parent -m "dist: $label $VERSION (from $GITHUB_SHA)")
+              git update-ref "refs/heads/$branch" "$commit"
+              git log -1 --format='%H %s' "refs/heads/$branch" --
+              git push origin "$commit:refs/heads/$branch"
+            fi
+          }
+
+          update_dist "dist" "$GITHUB_SHA" "Flux"
+          update_dist "dist-primitives" "$GITHUB_SHA:packages/primitives" "FluxPrimitives"
+          update_dist "dist-inspect" "$GITHUB_SHA:packages/inspect" "FluxInspect"
+
+      - name: Publish Flux packages to Wally
+        if: needs.prepare.outputs.should_release == 'true'
+        env:
+          WALLY_AUTH_TOKEN: ${{ secrets.WALLY_AUTH_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if [ -z "$WALLY_AUTH_TOKEN" ]; then
+            if [ "${{ github.event.repository.fork == true }}" = "true" ]; then
+              echo "::notice::No WALLY_AUTH_TOKEN secret on fork: Wally publish skipped"
+              exit 0
+            fi
+            echo "::error::Missing WALLY_AUTH_TOKEN secret on release run"
+            exit 1
+          fi
+          wally login --token "$WALLY_AUTH_TOKEN"
+
+          publish_wally() {
+            local pkg="$1"
+            local dir="$2"
+            local wait_secs="${3:-0}"
+            local deadline=$((SECONDS + wait_secs))
+            while true; do
+              output=$(timeout 120s env -C "$dir" wally publish 2>&1) && rc=0 || rc=$?
+              if [ "$rc" -eq 124 ]; then
+                echo "::warning::wally publish timed out after 120s for $pkg@$VERSION"
+              fi
+              case "$output" in
+                *"already exists"*)
+                  echo "$output"
+                  echo "::notice::$pkg@$VERSION was already on Wally"
+                  return 0
+                  ;;
+              esac
+              if [ "$rc" -eq 0 ]; then
+                echo "$output"
+                case "$output" in
+                  *"published successfully"*) return 0 ;;
+                esac
+              fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "$output"
+                echo "::error::Wally did not accept $pkg@$VERSION"
+                exit 1
+              fi
+              echo "::notice::Waiting 5s before retrying Wally publish for $pkg@$VERSION (exit $rc)..."
+              sleep 5
+            done
+          }
+
+          publish_wally "kohltastrophe/flux" "." 0
+          publish_wally "kohltastrophe/flux-primitives" "$RUNNER_TEMP/stage-primitives" 60
+          publish_wally "kohltastrophe/flux-inspect" "$RUNNER_TEMP/stage-inspect" 60
+
+      - name: Update the Flux model on the Creator Store
+        if: needs.prepare.outputs.should_release == 'true'
+        env:
+          MODEL_TOKEN: ${{ secrets.MODEL_TOKEN }}
+          MODEL_ASSET_ID: 18506925834
+        run: |
+          if [ -z "$MODEL_TOKEN" ]; then
+            if [ "${{ github.event.repository.fork == true }}" = "true" ]; then
+              echo "::notice::No MODEL_TOKEN secret on fork: Creator Store publish skipped"
+              exit 0
+            fi
+            echo "::error::Missing MODEL_TOKEN secret on release run"
+            exit 1
+          fi
+          curl --fail-with-body -sS --connect-timeout 15 --max-time 60 -X PATCH \
+            "https://apis.roblox.com/assets/v1/assets/$MODEL_ASSET_ID" \
+            -H "x-api-key: $MODEL_TOKEN" \
+            -F 'request={"assetId":"'"$MODEL_ASSET_ID"'"};type=application/json' \
+            -F "fileContent=@dist/Flux-Model.rbxm;type=model/x-rbxm"
