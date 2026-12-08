@@ -6,9 +6,9 @@ hero:
   name: "Flux"
   text: "Strictly typed reactive UI for Luau."
   tagline: Be lazy. Do more. Go fast.
-  # image:
-  #   src: /assets/img/logo.svg
-  #   alt: Flux
+  image:
+    src: /logo.svg
+    alt: Flux
   actions:
     - theme: brand
       text: Overview

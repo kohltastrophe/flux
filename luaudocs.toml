@@ -20,7 +20,6 @@ FluxInspect = "packages/inspect/src"
 siteTitle = false
 accent = "#e52b50"
 heroGradient = { light = ["#d95300", "#6d28d9"], dark = ["#f80", "#80f"] }
-ogImage = "/logo.png"
 socialLinks = [{ icon = "discord", link = "https://discord.gg/kohl" }]
 
 [docs]
