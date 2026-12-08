@@ -22,7 +22,7 @@ _Flux is a reactive UI library for Luau. It's strictly typed for accurate autoco
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kohltastrophe/flux/main/.github/img/h3-lazy-dark.svg"><img alt="Be lazy yet effective" src="https://raw.githubusercontent.com/kohltastrophe/flux/main/.github/img/h3-lazy.svg"></picture>
 
-<picture><img src="https://raw.githubusercontent.com/kohltastrophe/flux/main/.luaudocs/public/autocomplete.min.svg" width="396" alt="Editor autocomplete for Flux: choosing the Frame class, completing the inherited Name property, and a type error on an invalid property."></picture>
+<picture><img src="https://raw.githubusercontent.com/kohltastrophe/flux/main/.luaudocs/public/autocomplete.min.svg" width="520" alt="Editor autocomplete for Flux: choosing the Frame class, completing the inherited Name property, and a type error on an invalid property."></picture>
 
 </div>
 
