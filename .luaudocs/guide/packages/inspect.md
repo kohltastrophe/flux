@@ -38,8 +38,8 @@ tree:Destroy()
 
 ```toml
 [dependencies]
-Flux = "kohltastrophe/flux@0.5.2"
-FluxInspect = "kohltastrophe/flux-inspect@0.5.2"
+Flux = "kohltastrophe/flux@0.6.0"
+FluxInspect = "kohltastrophe/flux-inspect@0.6.0"
 ```
 
 ### pesde (Roblox)

@@ -33,8 +33,8 @@ end
 
 ```toml
 [dependencies]
-Flux = "kohltastrophe/flux@0.5.2"
-FluxPrimitives = "kohltastrophe/flux-primitives@0.5.2"
+Flux = "kohltastrophe/flux@0.6.0"
+FluxPrimitives = "kohltastrophe/flux-primitives@0.6.0"
 ```
 
 ### pesde (Roblox)

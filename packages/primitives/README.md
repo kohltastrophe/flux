@@ -55,7 +55,7 @@ See the [`FluxPrimitives` API reference](https://flux.kohl.gg/api/FluxPrimitives
 
 FluxPrimitives requires `Flux` (`0.6.0` or newer) beside it:
 
-- **Wally:** Add `FluxPrimitives = "kohltastrophe/flux-primitives@0.5.2"` and `Flux = "kohltastrophe/flux@0.5.2"` to `wally.toml`.
+- **Wally:** Add `FluxPrimitives = "kohltastrophe/flux-primitives@0.6.0"` and `Flux = "kohltastrophe/flux@0.6.0"` to `wally.toml`.
 - **pesde (Roblox):** Install the Wally packages directly:
   ```sh
   pesde add wally#kohltastrophe/flux
