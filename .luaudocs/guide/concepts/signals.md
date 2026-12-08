@@ -67,7 +67,7 @@ count(count + 1) -- read via operator overloading, then write 6
 | **Transform value** | - | `node:update(fn)` | Computes `fn(current)` untracked and writes if changed |
 | **In-place update** | - | `node:update()` | Re-fires dependents without writing |
 
-> [!NOTE] Writing `nil`
+> [!NOTE] Writing nil
 > Calling `node(nil)` is indistinguishable from `node()` and performs a **read**. To clear a signal to `nil`, call `node:set(nil)` (suppresses notifications if already `nil`) or pass `force = true` via `node(nil, true)` (always notifies dependents).
 
 ### Transforming or Forcing an Update

@@ -37,7 +37,7 @@ Call `Flux.store(initialTable)` with a plain Luau table. Per-key signal nodes an
 
 Iterating over a store (`for k, v in store.list do`) or reading `#store.list` subscribes the running computation to structural changes on that table level. To render a store array into UI children without rebuilding unchanged rows, pass `function() return store.list end` to [`Flux.forKey`](/guide/concepts/mapping#flux-forkey-keyed-by-function) or [`Flux.forValue`](/guide/concepts/mapping#flux-forvalue-keyed-by-value).
 
-> [!CAUTION] Luau `table.*`, `pairs`, and `ipairs` Bypass Store Proxies
+> [!CAUTION] Luau table.*, pairs, and ipairs Bypass Store Proxies
 > Luau's `table.*` library (`insert`, `remove`, `concat`, `sort`, `find`, `move`, `unpack`, `clone`, `clear`), `pairs()`, and `ipairs()` bypass proxy metatables. Iterate with generalized `for k, v in store.list do`, mutate store arrays with `Flux.Store.insert(arr, [pos,] value)`, `Flux.Store.remove(arr, pos?)`, and `Flux.Store.move`, and unwrap via `Flux.Store.unwrap` before calling `table.concat` or `HttpService:JSONEncode`:
 
 ```luau

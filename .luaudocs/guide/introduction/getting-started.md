@@ -9,7 +9,7 @@ sidebar_position: 2
 
 Install Flux and build your first reactive UI component in Roblox.
 
-> [!IMPORTANT] Requirements (`0.6.0+`)
+> [!IMPORTANT] Requirements (0.6.0+)
 > Flux `0.6.0+` requires **Roblox Studio ≥ 713 / Luau ≥ 0.713** with the **New Type Solver** (`LuauSolverV2`) enabled. For external editors, use `luau-lsp` (new solver enabled) and **StyLua ≥ 2.6** (`const` declarations).
 
 ## Installation
