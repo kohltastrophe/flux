@@ -1,0 +1,203 @@
+--!strict
+--[[
+	Internal helper for discovering an element's hosting `PluginGui` and syncing `Input.watchPluginGui` across
+	reparenting.
+]]
+
+const Flux = require("./Flux")
+const Input = require("./Input")
+
+const PluginHost = {}
+
+const function isInstanceLike(object: unknown): boolean
+	return type(object) == "table" or typeof(object) == "Instance"
+end
+
+const function isPluginGui(object: any): boolean
+	if not isInstanceLike(object) then
+		return false
+	end
+	const isA = object.IsA
+	if type(isA) ~= "function" then
+		return false
+	end
+	const ok, result = pcall(isA, object, "PluginGui")
+	return ok and result == true
+end
+
+-- Returns `object` if it is a `PluginGui`, or its nearest ancestor `PluginGui`, or `nil`.
+function PluginHost.of(object: unknown): PluginGui?
+	if not isInstanceLike(object) then
+		return nil
+	end
+	if isPluginGui(object) then
+		return object :: PluginGui
+	end
+	const find = (object :: any).FindFirstAncestorWhichIsA
+	if type(find) == "function" then
+		const ok, ancestor = pcall(find, object, "PluginGui")
+		if ok and ancestor ~= nil and isPluginGui(ancestor) then
+			return ancestor
+		end
+	end
+	return nil
+end
+
+-- Returns `object.SelectionChanged` for a `GuiBase2d` instance or mock table, or `nil`.
+function PluginHost.selectionChangedSignal(object: unknown): any
+	if object == nil then
+		return nil
+	end
+	if typeof(object) == "Instance" then
+		const inst = object :: Instance
+		if not inst:IsA("GuiBase2d") then
+			return nil
+		end
+		const ok, sig = pcall(function()
+			return (inst :: any).SelectionChanged
+		end)
+		return if ok then sig else nil
+	end
+	if type(object) == "table" then
+		return (object :: any).SelectionChanged
+	end
+	return nil
+end
+
+-- Watches `target`'s `PluginGui` host, returning `(sync, stop)` where `sync` updates the watch after reparenting.
+function PluginHost.watch(target: unknown): (() -> (), () -> ())
+	local currentPlugin: PluginGui? = nil
+	local pluginWatch: (() -> ())? = nil
+	const function sync()
+		const nextPlugin = PluginHost.of(target)
+		if nextPlugin ~= currentPlugin then
+			if pluginWatch ~= nil then
+				pluginWatch()
+				pluginWatch = nil
+			end
+			currentPlugin = nextPlugin
+			if nextPlugin ~= nil then
+				pluginWatch = Flux.withOwner(nil, function(): () -> ()
+					return Input.watchPluginGui(nextPlugin)
+				end)
+			end
+		end
+	end
+	const function stop()
+		if pluginWatch ~= nil then
+			pluginWatch()
+			pluginWatch = nil
+		end
+		currentPlugin = nil
+	end
+	sync()
+	return sync, stop
+end
+
+-- Returns whether `object` sits inside a `LayerCollector` that `GuiService.SelectedObject` accepts
+-- (`PlayerGui`, `CoreGui`, or a Studio `PluginGui`; not `Workspace`).
+function PluginHost.canSelectHost(object: Instance): boolean
+	if game == nil or not object:IsDescendantOf(game) then
+		return false
+	end
+	const layer: Instance? = if object:IsA("LayerCollector")
+		then object
+		else object:FindFirstAncestorWhichIsA("LayerCollector")
+	if layer == nil then
+		return false
+	end
+	if layer:IsA("PluginGui") then
+		return true
+	end
+	const localPlayer = game:GetService("Players").LocalPlayer
+	if localPlayer ~= nil then
+		const playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+		if playerGui ~= nil and layer:IsDescendantOf(playerGui) then
+			return true
+		end
+	end
+	const okCore, inCore = pcall(function(): boolean
+		return layer:IsDescendantOf(game:GetService("CoreGui"))
+	end)
+	return okCore and inCore
+end
+
+-- Returns whether `object` can be assigned to `GuiService.SelectedObject` without engine warnings:
+-- visible, selectable, interactable, non-empty size through its ancestor chain, hosted in a selectable enabled
+-- `LayerCollector`, and intersecting any non-scrolling `ClipsDescendants` / `CanvasGroup` frames and the viewport.
+function PluginHost.canSelect(object: GuiObject): boolean
+	if
+		game == nil
+		or not object.Visible
+		or not object.Selectable
+		or not object.Interactable
+		or not object:IsDescendantOf(game)
+	then
+		return false
+	end
+	const size = object.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then
+		return false
+	end
+	local layer: LayerCollector? = nil
+	const pos = object.AbsolutePosition
+	local left, top, right, bottom = pos.X, pos.Y, pos.X + size.X, pos.Y + size.Y
+	local current: Instance? = object.Parent
+	while current ~= nil do
+		if current:IsA("LayerCollector") then
+			layer = current
+			break
+		elseif current:IsA("GuiObject") then
+			if not current.Visible or not current.Interactable then
+				return false
+			end
+			if current:IsA("ScrollingFrame") then
+				const frameSize = current.AbsoluteSize
+				const win = current.AbsoluteWindowSize
+				if frameSize.X <= 0 or frameSize.Y <= 0 or win.X <= 0 or win.Y <= 0 then
+					return false
+				end
+				-- A ScrollingFrame scrolls off-canvas children into view on selection, so outer clips test the scroll window.
+				const at = current.AbsolutePosition
+				left = at.X
+				top = at.Y
+				right = at.X + math.min(frameSize.X, win.X)
+				bottom = at.Y + math.min(frameSize.Y, win.Y)
+			elseif current.ClipsDescendants or current:IsA("CanvasGroup") then
+				const frameSize = current.AbsoluteSize
+				if frameSize.X <= 0 or frameSize.Y <= 0 then
+					return false
+				end
+				const at = current.AbsolutePosition
+				left = math.max(left, at.X)
+				top = math.max(top, at.Y)
+				right = math.min(right, at.X + frameSize.X)
+				bottom = math.min(bottom, at.Y + frameSize.Y)
+				if right <= left or bottom <= top then
+					return false
+				end
+			end
+		end
+		current = current.Parent
+	end
+	if layer == nil or not layer.Enabled or not PluginHost.canSelectHost(layer) then
+		return false
+	end
+	const layerSize = layer.AbsoluteSize
+	if layerSize.X > 0 and layerSize.Y > 0 then
+		const layerPos = layer.AbsolutePosition
+		-- ScreenGui selection includes the topbar/safe-inset band above `AbsolutePosition` down to `AbsolutePosition + AbsoluteSize`.
+		const minX = if layer:IsA("ScreenGui") then 0 else layerPos.X
+		const minY = if layer:IsA("ScreenGui") then 0 else layerPos.Y
+		left = math.max(left, minX)
+		top = math.max(top, minY)
+		right = math.min(right, layerPos.X + layerSize.X)
+		bottom = math.min(bottom, layerPos.Y + layerSize.Y)
+		if right <= left or bottom <= top then
+			return false
+		end
+	end
+	return true
+end
+
+return table.freeze(PluginHost)

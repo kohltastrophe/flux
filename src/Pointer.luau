@@ -1,0 +1,336 @@
+--!strict
+--[[
+Low-level pointer gesture follower (`follow`, `isPrimary`, `SLOP`): tracks a mouse or touch press across screen, releases
+`PluginGui` drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore
+on end, object destroy, or owning scope teardown.
+
+[Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
+]]
+
+const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Input = require("./Input")
+const Testing = require("./Testing")
+const Ticker = require("./Ticker")
+
+const Enum = Flux.Compat.Enum
+const Vector2 = Flux.Compat.Vector2
+const Vector3 = Flux.Compat.Vector3
+
+--[[
+Preferred drag axis for touch disambiguation against ancestor `ScrollingFrame`s (`"x"` or `"y"`).
+
+[Open Documentation](https://flux.kohl.gg/api/Pointer#axis)
+]]
+export type Axis = "x" | "y"
+
+--[[
+Configuration passed to `Pointer.follow` for touch scrolling disambiguation and `PluginGui` scoping.
+
+[Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
+]]
+export type FollowOptions = {
+	--[[
+	Control a touch drags; after moving `Pointer.SLOP` along `axis`, holds ancestor `ScrollingFrame`s disabled until the
+	gesture ends. Also scopes `PluginGui` tracking and destruction cancellation.
+
+	[Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
+	]]
+	target: GuiObject?,
+	--[[
+	Axis along which touch motion claims the gesture over ancestor scrolling frames (`"x"` or `"y"`).
+
+	[Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
+	]]
+	axis: Flux.Reactive<Axis?>?,
+}
+
+const function noop() end
+
+const scrollLeases = Handles.new<<ScrollingFrame, { count: number, enabled: boolean }>>()
+const activeMoves: { [(InputObject) -> ()]: true } = {}
+
+const Pointer = {}
+
+--[[
+Pixel movement threshold before a touch gesture resolves as a drag along `axis` or yields to scrolling across it (`10`).
+
+[Open Documentation](https://flux.kohl.gg/api/Pointer#slop)
+]]
+Pointer.SLOP = 10
+
+--[[
+Returns `true` when `input` can start a primary pointer gesture (`MouseButton1` or `Touch`).
+
+[Open Documentation](https://flux.kohl.gg/api/Pointer#isprimary)
+]]
+function Pointer.isPrimary(input: InputObject): boolean
+	if Enum == nil or input == nil then
+		return false
+	end
+	const kind = input.UserInputType
+	return kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch
+end
+
+--[[
+Follows `input` until it ends or cancels, invoking `onMove(position, changed)` per move and `onEnd(cancelled)` once.
+Automatically cleans up on owning scope disposal, `MenuIsOpen`, `PluginGui` focus loss, or target destruction.
+
+[Open Documentation](https://flux.kohl.gg/api/Pointer#follow)
+]]
+function Pointer.follow(
+	input: InputObject,
+	onMove: (position: Vector2, changed: InputObject) -> (),
+	onEnd: ((cancelled: boolean) -> ())?,
+	options: FollowOptions?
+): () -> ()
+	if game == nil then
+		return noop
+	end
+	local stopped = false
+	const state = (input :: any).UserInputState
+	if Enum ~= nil and (state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel) then
+		if onEnd then
+			const cancelled = state == Enum.UserInputState.Cancel
+			const slot = Flux.Clock.slot()
+			slot.defer(function()
+				if not stopped then
+					stopped = true
+					onEnd(cancelled)
+				end
+			end)
+			return function()
+				stopped = true
+				slot.cancel()
+			end
+		end
+		return noop
+	end
+	const UserInputService = game:GetService("UserInputService")
+	const GuiService = game:GetService("GuiService")
+	const mouse = input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.MouseButton2
+	const optionTarget = if options then options.target else nil
+	local target = if optionTarget and input.UserInputType == Enum.UserInputType.Touch then optionTarget else nil
+	const pluginGui: PluginGui? = if optionTarget ~= nil
+		then optionTarget:FindFirstAncestorWhichIsA("PluginGui")
+		else nil
+	const axis: Flux.Reactive<Axis?>? = if options then options.axis else nil
+	const start = Vector2.new(input.Position.X, input.Position.Y)
+	const held: { ScrollingFrame } = {}
+	local moved: RBXScriptConnection? = nil
+	local moveHandler: ((InputObject) -> ())? = nil
+	local stopRender: (() -> ())? = nil
+	local unwatchPlugin: (() -> ())? = nil
+	local focusReleased: (() -> ())? = nil
+	local targetDestroying: RBXScriptConnection? = nil
+	local ended: RBXScriptConnection? = nil
+	local menuChanged: RBXScriptConnection? = nil
+
+	const function stop()
+		if stopped then
+			return
+		end
+		stopped = true
+		if moveHandler ~= nil then
+			activeMoves[moveHandler] = nil
+			moveHandler = nil
+		end
+		if moved ~= nil then
+			moved:Disconnect()
+			moved = nil
+		end
+		const stopTicker = stopRender
+		if stopTicker ~= nil then
+			stopRender = nil
+			(stopTicker :: () -> ())()
+		end
+		const stopFocus = focusReleased
+		if stopFocus ~= nil then
+			focusReleased = nil
+			(stopFocus :: () -> ())()
+		end
+		const stopUnwatch = unwatchPlugin
+		if stopUnwatch ~= nil then
+			unwatchPlugin = nil
+			(stopUnwatch :: () -> ())()
+		end
+		if targetDestroying ~= nil then
+			targetDestroying:Disconnect()
+			targetDestroying = nil
+		end
+		if ended ~= nil then
+			ended:Disconnect()
+			ended = nil
+		end
+		if menuChanged ~= nil then
+			menuChanged:Disconnect()
+			menuChanged = nil
+		end
+		for _, frame in held do
+			const lease = scrollLeases[frame]
+			if lease ~= nil then
+				lease.count -= 1
+				if lease.count == 0 then
+					scrollLeases[frame] = nil
+					pcall(function()
+						frame.ScrollingEnabled = lease.enabled
+					end)
+				end
+			end
+		end
+		table.clear(held)
+	end
+
+	const function claim(position: Vector2): boolean?
+		const resolvedAxis = Flux.read(axis)
+		const dx, dy = math.abs(position.X - start.X), math.abs(position.Y - start.Y)
+		const along = if resolvedAxis == "x" then dx elseif resolvedAxis == "y" then dy else math.max(dx, dy)
+		const across = if resolvedAxis == "x" then dy elseif resolvedAxis == "y" then dx else 0
+		if across >= Pointer.SLOP and across > along then
+			return false
+		elseif along < Pointer.SLOP then
+			return nil
+		end
+		local current = (target :: GuiObject).Parent
+		while current ~= nil do
+			if current:IsA("ScrollingFrame") then
+				local lease = scrollLeases[current]
+				if lease ~= nil or current.ScrollingEnabled then
+					if lease == nil then
+						lease = { count = 0, enabled = current.ScrollingEnabled }
+						scrollLeases[current] = lease
+					end
+					lease.count += 1
+					current.ScrollingEnabled = false
+					table.insert(held, current)
+				end
+			end
+			current = current.Parent
+		end
+		target = nil
+		return true
+	end
+
+	const function cancel()
+		if stopped then
+			return
+		end
+		stop()
+		if onEnd then
+			onEnd(true)
+		end
+	end
+
+	if pluginGui ~= nil and mouse then
+		local lastPos = start
+		const synthetic: any = {
+			UserInputType = Enum.UserInputType.MouseMovement,
+			Position = Vector3.new(start.X, start.Y, 0),
+		}
+		stopRender = Flux.withOwner(nil, function()
+			return Ticker.render(nil, function()
+				if stopped then
+					return
+				end
+				const pos = pluginGui:GetRelativeMousePosition()
+				if pos.X ~= lastPos.X or pos.Y ~= lastPos.Y then
+					lastPos = pos
+					synthetic.Position = Vector3.new(pos.X, pos.Y, 0)
+					onMove(pos, synthetic)
+				end
+			end)
+		end)
+	else
+		const function onInputChanged(changed: InputObject)
+			if stopped then
+				return
+			end
+			if changed == input or (mouse and changed.UserInputType == Enum.UserInputType.MouseMovement) then
+				const position = Vector2.new(changed.Position.X, changed.Position.Y)
+				if target ~= nil then
+					const claimed = claim(position)
+					if claimed == false then
+						cancel()
+						return
+					elseif claimed == nil then
+						return
+					end
+				end
+				onMove(position, changed)
+			end
+		end
+		moveHandler = onInputChanged
+		activeMoves[onInputChanged] = true
+		moved = UserInputService.InputChanged:Connect(onInputChanged)
+	end
+
+	if pluginGui ~= nil then
+		unwatchPlugin = Flux.withOwner(nil, function()
+			return Input.watchPluginGui(pluginGui)
+		end)
+		focusReleased = Flux.withOwner(nil, function()
+			return Input.onWindowFocusReleased(function(source: PluginGui?)
+				if source == pluginGui then
+					cancel()
+				end
+			end)
+		end)
+	end
+	if optionTarget ~= nil then
+		const destroySig = (optionTarget :: any).Destroying
+		if destroySig ~= nil then
+			const onceFn: any = destroySig.Once
+			targetDestroying = if type(onceFn) == "function"
+				then (onceFn :: (any, () -> ()) -> RBXScriptConnection)(destroySig, cancel)
+				else destroySig:Connect(cancel) :: RBXScriptConnection
+		end
+	end
+	if
+		typeof(input) == "Instance"
+		or (type(input) == "table" and type((input :: any).GetPropertyChangedSignal) == "function")
+	then
+		ended = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+			if stopped then
+				return
+			end
+			const nextState = input.UserInputState
+			if nextState == Enum.UserInputState.End or nextState == Enum.UserInputState.Cancel then
+				stop()
+				if onEnd then
+					onEnd(nextState == Enum.UserInputState.Cancel)
+				end
+			end
+		end)
+	end
+	if pluginGui == nil then
+		menuChanged = GuiService:GetPropertyChangedSignal("MenuIsOpen"):Connect(function()
+			if GuiService.MenuIsOpen then
+				cancel()
+			end
+		end)
+	end
+	if Flux.getOwner() ~= nil then
+		Flux.cleanup(stop)
+	end
+	return stop
+end
+
+const function reset()
+	table.clear(activeMoves)
+	for frame, lease in scrollLeases do
+		(frame :: any).ScrollingEnabled = lease.enabled
+	end
+	Handles.clear(scrollLeases)
+end
+
+Testing.register("Pointer", {
+	reset = reset,
+	dispatchMove = function(changed: InputObject)
+		for handler in table.clone(activeMoves) do
+			handler(changed)
+		end
+	end,
+})
+
+return table.freeze(Pointer)

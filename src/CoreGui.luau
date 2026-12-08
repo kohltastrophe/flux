@@ -1,0 +1,431 @@
+--!strict
+--[[
+Shared refcounted owner for Roblox's CoreGui, topbar, chat, reset button, and touch controls. Snapshots the engine
+state on the first request and restores it when the last holder releases. Off a client, counts still update without
+calling core scripts.
+
+```luau
+local release = CoreGui.hide({ all = true, topbar = true, chat = true })
+local hold = CoreGui.hide({ touchControls = true }) -- modal dialog: hides thumbstick and jump, then restores
+```
+
+[Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
+]]
+
+const Flux = require("./Flux")
+const Testing = require("./Testing")
+
+const Enum = Flux.Compat.Enum
+const NATIVE_CLIENT = game ~= nil and game:GetService("RunService"):IsClient()
+
+--[[
+Elements requested to be hidden by `CoreGui.hide`.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#request)
+]]
+export type Request = {
+	-- Every `Enum.CoreGuiType` at once.
+	all: boolean?,
+	-- Named `Enum.CoreGuiType` entries to hide selectively.
+	types: { Enum.CoreGuiType }?,
+	-- The Roblox topbar.
+	topbar: boolean?,
+	-- The chat window (`SetCore("ChatActive", false)`) and chat bar.
+	chat: boolean?,
+	-- The reset button (`SetCore("ResetButtonCallback", false)`).
+	resetButton: boolean?,
+	-- Touch thumbstick and jump button (`GuiService.TouchControlsEnabled`).
+	touchControls: boolean?,
+}
+
+--[[
+Immutable snapshot of CoreGui state exposed by `CoreGui.state`.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#snapshot)
+]]
+export type Snapshot = {
+	read types: { [Enum.CoreGuiType]: boolean },
+	read topbar: boolean,
+	read chat: boolean,
+	read resetButton: boolean,
+	read touchControls: boolean,
+}
+
+-- `Enum.CoreGuiType.All` is an AND mask over the others, not a type of its own, so it is never set or read.
+const TYPES: { Enum.CoreGuiType } = {
+	Enum.CoreGuiType.PlayerList,
+	Enum.CoreGuiType.Health,
+	Enum.CoreGuiType.Backpack,
+	Enum.CoreGuiType.Chat,
+	Enum.CoreGuiType.EmotesMenu,
+	Enum.CoreGuiType.SelfView,
+	Enum.CoreGuiType.Captures,
+}
+
+-- SetCore can throw while the core scripts are still starting; a few frames is long enough for them to be ready.
+const RETRIES = 30
+
+const CoreGui = {}
+
+const function nothingHidden(): Snapshot
+	const types: { [Enum.CoreGuiType]: boolean } = {}
+	return table.freeze({ types = types, topbar = false, chat = false, resetButton = false, touchControls = false })
+end
+
+const stateSignal = Flux.signal(nothingHidden())
+const hiddenSignal = Flux.signal(false)
+
+--[[
+Reactive snapshot of what `CoreGui` is currently hiding (`true` means this coordinator is holding it hidden).
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#state)
+]]
+CoreGui.state = stateSignal :: Flux.Node<Snapshot>
+
+--[[
+Reactive boolean node that is `true` while any `CoreGui.hide` request is active.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#hidden)
+]]
+CoreGui.hidden = hiddenSignal :: Flux.Node<boolean>
+
+--- @ignore
+type Held = {
+	types: { [Enum.CoreGuiType]: number },
+	topbar: number,
+	chat: number,
+	resetButton: number,
+	touchControls: number,
+}
+
+local held: Held = { types = {}, topbar = 0, chat = 0, resetButton = 0, touchControls = 0 }
+local saved: Snapshot? = nil
+local requests = 0
+local generation = 0
+local applyEpoch = 0
+
+const function services(): (StarterGui, GuiService)
+	return game:GetService("StarterGui"), game:GetService("GuiService")
+end
+
+--[[
+	Every write into the core scripts goes through here. One refused while they start is retried on later frames in its
+	own thread (callers may not yield); a newer write to the same `key` supersedes a pending retry.
+]]
+const pending: { [any]: () -> () } = {}
+
+const function attempt(key: any, call: () -> ())
+	if not NATIVE_CLIENT then
+		return
+	end
+	pending[key] = call
+	if pcall(call) then
+		pending[key] = nil
+		return
+	end
+	task.spawn(function()
+		for _ = 2, RETRIES do
+			-- real time: retries until the engine's CoreGui accepts the call.
+			task.wait()
+			if pending[key] ~= call then
+				return
+			end
+			if pcall(call) then
+				break
+			end
+		end
+		if pending[key] == call then
+			pending[key] = nil
+		end
+	end)
+end
+
+-- A core value through `GetCore`, or `fallback` while the core scripts can't answer.
+const function readCore(name: string, fallback: boolean): boolean
+	const StarterGui = services()
+	const ok, value = pcall(function(): any
+		return StarterGui:GetCore(name)
+	end)
+	return if ok and type(value) == "boolean" then value else fallback
+end
+
+-- Whether the touch controls are on (`GuiService.TouchControlsEnabled`), or on where it can't be read.
+const function readTouchControls(): boolean
+	const _, GuiService = services()
+	const ok, value = pcall(function(): any
+		return GuiService.TouchControlsEnabled
+	end)
+	return if ok and type(value) == "boolean" then value else true
+end
+
+--[[
+	What the game (and the player) have showing, so a player who closed their chat keeps it closed after a release.
+	The reset button has no getter, so it is taken as on.
+]]
+const function readSnapshot(): Snapshot
+	const types: { [Enum.CoreGuiType]: boolean } = {}
+	-- GetCore yields forever on a server, even in a pcall.
+	if not NATIVE_CLIENT then
+		for _, kind in TYPES do
+			types[kind] = true
+		end
+		return table.freeze({ types = types, topbar = true, chat = true, resetButton = true, touchControls = true })
+	end
+	const StarterGui = services()
+	for _, kind in TYPES do
+		const ok, enabled = pcall(function(): boolean
+			return StarterGui:GetCoreGuiEnabled(kind)
+		end)
+		types[kind] = if ok then enabled else true
+	end
+	return table.freeze({
+		types = types,
+		topbar = readCore("TopbarEnabled", true),
+		chat = readCore("ChatActive", true),
+		resetButton = true,
+		touchControls = readTouchControls(),
+	})
+end
+
+-- What was last written to the engine, so a change to one part doesn't write the others again: writing `ChatActive`
+-- on every change reopened a chat window the player had closed. Nil until something is written.
+--- @ignore
+type Applied = {
+	types: { [Enum.CoreGuiType]: boolean },
+	topbar: boolean?,
+	chat: boolean?,
+	resetButton: boolean?,
+	touchControls: boolean?,
+}
+local applied: Applied = { types = {} }
+
+const function apply()
+	applyEpoch += 1
+	const epoch = applyEpoch
+	local StarterGui: StarterGui = nil :: any
+	local GuiService: GuiService = nil :: any
+	if NATIVE_CLIENT then
+		StarterGui, GuiService = services()
+	end
+	const snapshot = saved
+	if snapshot == nil then
+		return
+	end
+	const shown: { [Enum.CoreGuiType]: boolean } = {}
+	local chatTypeBack = false
+	for _, kind in TYPES do
+		const hiding = (held.types[kind] or 0) > 0
+		shown[kind] = snapshot.types[kind] and not hiding
+		const target = shown[kind]
+		local before = applied.types[kind]
+		if before == nil then
+			before = snapshot.types[kind]
+		end
+		if target ~= before then
+			if kind == Enum.CoreGuiType.Chat and target then
+				chatTypeBack = true
+			end
+			attempt(kind, function()
+				StarterGui:SetCoreGuiEnabled(kind, target)
+			end)
+		end
+		applied.types[kind] = target
+	end
+	const topbar = snapshot.topbar and held.topbar == 0
+	if topbar ~= (if applied.topbar == nil then snapshot.topbar else applied.topbar) then
+		attempt("TopbarEnabled", function()
+			StarterGui:SetCore("TopbarEnabled", topbar)
+		end)
+	end
+	applied.topbar = topbar
+	const chat = snapshot.chat and held.chat == 0
+	if chat ~= (if applied.chat == nil then snapshot.chat else applied.chat) then
+		attempt("ChatActive", function()
+			StarterGui:SetCore("ChatActive", chat)
+		end)
+	elseif chatTypeBack and not chat and NATIVE_CLIENT then
+		-- The chat coming back may open its window by itself; one the player had closed stays closed.
+		task.defer(function()
+			if epoch ~= applyEpoch then
+				return
+			end
+			attempt("ChatActive", function()
+				StarterGui:SetCore("ChatActive", false)
+			end)
+		end)
+	end
+	applied.chat = chat
+	const reset = snapshot.resetButton and held.resetButton == 0
+	if reset ~= (if applied.resetButton == nil then snapshot.resetButton else applied.resetButton) then
+		attempt("ResetButtonCallback", function()
+			StarterGui:SetCore("ResetButtonCallback", reset)
+		end)
+	end
+	applied.resetButton = reset
+	const touch = snapshot.touchControls and held.touchControls == 0
+	if touch ~= (if applied.touchControls == nil then snapshot.touchControls else applied.touchControls) then
+		attempt("TouchControlsEnabled", function()
+			GuiService.TouchControlsEnabled = touch
+		end)
+	end
+	applied.touchControls = touch
+
+	if requests == 0 then
+		stateSignal:set(nothingHidden())
+	else
+		const hiddenTypes: { [Enum.CoreGuiType]: boolean } = {}
+		for _, kind in TYPES do
+			hiddenTypes[kind] = snapshot.types[kind] and not shown[kind]
+		end
+		stateSignal:set(table.freeze({
+			types = hiddenTypes,
+			topbar = snapshot.topbar and not topbar,
+			chat = snapshot.chat and not chat,
+			resetButton = snapshot.resetButton and held.resetButton > 0,
+			touchControls = snapshot.touchControls and not touch,
+		}))
+	end
+	hiddenSignal:set(requests > 0)
+end
+
+-- Writes the counts out after a release. Once nothing is held the snapshot is dropped, so the next request takes a
+-- fresh one.
+const function afterRelease()
+	apply()
+	if requests == 0 then
+		saved = nil
+		applied = { types = {} }
+	end
+end
+
+const function count(request: Request, by: number)
+	if request.all then
+		for _, kind in TYPES do
+			held.types[kind] = (held.types[kind] or 0) + by
+		end
+	elseif request.types then
+		for _, kind in request.types do
+			if Enum ~= nil and kind == Enum.CoreGuiType.All then
+				for _, each in TYPES do
+					held.types[each] = (held.types[each] or 0) + by
+				end
+			else
+				held.types[kind] = (held.types[kind] or 0) + by
+			end
+		end
+	end
+	if request.topbar then
+		held.topbar += by
+	end
+	if request.chat then
+		held.chat += by
+	end
+	if request.resetButton then
+		held.resetButton += by
+	end
+	if request.touchControls then
+		held.touchControls += by
+	end
+end
+
+const function cloneRequest(request: Request): Request
+	return {
+		all = request.all == true,
+		types = if request.types ~= nil then table.clone(request.types) else nil,
+		topbar = request.topbar == true,
+		chat = request.chat == true,
+		resetButton = request.resetButton == true,
+		touchControls = request.touchControls == true,
+	}
+end
+
+--[[
+Hides the elements named in `request` and returns an idempotent `release` callback. The engine's original state is
+snapshotted on the first request and restored once the last request releases.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#hide)
+]]
+function CoreGui.hide(request: Request): () -> ()
+	const snapshot = cloneRequest(request)
+	if requests == 0 then
+		saved = readSnapshot()
+	end
+	requests += 1
+	count(snapshot, 1)
+	apply()
+
+	local released = false
+	const gen = generation
+	const function release()
+		if released or gen ~= generation then
+			return
+		end
+		released = true
+		requests -= 1
+		count(snapshot, -1)
+		afterRelease()
+	end
+	if Flux.getOwner() then
+		Flux.cleanup(release)
+	end
+	return release
+end
+
+--[[
+Drops all active requests and restores the snapshotted CoreGui state immediately.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#releaseall)
+]]
+function CoreGui.releaseAll()
+	generation += 1
+	applyEpoch += 1
+	table.clear(pending)
+	if requests == 0 then
+		return
+	end
+	requests = 0
+	held = { types = {}, topbar = 0, chat = 0, resetButton = 0, touchControls = 0 }
+	afterRelease()
+end
+
+--[[
+Re-reads the engine's current CoreGui state for any unheld elements while preserving active holds, so later
+releases restore external changes.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#resync)
+]]
+function CoreGui.resync()
+	if requests == 0 then
+		return
+	end
+	-- What the game wants is what is showing, plus whatever this owner is holding down.
+	const current = readSnapshot()
+	const wanted: { [Enum.CoreGuiType]: boolean } = {}
+	const previous = saved
+	for _, kind in TYPES do
+		if (held.types[kind] or 0) > 0 then
+			wanted[kind] = if previous then previous.types[kind] else true
+		else
+			wanted[kind] = current.types[kind]
+		end
+	end
+	saved = table.freeze({
+		types = wanted,
+		topbar = if held.topbar > 0 then (if previous then previous.topbar else true) else current.topbar,
+		chat = if held.chat > 0 then (if previous then previous.chat else true) else current.chat,
+		resetButton = if held.resetButton > 0
+			then (if previous then previous.resetButton else true)
+			else current.resetButton,
+		touchControls = if held.touchControls > 0
+			then (if previous then previous.touchControls else true)
+			else current.touchControls,
+	})
+	apply()
+end
+
+Testing.register("CoreGui", {
+	types = TYPES,
+	reset = CoreGui.releaseAll,
+})
+
+return table.freeze(CoreGui)
