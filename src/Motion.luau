@@ -1,744 +1,197 @@
 --!strict
+--!optimize 2
 --[[
-Spring and tween animations (`spring`, `tween`) stepped once per frame, plus perceptual `Color` utilities.
+Spring and tween animations (`spring`, `tween`) stepped once per frame.
 
 ```luau
-local width = Flux.spring(function() return if open() then 300 else 0 end)
+const width = Flux.spring(function() return if open() then 300 else 0 end)
 ```
+
+[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
 ]]
 
-local Clock = require("./Clock")
-local Compat = require("./Compat")
-local Graph = require("./Graph")
-
-local CFrame = Compat.CFrame
-local Color3 = Compat.Color3
-local ColorSequence = Compat.ColorSequence
-local ColorSequenceKeypoint = Compat.ColorSequenceKeypoint
-local Enum = Compat.Enum
-local NumberRange = Compat.NumberRange
-local NumberSequence = Compat.NumberSequence
-local NumberSequenceKeypoint = Compat.NumberSequenceKeypoint
-local Rect = Compat.Rect
-local TweenInfo = Compat.TweenInfo
-local UDim = Compat.UDim
-local UDim2 = Compat.UDim2
-local Vector2 = Compat.Vector2
-local Vector3 = Compat.Vector3
-local typeof = Compat.typeof
-local warn = Compat.warn
-
-local clock = Clock.now
-local effect = Graph.effect
-local isDynamic = Graph.isDynamic
-local isReactive = Graph.isReactive
-local raw = Graph.raw
-local read = Graph.read
-local untrack = Graph.untrack
-local sampleSignal: any = Graph.signal(nil)
-local SignalMT: any = getmetatable(sampleSignal)
-local getSignal = SignalMT.get
-local setNode = SignalMT.set
+const Clock, ColorModule, Compat, Flags, Graph, Responsive =
+	require("./Clock").Clock,
+	require("./Color"),
+	require("./Compat"),
+	require("./Flags"),
+	require("./Graph"),
+	require("./Responsive").Responsive
+const Enum, TweenInfo, typeof, warn = Compat.Enum, Compat.TweenInfo, Compat.typeof, Compat.warn
+const rgbToOklab, Oklab_toRGB, isHDRColor3 =
+	ColorModule._internal.rgbToOklab, ColorModule._internal.Oklab_toRGB, ColorModule._internal.isHDRColor3
+const clock, effect, isTracking, raw, read, untrack, gi =
+	Clock.now, Graph.effect, Graph.isTracking, Graph.raw, Graph.read, Graph.untrack, Graph._internal
+const isolate, isDynamic, graphRegister, SignalMT: any = gi.isolate, gi.isDynamic, gi.register, gi.SignalMT
+const getSignal, setNode = SignalMT.get, SignalMT.set
 
 --- @ignore
 type Reactive<T> = Graph.Reactive<T>
 --- @ignore
 type Unwrap<T> = Graph.Unwrap<T>
+--- @ignore
+type Hooks = {
+	read onObserved: (self: unknown, fn: () -> ()) -> (),
+	read onUnobserved: (self: unknown, fn: () -> ()) -> (),
+}
+--- @ignore
+type NodeLike<T> = {
+	read peek: (self: unknown) -> T,
+	read get: (self: unknown) -> T,
+	read Destroy: (self: unknown) -> (),
+}
+--- @ignore
+export type MotionOperators<T> = {
+	read __call: ((self: unknown, value: (T | NodeLike<T>)?) -> T)
+		& ((self: unknown, value: T | NodeLike<T>, force: boolean) -> T),
+	read __concat: Graph.OpCat,
+	read __tostring: (self: unknown) -> string,
+	read __unm: Graph.OpUnm,
+	read __add: Graph.OpAdd,
+	read __sub: Graph.OpAdd,
+	read __mul: Graph.OpMul,
+	read __div: Graph.OpDiv,
+	read __idiv: Graph.OpDiv,
+	read __mod: Graph.OpMod,
+	read __pow: Graph.OpMod,
+	read __lt: Graph.OpCmp,
+	read __le: Graph.OpCmp,
+	read __index: Hooks,
+}
+--[[
+Reactive spring animation node created by `Flux.spring`.
 
+[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
+]]
 export type Spring<T> = setmetatable<
 	{
-		read peek: (self: any) -> T,
-		read get: (self: any) -> T,
-		read set: (self: any, value: T | Graph.Node<T>, force: boolean?) -> T,
-		read update: <N>(self: N, fn: ((current: T) -> T | Graph.Node<T>)?) -> N,
-		read Destroy: (self: any) -> (),
-		read onDestroy: (self: any, fn: (oldValue: T) -> ()) -> (),
-		-- Adds `delta` to the spring's current velocity without changing its target.
-		read impulse: (self: any, delta: T | Graph.Node<T>) -> (),
-		-- Replaces the spring's velocity outright without changing its target.
-		read setVelocity: (self: any, velocity: T | Graph.Node<T>) -> (),
-		-- Sets the spring's current animated value immediately without altering its target or velocity.
-		read setCurrent: (self: any, value: T | Graph.Node<T>) -> (),
-		-- Jumps both the target and current value to `value` (or the current target when omitted) and zeroes velocity.
-		read snap: <N>(self: N, value: (T | Graph.Node<T>)?) -> N,
+		--[[
+	Reads the spring's current animated value without subscribing the caller.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
+	]]
+		read peek: (self: unknown) -> T,
+		--[[
+	Reads the spring's current animated value (`spring()` does the same) and subscribes the running reaction.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
+	]]
+		read get: (self: unknown) -> T,
+		--[[
+	Retargets the spring toward `value` from its current position (`spring(value)` does the same).
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#reactive-targets)
+	]]
+		read set: (self: unknown, value: T | NodeLike<T>, force: boolean?) -> T,
+		--[[
+	Retargets the spring relative to its current target by calling `fn(target)` untracked.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
+	]]
+		read update: <N>(self: N, fn: ((current: T) -> T | NodeLike<T>)?) -> N,
+		--[[
+	Stops the spring and destroys the underlying reactive node.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#lifecycle)
+	]]
+		read Destroy: (self: unknown) -> (),
+		--[[
+	Registers `fn` to run with the spring's last value when destroyed.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#lifecycle)
+	]]
+		read onDestroy: (self: unknown, fn: (oldValue: T) -> ()) -> (),
+		--[[
+	Adds `delta` to the spring's current velocity without changing its target.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
+	]]
+		read impulse: (self: unknown, delta: T | NodeLike<T>) -> (),
+		--[[
+	Replaces the spring's velocity outright without changing its target.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
+	]]
+		read setVelocity: (self: unknown, velocity: T | NodeLike<T>) -> (),
+		--[[
+	Sets the spring's current animated value immediately without altering its target or velocity.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
+	]]
+		read setCurrent: (self: unknown, value: T | NodeLike<T>) -> (),
+		--[[
+	Jumps both the target and current value to `value` (or the current target when omitted) and zeroes velocity.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#snap)
+	]]
+		read snap: <N>(self: N, value: (T | NodeLike<T>)?) -> N,
+		--- @ignore
+		read __fluxProp: T,
 	},
-	Graph.Operators<T>
+	MotionOperators<T>
 >
 
+--[[
+Reactive tween animation node created by `Flux.tween`.
+
+[Open Documentation](https://flux.kohl.gg/guide/motion/tween)
+]]
 export type Tween<T> = setmetatable<
 	{
-		read peek: (self: any) -> T,
-		read get: (self: any) -> T,
-		read set: (self: any, value: T | Graph.Node<T>, force: boolean?) -> T,
-		read update: <N>(self: N, fn: ((current: T) -> T | Graph.Node<T>)?) -> N,
-		read Destroy: (self: any) -> (),
-		read onDestroy: (self: any, fn: (oldValue: T) -> ()) -> (),
-		-- Jumps both the target and current value to `value` (or the current target when omitted) and stops the tween.
-		read snap: <N>(self: N, value: (T | Graph.Node<T>)?) -> N,
+		--[[
+	Reads the tween's current animated value without subscribing the caller.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
+	]]
+		read peek: (self: unknown) -> T,
+		--[[
+	Reads the tween's current animated value (`tween()` does the same) and subscribes the running reaction.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
+	]]
+		read get: (self: unknown) -> T,
+		--[[
+	Retargets the tween toward `value` from its current position (`tween(value)` does the same).
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#reactive-targets)
+	]]
+		read set: (self: unknown, value: T | NodeLike<T>, force: boolean?) -> T,
+		--[[
+	Retargets the tween relative to its current target by calling `fn(target)` untracked.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
+	]]
+		read update: <N>(self: N, fn: ((current: T) -> T | NodeLike<T>)?) -> N,
+		--[[
+	Stops the tween and destroys the underlying reactive node.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#lifecycle)
+	]]
+		read Destroy: (self: unknown) -> (),
+		--[[
+	Registers `fn` to run with the tween's last value when destroyed.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#lifecycle)
+	]]
+		read onDestroy: (self: unknown, fn: (oldValue: T) -> ()) -> (),
+		--[[
+	Jumps both the target and current value to `value` (or the current target when omitted) and stops the tween.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#snap)
+	]]
+		read snap: <N>(self: N, value: (T | NodeLike<T>)?) -> N,
+		--- @ignore
+		read __fluxProp: T,
 	},
-	Graph.Operators<T>
+	MotionOperators<T>
 >
 
--- Color & Oklab -------------------------------------------------------------------------------------------------------
+--[[
+Table configuration accepted by `Flux.tween` in place of a Roblox `TweenInfo` (also works outside Roblox).
+Non-finite (`math.huge` or `NaN`) and negative `DelayTime` values are sanitized to `0`.
 
-local Color3_new: ((r: number, g: number, b: number) -> Color3)? = if Color3 ~= nil then (Color3 :: any).new else nil
-local Vector3_new: ((x: number, y: number, z: number) -> Vector3)? = if Vector3 ~= nil
-	then (Vector3 :: any).new
-	else nil
-
-local function requireColor3(): (r: number, g: number, b: number) -> Color3
-	if Color3_new == nil then
-		error("Flux.Color requires Roblox Color3", 3)
-	end
-	return Color3_new
-end
-
-local function vec3(x: number, y: number, z: number): Vector3
-	if Vector3_new ~= nil then
-		return Vector3_new(x, y, z)
-	end
-	return (vector.create(x, y, z) :: any) :: Vector3
-end
-
-local function fromLinear(c: number): number
-	return if c < 0.0031308 then c * 12.92 else c ^ (1 / 2.4) * 1.055 - 0.055
-end
-
-local function toLinear(c: number): number
-	return if c < 0.04045 then c / 12.92 else ((c + 0.055) / 1.055) ^ 2.4
-end
-
-local sRGB = table.freeze({
-	--- Converts linear sRGB space to sRGB space.
-	fromLinear = function(color: Color3): Color3
-		local c3 = requireColor3()
-		return c3(fromLinear(color.R), fromLinear(color.G), fromLinear(color.B))
-	end,
-	--- Converts sRGB space to linear sRGB space.
-	toLinear = function(color: Color3): Color3
-		local c3 = requireColor3()
-		return c3(toLinear(color.R), toLinear(color.G), toLinear(color.B))
-	end,
-})
-
-local function oklabToLinearRGB(L: number, A: number, B: number): (number, number, number)
-	local l_ = L + 0.3963377774 * A + 0.2158037573 * B
-	local m_ = L - 0.1055613458 * A - 0.0638541728 * B
-	local s_ = L - 0.0894841775 * A - 1.2914855480 * B
-	local l, m, s = l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_
-	return 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-		-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-		-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-end
-
-local GAMUT_SLACK = 1e-5
-
-local function cbrt(x: number): number
-	return if x >= 0 then x ^ (1 / 3) else -((-x) ^ (1 / 3))
-end
-
-local function linearToOklab(R: number, G: number, B: number): (number, number, number)
-	local l_ = cbrt(R * 0.4122214708 + G * 0.5363325363 + B * 0.0514459929)
-	local m_ = cbrt(R * 0.2119034982 + G * 0.6806995451 + B * 0.1073969566)
-	local s_ = cbrt(R * 0.0883024619 + G * 0.2817188376 + B * 0.6299787005)
-	return l_ * 0.2104542553 + m_ * 0.7936177850 - s_ * 0.0040720468,
-		l_ * 1.9779984951 - m_ * 2.4285922050 + s_ * 0.4505937099,
-		l_ * 0.0259040371 + m_ * 0.7827717662 - s_ * 0.8086757660
-end
-
-local function rgbToOklab(rgb: Color3): (number, number, number)
-	requireColor3()
-	return linearToOklab(toLinear(rgb.R), toLinear(rgb.G), toLinear(rgb.B))
-end
-
-local function oklabComponentsToLinear(L: number, A: number, B: number, clamped: boolean?): (number, number, number)
-	local r, g, b = oklabToLinearRGB(L, A, B)
-	if clamped ~= false and (r < 0 or g < 0 or b < 0 or r > 1 or g > 1 or b > 1) then
-		if
-			r >= -GAMUT_SLACK
-			and g >= -GAMUT_SLACK
-			and b >= -GAMUT_SLACK
-			and r <= 1 + GAMUT_SLACK
-			and g <= 1 + GAMUT_SLACK
-			and b <= 1 + GAMUT_SLACK
-		then
-			return math.clamp(r, 0, 1), math.clamp(g, 0, 1), math.clamp(b, 0, 1)
-		end
-		local L0 = math.clamp(L, 0, 1)
-		local lo, hi = 0, 1
-		for _ = 1, 12 do
-			local mid = (lo + hi) / 2
-			local mr, mg, mb = oklabToLinearRGB(L0, A * mid, B * mid)
-			if mr >= 0 and mg >= 0 and mb >= 0 and mr <= 1 and mg <= 1 and mb <= 1 then
-				lo = mid
-			else
-				hi = mid
-			end
-		end
-		r, g, b = oklabToLinearRGB(L0, A * lo, B * lo)
-	end
-	return r, g, b
-end
-
-local function oklabToSRGB(L: number, A: number, B: number, clamped: boolean?): Color3
-	local c3 = requireColor3()
-	local r, g, b = oklabComponentsToLinear(L, A, B, clamped)
-	return c3(fromLinear(r), fromLinear(g), fromLinear(b))
-end
-
-local function saturateAB(a: number, b: number, amount: number): (number, number)
-	local c = math.sqrt(a * a + b * b)
-	if c < 1e-6 then
-		return a, b
-	end
-	local scale = math.max(c + amount, 0) / c
-	return a * scale, b * scale
-end
-
-local function rotateAB(a: number, b: number, degrees: number): (number, number)
-	local r = math.rad(degrees)
-	local cos, sin = math.cos(r), math.sin(r)
-	return a * cos - b * sin, a * sin + b * cos
-end
-
-local Oklab = table.freeze({
-	--- Converts a Color3 in linear sRGB space to a Vector3 in Oklab space.
-	fromLinear = function(color: Color3): Vector3
-		requireColor3()
-		return vec3(linearToOklab(color.R, color.G, color.B))
-	end,
-	--- Converts a Vector3 in Oklab space to a Color3 in linear sRGB space.
-	toLinear = function(color: Vector3, clamped: boolean?): Color3
-		return requireColor3()(oklabComponentsToLinear(color.X, color.Y, color.Z, clamped))
-	end,
-	--- Converts a Color3 in sRGB space to a Vector3 in Oklab space.
-	fromRGB = function(rgb: Color3): Vector3
-		return vec3(rgbToOklab(rgb))
-	end,
-	--- Converts a Vector3 in Oklab space to a Color3 in sRGB space.
-	toRGB = function(lab: Vector3, clamped: boolean?): Color3
-		return oklabToSRGB(lab.X, lab.Y, lab.Z, clamped)
-	end,
-	--- Raises Oklab lightness by `amount` (negative darkens).
-	lighten = function(lab: Vector3, amount: number): Vector3
-		return vec3(math.clamp(lab.X + amount, 0, 1), lab.Y, lab.Z)
-	end,
-	--- Raises Oklab chroma by `amount`, preserving hue and lightness (negative desaturates).
-	saturate = function(lab: Vector3, amount: number): Vector3
-		local a, b = saturateAB(lab.Y, lab.Z, amount)
-		return if a == lab.Y and b == lab.Z then lab else vec3(lab.X, a, b)
-	end,
-	--- Rotates hue by `degrees`, preserving chroma and lightness.
-	rotateHue = function(lab: Vector3, degrees: number): Vector3
-		local a, b = rotateAB(lab.Y, lab.Z, degrees)
-		return vec3(lab.X, a, b)
-	end,
-	--- Removes all chroma, preserving Oklab lightness.
-	grayscale = function(lab: Vector3): Vector3
-		return vec3(lab.X, 0, 0)
-	end,
-	--- Linearly interpolates between `lab1` and `lab2` in Oklab space by `alpha`.
-	mix = function(lab1: Vector3, lab2: Vector3, alpha: number): Vector3
-		return vec3(
-			lab1.X + (lab2.X - lab1.X) * alpha,
-			lab1.Y + (lab2.Y - lab1.Y) * alpha,
-			lab1.Z + (lab2.Z - lab1.Z) * alpha
-		)
-	end,
-})
-
-local BLACK: Color3 = if Color3_new ~= nil then Color3_new(0, 0, 0) else nil :: any
-local WHITE: Color3 = if Color3_new ~= nil then Color3_new(1, 1, 1) else nil :: any
-
-local function luminance(c: Color3): number
-	requireColor3()
-	return 0.2126 * toLinear(c.R) + 0.7152 * toLinear(c.G) + 0.0722 * toLinear(c.B)
-end
-
-local function contrastLuminance(la: number, lb: number): number
-	return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
-end
-
-local Color = table.freeze({
-	Oklab = Oklab,
-	sRGB = sRGB,
-	--[[
-	Raises the perceptual lightness of `c` in Oklab space by `amount` (negative darkens).
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#manipulation)
-	]]
-	lighten = function(c: Color3, amount: number): Color3
-		local L, a, b = rgbToOklab(c)
-		return oklabToSRGB(math.clamp(L + amount, 0, 1), a, b)
-	end,
-	--[[
-	Raises the chroma of `c` in Oklab space by `amount` while preserving hue and lightness (negative desaturates).
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#manipulation)
-	]]
-	saturate = function(c: Color3, amount: number): Color3
-		local L, a, b = rgbToOklab(c)
-		a, b = saturateAB(a, b, amount)
-		return oklabToSRGB(L, a, b)
-	end,
-	--[[
-	Rotates the hue of `c` by `degrees` around the Oklab color wheel while preserving chroma and lightness.
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#manipulation)
-	]]
-	rotateHue = function(c: Color3, degrees: number): Color3
-		local L, a, b = rgbToOklab(c)
-		a, b = rotateAB(a, b, degrees)
-		return oklabToSRGB(L, a, b)
-	end,
-	--[[
-	Strips all chroma from `c`, returning a neutral gray with the same Oklab perceptual lightness.
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#manipulation)
-	]]
-	grayscale = function(c: Color3): Color3
-		local L = rgbToOklab(c)
-		return oklabToSRGB(L, 0, 0)
-	end,
-	--[[
-	Blends `a` and `b` in Oklab space by unclamped fraction `t` (`0` = `a`, `1` = `b`).
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#blending)
-	]]
-	mix = function(a: Color3, b: Color3, t: number): Color3
-		local L1, a1, b1 = rgbToOklab(a)
-		local L2, a2, b2 = rgbToOklab(b)
-		return oklabToSRGB(L1 + (L2 - L1) * t, a1 + (a2 - a1) * t, b1 + (b2 - b1) * t)
-	end,
-	--[[
-	Returns the WCAG relative luminance of `c` from `0` (black) to `1` (white).
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
-	]]
-	luminance = luminance,
-	--[[
-	Returns the WCAG contrast ratio between `a` and `b` from `1` (identical) to `21` (black on white).
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
-	]]
-	contrast = function(a: Color3, b: Color3): number
-		return contrastLuminance(luminance(a), luminance(b))
-	end,
-	--[[
-	Returns whichever of `dark` (default black) or `light` (default white) has the higher WCAG contrast ratio against `bg`.
-
-	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
-	]]
-	readable = function(bg: Color3, dark: Color3?, light: Color3?): Color3
-		local d = dark or BLACK
-		local l = light or WHITE
-		local lBg = luminance(bg)
-		return if contrastLuminance(lBg, luminance(d)) >= contrastLuminance(lBg, luminance(l)) then d else l
-	end,
-})
-
--- DataType ------------------------------------------------------------------------------------------------------------
-
---- @ignore
-export type Animatable =
-	number
-	| vector
-	| CFrame
-	| Color3
-	| ColorSequence
-	| ColorSequenceKeypoint
-	| NumberRange
-	| NumberSequence
-	| NumberSequenceKeypoint
-	| Rect
-	| UDim
-	| UDim2
-	| Vector2
-	| Vector3
-
-local round = math.round
-local math_max = math.max
-local CFrame_new: any = if CFrame then CFrame.new else nil
-local ColorSequence_new: any = if ColorSequence then ColorSequence.new else nil
-local ColorSequenceKeypoint_new: any = if ColorSequenceKeypoint then ColorSequenceKeypoint.new else nil
-local NumberRange_new: any = if NumberRange then NumberRange.new else nil
-local NumberSequence_new: any = if NumberSequence then NumberSequence.new else nil
-local NumberSequenceKeypoint_new: any = if NumberSequenceKeypoint then NumberSequenceKeypoint.new else nil
-local Rect_new: any = if Rect then Rect.new else nil
-local UDim_new: any = if UDim then UDim.new else nil
-local UDim2_new: any = if UDim2 then UDim2.new else nil
-local Vector2_new: any = if Vector2 then Vector2.new else nil
-
-local function isHDRColor3(color: any): boolean
-	return color.R < 0 or color.G < 0 or color.B < 0 or color.R > 1 or color.G > 1 or color.B > 1
-end
-
-local function Oklab_toRGB(L: number, A: number, B: number, clamped: boolean): Color3
-	local c3 = requireColor3()
-	local r, g, b = oklabComponentsToLinear(L, A, B, clamped)
-	if clamped then
-		return c3(math_max(fromLinear(r), 0), math_max(fromLinear(g), 0), math_max(fromLinear(b), 0))
-	end
-	return c3(fromLinear(r), fromLinear(g), fromLinear(b))
-end
-
-local function packCFrame(t: { number }, v: CFrame)
-	local axis, angle = v:ToAxisAngle()
-	t[1], t[2], t[3] = v.X, v.Y, v.Z
-	if angle < 1e-6 then
-		t[4], t[5], t[6], t[7] = 0, 0, 0, 1
-	else
-		local half = angle * 0.5
-		local s = math.sin(half)
-		t[4], t[5], t[6], t[7] = axis.X * s, axis.Y * s, axis.Z * s, math.cos(half)
-	end
-end
-
-local function packCFrameVelocity(t: { number }, v: CFrame, current: { number })
-	table.clear(t)
-	local axis, angle = v:ToAxisAngle()
-	t[1], t[2], t[3] = v.X, v.Y, v.Z
-	if angle < 1e-6 then
-		t[4], t[5], t[6], t[7] = 0, 0, 0, 0
-		return
-	end
-	local ox, oy, oz = axis.X * angle, axis.Y * angle, axis.Z * angle
-	local qx, qy, qz, qw = current[4], current[5], current[6], current[7]
-	t[4] = 0.5 * (ox * qw + oy * qz - oz * qy)
-	t[5] = 0.5 * (-ox * qz + oy * qw + oz * qx)
-	t[6] = 0.5 * (ox * qy - oy * qx + oz * qw)
-	t[7] = 0.5 * (-ox * qx - oy * qy - oz * qz)
-end
-
-local packers: { [string]: ({ number }, any) -> () } = {
-	number = function(v, value: number)
-		v[1] = value
-	end,
-	vector = function(v, value: vector)
-		v[1], v[2], v[3] = value.x, value.y, value.z
-	end,
-	Color3 = function(t, v: Color3)
-		t[1], t[2], t[3] = rgbToOklab(v)
-	end,
-	ColorSequence = function(t, v: ColorSequence)
-		for i, k in v.Keypoints do
-			local base = (i - 1) * 4
-			t[base + 1], t[base + 2], t[base + 3], t[base + 4] = k.Time, rgbToOklab(k.Value)
-		end
-	end,
-	ColorSequenceKeypoint = function(t, v: ColorSequenceKeypoint)
-		t[1], t[2], t[3], t[4] = v.Time, rgbToOklab(v.Value)
-	end,
-	NumberSequence = function(t, v: NumberSequence)
-		for i, k in v.Keypoints do
-			local base = (i - 1) * 3
-			t[base + 1], t[base + 2], t[base + 3] = k.Time, k.Value, k.Envelope
-		end
-	end,
-	NumberSequenceKeypoint = function(t, v: NumberSequenceKeypoint)
-		t[1], t[2], t[3] = v.Time, v.Value, v.Envelope
-	end,
-	CFrame = packCFrame,
-	NumberRange = function(t, v: NumberRange)
-		t[1], t[2] = v.Min, v.Max
-	end,
-	Rect = function(t, v: Rect)
-		t[1], t[2], t[3], t[4] = v.Min.X, v.Min.Y, v.Max.X, v.Max.Y
-	end,
-	UDim = function(t, v: UDim)
-		t[1], t[2] = v.Scale, v.Offset
-	end,
-	UDim2 = function(t, v: UDim2)
-		t[1], t[2], t[3], t[4] = v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset
-	end,
-	Vector2 = function(t, v: Vector2)
-		t[1], t[2] = v.X, v.Y
-	end,
-	Vector3 = function(t, v: Vector3)
-		t[1], t[2], t[3] = v.X, v.Y, v.Z
-	end,
-}
-
-local unpackers: { [string]: ({ number }, Motion?) -> any } = {
-	number = function(v): number
-		return v[1]
-	end,
-	vector = function(v): vector
-		return vector.create(v[1], v[2], v[3])
-	end,
-	CFrame = function(t): CFrame
-		local qx, qy, qz, qw = t[4], t[5], t[6], t[7]
-		local len = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-		if len < 1e-6 then
-			return CFrame_new(t[1], t[2], t[3])
-		end
-		return CFrame_new(t[1], t[2], t[3], qx / len, qy / len, qz / len, qw / len)
-	end,
-	Color3 = function(t, motion): Color3
-		return Oklab_toRGB(t[1], t[2], t[3], not (motion ~= nil and motion.hdr == true))
-	end,
-	ColorSequence = function(t): ColorSequence
-		local n = #t // 4
-		local k = table.create(n) :: { ColorSequenceKeypoint }
-		local prevTime = 0
-		for idx = 1, n do
-			local base = (idx - 1) * 4
-			local time = if idx == 1 then 0 elseif idx == n then 1 else math.clamp(t[base + 1], prevTime, 1)
-			prevTime = time
-			k[idx] = ColorSequenceKeypoint_new(time, Oklab_toRGB(t[base + 2], t[base + 3], t[base + 4], true))
-		end
-		return ColorSequence_new(k)
-	end,
-	ColorSequenceKeypoint = function(t): ColorSequenceKeypoint
-		return ColorSequenceKeypoint_new(math.clamp(t[1], 0, 1), Oklab_toRGB(t[2], t[3], t[4], true))
-	end,
-	NumberRange = function(t): NumberRange
-		local min, max = t[1], t[2]
-		return NumberRange_new(min, math_max(min, max))
-	end,
-	NumberSequence = function(t): NumberSequence
-		local n = #t // 3
-		local k = table.create(n) :: { NumberSequenceKeypoint }
-		local prevTime = 0
-		for idx = 1, n do
-			local base = (idx - 1) * 3
-			local time = if idx == 1 then 0 elseif idx == n then 1 else math.clamp(t[base + 1], prevTime, 1)
-			prevTime = time
-			k[idx] = NumberSequenceKeypoint_new(time, t[base + 2], math_max(t[base + 3], 0))
-		end
-		return NumberSequence_new(k)
-	end,
-	NumberSequenceKeypoint = function(t): NumberSequenceKeypoint
-		return NumberSequenceKeypoint_new(math.clamp(t[1], 0, 1), t[2], math_max(t[3], 0))
-	end,
-	Rect = function(t): Rect
-		local minX, minY, maxX, maxY = t[1], t[2], t[3], t[4]
-		return Rect_new(minX, minY, maxX, maxY)
-	end,
-	UDim = function(t): UDim
-		return UDim_new(t[1], round(t[2]))
-	end,
-	UDim2 = function(t): UDim2
-		return UDim2_new(t[1], round(t[2]), t[3], round(t[4]))
-	end,
-	Vector2 = function(t): Vector2
-		return Vector2_new(t[1], t[2])
-	end,
-	Vector3 = function(t): Vector3
-		return (Vector3_new :: any)(t[1], t[2], t[3])
-	end,
-}
-
-local function pack(arr: { number }, value: Animatable, t: string)
-	table.clear(arr)
-	local packer = packers[t]
-	if packer then
-		packer(arr, value)
-	end
-	return arr
-end
-
--- Easing --------------------------------------------------------------------------------------------------------------
-
---- @ignore
-export type Curve = (alpha: number) -> number
-
-local sin, cos, sqrt, pi = math.sin, math.cos, math.sqrt, math.pi
-local BACK = 1.70158
-
-local function bounceOut(t: number): number
-	if t < 1 / 2.75 then
-		return 7.5625 * t * t
-	elseif t < 2 / 2.75 then
-		t -= 1.5 / 2.75
-		return 7.5625 * t * t + 0.75
-	elseif t < 2.5 / 2.75 then
-		t -= 2.25 / 2.75
-		return 7.5625 * t * t + 0.9375
-	else
-		t -= 2.625 / 2.75
-		return 7.5625 * t * t + 0.984375
-	end
-end
-
-local curves: { [string]: { In: Curve, Out: Curve, InOut: Curve? } } = {
-	Linear = {
-		In = function(t)
-			return t
-		end,
-		Out = function(t)
-			return t
-		end,
-	},
-	Sine = {
-		In = function(t)
-			return 1 - cos(t * pi / 2)
-		end,
-		Out = function(t)
-			return sin(t * pi / 2)
-		end,
-		InOut = function(t)
-			return (1 - cos(t * pi)) / 2
-		end,
-	},
-	Quad = {
-		In = function(t)
-			return t * t
-		end,
-		Out = function(t)
-			t = 1 - t
-			return 1 - t * t
-		end,
-	},
-	Cubic = {
-		In = function(t)
-			return t * t * t
-		end,
-		Out = function(t)
-			t = 1 - t
-			return 1 - t * t * t
-		end,
-	},
-	Quart = {
-		In = function(t)
-			t *= t
-			return t * t
-		end,
-		Out = function(t)
-			t = 1 - t
-			t *= t
-			return 1 - t * t
-		end,
-	},
-	Quint = {
-		In = function(t)
-			local t2 = t * t
-			return t2 * t2 * t
-		end,
-		Out = function(t)
-			t = 1 - t
-			local t2 = t * t
-			return 1 - t2 * t2 * t
-		end,
-	},
-	Exponential = {
-		In = function(t)
-			return if t == 0 then 0 else 2 ^ (10 * t - 10)
-		end,
-		Out = function(t)
-			return if t == 1 then 1 else 1 - 2 ^ (-10 * t)
-		end,
-	},
-	Circular = {
-		In = function(t)
-			return 1 - sqrt(1 - t * t)
-		end,
-		Out = function(t)
-			t = 1 - t
-			return sqrt(1 - t * t)
-		end,
-	},
-	Back = {
-		In = function(t)
-			return t * t * ((BACK + 1) * t - BACK)
-		end,
-		Out = function(t)
-			t -= 1
-			return 1 + t * t * ((BACK + 1) * t + BACK)
-		end,
-	},
-	Elastic = {
-		In = function(t)
-			if t == 0 or t == 1 then
-				return t
-			end
-			t = 1 - t
-			return 2 ^ (-10 * t) * cos(6.5 * pi * t)
-		end,
-		Out = function(t)
-			if t == 0 or t == 1 then
-				return t
-			end
-			return 1 - 2 ^ (-10 * t) * cos(6.5 * pi * t)
-		end,
-	},
-	Bounce = {
-		In = function(t)
-			return 1 - bounceOut(1 - t)
-		end,
-		Out = bounceOut,
-	},
-}
-
-local function inOut(easeIn: Curve, easeOut: Curve): Curve
-	return function(t)
-		return if t < 0.5 then easeIn(2 * t) / 2 else (1 + easeOut(2 * t - 1)) / 2
-	end
-end
-
-local styles: { [any]: { [any]: Curve } } = {}
-local easingDirection: any = if Enum then Enum.EasingDirection else nil
-local easingStyle: any = if Enum then Enum.EasingStyle else nil
-local DIRECTIONS = { "In", "Out", "InOut" }
-for name, set in curves do
-	local byDirection: { [any]: Curve } = {
-		In = set.In,
-		Out = set.Out,
-		InOut = set.InOut or inOut(set.In, set.Out),
-	}
-	if easingDirection then
-		for _, direction in DIRECTIONS do
-			byDirection[easingDirection[direction]] = byDirection[direction]
-		end
-		styles[easingStyle[name]] = byDirection
-	end
-	styles[name] = byDirection
-end
-
-local function itemKey(item: any): any
-	local itemType = type(item)
-	if itemType == "string" then
-		return item
-	elseif itemType == "userdata" or itemType == "table" then
-		local ok, name = pcall(function()
-			return item.Name
-		end)
-		if ok then
-			return name
-		end
-	end
-	return nil
-end
-
-local Easing = {}
-
-function Easing.curve(style: any, direction: any): Curve
-	local byDirection = styles[style] or styles[itemKey(style)]
-	if byDirection == nil then
-		error(`Unknown EasingStyle {tostring(style)}`, 2)
-	end
-	local curve = byDirection[direction] or byDirection[itemKey(direction)]
-	if curve == nil then
-		error(`Unknown EasingDirection {tostring(direction)}`, 2)
-	end
-	return curve
-end
-
-function Easing.get(alpha: number, style: any, direction: any): number
-	return Easing.curve(style, direction)(math.clamp(alpha, 0, 1))
-end
-
-table.freeze(Easing)
-
--- Engine --------------------------------------------------------------------------------------------------------------
-
-local lastClock = clock()
-
-local TYPE_TWEEN = 1
-local TYPE_SPRING = 2
-local EPSILON = 1e-4
-local TIME_EPSILON = 1e-9
-
+[Open Documentation](https://flux.kohl.gg/guide/motion/tween#reactive-tweeninfo)
+]]
 export type TweenConfig = {
 	Time: number?,
 	EasingStyle: (Enum.EasingStyle | string)?,
@@ -746,43 +199,352 @@ export type TweenConfig = {
 	RepeatCount: number?,
 	Reverses: boolean?,
 	DelayTime: number?,
+	reducedMotion: boolean?,
 }
-
 --- @ignore
-export type Motion = {
-	type: number,
-	count: number,
-	node: Graph.Node<any>,
-	typeString: string,
-	unpack: ({ number }, Motion?) -> any,
-	target: { number },
-	value: { number },
-	hdr: boolean?,
-	targetHdr: boolean?,
-}
-
+export type Curve = (alpha: number) -> number
 --- @ignore
-export type EngineSpring = Motion & {
-	vel: { number },
-	frequency: number,
-	damping: number,
-}
-
+export type Motion = { [string]: any }
 --- @ignore
-export type EngineTween = Motion & {
-	info: any,
-	ease: Curve,
-	startTime: number,
-	repeatsLeft: number,
-	reversing: boolean,
-	start: { number },
-	startHdr: boolean?,
-}
+export type EngineSpring = Motion
+--- @ignore
+export type EngineTween = Motion
+--- @ignore
+type PendingSpec = { [string]: any }
 
-local activeSprings: { [Motion]: any } = {}
-local activeTweens: { [Motion]: any } = {}
+const round, math_max, math_abs, math_clamp, sin, cos, sqrt, exp, pi =
+	math.round, math.max, math.abs, math.clamp, math.sin, math.cos, math.sqrt, math.exp, math.pi
+const UDim_new: any, UDim2_new: any, Vector2_new: any, Vector3_new: any =
+	if Compat.UDim then Compat.UDim.new else nil,
+	if Compat.UDim2 then Compat.UDim2.new else nil,
+	if Compat.Vector2 then Compat.Vector2.new else nil,
+	if Compat.Vector3 then Compat.Vector3.new else nil
+const KIND_OTHER, KIND_NUMBER, KIND_UDIM2, KIND_COLOR3, KIND_VECTOR, KIND_VECTOR2, KIND_VECTOR3, KIND_UDIM, KIND_CFRAME =
+	0, 1, 2, 3, 4, 5, 6, 7, 8
+const TYPE_KIND: { [string]: number } =
+	{ number = 1, UDim2 = 2, Color3 = 3, vector = 4, Vector2 = 5, Vector3 = 6, UDim = 7, CFrame = 8 }
+const seqScratch: { any } = {}
+const function alignQuat(ref: { number }, arr: { number })
+	if ref[4] * arr[4] + ref[5] * arr[5] + ref[6] * arr[6] + ref[7] * arr[7] < 0 then
+		arr[4], arr[5], arr[6], arr[7] = -arr[4], -arr[5], -arr[6], -arr[7]
+	end
+end
+const function packCFrameVelocity(t: { number }, v: CFrame, cur: { number })
+	table.clear(t)
+	const axis, angle = v:ToAxisAngle()
+	t[1], t[2], t[3] = v.X, v.Y, v.Z
+	if angle < 1e-6 then
+		t[4], t[5], t[6], t[7] = 0, 0, 0, 0
+		return
+	end
+	const ox, oy, oz, qx, qy, qz, qw = axis.X * angle, axis.Y * angle, axis.Z * angle, cur[4], cur[5], cur[6], cur[7]
+	t[4], t[5], t[6], t[7] =
+		0.5 * (ox * qw + oy * qz - oz * qy),
+		0.5 * (-ox * qz + oy * qw + oz * qx),
+		0.5 * (ox * qy - oy * qx + oz * qw),
+		0.5 * (-ox * qx - oy * qy - oz * qz)
+end
+const function unpackSeq(t: { number }, stride: number, isColor: boolean): any
+	const n = #t // stride
+	table.clear(seqScratch)
+	local prev = 0
+	for i = 1, n do
+		const b = (i - 1) * stride
+		prev = if i == 1 then 0 elseif i == n then 1 else math_clamp(t[b + 1], prev, 1)
+		seqScratch[i] = if isColor
+			then (Compat.ColorSequenceKeypoint :: any).new(prev, Oklab_toRGB(t[b + 2], t[b + 3], t[b + 4], true))
+			else (Compat.NumberSequenceKeypoint :: any).new(prev, t[b + 2], math_max(t[b + 3], 0))
+	end
+	const res = if isColor
+		then (Compat.ColorSequence :: any).new(seqScratch)
+		else (Compat.NumberSequence :: any).new(seqScratch)
+	table.clear(seqScratch)
+	return res
+end
+const function pack(t: { number }, v: any, ts: string): { number }
+	table.clear(t)
+	if ts == "number" then
+		t[1] = v
+	elseif ts == "UDim2" then
+		t[1], t[2], t[3], t[4] = v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset
+	elseif ts == "Color3" then
+		t[1], t[2], t[3] = rgbToOklab(v)
+	elseif ts == "Vector2" then
+		t[1], t[2] = v.X, v.Y
+	elseif ts == "Vector3" then
+		t[1], t[2], t[3] = v.X, v.Y, v.Z
+	elseif ts == "vector" then
+		t[1], t[2], t[3] = v.x, v.y, v.z
+	elseif ts == "UDim" then
+		t[1], t[2] = v.Scale, v.Offset
+	elseif ts == "CFrame" then
+		const axis, angle = v:ToAxisAngle()
+		const s = if angle < 1e-6 then 0 else sin(angle * 0.5)
+		t[1], t[2], t[3], t[4], t[5], t[6], t[7] =
+			v.X, v.Y, v.Z, axis.X * s, axis.Y * s, axis.Z * s, if angle < 1e-6 then 1 else cos(angle * 0.5)
+	elseif ts == "Rect" then
+		t[1], t[2], t[3], t[4] = v.Min.X, v.Min.Y, v.Max.X, v.Max.Y
+	elseif ts == "NumberRange" then
+		t[1], t[2] = v.Min, v.Max
+	elseif ts == "ColorSequence" then
+		for i, k in v.Keypoints do
+			const b = (i - 1) * 4
+			t[b + 1], t[b + 2], t[b + 3], t[b + 4] = k.Time, rgbToOklab(k.Value)
+		end
+	elseif ts == "ColorSequenceKeypoint" then
+		t[1], t[2], t[3], t[4] = v.Time, rgbToOklab(v.Value)
+	elseif ts == "NumberSequence" then
+		for i, k in v.Keypoints do
+			const b = (i - 1) * 3
+			t[b + 1], t[b + 2], t[b + 3] = k.Time, k.Value, k.Envelope
+		end
+	elseif ts == "NumberSequenceKeypoint" then
+		t[1], t[2], t[3] = v.Time, v.Value, v.Envelope
+	end
+	return t
+end
+const function unpackTyped(ts: string, t: { number }, m: Motion?): any
+	if ts == "number" then
+		return t[1]
+	elseif ts == "UDim2" then
+		return UDim2_new(t[1], round(t[2]), t[3], round(t[4]))
+	elseif ts == "Color3" then
+		return Oklab_toRGB(t[1], t[2], t[3], not (m ~= nil and m.hdr == true))
+	elseif ts == "Vector2" then
+		return Vector2_new(t[1], t[2])
+	elseif ts == "Vector3" then
+		return Vector3_new(t[1], t[2], t[3])
+	elseif ts == "vector" then
+		return vector.create(t[1], t[2], t[3])
+	elseif ts == "UDim" then
+		return UDim_new(t[1], round(t[2]))
+	elseif ts == "CFrame" then
+		const qx, qy, qz, qw = t[4], t[5], t[6], t[7]
+		const len, cfNew: any = sqrt(qx * qx + qy * qy + qz * qz + qw * qw), (Compat.CFrame :: any).new
+		return if len < 1e-6
+			then cfNew(t[1], t[2], t[3])
+			else cfNew(t[1], t[2], t[3], qx / len, qy / len, qz / len, qw / len)
+	elseif ts == "Rect" then
+		return (Compat.Rect :: any).new(t[1], t[2], t[3], t[4])
+	elseif ts == "NumberRange" then
+		return (Compat.NumberRange :: any).new(t[1], math_max(t[1], t[2]))
+	elseif ts == "ColorSequence" then
+		return unpackSeq(t, 4, true)
+	elseif ts == "ColorSequenceKeypoint" then
+		return (Compat.ColorSequenceKeypoint :: any).new(math_clamp(t[1], 0, 1), Oklab_toRGB(t[2], t[3], t[4], true))
+	elseif ts == "NumberSequence" then
+		return unpackSeq(t, 3, false)
+	end
+	return (Compat.NumberSequenceKeypoint :: any).new(math_clamp(t[1], 0, 1), t[2], math_max(t[3], 0))
+end
 
-local DEFAULT_TWEEN_INFO: any = if TweenInfo ~= nil and Enum ~= nil
+const unpackers: { [string]: ({ number }, Motion?) -> any } = {}
+const function getUnpacker(ts: string): ({ number }, Motion?) -> any
+	local fn = unpackers[ts]
+	if fn == nil then
+		fn = function(t: { number }, m: Motion?): any
+			return unpackTyped(ts, t, m)
+		end
+		unpackers[ts] = fn
+	end
+	return fn
+end
+const unpackNumber = getUnpacker("number")
+const BACK = 1.70158
+const function bounceOut(t: number): number
+	const d = if t < 1 / 2.75
+		then 0
+		elseif t < 2 / 2.75 then 1.5 / 2.75
+		elseif t < 2.5 / 2.75 then 2.25 / 2.75
+		else 2.625 / 2.75
+	const o = if t < 1 / 2.75 then 0 elseif t < 2 / 2.75 then 0.75 elseif t < 2.5 / 2.75 then 0.9375 else 0.984375
+	const u = t - d
+	return 7.5625 * u * u + o
+end
+@native
+const function evalEaseIn(id: number, t: number): number
+	if id == 1 then
+		return t
+	elseif id == 4 then
+		return t * t * t
+	elseif id == 3 then
+		return t * t
+	elseif id == 2 then
+		return 1 - cos(t * pi * 0.5)
+	elseif id == 5 then
+		const t2 = t * t
+		return t2 * t2
+	elseif id == 6 then
+		const t2 = t * t
+		return t2 * t2 * t
+	elseif id == 7 then
+		return if t == 0 then 0 else 2 ^ (10 * t - 10)
+	elseif id == 8 then
+		return 1 - sqrt(1 - t * t)
+	elseif id == 9 then
+		return t * t * ((BACK + 1) * t - BACK)
+	elseif id == 10 then
+		return 1 - bounceOut(1 - t)
+	end
+	return if t == 0 or t == 1 then t else 2 ^ (-10 * (1 - t)) * cos(6.5 * pi * (1 - t))
+end
+const styles: { [any]: { [any]: Curve } } = {}
+const easingDirection: any, easingStyle: any =
+	if Enum then Enum.EasingDirection else nil, if Enum then Enum.EasingStyle else nil
+for id, name in
+	{ "Linear", "Sine", "Quad", "Cubic", "Quart", "Quint", "Exponential", "Circular", "Back", "Bounce", "Elastic" }
+do
+	const easeIn: Curve = function(t)
+		return evalEaseIn(id, t)
+	end
+	const easeOut: Curve = if id == 1
+		then easeIn
+		elseif id == 10 then bounceOut
+		else function(t)
+			return 1 - evalEaseIn(id, 1 - t)
+		end
+	const easeInOut: Curve = if id == 1
+		then easeIn
+		else function(t)
+			return if t < 0.5 then evalEaseIn(id, 2 * t) * 0.5 else (1 + easeOut(2 * t - 1)) * 0.5
+		end
+	const byDir: { [any]: Curve } = { In = easeIn, Out = easeOut, InOut = easeInOut }
+	if easingDirection then
+		byDir[easingDirection.In], byDir[easingDirection.Out], byDir[easingDirection.InOut], styles[easingStyle[name]] =
+			easeIn, easeOut, easeInOut, byDir
+	end
+	styles[name] = byDir
+end
+const function getName(x: any): any
+	return x.Name
+end
+const function itemKey(item: any): any
+	const t = type(item)
+	if t == "userdata" or t == "table" then
+		const ok, n = pcall(getName, item)
+		return if ok then n else nil
+	end
+	return if t == "string" then item else nil
+end
+const function resolveCurve(style: any, direction: any): Curve
+	const byDir = styles[style] or styles[itemKey(style)]
+	if byDir == nil then
+		error(`Unknown EasingStyle {tostring(style)}`, 3)
+	end
+	const curve = byDir[direction] or byDir[itemKey(direction)]
+	if curve == nil then
+		error(`Unknown EasingDirection {tostring(direction)}`, 3)
+	end
+	return curve
+end
+--- @ignore
+const Easing = table.freeze({
+	curve = resolveCurve,
+	get = function(alpha: number, style: any, direction: any): number
+		return resolveCurve(style, direction)(math_clamp(alpha, 0, 1))
+	end,
+})
+
+const TYPE_TWEEN, TYPE_SPRING, EPSILON, TIME_EPSILON = 1, 2, 1e-4, 1e-9
+const activeSprings: { EngineSpring }, spNode: { any }, spVal: { { number } }, spTar: { { number } }, spVel: { { number } } =
+	{}, {}, {}, {}, {}
+const spFreq: { number }, spDamp: { number }, spKind: { number }, spCnt: { number } = {}, {}, {}, {}
+const activeSpringIdx: { [EngineSpring]: number }, activeTweens: { EngineTween }, twNode: { any }, activeTweenIdx: { [EngineTween]: number } =
+	{}, {}, {}, {}
+const snapBuf, tempArray = { 0, 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0, 0 }
+local activeSpringN, lastClock: number?, wakeHook: (() -> ())?, rmWatcher: Graph.Node<any>? = 0, nil, nil, nil
+local snapAllReducedMotion: () -> ()
+
+const function copyArr(dst: { number }, src: { number }, n: number)
+	table.clear(dst)
+	table.move(src, 1, n, 1, dst)
+end
+const function isReducedMotion(override: boolean?): boolean
+	return if override ~= nil then override else (Flags.reducedMotion and Responsive.reducedMotion:peek() == true)
+end
+const function releaseRmWatcherIfIdle()
+	if rmWatcher ~= nil and activeSpringN == 0 and #activeTweens == 0 then
+		const w = rmWatcher
+		rmWatcher = nil
+		w:Destroy()
+	end
+end
+const function sanitizeNum(v: any, minVal: number, fb: number): number
+	return if type(v) == "number" and v == v and math_abs(v) ~= math.huge then math_max(v, minVal) else fb
+end
+const function onActivate(first: boolean)
+	if not first then
+		return
+	end
+	rmWatcher = rmWatcher
+		or isolate(effect, function()
+			if Responsive.reducedMotion() and Flags.reducedMotion then
+				snapAllReducedMotion()
+			end
+		end)
+	if wakeHook ~= nil then
+		wakeHook()
+	end
+end
+const function activateSpring(s: EngineSpring, node: any?)
+	const existing = activeSpringIdx[s]
+	if existing ~= nil then
+		spFreq[existing], spDamp[existing], spCnt[existing] = s.frequency, s.damping, s.count
+		if node ~= nil then
+			spNode[existing] = node
+		end
+		return
+	end
+	activeSpringN += 1
+	const i = activeSpringN
+	activeSprings[i], activeSpringIdx[s], spNode[i], spVal[i], spTar[i], spVel[i], spFreq[i], spDamp[i], spKind[i], spCnt[i] =
+		s, i, if node ~= nil then node else s.node, s.value, s.target, s.vel, s.frequency, s.damping, s.kind, s.count
+	onActivate(activeSpringN == 1 and #activeTweens == 0)
+end
+const function deactivateSpring(s: EngineSpring)
+	const idx = activeSpringIdx[s]
+	if idx == nil then
+		return
+	end
+	const n = activeSpringN
+	activeSpringN = n - 1
+	if idx < n then
+		const last = activeSprings[n]
+		activeSprings[idx], activeSpringIdx[last] = last, idx
+		spNode[idx], spVal[idx], spTar[idx], spVel[idx], spFreq[idx], spDamp[idx], spKind[idx], spCnt[idx] =
+			spNode[n], spVal[n], spTar[n], spVel[n], spFreq[n], spDamp[n], spKind[n], spCnt[n]
+	end
+	activeSprings[n], spNode[n], spVal[n], spTar[n], spVel[n], activeSpringIdx[s] =
+		nil :: any, nil, nil :: any, nil :: any, nil :: any, nil
+	releaseRmWatcherIfIdle()
+end
+const function activateTween(tw: EngineTween, node: any?)
+	const existing = activeTweenIdx[tw]
+	if existing ~= nil then
+		if node ~= nil then
+			twNode[existing] = node
+		end
+		return
+	end
+	const idx = #activeTweens + 1
+	activeTweens[idx], twNode[idx], activeTweenIdx[tw] = tw, if node ~= nil then node else tw.node, idx
+	onActivate(idx == 1 and activeSpringN == 0)
+end
+const function deactivateTween(tw: EngineTween)
+	const idx = activeTweenIdx[tw]
+	if idx == nil then
+		return
+	end
+	const n = #activeTweens
+	if idx < n then
+		const last = activeTweens[n]
+		activeTweens[idx], twNode[idx], activeTweenIdx[last] = last, twNode[n], idx
+	end
+	activeTweens[n], twNode[n], activeTweenIdx[tw] = nil :: any, nil, nil
+	releaseRmWatcherIfIdle()
+end
+
+const DEFAULT_TWEEN_INFO: any = if TweenInfo ~= nil and Enum ~= nil
 	then TweenInfo.new(0.3, Enum.EasingStyle.Cubic, Enum.EasingDirection.InOut)
 	else table.freeze({
 		Time = 0.3,
@@ -792,512 +554,519 @@ local DEFAULT_TWEEN_INFO: any = if TweenInfo ~= nil and Enum ~= nil
 		Reverses = false,
 		DelayTime = 0,
 	})
-
-local function sanitizeTime(value: any, fallback: number): number
-	if type(value) ~= "number" or value ~= value then
-		return fallback
+const TI_KEYS = { "Time", "EasingStyle", "EasingDirection", "RepeatCount", "Reverses", "DelayTime", "reducedMotion" }
+const function sameTweenInfo(a: any, b: any): boolean
+	if a == b then
+		return true
 	end
-	return math_max(value, 0)
-end
-
-local function sanitizeRepeat(value: any): number
-	if type(value) ~= "number" or value ~= value then
-		return 0
-	elseif value < 0 then
-		return -1
+	for _, k in TI_KEYS do
+		if a[k] ~= b[k] then
+			return false
+		end
 	end
-	return math.floor(value)
+	return true
 end
-
-local function normalizeTweenInfo(info: any): any
+const function setMotionVelocity(sp: EngineSpring, arr: { number }, add: boolean, node: any?)
+	if #arr ~= sp.count then
+		return
+	end
+	const vel = sp.vel
+	for i = 1, sp.count do
+		vel[i] = if add then vel[i] + arr[i] else arr[i]
+	end
+	activateSpring(sp, node)
+end
+--- @ignore
+const Engine: any = {
+	now = 0,
+	DEFAULT_TWEEN_INFO = DEFAULT_TWEEN_INFO,
+	isActive = function(m: Motion): boolean
+		return activeSpringIdx[m] ~= nil or activeTweenIdx[m] ~= nil
+	end,
+	hasActive = function(): boolean
+		return activeSpringN > 0 or #activeTweens > 0
+	end,
+	setWake = function(fn: (() -> ())?)
+		wakeHook = fn
+	end,
+	destroy = function(m: Motion)
+		deactivateSpring(m)
+		deactivateTween(m)
+		table.clear(m)
+	end,
+}
+const function newBase(kindType: number, count: number, ts: string, node: any): Motion
+	return {
+		type = kindType,
+		kind = TYPE_KIND[ts] or KIND_OTHER,
+		count = count,
+		node = node,
+		typeString = ts,
+		unpack = getUnpacker(ts),
+		target = table.create(count, 0),
+		value = table.create(count, 0),
+	}
+end
+const function normalizeTweenInfo(info: any): any
 	if info == nil then
 		return DEFAULT_TWEEN_INFO
 	end
+	const rc = info.RepeatCount
 	return {
-		Time = sanitizeTime(info.Time, DEFAULT_TWEEN_INFO.Time),
+		Time = sanitizeNum(info.Time, 0, DEFAULT_TWEEN_INFO.Time),
 		EasingStyle = info.EasingStyle or DEFAULT_TWEEN_INFO.EasingStyle,
 		EasingDirection = info.EasingDirection or DEFAULT_TWEEN_INFO.EasingDirection,
-		RepeatCount = sanitizeRepeat(info.RepeatCount),
+		RepeatCount = if type(rc) ~= "number" or rc ~= rc then 0 elseif rc < 0 then -1 else math.floor(rc),
 		Reverses = info.Reverses == true,
-		DelayTime = sanitizeTime(info.DelayTime, 0),
+		DelayTime = sanitizeNum(info.DelayTime, 0, 0),
+		reducedMotion = if type(info) == "table" then info.reducedMotion else nil,
 	}
 end
-
-local function sameTweenInfo(a: any, b: any): boolean
-	return a == b
-		or (
-			a.Time == b.Time
-			and a.EasingStyle == b.EasingStyle
-			and a.EasingDirection == b.EasingDirection
-			and a.RepeatCount == b.RepeatCount
-			and a.Reverses == b.Reverses
-			and a.DelayTime == b.DelayTime
-		)
+function Engine.setupSpring(s: EngineSpring, freq: number?, damp: number?, activate: boolean?, node: any?)
+	s.frequency, s.damping = sanitizeNum(freq, EPSILON, 1), sanitizeNum(damp, EPSILON, 1)
+	const idx = activeSpringIdx[s]
+	if idx ~= nil then
+		spFreq[idx], spDamp[idx] = s.frequency, s.damping
+	elseif activate ~= false then
+		activateSpring(s, node)
+	end
 end
-
-local Engine = {
-	now = 0,
-	DEFAULT_TWEEN_INFO = DEFAULT_TWEEN_INFO,
-	isActive = function(motion: EngineSpring | EngineTween): boolean
-		return activeSprings[motion] ~= nil or activeTweens[motion] ~= nil
-	end,
-}
-
+function Engine.setupTween(tw: EngineTween, tweenInfo: (TweenInfo | TweenConfig)?, activate: boolean?, node: any?)
+	const info = normalizeTweenInfo(tweenInfo)
+	const dly = math_max(info.DelayTime, 0)
+	tw.info, tw.ease, tw.elapsed, tw.startTime, tw.repeatsLeft, tw.reversing, tw.reducedMotion =
+		info,
+		resolveCurve(info.EasingStyle, info.EasingDirection),
+		-dly,
+		dly,
+		info.RepeatCount,
+		false,
+		info.reducedMotion
+	if activate ~= false then
+		table.move(tw.value, 1, #tw.value, 1, tw.start)
+		activateTween(tw, node)
+	end
+end
 function Engine.newSpring(
 	count: number,
-	typeString: string,
+	ts: string,
 	node: any,
-	frequency: number?,
-	damping: number?
+	freq: number?,
+	damp: number?,
+	rm: boolean?
 ): EngineSpring
-	return {
-		type = TYPE_SPRING,
-		count = count,
-		node = node,
-		typeString = typeString,
-		unpack = unpackers[typeString],
-		target = table.create(count, 0),
-		value = table.create(count, 0),
-		vel = table.create(count, 0),
-		frequency = math.max(frequency or 1, EPSILON),
-		damping = math.max(damping or 1, EPSILON),
-	}
+	const s = newBase(TYPE_SPRING, count, ts, node)
+	s.vel, s.reducedMotion = table.create(count, 0), rm
+	Engine.setupSpring(s, freq, damp, false)
+	return s
 end
-
-function Engine.newTween(
-	count: number,
-	typeString: string,
-	node: any,
-	tweenInfo: (TweenInfo | TweenConfig)?
-): EngineTween
-	local info = normalizeTweenInfo(tweenInfo)
-	return {
-		type = TYPE_TWEEN,
-		count = count,
-		node = node,
-		typeString = typeString,
-		unpack = unpackers[typeString],
-		start = table.create(count, 0),
-		target = table.create(count, 0),
-		value = table.create(count, 0),
-		info = info,
-		ease = Easing.curve(info.EasingStyle, info.EasingDirection),
-		startTime = Engine.now + info.DelayTime,
-		repeatsLeft = info.RepeatCount,
-		reversing = false,
-	}
+function Engine.newTween(count: number, ts: string, node: any, tweenInfo: (TweenInfo | TweenConfig)?): EngineTween
+	const tw = newBase(TYPE_TWEEN, count, ts, node)
+	tw.start = table.create(count, 0)
+	Engine.setupTween(tw, tweenInfo, false)
+	return tw
 end
-
-function Engine.destroy(motion: EngineSpring | EngineTween)
-	activeSprings[motion] = nil
-	activeTweens[motion] = nil
-	table.clear(motion)
-end
-
-function Engine.setupSpring(spring: EngineSpring, frequency: number?, damping: number?)
-	spring.frequency = math.max(frequency or 1, EPSILON)
-	spring.damping = math.max(damping or 1, EPSILON)
-	activeSprings[spring] = spring.node
-end
-
-function Engine.setupTween(tween: EngineTween, tweenInfo: (TweenInfo | TweenConfig)?)
-	local info = normalizeTweenInfo(tweenInfo)
-	tween.info = info
-	tween.ease = Easing.curve(info.EasingStyle, info.EasingDirection)
-	tween.startTime = Engine.now + info.DelayTime
-	tween.repeatsLeft = info.RepeatCount
-	tween.reversing = false
-	local start, value = tween.start, tween.value
-	table.move(value, 1, #value, 1, start)
-	activeTweens[tween] = tween.node
-end
-
-function Engine.snap(motion: EngineSpring | EngineTween, arr: { number })
-	local n = #arr
-	local target, value = motion.target, motion.value
-	table.clear(target)
-	table.clear(value)
-	table.move(arr, 1, n, 1, target)
-	table.move(arr, 1, n, 1, value)
-	if motion.type == TYPE_TWEEN then
-		local tween = motion :: EngineTween
-		local start = tween.start
-		table.clear(start)
-		table.move(arr, 1, n, 1, start)
-		tween.reversing = false
-		tween.repeatsLeft = 0
-		tween.startHdr = motion.hdr
+function Engine.snap(m: Motion, arr: { number })
+	const n = #arr
+	copyArr(m.target, arr, n)
+	copyArr(m.value, arr, n)
+	m.q1, m.q2, m.q3, m.q4, m.count = nil, nil, nil, nil, n
+	if m.type == TYPE_TWEEN then
+		copyArr(m.start, arr, n)
+		m.reversing, m.repeatsLeft, m.startHdr, m.elapsed = false, 0, m.hdr, 0
+		deactivateTween(m)
 	else
-		local vel = (motion :: EngineSpring).vel
-		table.clear(vel)
+		table.clear(m.vel)
 		for i = 1, n do
-			vel[i] = 0
+			m.vel[i] = 0
+		end
+		deactivateSpring(m)
+	end
+end
+
+const function snapMotionToTarget(m: Motion, arr: { number }?, force: boolean?, direct: boolean?, node: any?)
+	local src = arr
+	if not direct and m.type == TYPE_TWEEN and m.info.Reverses == true then
+		copyArr(snapBuf, m.start, m.count)
+		if m.kind == KIND_COLOR3 then
+			m.targetHdr, m.hdr = m.startHdr == true, m.startHdr == true
+		end
+		src = snapBuf
+	else
+		if src == nil then
+			copyArr(snapBuf, m.target, m.count)
+			src = snapBuf
+		end
+		if m.kind == KIND_COLOR3 and m.targetHdr ~= nil then
+			m.hdr = m.targetHdr
 		end
 	end
-	motion.count = n
-	activeSprings[motion] = nil
-	activeTweens[motion] = nil
+	Engine.snap(m, src :: { number })
+	setNode(if node ~= nil then node else m.node, m.unpack(m.value, m), force)
 end
-
-local function unwrapCFrameTarget(motion: EngineSpring | EngineTween, arr: { number })
-	local value = motion.value
-	if value[4] * arr[4] + value[5] * arr[5] + value[6] * arr[6] + value[7] * arr[7] < 0 then
-		arr[4], arr[5], arr[6], arr[7] = -arr[4], -arr[5], -arr[6], -arr[7]
-	end
-end
-
-function Engine.setTarget(motion: EngineSpring | EngineTween, arr: { number })
-	local activeMap = if motion.type == TYPE_TWEEN then activeTweens else activeSprings
-	local n = #arr
-	if n ~= motion.count then
-		Engine.snap(motion, arr)
-		setNode(motion.node, motion.unpack(motion.value, motion))
+function Engine.setTarget(m: Motion, arr: { number }, force: boolean?, node: any?)
+	const n = #arr
+	if n ~= m.count or isReducedMotion(m.reducedMotion) then
+		snapMotionToTarget(m, arr, force, n ~= m.count, node)
 		return
+	elseif m.kind == KIND_CFRAME then
+		alignQuat(m.value, arr)
 	end
-	if motion.typeString == "CFrame" then
-		unwrapCFrameTarget(motion, arr)
-	end
-
-	local target = motion.target
+	const target = m.target
 	local changed = false
-	for i, v in arr do
-		if target[i] ~= v then
-			changed = true
-			target[i] = v
+	for i = 1, n do
+		if target[i] ~= arr[i] then
+			changed, target[i] = true, arr[i]
 		end
 	end
-	if not changed then
+	if not changed and not force then
 		return
-	end
-
-	local wasActive = activeMap[motion] ~= nil
-	if motion.type == TYPE_TWEEN then
-		motion = motion :: EngineTween
-		table.move(motion.value, 1, n, 1, motion.start)
-		if motion.typeString == "Color3" then
-			motion.startHdr = isHDRColor3(motion.unpack(motion.start, motion))
+	elseif m.type == TYPE_TWEEN then
+		const wasActive = activeTweenIdx[m] ~= nil
+		table.move(m.value, 1, n, 1, m.start)
+		if m.kind == KIND_COLOR3 and (wasActive or m.startHdr == nil) then
+			m.startHdr = m.hdr == true and isHDRColor3(m.unpack(m.start, m))
 		end
-		motion.startTime = if wasActive then Engine.now else Engine.now + math_max(motion.info.DelayTime, 0)
-		motion.repeatsLeft = motion.info.RepeatCount
-		motion.reversing = false
+		const dly = if wasActive then 0 else math_max(m.info.DelayTime, 0)
+		m.elapsed, m.startTime, m.repeatsLeft, m.reversing = -dly, dly, m.info.RepeatCount, false
+		activateTween(m, node)
+	else
+		activateSpring(m, node)
 	end
-	activeMap[motion] = motion.node
 end
-
-function Engine.addVelocity(spring: EngineSpring, arr: { number })
-	if #arr ~= spring.count then
-		return
+const function completeTween(tw: EngineTween, reverses: boolean)
+	deactivateTween(tw)
+	const src = if reverses then tw.start else tw.target
+	table.move(src, 1, #src, 1, tw.value)
+	if reverses then
+		table.move(src, 1, #src, 1, tw.target)
 	end
-	local vel = spring.vel
-	for i = 1, spring.count do
-		vel[i] += arr[i]
+	if tw.kind == KIND_COLOR3 then
+		const h = if reverses then tw.startHdr == true else tw.targetHdr == true
+		tw.startHdr, tw.targetHdr, tw.hdr = h, h, h
 	end
-	activeSprings[spring] = spring.node
 end
-
-function Engine.setVelocity(spring: EngineSpring, arr: { number })
-	if #arr ~= spring.count then
-		return
+@native
+const function lerpTween(tw: EngineTween, t: number): boolean
+	const value, target, startArr = tw.value, tw.target, tw.start
+	for i = 1, tw.count do
+		value[i] = startArr[i] + (target[i] - startArr[i]) * t
 	end
-	local vel = spring.vel
-	for i = 1, spring.count do
-		vel[i] = arr[i]
-	end
-	activeSprings[spring] = spring.node
+	return true
 end
-
-local function stepSpring(motion: EngineSpring, dt: number): boolean
-	if not (dt < math.huge) then
-		local target, value, m_vel = motion.target, motion.value, motion.vel
-		for c, tar in target do
-			value[c] = tar
-			m_vel[c] = 0
+@native
+const function stepTween(tw: EngineTween, dt: number): boolean
+	local elapsed = tw.elapsed + dt
+	tw.elapsed = elapsed
+	if elapsed ~= elapsed or elapsed < -TIME_EPSILON then
+		return false
+	end
+	const tInfo = tw.info
+	const duration, delay, reverses = tInfo.Time, math_max(tInfo.DelayTime, 0), tInfo.Reverses == true
+	const endSrc = if reverses then tw.start else tw.target
+	if not (elapsed < math.huge) then
+		if tw.repeatsLeft >= 0 then
+			completeTween(tw, reverses)
+		else
+			tw.elapsed = 0
+			table.move(endSrc, 1, #endSrc, 1, tw.value)
 		end
-		if motion.typeString == "Color3" then
-			motion.hdr = motion.targetHdr == true
-		end
-		activeSprings[motion] = nil
 		return true
+	elseif duration <= 0 and delay <= 0 then
+		if tw.repeatsLeft >= 0 then
+			completeTween(tw, reverses)
+			return true
+		end
+		tw.elapsed = 0
+		const alpha = if reverses and tw.reversing then 0 else 1
+		tw.reversing = if reverses then not tw.reversing else tw.reversing
+		return lerpTween(tw, alpha)
 	end
-
-	local f, d = motion.frequency, motion.damping
-	local w = math.tau * f
-	local isSleeping = true
-	local target, value, m_vel = motion.target, motion.value, motion.vel
-
-	if d == 1 then
-		local expTerm = math.exp(-w * dt)
-		for c, pos in value do
-			local tar, vel = target[c], m_vel[c]
-			local c1 = pos - tar
-			if math.abs(c1) > EPSILON or math.abs(vel) > EPSILON then
-				isSleeping = false
-				local c2 = vel + w * c1
-				local positionTerm = c1 + c2 * dt
-				value[c] = tar + positionTerm * expTerm
-				m_vel[c] = (c2 - w * positionTerm) * expTerm
+	local alpha: number
+	if duration > 0 and elapsed < duration - TIME_EPSILON then
+		tw.reversing, alpha = false, elapsed / duration
+	else
+		const cycleActive = if duration > 0 then duration * (if reverses then 2 else 1) else 0
+		const cycleStride = cycleActive + delay
+		if tw.repeatsLeft >= 0 and elapsed >= tw.repeatsLeft * cycleStride + cycleActive - TIME_EPSILON then
+			completeTween(tw, reverses)
+			return true
+		end
+		local full = if elapsed >= cycleStride - TIME_EPSILON
+			then math.floor((elapsed + TIME_EPSILON) / cycleStride)
+			else 0
+		if full > 0 then
+			if tw.repeatsLeft >= 0 then
+				full = math.min(full, tw.repeatsLeft)
+				tw.repeatsLeft -= full
+			end
+			elapsed -= full * cycleStride
+			tw.elapsed, tw.startTime = elapsed, tw.startTime + full * cycleStride
+		end
+		if duration <= 0 then
+			table.move(endSrc, 1, #endSrc, 1, tw.value)
+			return true
+		elseif elapsed < duration - TIME_EPSILON then
+			tw.reversing, alpha = false, math_max(elapsed / duration, 0)
+		elseif reverses and elapsed < cycleActive - TIME_EPSILON then
+			tw.reversing, alpha = true, math_max((elapsed - duration) / duration, 0)
+		else
+			tw.repeatsLeft = if tw.repeatsLeft >= 0 then tw.repeatsLeft - 1 else tw.repeatsLeft
+			tw.reversing, tw.elapsed, tw.startTime = false, elapsed - cycleStride, tw.startTime + cycleStride
+			table.move(endSrc, 1, #endSrc, 1, tw.value)
+			return true
+		end
+	end
+	return lerpTween(tw, tw.ease(math_clamp(if tw.reversing then 1 - alpha else alpha, 0, 1)))
+end
+const function snapList(src: { any }, nodes: { any }, n: number, idxMap: { [any]: number })
+	if n > 0 then
+		const list = table.move(src, 1, n, 1, table.create(n))
+		const nodeList = table.move(nodes, 1, n, 1, table.create(n))
+		for i = 1, n do
+			if idxMap[list[i]] ~= nil and list[i].reducedMotion ~= false then
+				snapMotionToTarget(list[i], nil, nil, nil, nodeList[i])
 			end
 		end
-	elseif d < 1 then
-		local wd = w * math.sqrt(1 - d * d)
-		local dampingRate = w * d
-		local expTerm = math.exp(-dampingRate * dt)
-		local phase = wd * dt
-		local cosTerm, sinTerm = math.cos(phase), math.sin(phase)
-		for c, pos in value do
-			local tar, vel = target[c], m_vel[c]
-			local c1 = pos - tar
-			if math.abs(c1) > EPSILON or math.abs(vel) > EPSILON then
-				isSleeping = false
-				local c2 = (vel + dampingRate * c1) / wd
-				value[c] = tar + expTerm * (c1 * cosTerm + c2 * sinTerm)
-				m_vel[c] = expTerm * (vel * cosTerm - (c1 * wd + c2 * dampingRate) * sinTerm)
-			end
+	end
+end
+function snapAllReducedMotion()
+	snapList(activeSprings, spNode, activeSpringN, activeSpringIdx)
+	snapList(activeTweens, twNode, #activeTweens, activeTweenIdx)
+end
+
+@native
+const function emitMotionValue(m: Motion, kind: number, v: { number }, node: any)
+	if kind == KIND_NUMBER and m.unpack == unpackNumber then
+		setNode(node, v[1])
+	elseif kind == KIND_UDIM2 then
+		const a, b, c, d = v[1], round(v[2]), v[3], round(v[4])
+		if m.q1 ~= a or m.q2 ~= b or m.q3 ~= c or m.q4 ~= d then
+			const diff = m.q1 ~= nil
+			m.q1, m.q2, m.q3, m.q4 = a, b, c, d
+			setNode(node, UDim2_new(a, b, c, d), diff)
+		end
+	elseif kind == KIND_COLOR3 then
+		const col = Oklab_toRGB(v[1], v[2], v[3], m.hdr ~= true)
+		const r, g, b = col.R, col.G, col.B
+		if m.q1 ~= r or m.q2 ~= g or m.q3 ~= b then
+			const diff = m.q1 ~= nil
+			m.q1, m.q2, m.q3 = r, g, b
+			setNode(node, col, diff)
+		end
+	elseif kind == KIND_VECTOR then
+		setNode(node, vector.create(v[1], v[2], v[3]))
+	elseif kind == KIND_VECTOR2 or kind == KIND_UDIM then
+		const a, b = v[1], if kind == KIND_UDIM then round(v[2]) else v[2]
+		if m.q1 ~= a or m.q2 ~= b then
+			const diff = m.q1 ~= nil
+			m.q1, m.q2 = a, b
+			setNode(node, if kind == KIND_UDIM then UDim_new(a, b) else Vector2_new(a, b), diff)
+		end
+	elseif kind == KIND_VECTOR3 then
+		const a, b, c = v[1], v[2], v[3]
+		if m.q1 ~= a or m.q2 ~= b or m.q3 ~= c then
+			const diff = m.q1 ~= nil
+			m.q1, m.q2, m.q3 = a, b, c
+			setNode(node, Vector3_new(a, b, c), diff)
 		end
 	else
-		local wd = w * math.sqrt(d * d - 1)
-		local negDampingRate = -w * d
-		local r1, r2 = negDampingRate + wd, negDampingRate - wd
-		local rDiff = r2 - r1
-		local exp1, exp2 = math.exp(r1 * dt), math.exp(r2 * dt)
-		for c, pos in value do
-			local tar, vel = target[c], m_vel[c]
-			local displacement = pos - tar
-			if math.abs(displacement) > EPSILON or math.abs(vel) > EPSILON then
-				isSleeping = false
-				local c2 = (vel - r1 * displacement) / rDiff
-				local c1 = displacement - c2
-				value[c] = tar + c1 * exp1 + c2 * exp2
-				m_vel[c] = c1 * r1 * exp1 + c2 * r2 * exp2
-			end
-		end
-	end
-
-	if isSleeping then
-		for c, tar in target do
-			value[c] = tar
-			m_vel[c] = 0
-		end
-		if motion.typeString == "Color3" then
-			motion.hdr = motion.targetHdr == true
-		end
-		activeSprings[motion] = nil
-	end
-	return true
-end
-
-local function copyInto(dst: { number }, src: { number })
-	table.move(src, 1, #src, 1, dst)
-end
-
-local function completeTween(tween: EngineTween, reverses: boolean)
-	activeTweens[tween] = nil
-	local finalArr = if reverses then tween.start else tween.target
-	copyInto(tween.value, finalArr)
-	if reverses then
-		copyInto(tween.target, finalArr)
-	end
-	if tween.typeString == "Color3" then
-		local hdr = if reverses then tween.startHdr == true else tween.targetHdr == true
-		tween.targetHdr = hdr
-		tween.hdr = hdr
+		setNode(node, m.unpack(v, m))
 	end
 end
-
-local function stepTween(tween: EngineTween, now: number): boolean
-	local elapsed = now - tween.startTime
-	if elapsed ~= elapsed then
-		return false
-	elseif elapsed < -TIME_EPSILON then
-		return false
+@native
+const function springMatrix(f: number, d: number, dt: number): (number, number, number, number)
+	const w = math.tau * f
+	if d <= 1 then
+		const drDt = w * d * dt
+		if not (drDt < 745) then
+			return 0, 0, 0, 0
+		elseif d == 1 then
+			const e = exp(-drDt)
+			return (1 + drDt) * e, dt * e, -w * drDt * e, (1 - drDt) * e
+		end
+		const wd, e = w * sqrt(1 - d * d), exp(-drDt)
+		const phase = wd * dt
+		if not (phase < 1e15) then
+			return 0, 0, 0, 0
+		end
+		const eCos, eSinInvWd = e * cos(phase), e * sin(phase) / wd
+		return eCos + (w * d) * eSinInvWd, eSinInvWd, -(w * w) * eSinInvWd, eCos - (w * d) * eSinInvWd
 	end
-	local tInfo = tween.info
-	local duration = tInfo.Time
-	local delay = math_max(tInfo.DelayTime, 0)
-	local reverses = tInfo.Reverses == true
-	if not (elapsed < math.huge) then
-		if tween.repeatsLeft >= 0 then
-			completeTween(tween, reverses)
-			return true
-		end
-		copyInto(tween.value, if reverses then tween.start else tween.target)
-		return true
+	const dPlusS = d + (if d > 1e8 then d else sqrt(d * d - 1))
+	if not (dPlusS < math.huge) then
+		return 1, 0, 0, 0
 	end
-
-	if duration <= 0 then
-		if tween.repeatsLeft >= 0 then
-			if delay <= 0 or elapsed >= tween.repeatsLeft * delay - TIME_EPSILON then
-				completeTween(tween, reverses)
-				return true
-			end
-			local cyclesDone = math.min(math.floor(elapsed / delay + TIME_EPSILON), tween.repeatsLeft)
-			if cyclesDone > 0 then
-				tween.repeatsLeft -= cyclesDone
-				tween.startTime += cyclesDone * delay
-			end
-			copyInto(tween.value, if reverses then tween.start else tween.target)
-			return true
-		end
-		if delay > 0 then
-			if elapsed >= delay - TIME_EPSILON then
-				local cyclesDone = math.max(1, math.floor(elapsed / delay + TIME_EPSILON))
-				tween.startTime += cyclesDone * delay
-			end
-			copyInto(tween.value, if reverses then tween.start else tween.target)
-			return true
-		end
-		local alpha = if reverses and tween.reversing then 0 else 1
-		if reverses then
-			tween.reversing = not tween.reversing
-		end
-		local value, target = tween.value, tween.target
-		for i, start in tween.start do
-			value[i] = start + (target[i] - start) * alpha
-		end
-		return true
+	const r1, r2 = -w / dPlusS, -w * dPlusS
+	const r1Dt = r1 * dt
+	if not (r1Dt > -745) then
+		return 0, 0, 0, 0
 	end
-
-	local alpha = elapsed / duration
-	if alpha >= 1 - TIME_EPSILON then
-		local legsPerCycle = if reverses then 2 else 1
-		local cycleActive = duration * legsPerCycle
-		local cycleStride = cycleActive + delay
-		if tween.repeatsLeft >= 0 then
-			local remainingTime = tween.repeatsLeft * cycleStride
-				+ if reverses and tween.reversing then duration else cycleActive
-			if elapsed >= remainingTime - TIME_EPSILON then
-				completeTween(tween, reverses)
-				return true
-			end
+	const e1, r2Dt, invDP = exp(r1Dt), r2 * dt, 1 / dPlusS
+	const e2, ratio = if r2Dt > -745 then exp(r2Dt) else 0, invDP * invDP
+	const invDen = 1 / (1 - ratio)
+	return (e1 - ratio * e2) * invDen,
+		if r2 > -1e300 then (e2 - e1) / (r2 * (1 - ratio)) else 0,
+		r1 * (e1 - e2) * invDen,
+		(e2 - ratio * e1) * invDen
+end
+@native
+const function stepActiveSprings(dt: number)
+	const n = activeSpringN
+	if n == 0 then
+		return
+	end
+	const globalRM, finiteDt = Flags.reducedMotion and Responsive.reducedMotion:peek() == true, dt < math.huge
+	local cachedF, cachedD, m00, m01, m10, m11 = -1, -1, 0, 0, 0, 0
+	for i = n, 1, -1 do
+		const motion = activeSprings[i]
+		const rm = motion.reducedMotion
+		if if rm ~= nil then rm else globalRM then
+			snapMotionToTarget(motion, nil, nil, nil, spNode[i])
+			continue
 		end
-		if tween.reversing then
-			tween.reversing = false
-			if tween.repeatsLeft >= 0 then
-				tween.repeatsLeft -= 1
+		const count, kind, node, target, value, mVel = spCnt[i], spKind[i], spNode[i], spTar[i], spVal[i], spVel[i]
+		local isSleeping = true
+		if finiteDt then
+			const f, d = spFreq[i], spDamp[i]
+			if f ~= cachedF or d ~= cachedD then
+				cachedF, cachedD = f, d
+				m00, m01, m10, m11 = springMatrix(f, d, dt)
 			end
-			tween.startTime += duration + delay
-			elapsed = now - tween.startTime
-			if elapsed < -TIME_EPSILON then
-				copyInto(tween.value, tween.start)
-				return true
-			end
-		end
-		if elapsed >= cycleStride - TIME_EPSILON then
-			local fullCycles = math.floor((elapsed + TIME_EPSILON) / cycleStride)
-			if tween.repeatsLeft >= 0 then
-				fullCycles = math.min(fullCycles, tween.repeatsLeft)
-			end
-			if fullCycles > 0 then
-				if tween.repeatsLeft >= 0 then
-					tween.repeatsLeft -= fullCycles
+			for c = 1, count do
+				const tar, vel = target[c], mVel[c]
+				if not (math_abs(tar) < math.huge) then
+					value[c], mVel[c] = tar, 0
+				elseif math_abs(value[c] - tar) > EPSILON or math_abs(vel) > EPSILON then
+					const disp = value[c] - tar
+					isSleeping, value[c], mVel[c] = false, tar + m00 * disp + m01 * vel, m10 * disp + m11 * vel
 				end
-				tween.startTime += fullCycles * cycleStride
-				elapsed = now - tween.startTime
 			end
 		end
-		if elapsed < duration - TIME_EPSILON then
-			alpha = math_max(elapsed / duration, 0)
-		elseif reverses and elapsed < cycleActive - TIME_EPSILON then
-			tween.reversing = true
-			tween.startTime += duration
-			alpha = math_max((elapsed - duration) / duration, 0)
-		else
-			if tween.repeatsLeft >= 0 then
-				tween.repeatsLeft -= 1
+		if isSleeping then
+			table.move(target, 1, count, 1, value)
+			for c = 1, count do
+				mVel[c] = 0
 			end
-			tween.reversing = false
-			tween.startTime += cycleStride
-			copyInto(tween.value, if reverses then tween.start else tween.target)
-			return true
+			if kind == KIND_COLOR3 then
+				motion.hdr = motion.targetHdr == true
+			end
+			deactivateSpring(motion)
 		end
-	end
-
-	local eased = tween.ease(math.clamp(alpha, 0, 1))
-	if tween.reversing then
-		eased = 1 - eased
-	end
-	local value, target = tween.value, tween.target
-	for i, start in tween.start do
-		value[i] = start + (target[i] - start) * eased
-	end
-	return true
-end
-
-local stepping: { any } = {}
-
-local function stepActive(activeMap: { [Motion]: any }, stepFn: (any, number) -> boolean, arg: number)
-	if next(activeMap) == nil then
-		return
-	end
-	local n = 0
-	for motion in activeMap do
-		n += 1
-		stepping[n] = motion
-	end
-	for i = 1, n do
-		local motion = stepping[i]
-		stepping[i] = nil
-		local node = activeMap[motion]
-		if node ~= nil and stepFn(motion, arg) then
-			setNode(node, motion.unpack(motion.value, motion))
-		end
+		emitMotionValue(motion, kind, value, node)
 	end
 end
-
+@native
 function Engine.step(dt: number?)
-	local time = clock()
-	local rawDt = if dt ~= nil then dt else (time - lastClock)
-	local elapsed = if type(rawDt) == "number" and rawDt == rawDt and rawDt > 0 then rawDt else 0
+	const time, prevClock = clock(), lastClock
+	const rawDt = if dt ~= nil then dt elseif prevClock ~= nil and time >= prevClock then (time - prevClock) else 0
+	const stepDt = if type(rawDt) == "number" and rawDt == rawDt and rawDt > 0 then rawDt else 0
 	lastClock = time
-	if not (elapsed < math.huge) then
-		stepActive(activeSprings, stepSpring, math.huge)
-		stepActive(activeTweens, stepTween, math.huge)
-		return
+	const nextNow = Engine.now + stepDt
+	if stepDt < math.huge and nextNow < math.huge then
+		Engine.now = nextNow
 	end
-	local now = Engine.now + elapsed
-	Engine.now = now
-
-	stepActive(activeSprings, stepSpring, elapsed)
-	stepActive(activeTweens, stepTween, now)
+	stepActiveSprings(stepDt)
+	const n = #activeTweens
+	if n > 0 then
+		const globalRM = Flags.reducedMotion and Responsive.reducedMotion:peek() == true
+		for i = n, 1, -1 do
+			const m, node = activeTweens[i], twNode[i]
+			const rm = m.reducedMotion
+			if if rm ~= nil then rm else globalRM then
+				snapMotionToTarget(m, nil, nil, nil, node)
+			elseif stepTween(m, stepDt) then
+				emitMotionValue(m, m.kind, m.value, node)
+			end
+		end
+	end
 end
 
--- Motion Nodes (spring & tween) ---------------------------------------------------------------------------------------
+const NodeToMotion: { [Graph.Node<any>]: Motion }, PendingMotion: { [Graph.Node<any>]: PendingSpec } =
+	setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local initMotion: (any, any, string, PendingSpec, boolean, boolean?) -> Motion
 
-local tempArray = { 0, 0, 0, 0, 0, 0, 0 }
-local NodeToMotion: { [Graph.Node<any>]: EngineSpring | EngineTween } = setmetatable({}, { __mode = "k" })
-
-local function packSpring(self: Graph.Node<any>, method: string, value: any): (EngineSpring?, any)
-	local spring = NodeToMotion[self]
-	if spring == nil or spring.type ~= TYPE_SPRING then
-		warn(`[Flux] :{method}() is only valid on a spring; ignoring`)
+const function packSpring(self: Graph.Node<any>, method: string, value: any): (EngineSpring?, any)
+	const sp = NodeToMotion[self]
+	if sp == nil or sp.type ~= TYPE_SPRING then
+		const p = PendingMotion[self]
+		warn(
+			if sp ~= nil or (p ~= nil and p.kind ~= TYPE_SPRING)
+				then `[Flux] :{method}() is only valid on a spring; ignoring`
+				elseif p == nil then `[Flux] :{method}() called on a destroyed motion node; ignoring`
+				else `[Flux] :{method}() called on a nil-initialized spring before an animatable value arrived; ignoring`
+		)
 		return nil, nil
 	end
-	local val = raw(value)
-	local typeString = typeof(val)
-	if typeString ~= spring.typeString then
-		local msg = if method == "impulse"
-			then `Cannot impulse a {spring.typeString} spring with a {typeString} value`
-			elseif
-				method == "setVelocity"
-			then `Cannot set velocity of a {spring.typeString} spring to a {typeString} value`
-			else `Cannot set a {spring.typeString} spring's current value to a {typeString} value`
-		error(msg, 3)
-	end
-	if typeString == "CFrame" and (method == "impulse" or method == "setVelocity") then
-		packCFrameVelocity(tempArray, val, spring.value)
+	const val = raw(value)
+	const ts = typeof(val)
+	if ts ~= sp.typeString then
+		error(
+			`{if method == "impulse"
+				then `Cannot impulse a {sp.typeString} spring with`
+				elseif method == "setVelocity" then `Cannot set velocity of a {sp.typeString} spring to`
+				else `Cannot set a {sp.typeString} spring's current value to`} a {ts} value`,
+			3
+		)
+	elseif ts == "CFrame" and method ~= "setCurrent" then
+		packCFrameVelocity(tempArray, val, sp.value)
 	else
-		pack(tempArray, val, typeString)
+		pack(tempArray, val, ts)
 	end
-	return spring :: EngineSpring, val
+	return sp, val
 end
-
---- @class Spring
-local MotionStateMetatable: { [string]: any } = {
-	__call = function<T>(self: any, value: any?, force: boolean?): any?
-		if value ~= nil or force then
-			return self:set(value, force)
+const function syncColorHdr(m: Motion, goal: any, includeCurrent: boolean)
+	const g = isHDRColor3(goal)
+	m.targetHdr, m.hdr = g, g or (includeCurrent and m.hdr == true and isHDRColor3(m.unpack(m.value, m)))
+end
+const function applyGoal(node: any, m: Motion, goal: any, force: boolean?)
+	m.lastGoal = goal
+	if m.kind == KIND_COLOR3 then
+		syncColorHdr(m, goal, true)
+	end
+	Engine.setTarget(m, pack(tempArray, goal, m.typeString), force, node)
+end
+const function velOp(self: any, method: string, v: any, add: boolean)
+	const sp = packSpring(self, method, v)
+	if sp ~= nil and not isReducedMotion(sp.reducedMotion) then
+		setMotionVelocity(sp, tempArray, add, self)
+	end
+end
+const function attachEffect(stateNode: Graph.Node<any>, fn: () -> ())
+	const eff = effect(fn)
+	stateNode:onDestroy(function()
+		eff:Destroy()
+	end)
+end
+const function handlePendingGoal(self: any, goal: any, force: boolean?, clearCurrent: boolean): boolean
+	const pending = PendingMotion[self]
+	if pending == nil then
+		return false
+	end
+	pending.current = if clearCurrent then nil else pending.current
+	if goal ~= nil then
+		const ts = typeof(goal)
+		if #pack(tempArray, goal, ts) == 0 then
+			error(`Cannot animate a {ts} value`, 3)
 		end
-		return getSignal(self)
+		PendingMotion[self] = nil
+		initMotion(self, goal, ts, pending, true, force)
+	else
+		setNode(self, goal, force)
+	end
+	return true
+end
+--[[
+Metatable attached to `Spring<T>` and `Tween<T>` motion nodes. Exposes retargeting and velocity methods (`set`,
+`update`, `impulse`, `setVelocity`, `setCurrent`, `snap`).
+
+[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
+
+@class Spring
+]]
+const MotionStateMetatable: { [string]: any } = {
+	__call = function(self: any, value: any?, force: boolean?): any?
+		return if value ~= nil or force then self:set(value, force) else getSignal(self)
 	end,
 }
 for key, method in SignalMT do
@@ -1307,212 +1076,279 @@ for key, method in SignalMT do
 end
 MotionStateMetatable.__index = MotionStateMetatable
 
-local function syncColorHdr(motion: Motion, goal: any, includeCurrent: boolean)
-	local goalHdr = isHDRColor3(goal)
-	motion.targetHdr = goalHdr
-	motion.hdr = goalHdr or (includeCurrent and isHDRColor3(motion.unpack(motion.value, motion)))
-end
-
 --[[
 Retargets the animation toward `value` from its current position (`motion(value)` does the same). If `value` is a node,
-it's read once.
+it is read once.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring#reactive-targets)
 ]]
-function MotionStateMetatable.set(self: any, value: any, _force: boolean?): any
-	local motion = NodeToMotion[self]
-	if motion == nil then
-		warn("[Flux] :set() called on a destroyed motion node; ignoring")
-		return raw(value)
+function MotionStateMetatable.set(self: any, value: any, force: boolean?): any
+	const m, goal = NodeToMotion[self], raw(value)
+	if m == nil then
+		if not handlePendingGoal(self, goal, force, false) then
+			warn("[Flux] :set() called on a destroyed motion node; ignoring")
+		end
+		return goal
+	elseif typeof(goal) ~= m.typeString then
+		error(`Cannot retarget a {m.typeString} motion with a {typeof(goal)} value`, 2)
 	end
-	local goal = raw(value)
-	local typeString = typeof(goal)
-	if typeString ~= motion.typeString then
-		error(`Cannot retarget a {motion.typeString} motion with a {typeString} value`, 2)
-	end
-	if typeString == "Color3" then
-		syncColorHdr(motion, goal, true)
-	end
-	Engine.setTarget(motion, pack(tempArray, goal, typeString))
+	applyGoal(self, m, goal, force)
 	return goal
 end
 
 --[[
-Retargets the animation relative to its current target (not its current mid-flight value), calling `fn(target)` untracked.
+Retargets the animation relative to its current target (not its mid-flight value) by calling `fn(target)` untracked.
 
-[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#forcing-an-update)
+[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 ]]
 function MotionStateMetatable.update<N>(self: N, fn: ((current: any) -> any)?): N
-	if fn ~= nil then
-		if type(fn) ~= "function" then
-			error(`node:update expected a function or nil, got {typeof(fn)}`, 2)
-		end
-		local motion = NodeToMotion[self]
-		if motion == nil then
-			warn("[Flux] :update() called on a destroyed motion node; ignoring")
-			return self
-		end
-		local current = motion.unpack(motion.target, motion)
-		local nextValue = if isReactive()
-			then untrack(function()
-				return fn(current)
-			end)
-			else fn(current);
-		(self :: any):set(nextValue)
+	if fn == nil then
+		SignalMT.update(self)
+		return self
+	elseif type(fn) ~= "function" then
+		error(`node:update expected a function or nil, got {typeof(fn)}`, 2)
+	end
+	const m = NodeToMotion[self]
+	if m == nil and PendingMotion[self] == nil then
+		warn("[Flux] :update() called on a destroyed motion node; ignoring")
 		return self
 	end
-	SignalMT.update(self)
+	const cur = if m ~= nil then m.unpack(m.target, m) else (self :: any):peek()
+	MotionStateMetatable.set(
+		self,
+		if isTracking()
+			then untrack(function()
+				return fn(cur)
+			end)
+			else fn(cur)
+	)
 	return self
 end
 
 --[[
-*(Spring only)* Adds `delta` to the spring's current velocity without changing its goal.
+Adds `delta` to a spring's current velocity without changing its goal. Spring nodes only.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
 ]]
 function MotionStateMetatable.impulse<T>(self: Graph.Node<T>, delta: T)
-	local spring = packSpring(self, "impulse", delta)
-	if spring ~= nil then
-		Engine.addVelocity(spring, tempArray)
-	end
+	velOp(self, "impulse", delta, true)
 end
 
 --[[
-*(Spring only)* Replaces the spring's current velocity with `velocity` without changing its goal.
+Replaces a spring's current velocity with `velocity` without changing its goal. Spring nodes only.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
 ]]
 function MotionStateMetatable.setVelocity<T>(self: Graph.Node<T>, velocity: T)
-	local spring = packSpring(self, "setVelocity", velocity)
-	if spring ~= nil then
-		Engine.setVelocity(spring, tempArray)
-	end
+	velOp(self, "setVelocity", velocity, false)
 end
 
 --[[
-*(Spring only)* Sets the spring's current animated value immediately without changing its target or velocity.
+Sets a spring's current animated value immediately without changing its target or velocity. Spring nodes only.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring)
 ]]
 function MotionStateMetatable.setCurrent<T>(self: Graph.Node<T>, value: T)
-	local spring, val = packSpring(self, "setCurrent", value)
-	if spring == nil then
-		return
-	end
-	if #tempArray ~= spring.count then
-		Engine.snap(spring, tempArray)
-		setNode(spring.node, spring.unpack(spring.value, spring))
-		return
-	end
-	if spring.typeString == "Color3" and isHDRColor3(val) then
-		spring.hdr = true
-	elseif spring.typeString == "CFrame" then
-		local tar = spring.target
-		if tar[4] * tempArray[4] + tar[5] * tempArray[5] + tar[6] * tempArray[6] + tar[7] * tempArray[7] < 0 then
-			tempArray[4], tempArray[5], tempArray[6], tempArray[7] =
-				-tempArray[4], -tempArray[5], -tempArray[6], -tempArray[7]
+	const p = if NodeToMotion[self] == nil then PendingMotion[self] else nil
+	if p ~= nil then
+		if p.kind ~= TYPE_SPRING then
+			warn("[Flux] :setCurrent() is only valid on a spring; ignoring")
+			return
 		end
+		const val = raw(value)
+		if val ~= nil and #pack(tempArray, val, typeof(val)) == 0 then
+			error(`Cannot animate a {typeof(val)} value`, 2)
+		end
+		p.current = val
+		setNode(self, val)
+		return
 	end
-	local current = spring.value
-	table.move(tempArray, 1, spring.count, 1, current)
-	setNode(spring.node, spring.unpack(current, spring))
-	activeSprings[spring] = spring.node
+	const sp, val = packSpring(self, "setCurrent", value)
+	if sp == nil or isReducedMotion(sp.reducedMotion) then
+		return
+	elseif #tempArray ~= sp.count then
+		Engine.snap(sp, tempArray)
+		setNode(self, sp.unpack(sp.value, sp))
+		return
+	elseif sp.kind == KIND_COLOR3 and isHDRColor3(val) then
+		sp.hdr = true
+	elseif sp.kind == KIND_CFRAME then
+		alignQuat(sp.target, tempArray)
+	end
+	sp.q1, sp.q2, sp.q3, sp.q4 = nil, nil, nil, nil
+	table.move(tempArray, 1, sp.count, 1, sp.value)
+	setNode(self, sp.unpack(sp.value, sp))
+	activateSpring(sp, self)
 end
-
 --[[
-Jumps both the target and current value to `value` (or the current target when `value` is omitted), stopping active motion and resetting velocity/repeat state.
+Jumps both the target and current value to `value` (or the current target when omitted), stops active motion, and
+resets velocity or repeat state.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring#snap)
 ]]
 function MotionStateMetatable.snap<T>(self: any, value: T?): any
-	local motion = NodeToMotion[self]
-	if motion == nil then
-		warn("[Flux] :snap() called on a destroyed motion node; ignoring")
+	const m = NodeToMotion[self]
+	if m == nil then
+		if PendingMotion[self] == nil then
+			warn("[Flux] :snap() called on a destroyed motion node; ignoring")
+		elseif value ~= nil then
+			handlePendingGoal(self, raw(value), false, true)
+		end
 		return self
 	end
+	local snappedGoal: any = nil
 	if value == nil then
-		table.clear(tempArray)
-		table.move(motion.target, 1, motion.count, 1, tempArray)
-		if motion.typeString == "Color3" then
-			local hdr = if motion.targetHdr ~= nil
-				then motion.targetHdr
-				else isHDRColor3(motion.unpack(motion.target, motion))
-			motion.targetHdr = hdr
-			motion.hdr = hdr
+		copyArr(tempArray, m.target, m.count)
+		if m.kind == KIND_COLOR3 then
+			const h = if m.targetHdr ~= nil then m.targetHdr else isHDRColor3(m.unpack(m.target, m))
+			m.targetHdr, m.hdr = h, h
 		end
 	else
-		local goal = raw(value)
-		local typeString = typeof(goal)
-		if typeString ~= motion.typeString then
-			local kind = if motion.type == TYPE_TWEEN then "tween" else "spring"
-			error(`Cannot snap a {motion.typeString} {kind} to a {typeString} value`, 2)
+		const goal = raw(value)
+		const ts = typeof(goal)
+		if ts ~= m.typeString then
+			error(
+				`Cannot snap a {m.typeString} {if m.type == TYPE_TWEEN then "tween" else "spring"} to a {ts} value`,
+				2
+			)
+		elseif m.kind == KIND_COLOR3 then
+			syncColorHdr(m, goal, false)
 		end
-		if typeString == "Color3" then
-			syncColorHdr(motion, goal, false)
-		end
-		pack(tempArray, goal, typeString)
+		snappedGoal = goal
+		pack(tempArray, goal, ts)
 	end
-	Engine.snap(motion, tempArray)
-	setNode(motion.node, motion.unpack(motion.value, motion))
+	Engine.snap(m, tempArray)
+	const unpacked = m.unpack(m.value, m)
+	m.lastGoal = if snappedGoal ~= nil then snappedGoal else unpacked
+	setNode(self, unpacked)
 	return self
 end
 
-local function attachEffect(stateNode: Graph.Node<any>, fn: () -> ())
-	local effectNode = effect(fn)
-	stateNode:onDestroy(function()
-		effectNode:Destroy()
-	end)
-end
-
-local function register(stateNode: Graph.Node<any>, motion: EngineSpring | EngineTween)
-	NodeToMotion[stateNode] = motion
-	local function unregister()
-		NodeToMotion[stateNode] = nil
-		Engine.destroy(motion)
-	end
-	stateNode:onDestroy(unregister)
-	if Graph.getOwner() then
-		Graph.cleanup(unregister)
-	end
-end
-
-local function packOrFallback(target: any, initialVal: any, typeStr: string): any
-	pack(tempArray, initialVal, typeStr)
-	if #tempArray ~= 0 then
-		return nil
-	end
-	if typeStr == "nil" then
-		warn("[Flux] Animating a nil value; following the goal without animation")
-		local stateNode: any = Graph.signal(initialVal)
-		stateNode.snap = function(node: any, value: any?)
-			if value ~= nil then
-				node:set(value)
+const function attachConfigEffects(stateNode: Graph.Node<any>, m: Motion, spec: PendingSpec, initA: any, initB: any)
+	if m.type == TYPE_SPRING and (isDynamic(spec.frequency) or isDynamic(spec.damping)) then
+		local lastF, lastD = initA, initB
+		attachEffect(stateNode, function()
+			const f, d = read(spec.frequency), read(spec.damping)
+			if f ~= lastF or d ~= lastD then
+				lastF, lastD = f, d
+				Engine.setupSpring(m, f, d, activeSpringIdx[m] ~= nil, stateNode)
 			end
-			return node
-		end
-		stateNode.setCurrent = setNode
-		stateNode.impulse = MotionStateMetatable.impulse
-		stateNode.setVelocity = MotionStateMetatable.setVelocity
-		if isDynamic(target) then
-			local seenFirst = false
-			attachEffect(stateNode, function()
-				local v = read(target)
-				if not seenFirst then
-					seenFirst = true
-					if v == nil then
-						return
-					end
+		end)
+	elseif m.type == TYPE_TWEEN and isDynamic(spec.tweenInfo) then
+		local lastRaw = initA
+		attachEffect(stateNode, function()
+			const rawInfo = read(spec.tweenInfo)
+			if rawInfo == lastRaw then
+				return
+			end
+			lastRaw = rawInfo
+			const norm = normalizeTweenInfo(rawInfo)
+			if not sameTweenInfo(m.info, norm) then
+				const wasActive = activeTweenIdx[m] ~= nil
+				Engine.setupTween(m, norm, wasActive, stateNode)
+				if wasActive and isReducedMotion(m.reducedMotion) then
+					snapMotionToTarget(m, nil, nil, nil, stateNode)
+				elseif wasActive then
+					m.elapsed, m.startTime = 0, 0
 				end
-				stateNode:set(v)
-			end)
-		end
-		return stateNode
+			end
+		end)
 	end
-	error(`Cannot animate a {typeStr} value`, 3)
+end
+function initMotion(stateNode: any, goal: any, ts: string, spec: PendingSpec, publish: boolean, force: boolean?): Motion
+	const isSpring = spec.kind == TYPE_SPRING
+	const initA, initB =
+		raw(if isSpring then spec.frequency else spec.tweenInfo), if isSpring then raw(spec.damping) else nil
+	const goalArr = pack(tempArray, goal, ts)
+	const m = if isSpring
+		then Engine.newSpring(#goalArr, ts, nil, initA, initB, spec.reducedMotion)
+		else Engine.newTween(#goalArr, ts, nil, initA)
+	m.lastGoal, NodeToMotion[stateNode] = goal, m
+	if ts == "Color3" then
+		syncColorHdr(m, goal, false)
+		m.startHdr = if not isSpring then m.hdr else m.startHdr
+	end
+	stateNode:onDestroy(function()
+		NodeToMotion[stateNode] = nil
+		Engine.destroy(m)
+	end)
+	const cur = if isSpring then spec.current else nil
+	if cur ~= nil and typeof(cur) == ts and not isReducedMotion(m.reducedMotion) then
+		Engine.snap(m, pack(tempArray, cur, ts))
+		m.hdr = ts == "Color3" and isHDRColor3(cur)
+		setNode(stateNode, cur, force)
+		applyGoal(stateNode, m, goal, force)
+	else
+		Engine.snap(m, tempArray)
+		if publish then
+			setNode(stateNode, goal, force)
+		end
+	end
+	if isSpring and spec.initialVelocity ~= nil and not isReducedMotion(m.reducedMotion) then
+		const iv: any = raw(spec.initialVelocity)
+		if typeof(iv) == ts then
+			if ts == "CFrame" then
+				packCFrameVelocity(tempArray, iv, m.value)
+			else
+				pack(tempArray, iv, ts)
+			end
+			setMotionVelocity(m, tempArray, false, stateNode)
+		end
+	end
+	if publish then
+		isolate(attachConfigEffects, stateNode, m, spec, initA, initB)
+	else
+		attachConfigEffects(stateNode, m, spec, initA, initB)
+	end
+	return m
+end
+const function createMotion(target: any, spec: PendingSpec): any
+	const initialVal = raw(target)
+	const ts = typeof(initialVal)
+	const stateNode: any = setmetatable(Graph.signal(initialVal), MotionStateMetatable)
+	if #pack(tempArray, initialVal, ts) == 0 then
+		if ts ~= "nil" then
+			error(`Cannot animate a {ts} value`, 3)
+		end
+		warn("[Flux] Animating a nil value; following the goal until an animatable value arrives")
+		PendingMotion[stateNode] = spec
+		stateNode:onDestroy(function()
+			PendingMotion[stateNode] = nil
+		end)
+	else
+		initMotion(stateNode, initialVal, ts, spec, false, nil)
+	end
+	if Graph.getOwner() then
+		Graph.cleanup(stateNode)
+	end
+	if isDynamic(target) then
+		local seenFirst = false
+		attachEffect(stateNode, function()
+			const goal: any, m = read(target), NodeToMotion[stateNode]
+			if m == nil then
+				const skip = not seenFirst and goal == nil
+				seenFirst = true
+				if not skip then
+					handlePendingGoal(stateNode, goal, false, false)
+				end
+				return
+			elseif not seenFirst then
+				seenFirst = true
+				if goal == m.lastGoal then
+					return
+				end
+			elseif spec.kind == TYPE_TWEEN and goal == m.lastGoal then
+				return
+			end
+			if typeof(goal) == m.typeString then
+				applyGoal(stateNode, m, goal)
+			end
+		end)
+	end
+	return stateNode
 end
 
-local MotionModule = {
-	Color = Color,
+const MotionModule = {
 	--- @ignore
 	Easing = Easing,
 	--- @ignore
@@ -1520,22 +1356,36 @@ local MotionModule = {
 	--- @ignore
 	NodeToMotion = NodeToMotion,
 	--[[
-	Advances every active [spring](https://flux.kohl.gg/guide/motion/spring) and
-	[tween](https://flux.kohl.gg/guide/motion/tween) by `dt` seconds (or the time since the last step). Wired to
-	`RunService` automatically in Roblox, so you only call this in tests (`Flux.Motion.step(1 / 60)`).
+	Advances active [`Flux.spring`](https://flux.kohl.gg/guide/motion/spring) and
+	[`Flux.tween`](https://flux.kohl.gg/guide/motion/tween) nodes (`Flux.Motion`).
 
 	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#full-engine-tests-in-ci)
 	]]
-	step = Engine.step,
+	Motion = table.freeze({
+		--[[
+		Advances every active [spring](https://flux.kohl.gg/guide/motion/spring) and
+		[tween](https://flux.kohl.gg/guide/motion/tween) by `dt` seconds (or the elapsed time since the previous step).
+		Springs step with a numerically stable analytical matrix across extreme damping ratios and time steps, and each
+		tween tracks its own relative elapsed time rather than a shared global clock epoch. Wired to `RunService`
+		automatically in Roblox, so call this directly only in tests (`Flux.Motion.step(1 / 60)`).
+
+		[Open Documentation](https://flux.kohl.gg/guide/tips/testing#full-engine-tests-in-ci)
+		]]
+		step = Engine.step,
+	}),
+	--- @ignore
+	_internal = table.freeze({ hasActive = Engine.hasActive, setWake = Engine.setWake }),
 }
 
 --[[
-Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that animates toward `target` using an analytic harmonic
-oscillator (`frequency` in Hz and `damping` ratio both default to `1` and may be reactive). Retargets preserve current
-velocity.
+Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that animates toward `target` using a numerically stable
+analytical harmonic oscillator across extreme damping ratios and time steps (`frequency` in Hz and `damping` ratio both
+default to `1` and may be reactive). Retargets preserve current velocity, and non-finite goal components are guarded
+against producing `NaN`. Pass `reducedMotion = false` to opt out of `Flags.reducedMotion` and
+`Responsive.reducedMotion`, or `true` to snap retargets immediately.
 
 ```luau
-local size = Flux.spring(function() return if open() then 300 else 0 end, 4)
+const size = Flux.spring(function() return if open() then 300 else 0 end, 4)
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring#basic-usage)
@@ -1544,146 +1394,30 @@ function MotionModule.spring<A>(
 	target: A,
 	frequency: Reactive<number>?,
 	damping: Reactive<number>?,
-	initialVelocity: any?
+	initialVelocity: Reactive<Unwrap<A>>?,
+	reducedMotion: boolean?
 ): Spring<Unwrap<A>>
-	local initialVal = raw(target)
-	local initFreq, initDamp = raw(frequency), raw(damping)
-	local typeStr = typeof(initialVal)
-	local fallback = packOrFallback(target, initialVal, typeStr)
-	if fallback ~= nil then
-		return fallback
-	end
-
-	local stateNode = Graph.signal(initialVal)
-	local spring = Engine.newSpring(#tempArray, typeStr, stateNode, initFreq, initDamp)
-	if typeStr == "Color3" then
-		syncColorHdr(spring, initialVal, false)
-	end
-	register(stateNode, spring)
-	Engine.snap(spring, tempArray)
-	if initialVelocity ~= nil then
-		local initVel: any = raw(initialVelocity)
-		if typeof(initVel) == typeStr then
-			if typeStr == "CFrame" then
-				packCFrameVelocity(tempArray, initVel, spring.value)
-			else
-				pack(tempArray, initVel, typeStr)
-			end
-			Engine.setVelocity(spring, tempArray)
-		end
-	end
-
-	if isDynamic(frequency) or isDynamic(damping) then
-		local lastFreq, lastDamp = initFreq, initDamp
-		attachEffect(stateNode, function()
-			local f, d = read(frequency), read(damping)
-			if f == lastFreq and d == lastDamp then
-				return
-			end
-			lastFreq, lastDamp = f, d
-			local wasActive = activeSprings[spring] ~= nil
-			Engine.setupSpring(spring, f, d)
-			if not wasActive then
-				activeSprings[spring] = nil
-			end
-		end)
-	end
-
-	if isDynamic(target) then
-		local seenFirst = false
-		attachEffect(stateNode, function()
-			local goal: any = read(target)
-			if not seenFirst then
-				seenFirst = true
-				if goal == initialVal :: any then
-					return
-				end
-			end
-			if typeof(goal) == typeStr then
-				if typeStr == "Color3" then
-					syncColorHdr(spring, goal, true)
-				end
-				Engine.setTarget(spring, pack(tempArray, goal, typeStr))
-			end
-		end)
-	end
-
-	local motionNode: any = setmetatable(stateNode, MotionStateMetatable)
-	return motionNode
+	return createMotion(target, {
+		kind = TYPE_SPRING,
+		frequency = frequency,
+		damping = damping,
+		initialVelocity = initialVelocity,
+		reducedMotion = reducedMotion,
+	})
 end
 
 --[[
 Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that eases toward `target` over a
-[`TweenInfo`](https://create.roblox.com/docs/reference/engine/datatypes/TweenInfo) curve. When starting from rest or
-between repeats, `DelayTime` is honored; retargeting an active tween restarts immediately without waiting for
-`DelayTime`.
+[`TweenInfo`](https://create.roblox.com/docs/reference/engine/datatypes/TweenInfo) or `TweenConfig` curve. Each tween
+tracks its own relative elapsed time instead of a shared global clock epoch. `DelayTime` (with non-finite or negative
+values sanitized to `0`) applies when starting from rest or between repeats; retargeting an active tween restarts
+immediately without waiting for `DelayTime`.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/tween#basic-usage)
 ]]
 function MotionModule.tween<A>(target: A, tweenInfo: Reactive<TweenInfo | TweenConfig>?): Tween<Unwrap<A>>
-	local initialVal = raw(target)
-	local initRawInfo = raw(tweenInfo)
-	local typeStr = typeof(initialVal)
-	local fallback = packOrFallback(target, initialVal, typeStr)
-	if fallback ~= nil then
-		return fallback
-	end
-
-	local stateNode = Graph.signal(initialVal)
-	local tween = Engine.newTween(#tempArray, typeStr, stateNode, initRawInfo)
-	if typeStr == "Color3" then
-		syncColorHdr(tween, initialVal, false)
-		tween.startHdr = tween.hdr
-	end
-	register(stateNode, tween)
-	Engine.snap(tween, tempArray)
-
-	if isDynamic(tweenInfo) then
-		local lastRawInfo = initRawInfo
-		attachEffect(stateNode, function()
-			local rawInfo = read(tweenInfo)
-			if rawInfo == lastRawInfo then
-				return
-			end
-			lastRawInfo = rawInfo
-			local normalized = normalizeTweenInfo(rawInfo)
-			if not sameTweenInfo(tween.info, normalized) then
-				local wasActive = activeTweens[tween] ~= nil
-				Engine.setupTween(tween, normalized)
-				if wasActive then
-					tween.startTime = Engine.now
-				else
-					activeTweens[tween] = nil
-				end
-			end
-		end)
-	end
-
-	if isDynamic(target) then
-		local seenFirst = false
-		local lastGoal: any = initialVal
-		attachEffect(stateNode, function()
-			local goal: any = read(target)
-			if not seenFirst then
-				seenFirst = true
-				if goal == initialVal :: any then
-					return
-				end
-			elseif goal == lastGoal then
-				return
-			end
-			if typeof(goal) == typeStr then
-				lastGoal = goal
-				if typeStr == "Color3" then
-					syncColorHdr(tween, goal, true)
-				end
-				Engine.setTarget(tween, pack(tempArray, goal, typeStr))
-			end
-		end)
-	end
-
-	local motionNode: any = setmetatable(stateNode, MotionStateMetatable)
-	return motionNode
+	return createMotion(target, { kind = TYPE_TWEEN, tweenInfo = tweenInfo })
 end
-
+graphRegister(MotionStateMetatable, Graph._internal.Node.Destroy)
+table.freeze(MotionStateMetatable)
 return table.freeze(MotionModule)
