@@ -1,0 +1,6 @@
+interface:
+  display_name: "Flux Reactive UI"
+  short_description: "Flux 0.6.0+ high-performance reactivity, Sync replication, Roblox UI, motion, layout, virtual-time testing, FluxPrimitives, and FluxInspect"
+  default_prompt: "Use $flux to build, optimize, review, migrate, or test Flux 0.6.0+ UI, components (Flux.own/prop/splitOwn), hot-path createSignal/createMemo, Flux.Sync state, motion, FluxPrimitives, and FluxInspect in --!strict Luau."
+policy:
+  allow_implicit_invocation: true
