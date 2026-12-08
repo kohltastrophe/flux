@@ -10,14 +10,14 @@ sidebar_position: 7
 `Flux.context(default)` passes shared values (themes, services, or active user state) down a [component](/guide/concepts/components) tree without threading props through every intermediate function.
 
 ```luau
-local ThemeContext = Flux.context({
+const ThemeContext = Flux.context({
 	background = Color3.fromRGB(20, 20, 24),
 	text = Color3.fromRGB(235, 235, 235),
 	accent = Color3.fromRGB(120, 170, 255),
 })
 
-local function ThemedButton(label: string)
-	local theme = ThemeContext:get()
+const function ThemedButton(label: string)
+	const theme = ThemeContext:get()
 	return Flux.new "TextButton" {
 		BackgroundColor3 = theme.accent,
 		TextColor3 = theme.text,
@@ -25,7 +25,7 @@ local function ThemedButton(label: string)
 	}
 end
 
-local button = ThemeContext:provide({
+const button = ThemeContext:provide({
 	background = Color3.fromRGB(40, 20, 60),
 	text = Color3.fromRGB(255, 235, 245),
 	accent = Color3.fromRGB(255, 120, 200),
@@ -36,20 +36,20 @@ end)
 
 ## Creating a Context
 
-Call `Flux.context(default)` with a fallback value returned whenever no `provide` is active. The context value can be a plain table, a primitive, a [Signal](/guide/concepts/signals), or a [Store](/guide/concepts/stores).
+Call `Flux.context(default)` with a fallback value returned whenever no `provide` is active. The returned `Context<T>` handle is frozen (`table.freeze`). The context value itself can be a plain table, a primitive, a [Signal](/guide/concepts/signals), or a [Store](/guide/concepts/stores).
 
 ## Providing and Reading
 
 - **`context:provide(value, fn)`** runs `fn` with this context set to `value`, restores the previous value when `fn` returns (or throws), and returns `fn()`'s return value.
 - **`context:get()`** returns the value from the innermost active `provide`, or `context.default` if none is active.
 
-Every [Computed](/guide/concepts/computeds), [Effect](/guide/concepts/effects), [Scope](/guide/concepts/scopes), inline property getter, and event handler created inside `provide` **remembers the context values active where it was created**, so later re-runs and [`Flux.withOwner`](/guide/concepts/scopes#capturing-the-active-scope) calls keep reading that value. A pre-existing `Computed` node created outside `provide` keeps the context from its own creation site:
+Every [Computed](/guide/concepts/computeds), [Effect](/guide/concepts/effects), [Scope](/guide/concepts/scopes), conditional or list branch (`show`, `showKeyed`, `switch`, `presence`, `forKey`, `forValue`, `forIndex`), inline property getter, and event handler created inside `provide` **remembers the context values active where it was created**. Later re-runs and [`Flux.withOwner`](/guide/concepts/scopes#capturing-the-active-scope) calls keep reading that value. A pre-existing `Computed` or branch created outside `provide` keeps the context from its own creation site.
 
 ```luau
-local Theme = Flux.context("dark")
-local count = Flux.signal(0)
+const Theme = Flux.context("dark")
+const count = Flux.signal(0)
 
-local label = Theme:provide("light", function()
+const label = Theme:provide("light", function()
 	return Flux.new "TextLabel" {
 		-- Re-runs when `count` changes and still reads `"light"`
 		Text = function()
@@ -64,10 +64,10 @@ end)
 A context slot itself isn't a reactive node. Calling `provide` sets which value a subtree receives when it mounts. When the provided value needs to change over time, pass a [Signal](/guide/concepts/signals) or [Store](/guide/concepts/stores) as the context value:
 
 ```luau
-local AccentContext = Flux.context(Flux.signal(Color3.fromRGB(120, 170, 255)))
+const AccentContext = Flux.context(Flux.signal(Color3.fromRGB(120, 170, 255)))
 
-local function ActionButton()
-	local accent = AccentContext:get() -- Node<Color3>
+const function ActionButton()
+	const accent = AccentContext:get() -- Node<Color3>
 	return Flux.new "TextButton" {
 		BackgroundColor3 = accent, -- bound reactively
 		Text = "Confirm",
@@ -79,12 +79,12 @@ end
 
 Computeds, Effects, Scopes, and event handlers declared inside `Flux.new` or `Flux.edit` capture the active context automatically.
 
-When you register a callback **outside** Flux (such as a manual `RBXScriptSignal:Connect`, a `task.delay` timer, or a callback handed to a third-party module), wrap it with `Flux.bindContext(fn)` (or [`Flux.withOwner`](/guide/concepts/scopes#capturing-the-active-scope)) so it runs with the context active where it was wrapped:
+When you register a callback **outside** Flux (such as a manual `RBXScriptSignal:Connect`, a `task.delay` timer, or a callback handed to a third-party module), wrap it with `Flux.bindContext(fn)` or [`Flux.withOwner`](/guide/concepts/scopes#capturing-the-active-scope). That captures the context active at the wrap site. If you wrap a callback at root with no active `provide`, it isolates `fn` to context defaults even when called inside another `provide`.
 
 ```luau
-local onDelayedOpen = Flux.bindContext(function()
+const onDelayedOpen = Flux.bindContext(function()
 	-- Reads the ThemeContext value that was active when `onDelayedOpen` was created
-	local theme = ThemeContext:get()
+	const theme = ThemeContext:get()
 	openDialogWithTheme(theme)
 end)
 

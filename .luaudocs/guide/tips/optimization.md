@@ -26,15 +26,15 @@ Creating and destroying Roblox [`Instances`](https://create.roblox.com/docs/refe
 Every inline function passed to a property in `Flux.new` or `Flux.edit` creates an implicit [Computed](/guide/concepts/computeds). When multiple properties derive from the same calculation, hoist it into a single shared `Flux.computed` so the math runs once:
 
 ```luau
-local health = Flux.signal(50)
+const health = Flux.signal(50)
 
 -- Shared across both bindings: evaluates once per change
-local healthColor = Flux.computed(function()
+const healthColor = Flux.computed(function()
 	return if health() < 20 then Color3.new(1, 0, 0) else Color3.new(1, 1, 1)
 end)
 
-local healthBar = Flux.new "Frame" { BackgroundColor3 = healthColor }
-local healthLabel = Flux.new "TextLabel" { TextColor3 = healthColor }
+const healthBar = Flux.new "Frame" { BackgroundColor3 = healthColor }
+const healthLabel = Flux.new "TextLabel" { TextColor3 = healthColor }
 ```
 
 ## 4. Zero-Wrapper Fast Paths {#zero-wrapper-primitives}
@@ -43,15 +43,15 @@ In hot loops or high-frequency reactive graphs where you want to avoid metatable
 
 | Fast-Path API | Equivalent Object API |
 | :--- | :--- |
-| `local get, set = Flux.createSignal(v, eq?)` | `local s = Flux.signal(v, eq?)` (`set(v, force?)` returns `T`) |
-| `local get = Flux.createMemo(fn, eq?)` | `local c = Flux.computed(fn, eq?)` |
+| `const get, set = Flux.createSignal(v, eq?)` | `const s = Flux.signal(v, eq?)` (`set(v, force?)` returns `T`) |
+| `const get = Flux.createMemo(fn, eq?)` | `const c = Flux.computed(fn, eq?)` |
 | `Flux.createEffect(fn)` | `Flux.effect(fn)` (registered to the active [Scope](/guide/concepts/scopes)) |
-| `local get = Flux.getter(node)` | Extracts a direct `() -> T` closure from an existing Signal or Computed |
-| `local set = Flux.setter(node)` | Extracts a direct `(value: T, force: boolean?) -> T` closure from an existing Signal |
+| `const get = Flux.getter(node)` | Extracts a direct `() -> T` closure from an existing Signal or Computed |
+| `const set = Flux.setter(node)` | Extracts a direct `(value: T, force: boolean?) -> T` closure from an existing Signal |
 
 ```luau
-local getCount, setCount = Flux.createSignal(0)
-local getDoubled = Flux.createMemo(function()
+const getCount, setCount = Flux.createSignal(0)
+const getDoubled = Flux.createMemo(function()
 	return getCount() * 2
 end)
 
@@ -79,7 +79,7 @@ When a [Computed](/guide/concepts/computeds) has active downstream observers (su
 Roblox value types (`Vector3`, `Color3`, `UDim2`) compare by value automatically, whereas tables compare by reference. When a Signal or Computed produces a fresh table each time, pass a custom `equals` comparator to stop propagation when the contents haven't changed:
 
 ```luau
-local pos = Flux.computed(function()
+const pos = Flux.computed(function()
 	return { x = math.floor(rawX()), y = math.floor(rawY()) }
 end, function(a, b)
 	return a.x == b.x and a.y == b.y

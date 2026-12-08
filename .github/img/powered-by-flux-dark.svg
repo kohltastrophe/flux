@@ -1,0 +1,20 @@
+<svg width="168" height="40" viewBox="0 0 168 40" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Powered by Flux">
+  <defs>
+    <linearGradient id="flux">
+      <stop offset="0" stop-color="#d8f" stop-opacity=".6"/>
+      <stop offset=".25" stop-color="#d8f" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#f08"/>
+      <stop offset=".75" stop-color="#f80"/>
+      <stop offset=".75" stop-color="#d8f" stop-opacity="0"/>
+      <stop offset="1" stop-color="#d8f" stop-opacity=".6"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .font { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  </style>
+  <rect width="168" height="40" rx="20" fill="#171a22"/>
+  <g transform="translate(12.375 7.4) scale(4.2)">
+    <path stroke="url(#flux)" stroke-width=".75" d="M2 3a1 1 0 1 0 1 1V2a1 1 0 1 1 1 1z"/>
+  </g>
+  <text x="42.5" y="25" class="font" font-size="14" font-weight="500"><tspan fill="#969ba6">Powered by</tspan><tspan dx="4" fill="#e9eaee" font-weight="700">Flux</tspan></text>
+</svg>

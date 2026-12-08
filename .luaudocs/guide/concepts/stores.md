@@ -10,7 +10,7 @@ sidebar_position: 6
 While a [Signal](/guide/concepts/signals) tracks a single value as a unit, **`Flux.store`** wraps a nested table in a deep proxy that tracks each read key, nested sub-table, and array length independently.
 
 ```luau
-local state = Flux.store({
+const state = Flux.store({
 	player = {
 		name = "Guest",
 		health = 100,
@@ -41,21 +41,21 @@ Iterating over a store (`for k, v in store.list do`) or reading `#store.list` su
 > Luau's `table.*` library (`insert`, `remove`, `concat`, `sort`, `find`, `move`, `unpack`, `clone`, `clear`), `pairs()`, and `ipairs()` bypass proxy metatables. Iterate with generalized `for k, v in store.list do`, mutate store arrays with `Flux.Store.insert(arr, [pos,] value)`, `Flux.Store.remove(arr, pos?)`, and `Flux.Store.move`, and unwrap via `Flux.Store.unwrap` before calling `table.concat` or `HttpService:JSONEncode`:
 
 ```luau
-local Store = Flux.Store
+const Store = Flux.Store
 
 Flux.effect(function()
-	local count = #state.player.inventory -- subscribes to array changes
+	const count = #state.player.inventory -- subscribes to array changes
 	print(`Items ({count}): {table.concat(Store.unwrap(state.player.inventory), ", ")}`)
 end)
 
 Store.insert(state.player.inventory, "Potion") -- appends and notifies
 Store.move(state.player.inventory, 1, 3)       -- moves index 1 to 3 in one tracked step
-local last = Store.remove(state.player.inventory)
+const last = Store.remove(state.player.inventory)
 ```
 
 ## Reconciling Snapshots
 
-When a fresh snapshot arrives from a `RemoteEvent` or `DataStore`, assigning the whole table would fire every key. `Flux.Store.reconcile(target, snapshot, key?)` diffs `snapshot` into `target` in place, firing **only** the leaf nodes whose values changed and reusing unchanged nested proxies:
+When a fresh snapshot arrives from a `RemoteEvent` or `DataStore`, assigning the whole table would fire every key. `Flux.Store.reconcile(target, snapshot, key?)` diffs `snapshot` into `target` in place. It fires **only** the leaf nodes whose values changed and reuses unchanged nested proxies.
 
 ```luau
 -- Only `health` changed, so `name` and `settings.volume` observers stay asleep
@@ -76,7 +76,7 @@ Flux.Store.reconcile(leaderboardStore, serverSnapshot, "userId")
 Roblox APIs like `DataStoreService:SetAsync` or `HttpService:JSONEncode` expect raw tables rather than metatable proxies. Call `Flux.Store.unwrap(store)` for an untracked, plain-table view:
 
 ```luau
-local rawTable = Flux.Store.unwrap(state)
+const rawTable = Flux.Store.unwrap(state)
 PlayerDataStore:SetAsync(tostring(userId), rawTable)
 ```
 

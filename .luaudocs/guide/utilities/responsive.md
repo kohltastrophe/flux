@@ -7,7 +7,7 @@ sidebar_position: 1
 
 # Responsive
 
-`Flux.Responsive` exposes the screen, input device, and player accessibility settings as shared reactive [nodes](/guide/concepts/signals), ready to read or bind directly with zero setup:
+`Flux.Responsive` exposes the screen, input device, and player accessibility settings as shared reactive [nodes](/guide/concepts/signals), ready to read or bind directly with zero setup.
 
 ```luau
 Flux.new "ScreenGui" {
@@ -20,7 +20,7 @@ Flux.new "ScreenGui" {
 }
 ```
 
-All nodes listen live on the Roblox client and in **Studio edit mode** (so UI storybooks and Studio plugins react as you resize panes or switch input devices). On the server and in headless Luau, they hold static defaults (`1920×1080`, `"desktop"`, `"Medium"` display/text size, `"pc"`, `"keyboard"`, `reducedMotion = false`, and `preferredTransparency = 1`).
+All nodes listen live on the Roblox client and in **Studio edit mode** (so UI storybooks and Studio plugins react as you resize panes or switch input devices). Unobserved `:peek()` / `:get()` reads also refresh engine-backed values on demand without keeping idle connections alive, so early startup reads never stay stuck at initial `(1, 1)` viewport snapshots. On the server and in headless Luau, they hold static defaults (`1920×1080`, `"desktop"`, `"Medium"` display/text size, `"pc"`, `"keyboard"`, `reducedMotion = false`, and `preferredTransparency = 1`).
 
 For safe areas (the Roblox topbar, device notches, and rounded corners), configure Roblox's built-in [`ScreenGui.ScreenInsets`](https://create.roblox.com/docs/reference/engine/classes/ScreenGui#ScreenInsets) (`CoreUISafeInsets` or `DeviceSafeInsets`) and `ScreenGui.SafeAreaCompatibility`.
 
@@ -31,8 +31,8 @@ For safe areas (the Roblox topbar, device notches, and rounded corners), configu
 `Flux.Responsive.viewport` (`Node<Vector2>`) tracks `workspace.CurrentCamera.ViewportSize` live on the client and in Studio edit mode (defaulting to `1920×1080` on the server or headless CLI):
 
 ```luau
-local isPortrait = Flux.computed(function()
-	local vp = Flux.Responsive.viewport()
+const isPortrait = Flux.computed(function()
+	const vp = Flux.Responsive.viewport()
 	return vp.Y > vp.X
 end)
 ```
@@ -71,7 +71,7 @@ Flux.switch(Flux.Responsive.breakpoint)({
 
 ### Platform {#platform}
 
-`Flux.Responsive.platform` (`Node<"pc" | "mobile" | "console" | "vr">`) reflects the active device class on the client and in Studio edit mode, updating live if the player connects a keyboard and mouse or enters VR (`"pc"` on the server or headless CLI):
+`Flux.Responsive.platform` (`Node<"pc" | "mobile" | "console" | "vr">`) reflects the active device class on the client and in Studio edit mode (prioritizing VR and `GuiService:IsTenFootInterface()` console detection, and updating live if the player connects a keyboard and mouse or enters VR; `"pc"` on the server or headless CLI):
 
 ```luau
 Flux.new "TextButton" {
@@ -85,10 +85,10 @@ Flux.new "TextButton" {
 
 ### Input {#input}
 
-`Flux.Responsive.input` (`Node<"keyboard" | "touch" | "gamepad">`) tracks `UserInputService.PreferredInput` and `LastInputTypeChanged` live (mapping `Gamepad1`-`Gamepad8` and `MicroGamepad` to `"gamepad"`), switching automatically when the player picks up a controller, touches the screen, or reaches for the mouse and keyboard:
+`Flux.Responsive.input` (`Node<"keyboard" | "touch" | "gamepad">`) tracks `UserInputService.PreferredInput` live, falling back to `LastInputTypeChanged` when `PreferredInput` change signals aren't available (mapping `Gamepad1`-`Gamepad8` and `MicroGamepad` to `"gamepad"`). It switches automatically when the player picks up a controller, touches the screen, or reaches for the mouse and keyboard:
 
 ```luau
-local promptText = Flux.computed(function()
+const promptText = Flux.computed(function()
 	return if Flux.Responsive.input() == "gamepad" then "Press [A]" else "Click to Continue"
 end)
 ```
@@ -101,7 +101,7 @@ end)
 
 ### Reduced Motion {#reduced-motion}
 
-`Flux.Responsive.reducedMotion` (`Node<boolean>`) tracks [`GuiService.ReducedMotionEnabled`](https://create.roblox.com/docs/reference/engine/classes/GuiService#ReducedMotionEnabled). When `true`, prefer instant state changes or subtle opacity fades over large movement or scale animations.
+`Flux.Responsive.reducedMotion` (`Node<boolean>`) tracks [`GuiService.ReducedMotionEnabled`](https://create.roblox.com/docs/reference/engine/classes/GuiService#ReducedMotionEnabled). By default (`Flux.Flags.reducedMotion = true`), [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) automatically snap directly to their target when `reducedMotion()` is `true`; pass `reducedMotion = false` as the 5th argument to `Flux.spring` or in `TweenConfig` for subtle opacity fades that should remain animated.
 
 ### Preferred Transparency {#preferred-transparency}
 
@@ -117,7 +117,7 @@ Flux.new "Frame" {
 
 ## Configuration {#configuration}
 
-`Flux.Responsive.config` is a plain table read when `scale` and `breakpoint` first evaluate. Mutate it once at startup **before** reading `Flux.Responsive.scale` or `Flux.Responsive.breakpoint` to customize the default reference resolution, scale mode, clamps, or breakpoint widths:
+`Flux.Responsive.config` and `config.breakpoints` are reactive proxies, so mutating them updates `Flux.Responsive.scale`, `Flux.Responsive.breakpoint`, and derived nodes automatically whenever fields change (partial `breakpoints` tables keep default thresholds for omitted keys, assigning `nil` restores `{ phone = 600, tablet = 1024 }`, and numeric thresholds/clamps must be finite):
 
 ```luau
 Flux.Responsive.config.reference = Vector2.new(1280, 720)
@@ -129,17 +129,17 @@ Flux.Responsive.config.breakpoints = { phone = 700, tablet = 1100 }
 
 ### Per-Surface Overrides {#per-surface-overrides}
 
-Use `Flux.Responsive.scaleOf(partialConfig?)` and `Flux.Responsive.breakpointOf(partialConfig?)` to create derived nodes with custom thresholds or a custom `viewport` source (such as a `SurfaceGui` or Studio `DockWidgetPluginGui`):
+Use `Flux.Responsive.scaleOf(partialConfig?)` and `Flux.Responsive.breakpointOf(partialConfig?)` to create derived nodes with custom thresholds or a custom `viewport` source (such as a `SurfaceGui` or Studio `DockWidgetPluginGui`). All supplied `PartialConfig` fields (`reference`, `mode`, `min`, `max`, `breakpoints`) are validated on creation with the same finite-number rules as `Flux.Responsive.config`:
 
 ```luau
-local dockSize = Flux.property(dockWidget, "AbsoluteSize")
+const dockSize = Flux.property(dockWidget, "AbsoluteSize")
 
-local dockScale = Flux.Responsive.scaleOf({
+const dockScale = Flux.Responsive.scaleOf({
 	viewport = dockSize,
 	reference = Vector2.new(400, 600),
 })
 
-local dockBreakpoint = Flux.Responsive.breakpointOf({
+const dockBreakpoint = Flux.Responsive.breakpointOf({
 	viewport = dockSize,
 	breakpoints = { phone = 320, tablet = 480 },
 })

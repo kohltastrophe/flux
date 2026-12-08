@@ -10,13 +10,13 @@ sidebar_position: 8
 `Flux.async` runs yielding work (`DataStore` requests, HTTP fetches, `Players:GetNameFromUserIdAsync`) off the reactive graph and exposes its progress as four reactive nodes. If inputs change while a request is in flight, it discards stale responses automatically.
 
 ```luau
-local currentUserId = Flux.signal(1)
+const currentUserId = Flux.signal(1)
 
-local profile = Flux.async(currentUserId, function(userId)
+const profile = Flux.async(currentUserId, function(userId)
 	return Players:GetNameFromUserIdAsync(userId)
 end)
 
-local label = Flux.new "TextLabel" {
+const label = Flux.new "TextLabel" {
 	Text = function()
 		if profile.loading() then
 			return "Loading..."
@@ -38,7 +38,7 @@ Call `Flux.async(source, fetcher, initialValue?)` (or `Flux.async(fetcher, initi
 
 ```luau
 -- Multiple inputs: combine them in a getter source
-local leaderboard = Flux.async(
+const leaderboard = Flux.async(
 	function()
 		return { region = region(), page = page() }
 	end,
@@ -71,7 +71,7 @@ Each fetch increments an internal request ID. If `source` changes while an older
 - **`async:mutate(value)`** writes `value` directly to `.data`, sets `.state` to `"ready"`, clears `.error` and `.loading`, and invalidates any in-flight request so a slow response can't overwrite the optimistic update.
 
 ```luau
-local retryButton = Flux.new "TextButton" {
+const retryButton = Flux.new "TextButton" {
 	Text = "Retry",
 	Activated = function()
 		profile:refetch()

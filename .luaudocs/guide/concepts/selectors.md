@@ -12,16 +12,16 @@ In a 500-row list where one row is highlighted, having every row read `selectedI
 ```luau
 type Row = { id: number, label: string }
 
-local rows = Flux.signal({
+const rows = Flux.signal({
 	{ id = 1, label = "Sword" },
 	{ id = 2, label = "Shield" },
 	{ id = 3, label = "Potion" },
 } :: { Row })
 
-local selectedId = Flux.signal(1)
-local isSelected = Flux.selector(selectedId)
+const selectedId = Flux.signal(1)
+const isSelected = Flux.selector(selectedId)
 
-local list = Flux.new "Frame" {
+const list = Flux.new "Frame" {
 	Flux.list({ gap = 4 }),
 
 	Flux.forKey(
@@ -30,7 +30,7 @@ local list = Flux.new "Frame" {
 			return row.id
 		end,
 		function(index, row: Flux.Node<Row>)
-			local id = row:peek().id
+			const id = row:peek().id
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
 				Text = function()
@@ -52,14 +52,14 @@ local list = Flux.new "Frame" {
 
 ## Creating a Selector
 
-Call `Flux.selector(source, equals?)` where `source` is a reactive Node, a getter function `() -> S`, or a plain value. Leave a 1-argument `local isSelected = Flux.selector(selectedId)` unannotated so Luau infers the key type automatically. Created inside a [`Flux.scope`](/guide/concepts/scopes), the selector cleans up automatically when the scope is destroyed.
+Call `Flux.selector(source, equals?)` where `source` is a reactive Node, a getter function `() -> S`, or a plain value. Leave a 1-argument `const isSelected = Flux.selector(selectedId)` unannotated so Luau infers the key type automatically. Created inside a [`Flux.scope`](/guide/concepts/scopes), the selector cleans up automatically when the scope is destroyed.
 
 ## Reading a Selection
 
-Call `isSelected(key)` (or `isSelected:get(key)`) inside a [Computed](/guide/concepts/computeds), [Effect](/guide/concepts/effects), or property binding to subscribe **only** to whether `key` matches `source`:
+Call `isSelected(key)` (or `isSelected:get(key)`) inside a [Computed](/guide/concepts/computeds), [Effect](/guide/concepts/effects), or property binding to subscribe **only** to whether `key` matches `source`.
 
 ```luau
-local active = isSelected(42) -- true when selectedId() == 42
+const active = isSelected(42) -- true when selectedId() == 42
 ```
 
 Per-key boolean nodes allocate lazily when a key is read inside a reactive context and release automatically once no reaction observes that key. Calling `isSelected(key)` outside a reactive context runs a direct comparison with zero node allocation.
@@ -69,9 +69,9 @@ Per-key boolean nodes allocate lazily when a key is read inside a reactive conte
 Pass a custom `equals(sourceValue, key)` comparator as the second argument when selection is a predicate rather than `==`:
 
 ```luau
-local range = Flux.signal({ min = 2, max = 5 })
+const range = Flux.signal({ min = 2, max = 5 })
 
-local inRange = Flux.selector(range, function(value, key: number)
+const inRange = Flux.selector(range, function(value, key: number)
 	return key >= value.min and key <= value.max
 end)
 ```

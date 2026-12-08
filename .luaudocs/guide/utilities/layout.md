@@ -7,7 +7,7 @@ sidebar_position: 2
 
 # Layout
 
-Flux's layout helpers (`Flux.padding`, `Flux.corner`, `Flux.stroke`, `Flux.list`, `Flux.grid`, `Flux.flex`, `Flux.scale`, `Flux.gradient`, `Flux.aspectRatio`, `Flux.sizeConstraint`, `Flux.textSizeConstraint`) are concise, strictly typed wrappers that return standard Roblox layout and modifier instances directly inside a children table:
+Flux's layout helpers (`Flux.padding`, `Flux.corner`, `Flux.stroke`, `Flux.shadow`, `Flux.list`, `Flux.grid`, `Flux.flex`, `Flux.scale`, `Flux.gradient`, `Flux.aspectRatio`, `Flux.sizeConstraint`, `Flux.textSizeConstraint`) are concise, strictly typed wrappers that return standard Roblox layout and modifier instances directly inside a children table:
 
 ```luau
 Flux.new "Frame" {
@@ -44,7 +44,7 @@ end)
 
 ## `corner` {#corner}
 
-`Flux.corner(radius?)` returns a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/UICorner). Pass offset pixels, a `UDim`, or a per-corner table `{ topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right, radius }` (omitted corners fall back to `radius` or `8` px; omit the argument altogether for `8` px):
+`Flux.corner(radius?)` returns a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/UICorner). Pass offset pixels, a `UDim`, or a per-corner table `{ topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right, radius }` (omitted corners in a table fall back to `radius` or `0` px; omit the argument or pass `nil` for `8` px):
 
 ```luau
 Flux.corner()                          -- default 8 px rounding
@@ -66,6 +66,26 @@ Flux.stroke({
 	joins = "round",      -- "round" (default) | "bevel" | "miter"
 	position = "inner",   -- "outer" (default) | "center" | "inner"
 	offset = 0,           -- border offset in px or UDim
+	sizing = "fixed",     -- "fixed" (default) | "scaled" | Enum.StrokeSizingMode
+})
+```
+
+## `shadow` {#shadow}
+
+`Flux.shadow(config?)` returns a [`UIShadow`](https://create.roblox.com/docs/reference/engine/classes/UIShadow) with reactive shape, text, or inset shadow properties:
+
+```luau
+Flux.shadow({
+	blurRadius = 8,
+	color = Color3.new(0, 0, 0),
+	transparency = 0.35,
+	offset = Vector2.new(0, 2),
+	spread = 0,
+	mode = "shape",       -- "shape" (default) | "text" | Enum.ApplyShadowMode
+	inset = false,
+	showBehindParent = true,
+	zIndex = 1,
+	enabled = true,
 })
 ```
 
@@ -130,7 +150,7 @@ When you pass a table with `grow` or `shrink` and omit `mode`, `mode` defaults t
 `Flux.scale(scale?)` returns a [`UIScale`](https://create.roblox.com/docs/reference/engine/classes/UIScale) with `Scale` (`1` by default). Pass a static number or a reactive node/getter (`Flux.Reactive<number>`):
 
 ```luau
-local openScale = Flux.spring(function()
+const openScale = Flux.spring(function()
 	return if isOpen() then 1 else 0.9
 end, 4, 0.8)
 
@@ -143,7 +163,7 @@ Flux.new "Frame" {
 
 ## `gradient` {#gradient}
 
-`Flux.gradient(config?)` returns a [`UIGradient`](https://create.roblox.com/docs/reference/engine/classes/UIGradient). `color` and `transparency` accept a single value, an array of stops spread evenly from `0` to `1`, or a `ColorSequence` / `NumberSequence`:
+`Flux.gradient(config?)` returns a [`UIGradient`](https://create.roblox.com/docs/reference/engine/classes/UIGradient). `color` and `transparency` accept a single value, an array of stops spread evenly from `0` to `1`, a `{ ColorSequenceKeypoint }` / `{ NumberSequenceKeypoint }` keypoint array, or a `ColorSequence` / `NumberSequence`:
 
 ```luau
 Flux.gradient({
@@ -151,6 +171,9 @@ Flux.gradient({
 	transparency = { 0, 0.25 },
 	rotation = 45,
 	offset = Vector2.new(0, 0),
+	type = "linear",      -- "linear" | "radial" | "conical" | "elliptical" | Enum.GradientType
+	scale = 1,            -- reactive number (GradientScale)
+	tileMode = "clamp",   -- "clamp" | "repeat" | "mirror" | Enum.GradientTileMode
 	enabled = true,
 })
 ```

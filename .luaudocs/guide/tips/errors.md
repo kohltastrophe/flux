@@ -14,11 +14,11 @@ Unhandled errors inside reactive computations or async tasks can interrupt UI up
 `Flux.safe(tryFn, fallback, equals?)` wraps a computation in a self-healing reactive error boundary. It returns a [Computed](/guide/concepts/computeds) node that evaluates `tryFn`. If `tryFn` throws, it returns `fallback` (or calls `fallback(err, reset)` whenever `type(fallback) == "function"`):
 
 ```luau
-local HttpService = game:GetService("HttpService")
-local rawJson = Flux.signal('{"malformed JSON')
+const HttpService = game:GetService("HttpService")
+const rawJson = Flux.signal('{"malformed JSON')
 local retry: (() -> ())? = nil
 
-local parsed = Flux.safe(function()
+const parsed = Flux.safe(function()
 	return HttpService:JSONDecode(rawJson())
 end, function(err, reset)
 	warn("JSON parse failed:", err)
@@ -34,29 +34,29 @@ rawJson('{"ok": true}')
 print(parsed().ok) -- true
 ```
 
-Any reactive dependencies read before `tryFn` threw remain tracked, so updating `rawJson` re-runs `parsed` and recovers cleanly. When `tryFn` throws, Flux disposes any partial child scopes, effects, and cleanups created before the failure immediately prior to invoking `fallback`. Calling `reset()` forces `tryFn` to re-run even when no tracked signal changed (such as retrying a time-dependent or external check), while calling `reset` after `parsed` heals or is destroyed does nothing. The `fallback` handler itself runs **untracked** under the `safe` node's owner so fallback logging or recovery reads don't subscribe the computation to unintended dependencies.
+Any reactive dependencies read before `tryFn` threw remain tracked, so updating `rawJson` re-runs `parsed` and recovers cleanly. When `tryFn` throws, Flux disposes any partial child scopes, effects, and cleanups created before the failure immediately prior to invoking `fallback`. Calling `reset()` forces `tryFn` to re-run even when no tracked signal changed (such as retrying a time-dependent or external check), while calling `reset` after `parsed` heals or is destroyed does nothing. Call `reset()` only from events or deferred tasks; calling it synchronously inside `fallback` logs a warning. The `fallback` handler itself runs **untracked** under the `safe` node's owner so fallback logging or recovery reads don't subscribe the computation to unintended dependencies.
 
 ## Asynchronous Errors
 
 [`Flux.async`](/guide/concepts/async) runs its task inside `pcall` automatically. If the task throws, `.error` captures the error string and `.loading` settles to `false` without crashing the thread:
 
 ```luau
-local HttpService = game:GetService("HttpService")
-local userId = Flux.signal(123)
+const HttpService = game:GetService("HttpService")
+const userId = Flux.signal(123)
 
-local profile = Flux.async(userId, function(id)
-	local raw = HttpService:GetAsync(`https://api.example.com/users/{id}`)
+const profile = Flux.async(userId, function(id)
+	const raw = HttpService:GetAsync(`https://api.example.com/users/{id}`)
 	return HttpService:JSONDecode(raw)
 end)
 
-local statusLabel = Flux.new "TextLabel" {
+const statusLabel = Flux.new "TextLabel" {
 	Text = function()
 		if profile.error() then
 			return `Error: {profile.error()}`
 		elseif profile.loading() then
 			return "Loading..."
 		end
-		local data = profile.data()
+		const data = profile.data()
 		return if data and data.username then data.username else "No data"
 	end,
 }

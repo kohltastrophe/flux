@@ -10,12 +10,12 @@ sidebar_position: 3
 `Flux.Color` exposes the **Oklab perceptual color space** used by Flux animations as a standalone toolkit for lightening, saturating, blending, and checking contrast on [`Color3`](https://create.roblox.com/docs/reference/engine/datatypes/Color3) values.
 
 ```luau
-local Color = Flux.Color
-local brand = Color3.fromRGB(82, 120, 255)
+const Color = Flux.Color
+const brand = Color3.fromRGB(82, 120, 255)
 
-local hovered = Color.lighten(brand, 0.08)
-local pressed = Color.lighten(brand, -0.08) -- negative darkens
-local text = Color.readable(brand)
+const hovered = Color.lighten(brand, 0.08)
+const pressed = Color.lighten(brand, -0.08) -- negative darkens
+const text = Color.readable(brand)
 ```
 
 Manipulation and blending functions take and return standard `Color3` values mapped into the displayable sRGB gamut (`luminance` and `contrast` return numbers, and `Color.Oklab.*` works on `Vector3` coordinates).
@@ -32,20 +32,20 @@ Manipulation and blending functions take and return standard `Color3` values map
 Because Oklab is perceptually uniform, `Color.lighten(c, 0.08)` produces the same perceived step whether `c` is dark or light:
 
 ```luau
-local brand = Color3.fromRGB(82, 120, 255)
+const brand = Color3.fromRGB(82, 120, 255)
 
-local hovered = Color.lighten(brand, 0.08)
-local pressed = Color.lighten(brand, -0.08)
-local muted = Color.saturate(brand, -0.05)
-local accent = Color.rotateHue(brand, 180) -- complementary hue
+const hovered = Color.lighten(brand, 0.08)
+const pressed = Color.lighten(brand, -0.08)
+const muted = Color.saturate(brand, -0.05)
+const accent = Color.rotateHue(brand, 180) -- complementary hue
 ```
 
 ## Blending
 
-`Color.mix(a, b, t)` interpolates between `a` (`t = 0`) and `b` (`t = 1`) in Oklab with gamut clipping (`t` is unclamped, so values outside `[0, 1]` extrapolate while staying gamut-mapped; [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) travel the same Oklab path using unclipped `toRGB(lab, false)` per frame on `Color3` for speed):
+`Color.mix(a, b, t)` interpolates between `a` (`t = 0`) and `b` (`t = 1`) in Oklab with gamut clipping. `t` is unclamped, so values outside `[0, 1]` extrapolate while staying gamut-mapped. [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) travel the same Oklab path with gamut clipping on standard `[0, 1]` `Color3` animations, switching to unclipped `toRGB(lab, false)` only when HDR components (`< 0` or `> 1`) are present.
 
 ```luau
-local midpoint = Color.mix(Color3.new(1, 0, 0), Color3.new(0, 0, 1), 0.5)
+const midpoint = Color.mix(Color3.new(1, 0, 0), Color3.new(0, 0, 1), 0.5)
 ```
 
 ## Accessibility
@@ -61,7 +61,7 @@ Built on WCAG relative luminance:
 `Color.readable` defaults to black and white, or accepts custom dark and light brand tints:
 
 ```luau
-local label = Flux.new "TextLabel" {
+const label = Flux.new "TextLabel" {
 	BackgroundColor3 = brand,
 	TextColor3 = Color.readable(brand),
 }
@@ -69,14 +69,14 @@ local label = Flux.new "TextLabel" {
 
 ## Working in Oklab Directly
 
-To chain several transforms without converting `Color3` to and from Oklab at every step, use `Color.Oklab`, which operates on raw Oklab [`Vector3`](https://create.roblox.com/docs/reference/engine/datatypes/Vector3) values (`X` = lightness, `Y`/`Z` = `a`/`b` chroma axes):
+To chain several transforms without converting `Color3` to and from Oklab at every step, use `Color.Oklab`. It operates on raw Oklab [`Vector3`](https://create.roblox.com/docs/reference/engine/datatypes/Vector3) values (`X` = lightness, `Y`/`Z` = `a`/`b` chroma axes).
 
 ```luau
 local lab = Color.Oklab.fromRGB(brand)
 lab = Color.Oklab.lighten(lab, 0.1)
 lab = Color.Oklab.saturate(lab, 0.05)
 lab = Color.Oklab.rotateHue(lab, 20)
-local result = Color.Oklab.toRGB(lab)
+const result = Color.Oklab.toRGB(lab)
 ```
 
 `Color.Oklab` also includes `lighten`, `saturate`, `rotateHue`, `grayscale`, and `mix` directly on Oklab `Vector3` values, alongside the color-space converters:

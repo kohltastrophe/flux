@@ -14,8 +14,8 @@ Components in Flux are plain functions, state lives in standalone nodes, and [`F
 Because [Effects](/guide/concepts/effects) and property bindings batch their updates to the end of the frame, call `Flux.flush()` in synchronous unit tests to run all queued effects right away:
 
 ```luau
-local count = Flux.signal(0)
-local label = Flux.new "TextLabel" {
+const count = Flux.signal(0)
+const label = Flux.new "TextLabel" {
 	Text = function()
 		return `Count: {count()}`
 	end,
@@ -37,10 +37,10 @@ assert(label.Text == "Count: 5")
 In Roblox, `Flux.Clock` defaults to live mode and delegates to `os.clock()`, `workspace:GetServerTimeNow()`, `task.*`, and `RunService`; in Roblox tests, switch to manual mode with `Flux.Clock.manual(true)` so time advances only when you call `Flux.Clock.step(seconds)`. Outside Roblox, `Flux.Clock` defaults to manual virtual time right away (call `Flux.Clock.manual(false)` to opt into live `os.clock()`, `os.time()`, and synchronous `Clock.defer` outside Roblox):
 
 ```luau
-local Clock = Flux.Clock
+const Clock = Flux.Clock
 Clock.manual(true)
 
-local x = Flux.spring(0, 4, 1)
+const x = Flux.spring(0, 4, 1)
 x(100)
 
 -- Advance 0.5 seconds in 1/60s frames (steps springs, tweens, timers, and flushes effects)
@@ -65,11 +65,12 @@ Clock.reset() -- clear any pending timers, waits, and deferred tasks between tes
 | **`Clock.defer(fn, ...)`** | Defers `fn` to the end of the current resumption cycle (`task.defer` live, running synchronously when no `task` scheduler exists). |
 | **`Clock.cancel(thread)`** | Cancels a thread scheduled with `Clock.delay`, `Clock.defer`, or `Clock.wait`. |
 | **`Clock.connect(phase, fn)`** | Connects `fn(dt)` to `"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`. |
+| **`Clock.slot()`** | Creates a single-slot timer handle (`{ defer, delay, cancel, active, Destroy }`) that cancels any prior pending callback on reuse, `slot:Destroy()`, or owning-scope disposal. |
 | **`Clock.manual(enabled)`** | Switches between the live clock (`false`, default in Roblox) and the manual virtual clock (`true`, default outside Roblox). |
 | **`Clock.isManual()`** | Returns `true` when the clock is in manual mode. |
-| **`Clock.step(seconds, frameLength?)`** | Advances manual time by `seconds` in slices of at most `frameLength` (default `1/60`). |
-| **`Clock.drain()`** | Runs all pending `Clock.defer` callbacks immediately in FIFO order. |
-| **`Clock.reset()`** | Cancels all pending manual timers, waits, deferred calls, and manual frame listeners between tests while preserving live listeners connected outside manual mode. |
+| **`Clock.step(seconds, frameLength?)`** | Advances manual time by `seconds` in slices of at most `frameLength` (default `1/60`; errors if called re-entrantly or in live mode). |
+| **`Clock.drain()`** | Runs all pending `Clock.defer` callbacks immediately in FIFO order (errors after `10,000` calls to prevent runaway loops). |
+| **`Clock.reset()`** | Cancels all pending manual timers, waits, deferred calls, and manual frame listeners between tests while preserving `Clock.now()`'s virtual timestamp and live listeners connected outside manual mode. |
 
 Each manual frame of `dt` seconds executes in engine order:
 1. Advances `now` by `dt` and wakes due `delay` and `wait` threads in deadline order.
@@ -85,9 +86,9 @@ To advance springs and tweens in isolation without stepping timers or `Clock` li
 Wrap each test body in [`Flux.scope`](/guide/concepts/scopes) and destroy the scope at the end of the test so effects, animations, and instances never leak between test cases:
 
 ```luau
-local scope = Flux.scope(function()
-	local count = Flux.signal(0)
-	local doubled = Flux.computed(function()
+const scope = Flux.scope(function()
+	const count = Flux.signal(0)
+	const doubled = Flux.computed(function()
 		return count() * 2
 	end)
 
@@ -101,6 +102,6 @@ scope:Destroy()
 
 ## Headless & Full-Engine Tests in CI {#full-engine-tests-in-ci}
 
-The top-level `Flux` package loads directly in standalone `luau` without synthetic Roblox datatype stubs. Signals, stores, control flow, `Flux.Clock`, `Flux.Responsive` defaults, `Flux.Color.Oklab` `vector` helpers, and `number` or `vector` springs and tweens (with plain config tables) run natively on the VM. `Flux.Color` `Color3` helpers, Roblox datatype animations (`UDim2`, `CFrame`, `Rect`, `Color3`, sequences), `Layout` builders, `Interact` helpers, and `Instance` trees require Roblox or [`sert`](https://github.com/kohltastrophe/sert)'s headless test environment.
+The top-level `Flux` package loads directly in standalone `luau` without synthetic Roblox datatype stubs. Signals, stores, control flow, `Flux.Clock`, `Flux.Responsive` defaults, `Flux.Color.Oklab` `vector` helpers, and `number` or `vector` springs and tweens (with plain config tables) run natively on the VM. `Flux.Compat` exposes a read-only 18-key cross-runtime datatype facade (16 Roblox constructors/enums including `Content`, plus `isRoblox` and `typeof`). `Flux.Color` `Color3` helpers, Roblox datatype animations (`UDim2`, `CFrame`, `Rect`, `Color3`, sequences), `Layout` builders, and `Instance` trees require Roblox or [`sert`](https://github.com/kohltastrophe/sert)'s headless test environment.
 
 For tests that create Roblox `Instance`s or exercise engine services (`CollectionService`, input, and layout geometry), build a test place with [Rojo](https://rojo.space/) and run the suite in Roblox Studio or in CI via the [Open Cloud Luau Execution API](https://create.roblox.com/docs/cloud/guides/luau-execution).

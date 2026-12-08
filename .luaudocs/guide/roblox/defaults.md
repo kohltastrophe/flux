@@ -15,7 +15,7 @@ Your own properties always override these defaults, and [`Flux.edit`](/guide/rob
 
 | Class | Overrides Applied by `Flux.new` |
 | :--- | :--- |
-| **`Part`** | `Anchored = true`, `Material = Enum.Material.SmoothPlastic`, `Size = vector.create(1, 1, 1)` |
+| **`Part`** | `Anchored = true`, `Material = Enum.Material.SmoothPlastic`, `Size = Vector3.new(1, 1, 1)` |
 | **`ScreenGui`**, **`BillboardGui`** | `ResetOnSpawn = false`, `ZIndexBehavior = Enum.ZIndexBehavior.Sibling` |
 | **`SurfaceGui`** | `ResetOnSpawn = false`, `ZIndexBehavior = Enum.ZIndexBehavior.Sibling`, `PixelsPerStud = 50`, `SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud` |
 | **`Frame`**, **`ImageLabel`**, **`VideoFrame`**, **`ViewportFrame`** | `BackgroundColor3 = Color3.new(1, 1, 1)`, `BorderColor3 = Color3.new(0, 0, 0)`, `BorderSizePixel = 0` |
@@ -26,15 +26,18 @@ Your own properties always override these defaults, and [`Flux.edit`](/guide/rob
 | **`TextButton`** | Same as `TextLabel` + `AutoButtonColor = false` |
 | **`UIListLayout`**, **`UIGridLayout`**, **`UITableLayout`**, **`UIPageLayout`** | `SortOrder = Enum.SortOrder.LayoutOrder` |
 
-The authoritative table lives in [`src/Edit.luau`](https://github.com/kohltastrophe/flux/blob/main/src/Edit.luau).
+Supplying `FontFace` skips applying the default `Font`, and supplying `Font` skips `FontFace` if customized in `Flux.Defaults`. The authoritative table lives in [`src/Edit.luau`](https://github.com/kohltastrophe/flux/blob/main/src/Edit.luau).
 
-## Disabling Defaults
+## Disabling Defaults & Feature Flags {#disabling-defaults}
 
-Set `Flux.Flags.defaults = false` at startup to disable all property overrides in `Flux.Defaults` globally (including `AutoButtonColor = false` on `TextButton` and `ImageButton`), yielding pure Roblox engine defaults:
+`Flux.Flags` exposes global runtime feature flags (configure at startup before mounting UI):
 
 ```luau
-Flux.Flags.defaults = false
+Flux.Flags.defaults = false       -- disable Flux.Defaults class overrides globally
+Flux.Flags.reducedMotion = false  -- disable automatic spring/tween snapping under Responsive.reducedMotion
 ```
+
+Setting `Flux.Flags.defaults = false` disables all property overrides in `Flux.Defaults` (including `AutoButtonColor = false` on `TextButton` and `ImageButton`), yielding pure Roblox engine defaults. `Flux.Flags.reducedMotion` defaults to `true` so [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) snap to their goal whenever [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled (individual springs can opt out via their 5th `reducedMotion = false` argument, and tweens via `TweenConfig.reducedMotion = false`).
 
 ## Customizing Defaults
 

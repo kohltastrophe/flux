@@ -22,12 +22,12 @@ Place the returned node at a numeric index inside [`Flux.new`](/guide/roblox/cre
 `Flux.forValue` caches each mapped subtree by its **item value**. When an array is sorted or an item shifts position, its Instance stays mounted and its `index` node updates in place:
 
 ```luau
-local players = Flux.signal({
+const players = Flux.signal({
 	{ id = 1, name = "Kohl" },
 	{ id = 2, name = "Geed" },
 })
 
-local list = Flux.new "Frame" {
+const list = Flux.new "Frame" {
 	Flux.list({ gap = 4 }),
 
 	Flux.forValue(players, function(index, player)
@@ -49,12 +49,12 @@ When a server snapshot or immutable update replaces `{ id = 1, score = 10 }` wit
 ```luau
 type Entry = { userId: number, name: string, score: number }
 
-local leaderboard = Flux.signal({
+const leaderboard = Flux.signal({
 	{ userId = 101, name = "Kohl", score = 40 },
 	{ userId = 202, name = "Geed", score = 35 },
 } :: { Entry })
 
-local board = Flux.new "Frame" {
+const board = Flux.new "Frame" {
 	Flux.list({ gap = 4 }),
 
 	Flux.forKey(
@@ -67,7 +67,7 @@ local board = Flux.new "Frame" {
 				LayoutOrder = index,
 				Size = UDim2.new(1, 0, 0, 30),
 				Text = function()
-					local current = entry()
+					const current = entry()
 					return `#{index()} {current.name}: {current.score}`
 				end,
 			}
@@ -80,12 +80,12 @@ Keys returned by `keyOf` must be unique across the list. If `keyOf(item)` return
 
 ## `Flux.forIndex` (Keyed by Index)
 
-`Flux.forIndex` caches each mapped subtree by its **numeric slot**. When the item at index `1` changes, the Instance at slot `1` stays mounted and its `item` node updates:
+`Flux.forIndex` caches each mapped subtree by its **numeric slot**. When the item at index `1` changes, the Instance at slot `1` stays mounted and its `item` node updates.
 
 ```luau
-local tags = Flux.signal({ "Admin", "VIP", "Tester" })
+const tags = Flux.signal({ "Admin", "VIP", "Tester" })
 
-local tagList = Flux.new "Frame" {
+const tagList = Flux.new "Frame" {
 	Flux.list({ gap = 4 }),
 
 	Flux.forIndex(tags, function(index, tag)
@@ -98,16 +98,16 @@ local tagList = Flux.new "Frame" {
 }
 ```
 
-All three mappers run their callback untracked once per entry and destroy that entry's child scope when the item, key, or slot leaves the array. For `O(1)` single-item selection across a mapped list, pair mapping with [`Flux.selector`](/guide/concepts/selectors).
+All three mappers run their callback untracked once per entry and destroy that entry's child scope (plus any returned `Instance` outside that scope) when the item, key, or slot leaves the array. Non-Instance values or plain tables returned by `fn` are never auto-disposed. For `O(1)` single-item selection across a mapped list, pair mapping with [`Flux.selector`](/guide/concepts/selectors).
 
 ## Empty-List Fallback
 
-Pass an optional trailing `fallback` function (`() -> F`) to render placeholder content whenever `list` is an empty table (`{}`):
+Pass an optional trailing `fallback` function (`() -> F`) to render placeholder content whenever `list` is an empty table (`{}`) or `nil`:
 
 ```luau
-local items = Flux.signal({} :: { string })
+const items = Flux.signal({} :: { string })
 
-local container = Flux.new "Frame" {
+const container = Flux.new "Frame" {
 	Flux.list({ gap = 4 }),
 
 	Flux.forIndex(items, function(_index, item)
@@ -118,4 +118,4 @@ local container = Flux.new "Frame" {
 }
 ```
 
-`fallback` runs untracked inside its own child [Scope](/guide/concepts/scopes) when `list` becomes empty and stays cached across repeated empty updates. As soon as items arrive or `list` is no longer a table, Flux disposes the fallback scope automatically and swaps in the mapped elements.
+`fallback` runs untracked inside its own child [Scope](/guide/concepts/scopes) when `list` becomes empty or `nil` and stays cached across repeated empty updates. As soon as items arrive, Flux disposes the fallback scope automatically and swaps in the mapped elements.

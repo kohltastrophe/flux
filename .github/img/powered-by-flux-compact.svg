@@ -1,0 +1,31 @@
+<svg width="150" height="28" viewBox="0 0 150 28" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Powered by Flux">
+  <defs>
+    <clipPath id="clip">
+      <rect width="150" height="28" rx="6"/>
+    </clipPath>
+    <linearGradient id="panel" x1="106" y1="0" x2="150" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d9185a"/>
+      <stop offset="1" stop-color="#c44700"/>
+    </linearGradient>
+    <linearGradient id="flux">
+      <stop offset="0" stop-color="#d8f" stop-opacity=".6"/>
+      <stop offset=".25" stop-color="#d8f" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#f08"/>
+      <stop offset=".75" stop-color="#f80"/>
+      <stop offset=".75" stop-color="#d8f" stop-opacity="0"/>
+      <stop offset="1" stop-color="#d8f" stop-opacity=".6"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .font { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  </style>
+  <g clip-path="url(#clip)">
+    <rect width="107" height="28" fill="#171a22"/>
+    <rect x="106" width="44" height="28" fill="url(#panel)"/>
+  </g>
+  <g transform="translate(6.9 3.92) scale(3.36)">
+    <path stroke="url(#flux)" stroke-width=".75" d="M2 3a1 1 0 1 0 1 1V2a1 1 0 1 1 1 1z"/>
+  </g>
+  <text x="30.5" y="18.5" class="font" fill="#d4d8e2" font-size="12" font-weight="500">Powered by</text>
+  <text x="128" y="18.5" text-anchor="middle" class="font" fill="#ffffff" font-size="12" font-weight="700">Flux</text>
+</svg>

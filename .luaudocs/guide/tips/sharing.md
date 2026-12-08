@@ -14,7 +14,7 @@ In Flux, **reactivity is independent of the UI tree**. A [Signal](/guide/concept
 To share state between sibling components, create the Signal in their parent and pass it down as a prop:
 
 ```luau
-local function CounterDisplay(props: { count: Flux.Node<number> })
+const function CounterDisplay(props: { count: Flux.Node<number> })
 	return Flux.new "TextLabel" {
 		Size = UDim2.fromOffset(200, 50),
 		Text = function()
@@ -23,7 +23,7 @@ local function CounterDisplay(props: { count: Flux.Node<number> })
 	}
 end
 
-local function CounterControls(props: { count: Flux.State<number> })
+const function CounterControls(props: { count: Flux.State<number> })
 	return Flux.new "TextButton" {
 		Size = UDim2.fromOffset(200, 50),
 		Text = "Increment",
@@ -33,8 +33,8 @@ local function CounterControls(props: { count: Flux.State<number> })
 	}
 end
 
-local function App()
-	local sharedCount = Flux.signal(0)
+const function App()
+	const sharedCount = Flux.signal(0)
 
 	return Flux.new "Frame" {
 		Size = UDim2.fromScale(1, 1),
@@ -49,7 +49,7 @@ end
 When many components deep in a subtree need the same ambient value (such as a theme, active locale, or modal controller), use [`Flux.context`](/guide/concepts/context) instead of threading props through every intermediate layer:
 
 ```luau
-local ThemeContext = Flux.context("Dark")
+const ThemeContext = Flux.context("Dark")
 
 ThemeContext:provide("Light", function()
 	-- Any descendant created inside this block (including inside Computeds,
@@ -60,11 +60,11 @@ end)
 
 ## 3. Global State (`ModuleScript`s)
 
-Because Roblox caches [`ModuleScript`](https://create.roblox.com/docs/reference/engine/classes/ModuleScript) return values per Luau VM, global client state is just a `ModuleScript` that returns a Signal or [Store](/guide/concepts/stores):
+Because Roblox caches [`ModuleScript`](https://create.roblox.com/docs/reference/engine/classes/ModuleScript) return values per Luau VM, global client state can live in a `ModuleScript` that returns a Signal or [Store](/guide/concepts/stores).
 
 **`State/PlayerSettings.luau`**
 ```luau
-local Flux = require(ReplicatedStorage.Flux)
+const Flux = require(ReplicatedStorage.Flux)
 
 return Flux.store({
 	audio = {
@@ -79,10 +79,10 @@ return Flux.store({
 
 **`UI/MuteButton.luau`**
 ```luau
-local Flux = require(ReplicatedStorage.Flux)
-local settings = require(ReplicatedStorage.State.PlayerSettings)
+const Flux = require(ReplicatedStorage.Flux)
+const settings = require(ReplicatedStorage.State.PlayerSettings)
 
-local function MuteButton()
+const function MuteButton()
 	return Flux.new "TextButton" {
 		Text = function()
 			return if settings.audio.musicMuted then "Unmute" else "Mute"
@@ -101,9 +101,9 @@ To sync server state into a client Store over a `RemoteEvent`, pass each incomin
 When state is shared across a feature (like an inventory window or minigame) that should tear down completely when closed, create the state and UI inside a [Scope](/guide/concepts/scopes):
 
 ```luau
-local function InventorySystem()
-	local scope, ui = Flux.scope(function()
-		local selectedItem = Flux.signal(nil :: string?)
+const function InventorySystem()
+	const scope, ui = Flux.scope(function()
+		const selectedItem = Flux.signal(nil :: string?)
 
 		return Flux.new "Frame" {
 			Size = UDim2.fromScale(1, 1),
@@ -122,11 +122,11 @@ To subscribe an imperative callback to a `Node` outside the reactive graph, pass
 
 ```luau
 -- Derive a Node when listening to a Store field (or pass a Flux.signal directly)
-local masterVolume = Flux.computed(function()
+const masterVolume = Flux.computed(function()
 	return settings.audio.masterVolume
 end)
 
-local disconnect = Flux.listen(masterVolume, function(volume)
+const disconnect = Flux.listen(masterVolume, function(volume)
 	masterSoundGroup.Volume = volume
 end)
 
@@ -136,7 +136,7 @@ end)
 For synchronous, scope-owned reactions that also run on the initial flush (or receive `prevVolume`), pass a Node or getter function to [`Flux.on`](/guide/concepts/tracking#flux-on) inside [`Flux.effect`](/guide/concepts/effects):
 
 ```luau
-local effectNode = Flux.effect(Flux.on(function()
+const effectNode = Flux.effect(Flux.on(function()
 	return settings.audio.masterVolume
 end, function(volume, prevVolume)
 	masterSoundGroup.Volume = volume

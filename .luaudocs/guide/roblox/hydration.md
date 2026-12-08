@@ -10,8 +10,8 @@ sidebar_position: 2
 When you build UI layouts visually in Roblox Studio, **`Flux.edit(instance) { ... }`** hydrates existing [`Instances`](https://create.roblox.com/docs/reference/engine/classes/Instance) with reactive property bindings, event listeners, children, and deep selectors.
 
 ```luau
-local count = Flux.signal(0)
-local existingButton = hudFrame:WaitForChild("CounterButton") :: TextButton
+const count = Flux.signal(0)
+const existingButton = hudFrame:WaitForChild("CounterButton") :: TextButton
 
 Flux.edit(existingButton) {
 	BackgroundColor3 = Color3.fromRGB(45, 45, 50),
@@ -31,7 +31,7 @@ Flux.edit(existingButton) {
 - All bindings and event connections clean up automatically when `instance.Destroying` fires.
 - If you call `Flux.edit` inside a [`Flux.scope`](/guide/concepts/scopes), that scope also owns the bindings and disconnects them when `scope:Destroy()` runs (without destroying `instance` itself).
 
-## Prefix Keys & Special Directives
+## Prefix Keys & Special Directives {#prefix-keys-special-directives}
 
 Both `Flux.edit` and [`Flux.new`](/guide/roblox/creation) support grouped `__` directive tables (`__ATTR`, `__TAG`, `__EVENT`, `__REF`, `__CLEAN`), which type-check under `--!strict`, alongside bare `_`-prefixed **prefix keys** (`_Prop` in `--!strict`, plus `_attr_Name`, `_tag_Name`, `__attr_Name`, and `__tag_Name` in `--!nonstrict` or cast tables).
 
@@ -55,22 +55,28 @@ Flux.edit(character) {
 
 ### `__TAG` and `_tag_Name` (`CollectionService` Tags)
 
-Pass a dynamic tag name (or an array of static/reactive tag names) to `__TAG` under `--!strict`. In `--!nonstrict` files, prefix a tag name with `_tag_` to toggle it from a boolean, node, getter, or [`Flux.model`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) binding:
+Pass a tag string, a reactive tag-name source, a `{ TagName = booleanOrModel }` map, or an array combining them to `__TAG`. In `--!nonstrict` files, prefix a tag name with `_tag_` to toggle it from a boolean, node, getter, or [`Flux.model`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) binding:
 
 ```luau
-local statusTag = Flux.signal("Idle")
-local lowHealthTag = function(): string?
+const statusTag = Flux.signal("Idle")
+const isBoss = Flux.signal(true)
+const lowHealthTag = function(): string?
 	return if healthNode() < 25 then "LowHealth" else nil
 end
 
 Flux.edit(npcModel) {
-	__TAG = { "Enemy", statusTag, lowHealthTag },
+	__TAG = {
+		"Enemy",
+		statusTag,
+		lowHealthTag,
+		Boss = isBoss,
+	},
 }
 ```
 
 ```luau
 --!nonstrict
-local isBoss = Flux.signal(true)
+const isBoss = Flux.signal(true)
 
 Flux.edit(npcModel) {
 	_tag_Enemy = true,
@@ -81,7 +87,7 @@ Flux.edit(npcModel) {
 }
 ```
 
-Tags are reference-counted per instance so reactive tags never clobber static sibling tags. Setting an explicit initial `_tag_Name = false` (or falsy node/getter) on mount strips an unmanaged pre-existing tag on that instance.
+Tags are reference-counted per instance so reactive tags never clobber static sibling tags. Setting an explicit `TagName = false` or `_tag_Name = false` (or falsy node/getter) strips an unmanaged pre-existing tag on that instance.
 
 ### `_Prop`, `__EVENT`, `__attr_Name`, and `__tag_Name` (Change Listeners)
 
@@ -117,14 +123,14 @@ Flux.edit(existingTextBox) {
 -- __tag_Focused = function(hasTag) print("Focused tag:", hasTag) end,
 ```
 
-`__EVENT` only accepts change callbacks; passing a `Node` or `RBXScriptSignal` inside `__EVENT` throws an error. Connect `RBXScriptSignal` events (`Activated`, `FocusLost`, etc.) directly at the top level of the table. To two-way bind a property, attribute, or tag to a signal node, use [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) (`Text = Flux.model(textNode)`, `__ATTR = { Score = Flux.model(scoreNode) }`, or `_tag_Selected = Flux.model(selectedNode)`). To follow an instance property, attribute, or tag as a read-only node, use [`Flux.property(instance, key)`](/guide/concepts/signals#binding-from-an-instance-property).
+`__EVENT` only accepts change callbacks; passing a `Node` or `RBXScriptSignal` inside `__EVENT` throws an error. Connect `RBXScriptSignal` events (`Activated`, `FocusLost`, etc.) directly at the top level of the table. To two-way bind a property, attribute, or tag to a signal node, use [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) (`Text = Flux.model(textNode)`, `__ATTR = { Score = Flux.model(scoreNode) }`, or `__TAG = { Selected = Flux.model(selectedNode) }` / `_tag_Selected = Flux.model(selectedNode)`). To follow an instance property, attribute, or tag as a read-only node, use [`Flux.property(instance, key)`](/guide/concepts/signals#binding-from-an-instance-property).
 
 ### `__REF` (Instance Reference)
 
 Capture the target instance into a writable Node or pass it to a callback. Passing a signal node writes the instance on mount and leaves the node's value untouched on destroy. If a `__REF` callback returns a `Cleanable` (a connection, function, instance, or array), Flux ties that cleanup to the instance's lifetime:
 
 ```luau
-local frameRef = Flux.signal(nil :: Frame?)
+const frameRef = Flux.signal(nil :: Frame?)
 
 Flux.edit(existingFrame) {
 	__REF = frameRef,
@@ -159,8 +165,8 @@ Elements at numeric indices inside `Flux.edit` (or `Flux.new`) run in order:
 When hydrating a Studio hierarchy, place `Flux.Find` selectors at numeric indices to target children, descendants, or ancestors inline without separate `FindFirstChild` boilerplate:
 
 ```luau
-local Find = Flux.Find
-local isMuted = Flux.signal(false)
+const Find = Flux.Find
+const isMuted = Flux.signal(false)
 
 Flux.edit(settingsMenu) {
 	Visible = true,

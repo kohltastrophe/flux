@@ -1,44 +1,28 @@
-title = "Flux"
-description = "Reactive UI library for Luau."
-
 [source]
-entries = ["src"]
+exclude = [
+	"src/Frame.luau",
+	"src/Safe.luau",
+	"src/Type/Instances.luau",
+	"packages/primitives/src/Flux.luau",
+	"packages/primitives/src/InteractHit.luau",
+	"packages/primitives/src/PluginHost.luau",
+	"packages/primitives/src/Testing.luau",
+	"packages/inspect/src/Flux.luau",
+	"packages/inspect/src/Testing.luau",
+]
 
-[repo]
-url = "https://github.com/kohltastrophe/flux"
-# branch = "main"
+[source.entries]
+Flux = "src"
+FluxPrimitives = "packages/primitives/src"
+FluxInspect = "packages/inspect/src"
 
 [site]
 siteTitle = false
-logo = "/logo.svg"
-favicon = "/logo.svg"
+accent = "#e52b50"
+heroGradient = { light = ["#d95300", "#6d28d9"], dark = ["#f80", "#80f"] }
 ogImage = "/logo.png"
-# footer = { copyright = "© Flux" }
-
-# Navbar entries. Unset: Guide, API, and Changelog entries as applicable.
-# [[site.nav]]
-# text = "Guide"
-# link = "/guide/getting-started"
-# activeMatch = "^/guide/"            # routes marking the entry current, past its link
-
-# Extra head tags on every page (analytics, site verification).
-# [[site.head]]
-# tag = "script"
-# attrs = { defer = "true", src = "https://plausible.io/js/script.js", "data-domain" = "docs.example.com" }
-
-[api]
-includePrivate = false
-linkRobloxTypes = true
+socialLinks = [{ icon = "discord", link = "https://discord.gg/kohl" }]
 
 [docs]
-# Where the site lives (authored content + the generated machinery under it).
-# dir = ".luaudocs"
-# Published site URL: enables sitemap.xml and, for project pages
-# (user.github.io/repo/), the derived base path.
 url = "https://flux.kohl.gg"
 model = true
-# Pull README.md into the landing page (moonwave hide markers honored).
-# includeReadme = true
-# llms.txt + llms-full.txt in public/ (guides, then API pages), so AI tooling
-# reads the docs without scraping HTML. On by default.
-# llms = false
