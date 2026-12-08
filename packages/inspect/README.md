@@ -53,7 +53,7 @@ See the [`FluxInspect` API reference](https://flux.kohl.gg/api/FluxInspect) for 
 
 FluxInspect requires `Flux` (`0.6.0` or newer) beside it:
 
-- **Wally:** Add `FluxInspect = "kohltastrophe/flux-inspect@0.5.2"` and `Flux = "kohltastrophe/flux@0.5.2"` to `wally.toml`.
+- **Wally:** Add `FluxInspect = "kohltastrophe/flux-inspect@0.6.0"` and `Flux = "kohltastrophe/flux@0.6.0"` to `wally.toml`.
 - **pesde (Roblox):** Install the Wally packages directly:
   ```sh
   pesde add wally#kohltastrophe/flux

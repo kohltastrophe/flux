@@ -4,7 +4,7 @@ Three lockstep packages share one singleton (`Flux` / `FluxPrimitives.Flux` / `F
 
 ## Install
 
-- **Wally:** `Flux = "kohltastrophe/flux@0.5.2"`, `FluxPrimitives = "kohltastrophe/flux-primitives@0.5.2"`, `FluxInspect = "kohltastrophe/flux-inspect@0.5.2"`.
+- **Wally:** `Flux = "kohltastrophe/flux@0.6.0"`, `FluxPrimitives = "kohltastrophe/flux-primitives@0.6.0"`, `FluxInspect = "kohltastrophe/flux-inspect@0.6.0"`.
 - **pesde (Roblox):** `pesde add wally#kohltastrophe/flux`, `wally#kohltastrophe/flux-primitives`, `wally#kohltastrophe/flux-inspect`.
 
 ## Shared Conventions

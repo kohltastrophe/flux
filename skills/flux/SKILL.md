@@ -3,7 +3,7 @@ name: flux
 description: "Flux 0.6.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.5 to 0.6.x), or testing Luau UI with Flux (signal, computed, effect, createSignal, createMemo, createEffect, getter, setter, store, Sync, scope, new, edit, mount, portal, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
 license: MIT
 metadata:
-  version: "0.5.2"
+  version: "0.6.0"
   tags:
     - roblox
     - luau
