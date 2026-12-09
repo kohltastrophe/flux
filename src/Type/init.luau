@@ -39,8 +39,16 @@ or portal removal.
 export type Portal = { read __fluxPortal: true }
 
 --[[
-Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `__ATTR` attributes, and `__TAG`
-entries. Pass it to a property table entry; unwrap it with `Flux.modelNode`.
+Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean` for placement in
+a `Flux.new` or `Flux.edit` table.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
+]]
+export type Directive = { read __fluxDirective: true }
+
+--[[
+Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and
+`Flux.tag` entries. Pass it to a property table entry or directive; unwrap it with `Flux.modelNode`.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
@@ -90,24 +98,10 @@ Component schema marker returned by `Flux.prop(default)` that makes the key opti
 ]]
 export type DefaultProp<T> = { read __fluxDefault: T }
 
---- @ignore
-type NonChildDatatype =
-	string
-	| Color3
-	| Vector3
-	| UDim2
-	| UDim
-	| Vector2
-	| CFrame
-	| Rect
-	| Font
-	| TweenInfo
-	| BrickColor
-	| Content
-
 --[[
-Anything a property table accepts at a numeric index: a child Instance, a node yielding children, a portal, an init
-action run with the instance, or a nested property table flattened into its parent.
+Anything a property table accepts at a numeric index: a child Instance, a node yielding children, a portal, a
+directive (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), an init action run with the instance, or
+a nested property table flattened into its parent.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#creating-hierarchies-children)
 ]]
@@ -115,6 +109,7 @@ export type Child =
 	Instance
 	| Graph.Node<unknown>
 	| Portal
+	| Directive
 	| ((instance: Instance) -> ())
 	| { read [number]: Child? }
 	| { read __fluxModel: nil }
@@ -126,12 +121,6 @@ Array of `Child` entries accepted in component props or instance construction ta
 ]]
 export type Children = { Child }
 
---- @ignore
-type function indexerTable(idx: type, val: type): type
-	const t = types.newtable()
-	t:setindexer(idx, val)
-	return t
-end
 --- @ignore
 type function isAbsent(g: type): boolean
 	return g:is("nil") or g:is("never") or g:is("unknown")
@@ -418,217 +407,208 @@ end
 --- @private
 export type function Properties(instance: type?)
 	const connectKey = types.singleton("Connect")
-	const result = types.newtable()
-	const events = types.newtable(nil, { index = types.number, readresult = types.never, writeresult = types.never })
-	type MemberInfo = { key: type, signal: type?, read: type?, write: type? }
+	const propKey = types.singleton("__fluxProp")
+	const nilSingle = types.singleton(nil)
+	const result = types.newtable(nil, { index = types.number, readresult = types.any, writeresult = types.any })
+	const derivedCache: { [type]: boolean } = {}
 	const function isExternDerived(sub: type?, base: type): boolean
+		if sub == nil or not sub:is("extern") then
+			return false
+		end
+		const cached = derivedCache[sub]
+		if cached ~= nil then
+			return cached
+		end
 		local cur: type? = sub
 		while cur and cur:is("extern") do
 			if cur == base then
+				derivedCache[sub] = true
 				return true
 			end
 			cur = cur:readparent()
 		end
+		derivedCache[sub] = false
 		return false
 	end
-	const function isExternMethod(owner: type, readType: type?): boolean
-		return owner:is("extern") and readType ~= nil and isFunctionType(readType)
+	const function isMethod(readType: type?): boolean
+		return readType ~= nil
+			and (readType:is("function") or (readType:is("intersection") and isFunctionType(readType)))
 	end
-	const function collectBranch(root: type?): { [string]: MemberInfo }
-		const merged: { [string]: MemberInfo } = {}
-		const function walk(comp: type?)
-			if comp and comp:is("intersection") then
-				for _, part in comp:components() do
-					walk(part)
-				end
-				return
+	const sigFlagCache: { [type]: boolean } = {}
+	const sigFnCache: { [type]: type } = {}
+	const function probeSignal(readType: type?): (boolean, type?)
+		if readType == nil then
+			return false, nil
+		elseif readType:is("table") then
+			const conn = readType:readproperty(connectKey)
+			if conn == nil then
+				return false, nil
 			end
-			local class: type? = comp
-			while class and (class:is("extern") or class:is("table")) do
-				for i, v in class:properties() do
-					const name, prev = i:value(), merged[i:value() :: any]
-					if
-						name == nil
-						or name == true
-						or name == false
-						or isExternMethod(class, v.read)
-						or (prev ~= nil and class ~= comp)
-					then
-						continue
-					end
-					const conn = if v.read then readProp(v.read, connectKey, "Connect") else nil
-					const p = if conn and conn:is("function") then conn:parameters().head else nil
-					const sigFn = if p and p[2] then p[2] else nil
-					const isSig = sigFn ~= nil or (conn ~= nil and v.read ~= nil and v.read:is("extern"))
-					const info: MemberInfo = if isSig
-						then { key = i, signal = sigFn }
-						else { key = i, read = v.read, write = v.write }
-					merged[name] = if prev == nil
-						then info
-						else {
-							key = prev.key,
-							signal = info.signal or prev.signal,
-							read = info.read or prev.read,
-							write = info.write or prev.write,
-						}
-				end
-				class = if class:is("extern") then class:readparent() else nil
+			const p = if conn:is("function") then conn:parameters().head else nil
+			const sigFn = if p and p[2] then p[2] else nil
+			return sigFn ~= nil, sigFn
+		elseif readType:is("extern") then
+			const cachedFlag = sigFlagCache[readType]
+			if cachedFlag ~= nil then
+				return cachedFlag, sigFnCache[readType]
 			end
+			const conn = readProp(readType, connectKey, "Connect")
+			const p = if conn and conn:is("function") then conn:parameters().head else nil
+			const sigFn = if p and p[2] then p[2] else nil
+			const isSig = sigFn ~= nil or conn ~= nil
+			sigFlagCache[readType] = isSig
+			if sigFn ~= nil then
+				sigFnCache[readType] = sigFn
+			end
+			return isSig, sigFn
 		end
-		walk(root)
-		return merged
+		return false, nil
 	end
-	const propCache: { [type]: type } = {}
-	const modelKey, propKey = types.singleton("__fluxModel"), types.singleton("__fluxProp")
-	const peekKey, getKey = types.singleton("peek"), types.singleton("get")
+	const propValCache: { [type]: type } = {}
 	const emptyMt = types.newtable()
-	const function propSourceOf(valType: type, withModel: boolean?): type
-		if not withModel and propCache[valType] then
-			return propCache[valType]
+	const function propValOf(wt: type): type
+		const cached = propValCache[wt]
+		if cached ~= nil then
+			return cached
 		end
 		const p = types.newtable()
-		if withModel then
-			p:setreadproperty(modelKey, valType)
-		end
-		p:setreadproperty(propKey, valType)
+		p:setreadproperty(propKey, wt)
 		p:setmetatable(emptyMt)
-		if not withModel then
-			propCache[valType] = p
-		end
-		return p
+		const out = types.optional(types.unionof(wt, types.newfunction({}, { head = { wt } }), p))
+		propValCache[wt] = out
+		return out
 	end
-	const function nodeOf(valType: type): type
-		const t = types.newtable()
-		const getterFn = types.newfunction({ head = { types.unknown } }, { head = { valType } })
-		t:setreadproperty(peekKey, getterFn)
-		t:setreadproperty(getKey, getterFn)
-		t:setreadproperty(propKey, valType)
-		t:setmetatable(emptyMt)
-		return t
-	end
-	const function emitMember(info: MemberInfo)
-		if info.signal then
-			result:setreadproperty(info.key, types.optional(info.signal))
-			return
-		end
-		if info.read then
-			const listener = types.optional(types.newfunction({ head = { info.read } }))
-			events:setproperty(info.key, listener)
-			const propName = info.key:value()
-			if propName ~= nil and propName ~= true and propName ~= false then
-				result:setreadproperty(types.singleton("_" .. (propName :: string)), listener)
-			end
-		end
-		if info.write then
-			const wt = if isExternDerived(info.write, RobloxInstance) then types.optional(info.write) else info.write
-			result:setreadproperty(
-				info.key,
-				types.optional(types.unionof(wt, types.newfunction({}, { head = { wt } }), propSourceOf(wt)))
-			)
-		elseif info.read then
-			result:setreadproperty(info.key, types.singleton(nil))
-		end
-	end
-	const branchMaps: { { [string]: MemberInfo } } = {}
-	for _, part in if instance and instance:is("union") then instance:components() else { instance } do
-		if part == nil or not part:is("nil") then
-			table.insert(branchMaps, collectBranch(part))
-		end
-	end
-	if #branchMaps == 1 then
-		for _, info in branchMaps[1] do
-			emitMember(info)
-		end
-	elseif #branchMaps > 1 then
-		for propName, firstInfo in branchMaps[1] do
-			local allPresent, allSig, allWrite = true, firstInfo.signal ~= nil, firstInfo.write ~= nil
-			const sigs, reads, writes = {}, {}, {}
-			for _, map in branchMaps do
-				const m = map[propName]
-				if m == nil then
-					allPresent = false
-					break
+	if instance ~= nil and instance:is("extern") then
+		const seen: { [string]: boolean } = {}
+		local class: type? = instance
+		while class and class:is("extern") do
+			for i, v in class:properties() do
+				const name = i:value()
+				if name == nil or name == true or name == false then
+					continue
 				end
-				allSig, allWrite = allSig and m.signal ~= nil, allWrite and m.write ~= nil
-				if m.signal then
-					table.insert(sigs, m.signal)
+				const nameStr = name :: string
+				if seen[nameStr] or isMethod(v.read) then
+					continue
 				end
-				if m.read then
-					table.insert(reads, m.read)
+				seen[nameStr] = true
+				const isSig, sigFn = probeSignal(v.read)
+				if isSig then
+					if sigFn ~= nil then
+						result:setreadproperty(i, types.optional(sigFn))
+					end
+					continue
 				end
-				if m.write then
-					table.insert(writes, m.write)
+				if v.write ~= nil then
+					const wt = if isExternDerived(v.write, RobloxInstance) then types.optional(v.write) else v.write
+					result:setreadproperty(i, propValOf(wt))
+				elseif v.read ~= nil then
+					result:setreadproperty(i, nilSingle)
 				end
 			end
-			if allPresent and allSig and #sigs > 0 then
-				emitMember({ key = firstInfo.key, signal = combineList(sigs, true) })
-			elseif allPresent and not allSig then
-				emitMember({
-					key = firstInfo.key,
-					read = if #reads == #branchMaps then combineList(reads, false) else nil,
-					write = if allWrite and #writes > 0 then combineList(writes, true) else nil,
-				})
+			class = class:readparent()
+		end
+	else
+		type MemberInfo = { key: type, signal: type?, read: type?, write: type? }
+		const function collectBranch(root: type?): { [string]: MemberInfo }
+			const merged: { [string]: MemberInfo } = {}
+			const function walk(comp: type?)
+				if comp and comp:is("intersection") then
+					for _, part in comp:components() do
+						walk(part)
+					end
+					return
+				end
+				local class: type? = comp
+				while class and (class:is("extern") or class:is("table")) do
+					const isExt = class:is("extern")
+					for i, v in class:properties() do
+						const name, prev = i:value(), merged[i:value() :: any]
+						if
+							name == nil
+							or name == true
+							or name == false
+							or (isExt and isMethod(v.read))
+							or (prev ~= nil and class ~= comp)
+						then
+							continue
+						end
+						const isSig, sigFn = probeSignal(v.read)
+						const info: MemberInfo = if isSig
+							then { key = i, signal = sigFn }
+							else { key = i, read = v.read, write = v.write }
+						merged[name] = if prev == nil
+							then info
+							else {
+								key = prev.key,
+								signal = info.signal or prev.signal,
+								read = info.read or prev.read,
+								write = info.write or prev.write,
+							}
+					end
+					class = if isExt then class:readparent() else nil
+				end
+			end
+			walk(root)
+			return merged
+		end
+		const function emitMember(info: MemberInfo)
+			if info.signal then
+				result:setreadproperty(info.key, types.optional(info.signal))
+				return
+			end
+			if info.write then
+				const wt = if isExternDerived(info.write, RobloxInstance)
+					then types.optional(info.write)
+					else info.write
+				result:setreadproperty(info.key, propValOf(wt))
+			elseif info.read then
+				result:setreadproperty(info.key, nilSingle)
+			end
+		end
+		const branchMaps: { { [string]: MemberInfo } } = {}
+		for _, part in if instance and instance:is("union") then instance:components() else { instance } do
+			if part == nil or not part:is("nil") then
+				table.insert(branchMaps, collectBranch(part))
+			end
+		end
+		if #branchMaps == 1 then
+			for _, info in branchMaps[1] do
+				emitMember(info)
+			end
+		elseif #branchMaps > 1 then
+			for propName, firstInfo in branchMaps[1] do
+				local allPresent, allSig, allWrite = true, firstInfo.signal ~= nil, firstInfo.write ~= nil
+				const sigs, reads, writes = {}, {}, {}
+				for _, map in branchMaps do
+					const m = map[propName]
+					if m == nil then
+						allPresent = false
+						break
+					end
+					allSig, allWrite = allSig and m.signal ~= nil, allWrite and m.write ~= nil
+					if m.signal then
+						table.insert(sigs, m.signal)
+					end
+					if m.read then
+						table.insert(reads, m.read)
+					end
+					if m.write then
+						table.insert(writes, m.write)
+					end
+				end
+				if allPresent and allSig and #sigs > 0 then
+					emitMember({ key = firstInfo.key, signal = combineList(sigs, true) })
+				elseif allPresent and not allSig then
+					emitMember({
+						key = firstInfo.key,
+						read = if #reads == #branchMaps then combineList(reads, false) else nil,
+						write = if allWrite and #writes > 0 then combineList(writes, true) else nil,
+					})
+				end
 			end
 		end
 	end
-	const attrKey, cleanKey, eventKey, refKey, tagKey =
-		types.singleton("__ATTR"),
-		types.singleton("__CLEAN"),
-		types.singleton("__EVENT"),
-		types.singleton("__REF"),
-		types.singleton("__TAG")
-	const attrL, tagL = types.newfunction({ head = { types.any } }), types.newfunction({ head = { types.boolean } })
-	events:setproperty(
-		attrKey,
-		types.optional(types.newtable(nil, { index = types.string, readresult = attrL, writeresult = attrL }))
-	)
-	events:setproperty(
-		tagKey,
-		types.optional(types.newtable(nil, { index = types.string, readresult = tagL, writeresult = tagL }))
-	)
-	result:setreadproperty(attrKey, types.optional(indexerTable(types.string, types.any)))
-	const tag, boolOpt =
-		types.unionof(types.string, nodeOf(types.unknown), types.newfunction({}, { head = { types.unknown } })),
-		types.optional(types.boolean)
-	const tagEntry = types.unionof(tag, boolOpt, propSourceOf(boolOpt, true))
-	result:setreadproperty(
-		tagKey,
-		types.optional(types.unionof(
-			tag,
-			types.newtable(nil, {
-				index = types.unionof(types.number, types.string),
-				readresult = tagEntry,
-				writeresult = types.never,
-			})
-		))
-	)
-	result:setreadproperty(cleanKey, types.optional(GraphCleanable))
-	result:setreadproperty(eventKey, types.optional(events))
-	const refType, refState = if instance then instance else types.unknown, types.newtable()
-	refState:setreadproperty(
-		types.singleton("set"),
-		types.newfunction(
-			{ head = { types.unknown, refType, types.optional(types.boolean) } },
-			{ head = { types.unknown } }
-		)
-	)
-	refState:setreadproperty(
-		types.singleton("get"),
-		types.newfunction({ head = { types.unknown } }, { head = { types.unknown } })
-	)
-	result:setreadproperty(
-		refKey,
-		types.optional(types.unionof(types.newfunction({ head = { refType } }, { tail = types.any }), refState))
-	)
-	const noModel = types.newtable()
-	noModel:setreadproperty(modelKey, types.singleton(nil))
-	const negParts: { type } = { noModel }
-	for _, arm in NonChildDatatype:components() do
-		table.insert(negParts, types.negationof(arm))
-	end
-	const childTable = types.intersectionof(table.unpack(negParts))
-	const childLeaf = types.unionof(RobloxInstance, types.newfunction({ head = { refType } }, {}), childTable)
-	result:setindexer(types.number, types.optional(childLeaf))
 	return result
 end
 
@@ -681,12 +661,6 @@ export type function PropertyType(instance: type, key: type)
 		return types.any
 	end
 	const nameStr = name :: string
-	const p = string.sub(nameStr, 1, 1)
-	if p == "$" or (p == "_" and string.sub(nameStr, 1, 6) == "_attr_") then
-		return types.any
-	elseif p == "#" or (p == "_" and string.sub(nameStr, 1, 5) == "_tag_") then
-		return types.boolean
-	end
 	const connectKey = types.singleton("Connect")
 	return resolveWalk(instance, function(cur)
 		const v = readProp(cur, key, nameStr)
@@ -1010,6 +984,21 @@ end
 export type function PropKeys(instance: type): type
 	const connectKey = types.singleton("Connect")
 	const seen: { [string]: boolean }, keys: { type } = {}, {}
+	const sigCache: { [type]: boolean } = {}
+	const function hasConnectProp(readType: type): boolean
+		if readType:is("table") then
+			return readType:readproperty(connectKey) ~= nil
+		elseif readType:is("extern") then
+			const cached = sigCache[readType]
+			if cached ~= nil then
+				return cached
+			end
+			const found = readProp(readType, connectKey, "Connect") ~= nil
+			sigCache[readType] = found
+			return found
+		end
+		return false
+	end
 	const function collect(src: type)
 		if src:is("union") or src:is("intersection") then
 			for _, part in src:components() do
@@ -1021,21 +1010,22 @@ export type function PropKeys(instance: type): type
 		end
 		local cur: type? = src
 		while cur and (cur:is("extern") or cur:is("table")) do
+			const isExt = cur:is("extern")
 			for k, v in cur:properties() do
 				const name = if k:is("singleton") then k:value() else nil
 				if name == nil or name == true or name == false or seen[name :: string] or v.read == nil then
 					continue
 				end
-				if cur:is("extern") and isFunctionType(v.read) then
+				if isExt and (v.read:is("function") or (v.read:is("intersection") and isFunctionType(v.read))) then
 					continue
 				end
-				if readProp(v.read, connectKey, "Connect") ~= nil then
+				if hasConnectProp(v.read) then
 					continue
 				end
 				seen[name :: string] = true
 				table.insert(keys, k)
 			end
-			cur = if cur:is("extern") then cur:readparent() else nil
+			cur = if isExt then cur:readparent() else nil
 		end
 	end
 	collect(instance)

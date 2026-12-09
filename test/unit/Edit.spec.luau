@@ -26,7 +26,7 @@ test("new · rejects a non-string className", function()
 	end, "String expected, got number")
 end)
 
-test("edit · __TAG takes a string, an array, a node, a function or a mixed array; reactive tags swap", function()
+test("edit · Flux.tag takes a string, an array, a node, a function or a mixed array; reactive tags swap", function()
 	const status, alive = Flux.signal("Idle"), Flux.signal(true)
 	const cases = {
 		{ "Enemy", "Enemy", "Enemy" },
@@ -45,7 +45,7 @@ test("edit · __TAG takes a string, an array, a node, a function or a mixed arra
 	const s = Flux.scope(function()
 		for i, case in cases do
 			frames[i] = Instance.new("Frame")
-			Flux.edit(frames[i])({ __TAG = case[1] })
+			Flux.edit(frames[i])({ Flux.tag(case[1]) })
 		end
 	end)
 	flush()
@@ -67,11 +67,11 @@ test("edit · __TAG takes a string, an array, a node, a function or a mixed arra
 	end
 end)
 
-test("edit · a __TAG node diffs its table or string value, keeping tags a static sibling declares", function()
+test("edit · a Flux.tag node diffs its table or string value, keeping tags a static sibling declares", function()
 	const frame = Instance.new("Frame")
 	const tags = Flux.signal({ "A", "B" } :: any)
 	const s = Flux.scope(function()
-		Flux.edit(frame)({ __TAG = { "S", tags } })
+		Flux.edit(frame)({ Flux.tag({ "S", tags }) })
 	end)
 	flush()
 	expect.eq(tagsOf(frame), "A,B,S")
@@ -90,10 +90,10 @@ test("edit · a __TAG node diffs its table or string value, keeping tags a stati
 	frame:Destroy()
 end)
 
-test("edit · a __TAG node bound without an owner stops when the instance is destroyed", function()
+test("edit · a Flux.tag node bound without an owner stops when the instance is destroyed", function()
 	const frame = Instance.new("Frame")
 	const status = Flux.signal("Idle")
-	Flux.edit(frame)({ __TAG = status })
+	Flux.edit(frame)({ Flux.tag(status) })
 	status:set("Running")
 	flush()
 	expect.eq(tagsOf(frame), "Running", "the node's tag swaps on the flush")
@@ -104,43 +104,76 @@ test("edit · a __TAG node bound without an owner stops when the instance is des
 	expect.eq(tagsOf(frame), "Running", "the binding ends with the instance")
 end)
 
-test("edit · __EVENT rejects a node, a non-function value or an event key", function()
+test("edit · Flux.changed rejects a node, a non-function value, empty names, or an event key", function()
 	const label = Instance.new("TextButton")
 	const mirror = Flux.signal(nil)
 	expectError(function()
-		Flux.edit(label)({ __EVENT = { Text = mirror } })
-	end, "use Flux.model(node) for two-way binding or Flux.property(instance, prop) to follow a property")
+		Flux.changed("Text", mirror :: any)
+	end, "use Flux.model(node) for two-way binding")
 	expectError(function()
-		Flux.edit(label)({ __EVENT = { __ATTR = { Level = mirror } } })
-	end, "__EVENT.__ATTR.Level is a node")
+		Flux.edit(label)({ Flux.changed({ Text = mirror :: any }) })
+	end, "Flux.changed.Text is a node")
 	expectError(function()
-		Flux.edit(label)({ __EVENT = { __TAG = { Boss = mirror } } })
-	end, "__EVENT.__TAG.Boss is a node")
+		Flux.edit(label)({ Flux.changed.attr({ Level = mirror :: any }) })
+	end, "Flux.changed.attr.Level is a node")
 	expectError(function()
-		Flux.edit(label)({ __EVENT = { Text = "nope" } })
+		Flux.edit(label)({ Flux.changed.tag({ Boss = mirror :: any }) })
+	end, "Flux.changed.tag.Boss is a node")
+	expectError(function()
+		Flux.changed("Text", "nope" :: any)
+	end, "expects a listener function")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed({ Text = "nope" :: any }) })
 	end, "expects a function")
 	expectError(function()
-		Flux.edit(label)({ __EVENT = { Activated = function() end } })
+		Flux.edit(label)({ Flux.changed("Activated", function() end) })
 	end, "connect `Activated` as a top-level key")
+	expectError(function()
+		Flux.changed("", function() end)
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.changed.attr("", function() end)
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.changed.tag("", function() end)
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.changed(123 :: any)
+	end, "expects (name, listener) or a listener map")
+	expectError(function()
+		Flux.attr("", 1)
+	end, "attribute name cannot be empty")
+	expectError(function()
+		Flux.attr(123 :: any)
+	end, "expects (name, value), an attribute map, or (instance, name)")
+	expectError(function()
+		Flux.tag("")
+	end, "tag name cannot be empty")
+	expectError(function()
+		Flux.tag(123 :: any)
+	end, "expects a tag name")
+	expectError(function()
+		Flux.ref(123 :: any)
+	end, "expects a writable state node or callback")
 	label:Destroy()
 end)
 
-test("edit · __EVENT listeners get the new value and end with the scope; a frozen map is taken as is", function()
+test("edit · Flux.changed listeners get the new value and end with the scope; a frozen map is taken as is", function()
 	const label = Instance.new("TextLabel")
 	label:SetAttribute("Score", 1)
 	const texts, scores = {}, {}
 	const s = Flux.scope(function()
 		Flux.edit(label)({
-			__EVENT = table.freeze({
+			Flux.changed(table.freeze({
 				Text = function(text)
 					table.insert(texts, text)
 				end,
-				__ATTR = table.freeze({
-					Score = function(score)
-						table.insert(scores, score)
-					end,
-				}),
-			}),
+			})),
+			Flux.changed.attr(table.freeze({
+				Score = function(score)
+					table.insert(scores, score)
+				end,
+			})),
 		})
 	end)
 	settle()
@@ -164,11 +197,9 @@ test("edit · handlers run with the contexts provided where they were declared",
 	const s = Flux.scope(function()
 		ctx:provide("declared", function()
 			Flux.edit(label)({
-				__EVENT = {
-					Text = function()
-						table.insert(seen, `listener {ctx:get()}`)
-					end,
-				},
+				Flux.changed("Text", function()
+					table.insert(seen, `listener {ctx:get()}`)
+				end),
 				function()
 					table.insert(seen, `action {ctx:get()}`)
 				end,
@@ -205,11 +236,9 @@ test("edit · handlers declared outside any provide read what their caller provi
 	local seen
 	const s = Flux.scope(function()
 		Flux.edit(stub)({
-			__EVENT = {
-				Text = function()
-					seen = ctx:get()
-				end,
-			},
+			Flux.changed("Text", function()
+				seen = ctx:get()
+			end),
 		})
 	end)
 	ctx:provide("caller", function()
@@ -355,12 +384,12 @@ test("new · Flux.model two-way binds a property", function()
 	s:Destroy()
 end)
 
-test("new · Flux.model two-way binds an attribute via __ATTR", function()
+test("new · Flux.model two-way binds an attribute via Flux.attr", function()
 	const level = Flux.signal(1)
 	local frame
 	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
-			__ATTR = { Level = Flux.model(level) },
+			Flux.attr("Level", Flux.model(level)),
 		})
 	end)
 	flush()
@@ -377,30 +406,32 @@ test("new · Flux.model two-way binds an attribute via __ATTR", function()
 	s:Destroy()
 end)
 
-test("new · __REF (callback and node forms)", function()
+test("new · Flux.ref (callback and node forms)", function()
 	local captured
 	const refNode = Flux.signal(nil)
 	const s = Flux.scope(function()
 		Flux.new("Frame")({
-			__REF = function(inst)
+			Flux.ref(function(inst)
 				captured = inst
-			end,
+			end),
 		})
-		Flux.new("Frame")({ __REF = refNode })
+		Flux.new("Frame")({ Flux.ref(refNode) })
 	end)
-	expect(captured ~= nil and captured:IsA("Frame"), "__REF callback received the instance")
-	expect(refNode() ~= nil and refNode():IsA("Frame"), "__REF node set to the instance")
+	expect(captured ~= nil and captured:IsA("Frame"), "Flux.ref callback received the instance")
+	expect(refNode() ~= nil and refNode():IsA("Frame"), "Flux.ref node set to the instance")
 	s:Destroy()
 end)
 
-test("new · __ATTR sets static attributes", function()
-	const f = Flux.new("Frame")({ __ATTR = { Level = 7, Tag = "boss" } })
+test("new · Flux.attr sets and clears static attributes", function()
+	const f = Flux.new("Frame")({ Flux.attr({ Level = 7, Tag = "boss" }) })
 	expect(f:GetAttribute("Level") == 7, "static numeric attribute set")
 	expect(f:GetAttribute("Tag") == "boss", "static string attribute set")
+	Flux.edit(f)({ Flux.attr("Level", nil) })
+	expect(f:GetAttribute("Level") == nil, "Flux.attr(name, nil) clears attribute")
 	f:Destroy()
 end)
 
-test("new · directive keys in nested tables at numeric indices", function()
+test("new · directives in nested tables at numeric indices", function()
 	const lvl = Flux.signal(1)
 	const status = Flux.signal("Idle")
 	local cleaned = 0
@@ -408,20 +439,18 @@ test("new · directive keys in nested tables at numeric indices", function()
 	local f
 	const s = Flux.scope(function()
 		f = Flux.new("Frame")({
-			{ __ATTR = { Level = lvl } },
-			{ __ATTR = { Kind = "NPC" } },
-			{ __TAG = { "Enemy", status } },
+			{ Flux.attr("Level", lvl) },
+			{ Flux.attr("Kind", "NPC") },
+			{ Flux.tag({ "Enemy", status }) },
 			{
-				__REF = function(inst)
+				Flux.ref(function(inst)
 					captured = inst
-				end,
+				end),
 			},
 			{
-				__CLEAN = {
-					function()
-						cleaned += 1
-					end,
-				},
+				Flux.clean(function()
+					cleaned += 1
+				end),
 			},
 		})
 	end)
@@ -436,10 +465,10 @@ test("new · directive keys in nested tables at numeric indices", function()
 	expect(f:GetAttribute("Level") == 2, "nested attr tracks its node")
 	expect(f:HasTag("Running") and not f:HasTag("Idle"), "node inside the tag array swaps")
 	s:Destroy()
-	expect(cleaned == 1, "nested __CLEAN ran on scope destroy")
+	expect(cleaned == 1, "nested Flux.clean ran on scope destroy")
 end)
 
-test("edit · nested event and tag directives accumulate", function()
+test("edit · nested changed and tag directives accumulate", function()
 	const label = Instance.new("TextLabel")
 	label.Text = "start"
 	local a, b = 0, 0
@@ -449,82 +478,79 @@ test("edit · nested event and tag directives accumulate", function()
 	end
 	const s = Flux.scope(function()
 		Flux.edit(label)({
-			{ __TAG = "Enemy" },
-			{ __TAG = "Boss" },
+			{ Flux.tag("Enemy") },
+			{ Flux.tag("Boss") },
 			{
-				__EVENT = {
-					Text = function()
-						a += 1
-					end,
-				},
+				Flux.changed("Text", function()
+					a += 1
+				end),
 			},
 			{
-				__EVENT = {
-					Text = function()
-						b += 1
-					end,
-				},
+				Flux.changed("Text", function()
+					b += 1
+				end),
 			},
-			{ __EVENT = { Text = follow } },
+			{ Flux.changed("Text", follow) },
 		})
 	end)
 	expect(label:HasTag("Enemy") and label:HasTag("Boss"), "each nested tag applied")
 	label.Text = "next"
 	settle()
-	expect(a == 1 and b == 1, "both nested event handlers connected")
+	expect(a == 1 and b == 1, "both nested changed handlers connected")
 	expect(mirror == "next", "and a third, called with the new value")
 	label:Destroy()
 	s:Destroy()
 end)
 
-test("new · duplicate attr names dedupe with the root table winning", function()
+test("new · duplicate attr names dedupe with the root and rightmost directive winning", function()
 	local f
 	const s = Flux.scope(function()
 		f = Flux.new("Frame")({
-			__ATTR = { Kind = "root" },
-			{ __ATTR = { Kind = "nested", Other = "kept" } },
+			Flux.attr("Kind", "first"),
+			Flux.attr("Kind", "root"),
+			{ Flux.attr({ Kind = "nested", Other = "kept" }) },
 		})
 	end)
-	expect(f:GetAttribute("Kind") == "root", "root __ATTR wins over a nested duplicate")
+	expect(f:GetAttribute("Kind") == "root", "rightmost root Flux.attr wins over earlier and nested duplicates")
 	expect(f:GetAttribute("Other") == "kept", "non-duplicate nested attr still applied")
 	s:Destroy()
 end)
 
-test("new · __ATTR sets static, node, function, and Flux.model attributes", function()
+test("new · Flux.attr map sets static, node, function, and Flux.model attributes", function()
 	const level = Flux.signal(3)
 	const bonus = Flux.signal(2)
 	const twoWay = Flux.signal("initial")
 	local frame
 	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
-			__ATTR = {
+			Flux.attr({
 				Kind = "Boss",
 				Level = level,
 				Total = function()
 					return level() + bonus()
 				end,
 				Status = Flux.model(twoWay),
-			},
+			}),
 		})
 	end)
 	flush()
-	expect(frame:GetAttribute("Kind") == "Boss", "static __ATTR assigned")
-	expect(frame:GetAttribute("Level") == 3, "node __ATTR initial value")
-	expect(frame:GetAttribute("Total") == 5, "function __ATTR initial value")
-	expect(frame:GetAttribute("Status") == "initial", "Flux.model __ATTR initial value")
+	expect(frame:GetAttribute("Kind") == "Boss", "static Flux.attr assigned")
+	expect(frame:GetAttribute("Level") == 3, "node Flux.attr initial value")
+	expect(frame:GetAttribute("Total") == 5, "function Flux.attr initial value")
+	expect(frame:GetAttribute("Status") == "initial", "Flux.model Flux.attr initial value")
 
 	level:set(10)
 	flush()
-	expect(frame:GetAttribute("Level") == 10, "node __ATTR updates")
-	expect(frame:GetAttribute("Total") == 12, "function __ATTR updates")
+	expect(frame:GetAttribute("Level") == 10, "node Flux.attr updates")
+	expect(frame:GetAttribute("Total") == 12, "function Flux.attr updates")
 
 	frame:SetAttribute("Status", "enraged")
 	settle()
-	expect(twoWay() == "enraged", "Flux.model __ATTR writes back when attribute changes")
+	expect(twoWay() == "enraged", "Flux.model Flux.attr writes back when attribute changes")
 	s:Destroy()
 end)
 
-test("new & edit · __TAG map sets static, node, function, and Flux.model tags", function()
+test("new & edit · Flux.tag map sets static, node, function, and Flux.model tags", function()
 	const alive = Flux.signal(true)
 	const hp = Flux.signal(100)
 	const stunned = Flux.signal(false)
@@ -532,7 +558,7 @@ test("new & edit · __TAG map sets static, node, function, and Flux.model tags",
 	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
 			Parent = workspace,
-			__TAG = {
+			Flux.tag({
 				Enemy = true,
 				Ignored = false,
 				Alive = alive,
@@ -540,79 +566,79 @@ test("new & edit · __TAG map sets static, node, function, and Flux.model tags",
 					return hp() < 25
 				end,
 				Stunned = Flux.model(stunned),
-			},
+			}),
 		})
 	end)
 	flush()
-	expect(frame:HasTag("Enemy"), "static true __TAG map entry applied")
-	expect(not frame:HasTag("Ignored"), "static false __TAG map entry not applied")
-	expect(frame:HasTag("Alive"), "node __TAG map entry applied when truthy")
-	expect(not frame:HasTag("LowHealth"), "function __TAG map entry false initially")
-	expect(not frame:HasTag("Stunned"), "Flux.model __TAG map entry false initially")
+	expect(frame:HasTag("Enemy"), "static true Flux.tag map entry applied")
+	expect(not frame:HasTag("Ignored"), "static false Flux.tag map entry not applied")
+	expect(frame:HasTag("Alive"), "node Flux.tag map entry applied when truthy")
+	expect(not frame:HasTag("LowHealth"), "function Flux.tag map entry false initially")
+	expect(not frame:HasTag("Stunned"), "Flux.model Flux.tag map entry false initially")
 
 	alive:set(false)
 	hp:set(10)
 	flush()
-	expect(not frame:HasTag("Alive"), "node __TAG map entry removed when falsy")
-	expect(frame:HasTag("LowHealth"), "function __TAG map entry added when truthy")
+	expect(not frame:HasTag("Alive"), "node Flux.tag map entry removed when falsy")
+	expect(frame:HasTag("LowHealth"), "function Flux.tag map entry added when truthy")
 
 	frame:AddTag("Stunned")
 	settle()
-	expect(stunned() == true, "Flux.model __TAG map entry writes true back when tag is added")
+	expect(stunned() == true, "Flux.model Flux.tag map entry writes true back when tag is added")
 
 	stunned:set(false)
 	flush()
-	expect(not frame:HasTag("Stunned"), "Flux.model __TAG map entry removes tag when node is set to false")
+	expect(not frame:HasTag("Stunned"), "Flux.model Flux.tag map entry removes tag when node is set to false")
 
 	-- Array refcount keeps tag alive even when sibling false map entry exists
 	const shared = Instance.new("Frame")
 	const s2 = Flux.scope(function()
 		Flux.edit(shared)({
-			__TAG = {
+			Flux.tag({
 				"Shared",
 				Shared = false,
-			},
+			}),
 		})
 	end)
-	expect(shared:HasTag("Shared"), "managed array __TAG ref is preserved alongside map false")
+	expect(shared:HasTag("Shared"), "managed array Flux.tag ref is preserved alongside map false")
 	shared:Destroy()
 	s2:Destroy()
 	s:Destroy()
 end)
 
-test("new · _attr_Name prefix sets static, node, function, and Flux.model attributes", function()
+test("new · single Flux.attr(name, val) sets static, node, function, and Flux.model attributes", function()
 	const level = Flux.signal(3)
 	const bonus = Flux.signal(2)
 	const twoWay = Flux.signal("initial")
 	local frame
 	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
-			_attr_Kind = "Boss",
-			_attr_Level = level,
-			_attr_Total = function()
+			Flux.attr("Kind", "Boss"),
+			Flux.attr("Level", level),
+			Flux.attr("Total", function()
 				return level() + bonus()
-			end,
-			_attr_Status = Flux.model(twoWay),
+			end),
+			Flux.attr("Status", Flux.model(twoWay)),
 		})
 	end)
 	flush()
-	expect(frame:GetAttribute("Kind") == "Boss", "static _attr_Name assigned")
-	expect(frame:GetAttribute("Level") == 3, "node _attr_Name initial value")
-	expect(frame:GetAttribute("Total") == 5, "function _attr_Name initial value")
-	expect(frame:GetAttribute("Status") == "initial", "Flux.model _attr_Name initial value")
+	expect(frame:GetAttribute("Kind") == "Boss", "static Flux.attr(name, val) assigned")
+	expect(frame:GetAttribute("Level") == 3, "node Flux.attr(name, val) initial value")
+	expect(frame:GetAttribute("Total") == 5, "function Flux.attr(name, val) initial value")
+	expect(frame:GetAttribute("Status") == "initial", "Flux.model Flux.attr(name, val) initial value")
 
 	level:set(10)
 	flush()
-	expect(frame:GetAttribute("Level") == 10, "node _attr_Name updates")
-	expect(frame:GetAttribute("Total") == 12, "function _attr_Name updates")
+	expect(frame:GetAttribute("Level") == 10, "node Flux.attr(name, val) updates")
+	expect(frame:GetAttribute("Total") == 12, "function Flux.attr(name, val) updates")
 
 	frame:SetAttribute("Status", "enraged")
 	settle()
-	expect(twoWay() == "enraged", "Flux.model _attr_Name writes back when attribute changes")
+	expect(twoWay() == "enraged", "Flux.model Flux.attr(name, val) writes back when attribute changes")
 	s:Destroy()
 end)
 
-test("new & edit · _tag_Name prefix sets static, node, function, and Flux.model tags", function()
+test("new & edit · single Flux.tag(name, val) sets static, node, function, and Flux.model tags", function()
 	const alive = Flux.signal(true)
 	const hp = Flux.signal(100)
 	const stunned = Flux.signal(false)
@@ -620,56 +646,56 @@ test("new & edit · _tag_Name prefix sets static, node, function, and Flux.model
 	const s = Flux.scope(function()
 		frame = Flux.new("Frame")({
 			Parent = workspace,
-			_tag_Enemy = true,
-			_tag_Ignored = false,
-			_tag_Alive = alive,
-			_tag_LowHealth = function()
+			Flux.tag("Enemy", true),
+			Flux.tag("Ignored", false),
+			Flux.tag("Alive", alive),
+			Flux.tag("LowHealth", function()
 				return hp() < 25
-			end,
-			_tag_Stunned = Flux.model(stunned),
+			end),
+			Flux.tag("Stunned", Flux.model(stunned)),
 		})
 	end)
 	flush()
-	expect(frame:HasTag("Enemy"), "static true _tag_Name applied")
-	expect(not frame:HasTag("Ignored"), "static false _tag_Name not applied")
-	expect(frame:HasTag("Alive"), "node _tag_Name applied when truthy")
-	expect(not frame:HasTag("LowHealth"), "function _tag_Name false initially")
-	expect(not frame:HasTag("Stunned"), "Flux.model _tag_Name false initially")
+	expect(frame:HasTag("Enemy"), "static true Flux.tag(name, val) applied")
+	expect(not frame:HasTag("Ignored"), "static false Flux.tag(name, val) not applied")
+	expect(frame:HasTag("Alive"), "node Flux.tag(name, val) applied when truthy")
+	expect(not frame:HasTag("LowHealth"), "function Flux.tag(name, val) false initially")
+	expect(not frame:HasTag("Stunned"), "Flux.model Flux.tag(name, val) false initially")
 
 	alive:set(false)
 	hp:set(10)
 	flush()
-	expect(not frame:HasTag("Alive"), "node _tag_Name removed when falsy")
-	expect(frame:HasTag("LowHealth"), "function _tag_Name added when truthy")
+	expect(not frame:HasTag("Alive"), "node Flux.tag(name, val) removed when falsy")
+	expect(frame:HasTag("LowHealth"), "function Flux.tag(name, val) added when truthy")
 
 	frame:AddTag("Stunned")
 	settle()
-	expect(stunned() == true, "Flux.model _tag_Name writes true back when tag is added")
+	expect(stunned() == true, "Flux.model Flux.tag(name, val) writes true back when tag is added")
 
 	stunned:set(false)
 	flush()
-	expect(not frame:HasTag("Stunned"), "Flux.model _tag_Name removes tag when node is set to false")
+	expect(not frame:HasTag("Stunned"), "Flux.model Flux.tag(name, val) removes tag when node is set to false")
 
 	const existing = Instance.new("Frame")
 	existing:AddTag("Legacy")
 	existing:AddTag("Shared")
 	const s2 = Flux.scope(function()
 		Flux.edit(existing)({
-			_tag_Legacy = false,
-			__TAG = "Shared",
+			Flux.tag("Legacy", false),
+			Flux.tag("Shared"),
 			{
-				_tag_Shared = false,
+				Flux.tag("Shared", false),
 			},
 		})
 	end)
-	expect(not existing:HasTag("Legacy"), "pre-existing unmanaged tag stripped when _tag_Name is false")
-	expect(existing:HasTag("Shared"), "managed __TAG ref is preserved")
+	expect(not existing:HasTag("Legacy"), "pre-existing unmanaged tag stripped when Flux.tag(name, false)")
+	expect(existing:HasTag("Shared"), "managed Flux.tag ref is preserved")
 	existing:Destroy()
 	s2:Destroy()
 	s:Destroy()
 end)
 
-test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims on the same tag", function()
+test("edit · Flux.tag(name, val) replaces prior static, reactive, and Flux.model claims on the same tag", function()
 	const sig1 = Flux.signal(true)
 	const sig2 = Flux.signal(false)
 	const model1 = Flux.signal(true)
@@ -680,15 +706,15 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 	const s = Flux.scope(function()
 		btn = Flux.new("TextButton")({
 			Parent = workspace,
-			__TAG = "Kept",
-			_tag_Kept = true,
-			_tag_Static = true,
-			_tag_Reactive = sig1,
-			_tag_Getter = function()
+			Flux.tag("Kept"),
+			Flux.tag("Kept", true),
+			Flux.tag("Static", true),
+			Flux.tag("Reactive", sig1),
+			Flux.tag("Getter", function()
 				getterRuns += 1
 				return getterSig()
-			end,
-			_tag_TwoWay = Flux.model(model1),
+			end),
+			Flux.tag("TwoWay", Flux.model(model1)),
 		})
 	end)
 	flush()
@@ -698,24 +724,24 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 			and btn:HasTag("Reactive")
 			and btn:HasTag("Getter")
 			and btn:HasTag("TwoWay"),
-		"all initial _tag_Name bindings applied"
+		"all initial Flux.tag(name, val) bindings applied"
 	)
 
 	const s2 = Flux.scope(function()
 		Flux.edit(btn)({
-			_tag_Kept = false,
-			_tag_Static = false,
-			_tag_Reactive = sig2,
-			_tag_Getter = false,
-			_tag_TwoWay = Flux.model(model2),
+			Flux.tag("Kept", false),
+			Flux.tag("Static", false),
+			Flux.tag("Reactive", sig2),
+			Flux.tag("Getter", false),
+			Flux.tag("TwoWay", Flux.model(model2)),
 		})
 	end)
 	flush()
-	expect(btn:HasTag("Kept"), "__TAG ref stays when _tag_Kept claim is released")
-	expect(not btn:HasTag("Static"), "static _tag_Name = false overrides prior _tag_Name = true")
-	expect(not btn:HasTag("Reactive"), "new reactive _tag_Name overrides prior reactive _tag_Name")
-	expect(not btn:HasTag("Getter"), "static false overrides prior getter _tag_Name")
-	expect(not btn:HasTag("TwoWay") and model2() == false, "new Flux.model overrides prior Flux.model _tag_Name")
+	expect(btn:HasTag("Kept"), "unnamed Flux.tag ref stays when named claim is released")
+	expect(not btn:HasTag("Static"), "static false overrides prior true")
+	expect(not btn:HasTag("Reactive"), "new reactive tag overrides prior reactive tag")
+	expect(not btn:HasTag("Getter"), "static false overrides prior getter tag")
+	expect(not btn:HasTag("TwoWay") and model2() == false, "new Flux.model overrides prior Flux.model tag")
 
 	const beforeRuns = getterRuns
 	sig1:set(false)
@@ -723,12 +749,12 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 	sig1:set(true)
 	getterSig:set(false)
 	flush()
-	expect(not btn:HasTag("Reactive"), "old reactive _tag_Name no longer drives the instance")
-	expect(getterRuns == beforeRuns, "old getter _tag_Name node was disposed")
+	expect(not btn:HasTag("Reactive"), "old reactive tag no longer drives the instance")
+	expect(getterRuns == beforeRuns, "old getter tag node was disposed")
 
 	sig2:set(true)
 	flush()
-	expect(btn:HasTag("Reactive"), "new reactive _tag_Name drives the instance")
+	expect(btn:HasTag("Reactive"), "new reactive tag drives the instance")
 
 	model1:set(false)
 	flush()
@@ -740,7 +766,7 @@ test("edit · _tag_Name replaces prior static, reactive, and Flux.model claims o
 	s:Destroy()
 end)
 
-test("edit · _PropName, __attr_Name, __tag_Name connect changed listeners and validate errors", function()
+test("edit · Flux.changed, Flux.changed.attr, and Flux.changed.tag single-arg forms", function()
 	const label = Instance.new("TextLabel")
 	label.Parent = workspace
 	label:SetAttribute("Score", 1)
@@ -749,72 +775,44 @@ test("edit · _PropName, __attr_Name, __tag_Name connect changed listeners and v
 	local seenTag: boolean? = nil
 	const s = Flux.scope(function()
 		Flux.edit(label)({
-			_Text = function(newText)
+			Flux.changed("Text", function(newText)
 				seenText = newText
-			end,
-			__attr_Score = function(newScore)
+			end),
+			Flux.changed.attr("Score", function(newScore)
 				seenScore = newScore
-			end,
-			__tag_Marked = function(hasTag)
+			end),
+			Flux.changed.tag("Marked", function(hasTag)
 				seenTag = hasTag
-			end,
+			end),
 		})
 	end)
-	expect(
-		seenText == nil and seenScore == nil and seenTag == nil,
-		"prefix changed listeners do not fire on initial connect"
-	)
+	expect(seenText == nil and seenScore == nil and seenTag == nil, "changed listeners do not fire on initial connect")
 
 	label.Text = "hello"
 	label:SetAttribute("Score", 42)
 	label:AddTag("Marked")
 	settle()
-	expect(seenText == "hello", "_PropName listener received new property value")
-	expect(seenScore == 42, "__attr_Name listener received new attribute value")
-	expect(seenTag == true, "__tag_Name listener received true when tag added")
+	expect(seenText == "hello", "Flux.changed listener received new property value")
+	expect(seenScore == 42, "Flux.changed.attr listener received new attribute value")
+	expect(seenTag == true, "Flux.changed.tag listener received true when tag added")
 
 	label:RemoveTag("Marked")
 	settle()
-	expect(seenTag == false, "__tag_Name listener received false when tag removed")
+	expect(seenTag == false, "Flux.changed.tag listener received false when tag removed")
 
 	const bindable = Instance.new("BindableEvent")
 	expectError(function()
 		Flux.edit(bindable)({
-			_Event = function() end,
+			Flux.changed("Event", function() end),
 		})
 	end, "connect `Event` as a top-level key")
 	bindable:Destroy()
-
-	expectError(function()
-		Flux.edit(label)({ _attr_ = 1 })
-	end, 'after "_attr_" cannot be empty')
-	expectError(function()
-		Flux.edit(label)({ _tag_ = true })
-	end, 'after "_tag_" cannot be empty')
-	expectError(function()
-		Flux.edit(label)({ _ = function() end })
-	end, 'after "_" cannot be empty')
-	expectError(function()
-		Flux.edit(label)({ __attr_ = function() end })
-	end, 'after "__attr_" cannot be empty')
-	expectError(function()
-		Flux.edit(label)({ __tag_ = function() end })
-	end, 'after "__tag_" cannot be empty')
-	expectError(function()
-		Flux.edit(label)({ _Text = 123 :: any })
-	end, '"_Text" expects a function')
-	expectError(function()
-		Flux.edit(label)({ __attr_Score = Flux.signal(0) :: any })
-	end, '"__attr_Score" is a node')
-	expectError(function()
-		Flux.edit(label)({ __tag_Marked = Flux.signal(false) :: any })
-	end, '"__tag_Marked" is a node')
 
 	label:Destroy()
 	s:Destroy()
 end)
 
-test("new · flattened tables deduplicate _attr_Name with __ATTR, _tag_Name, and _Prop/__attr_/__tag_", function()
+test("new · flattened tables deduplicate single and map Flux.attr/Flux.tag while accumulating Flux.changed", function()
 	const p1 = Instance.new("Folder")
 	const p2 = Instance.new("Folder")
 	p1.Parent = workspace
@@ -833,41 +831,41 @@ test("new · flattened tables deduplicate _attr_Name with __ATTR, _tag_Name, and
 			Parent = function()
 				return if useSecond() then p2 else p1
 			end,
-			_attr_A = "root-prefix",
-			__ATTR = { B = "root-table" },
-			_tag_Boss = true,
-			_Text = function()
+			Flux.attr("A", "root-single"),
+			Flux.attr({ B = "root-map" }),
+			Flux.tag("Boss", true),
+			Flux.changed("Text", function()
 				rootTextSeen += 1
-			end,
-			__attr_Count = function()
+			end),
+			Flux.changed.attr("Count", function()
 				rootAttrSeen += 1
-			end,
-			__tag_Tracked = function()
+			end),
+			Flux.changed.tag("Tracked", function()
 				rootTagSeen += 1
-			end,
+			end),
 			{
-				_attr_A = "child-prefix",
-				_attr_B = "child-prefix-b",
-				__ATTR = { A = "child-table" },
-				_tag_Boss = false,
-				_attr_C = "child-only",
-				_Text = function()
+				Flux.attr("A", "child-single"),
+				Flux.attr("B", "child-single-b"),
+				Flux.attr({ A = "child-map" }),
+				Flux.tag("Boss", false),
+				Flux.attr("C", "child-only"),
+				Flux.changed("Text", function()
 					childTextSeen += 1
-				end,
-				__attr_Count = function()
+				end),
+				Flux.changed.attr("Count", function()
 					childAttrSeen += 1
-				end,
-				__tag_Tracked = function()
+				end),
+				Flux.changed.tag("Tracked", function()
 					childTagSeen += 1
-				end,
+				end),
 			},
 		})
 	end)
 	flush()
-	expect(label:GetAttribute("A") == "root-prefix", "root _attr_A wins over flattened _attr_A and __ATTR.A")
-	expect(label:GetAttribute("B") == "root-table", "root __ATTR.B wins over flattened _attr_B")
-	expect(label:GetAttribute("C") == "child-only", "unseen flattened _attr_C is applied")
-	expect(label:HasTag("Boss"), "root _tag_Boss wins over flattened _tag_Boss")
+	expect(label:GetAttribute("A") == "root-single", "root Flux.attr single wins over flattened single and map")
+	expect(label:GetAttribute("B") == "root-map", "root Flux.attr map wins over flattened single")
+	expect(label:GetAttribute("C") == "child-only", "unseen flattened Flux.attr is applied")
+	expect(label:HasTag("Boss"), "root Flux.tag wins over flattened Flux.tag")
 	expect(label.Parent == p1, "initial Parent getter mounted under p1")
 	useSecond:set(true)
 	flush()
@@ -877,15 +875,9 @@ test("new · flattened tables deduplicate _attr_Name with __ATTR, _tag_Name, and
 	label:SetAttribute("Count", 5)
 	label:AddTag("Tracked")
 	settle()
-	expect(rootTextSeen == 1 and childTextSeen == 1, "both root and flattened _Text listeners fire (matching __EVENT)")
-	expect(
-		rootAttrSeen == 1 and childAttrSeen == 1,
-		"both root and flattened __attr_Count listeners fire (matching __EVENT)"
-	)
-	expect(
-		rootTagSeen == 1 and childTagSeen == 1,
-		"both root and flattened __tag_Tracked listeners fire (matching __EVENT)"
-	)
+	expect(rootTextSeen == 1 and childTextSeen == 1, "both root and flattened Flux.changed listeners fire")
+	expect(rootAttrSeen == 1 and childAttrSeen == 1, "both root and flattened Flux.changed.attr listeners fire")
+	expect(rootTagSeen == 1 and childTagSeen == 1, "both root and flattened Flux.changed.tag listeners fire")
 
 	s:Destroy()
 	p1:Destroy()
@@ -897,40 +889,40 @@ test("new · rightmost nested { base, rest } wins and root still overrides neste
 	const sig2 = Flux.signal(false)
 	const frame = Flux.new("Frame")({
 		Name = "RootWon",
-		__ATTR = { RootKey = "root" },
-		__TAG = { Active = sig2 },
+		Flux.attr("RootKey", "root"),
+		Flux.tag("Active", sig2),
 		{
 			Name = "BaseName",
 			ZIndex = 1,
 			BackgroundTransparency = 0.25,
-			__ATTR = { Shared = "first", OnlyFirst = 1 },
-			__TAG = { Active = sig1, BaseTag = true },
+			Flux.attr({ Shared = "first", OnlyFirst = 1 }),
+			Flux.tag({ Active = sig1, BaseTag = true }),
 		},
 		{
 			Name = "RestName",
 			ZIndex = 9,
-			__ATTR = { Shared = "second", RootKey = "overriddenByRoot" },
-			__TAG = { BaseTag = false, RestTag = true },
+			Flux.attr({ Shared = "second", RootKey = "overriddenByRoot" }),
+			Flux.tag({ BaseTag = false, RestTag = true }),
 		},
 	})
 	flush()
 	expect.eq(frame.Name, "RootWon", "root scalar property wins over nested rest and base")
 	expect.eq(frame.ZIndex, 9, "rightmost nested table wins over earlier base")
 	expect.near(frame.BackgroundTransparency, 0.25, nil, "unoverridden base property kept")
-	expect.eq(frame:GetAttribute("RootKey"), "root", "root __ATTR wins over nested __ATTR")
-	expect.eq(frame:GetAttribute("Shared"), "second", "rightmost nested __ATTR wins over base __ATTR")
-	expect.eq(frame:GetAttribute("OnlyFirst"), 1, "unoverridden base __ATTR preserved")
-	expect(frame:HasTag("RestTag") and not frame:HasTag("BaseTag"), "rightmost nested __TAG map wins")
-	expect(not frame:HasTag("Active"), "root __TAG map entry overrides nested __TAG map entry")
+	expect.eq(frame:GetAttribute("RootKey"), "root", "root Flux.attr wins over nested Flux.attr")
+	expect.eq(frame:GetAttribute("Shared"), "second", "rightmost nested Flux.attr wins over base Flux.attr")
+	expect.eq(frame:GetAttribute("OnlyFirst"), 1, "unoverridden base Flux.attr preserved")
+	expect(frame:HasTag("RestTag") and not frame:HasTag("BaseTag"), "rightmost nested Flux.tag map wins")
+	expect(not frame:HasTag("Active"), "root Flux.tag overrides nested Flux.tag")
 	sig1:set(false)
 	flush()
-	expect(not frame:HasTag("Active"), "displaced nested __TAG signal does not drive target")
+	expect(not frame:HasTag("Active"), "displaced nested Flux.tag signal does not drive target")
 	frame:Destroy()
 	sig1:Destroy()
 	sig2:Destroy()
 end)
 
-test("edit · __EVENT, __EVENT.__ATTR, and __EVENT.__TAG connect changed listeners and validate errors", function()
+test("edit · Flux.changed, Flux.changed.attr, and Flux.changed.tag map forms connect listeners", function()
 	const label = Instance.new("TextLabel")
 	label.Parent = workspace
 	label:SetAttribute("Score", 1)
@@ -939,21 +931,21 @@ test("edit · __EVENT, __EVENT.__ATTR, and __EVENT.__TAG connect changed listene
 	local seenEventTag: boolean? = nil
 	const s = Flux.scope(function()
 		Flux.edit(label)({
-			__EVENT = {
+			Flux.changed({
 				Text = function(newText)
 					seenText = newText
 				end,
-				__ATTR = {
-					Score = function(newScore)
-						seenScore = newScore
-					end,
-				},
-				__TAG = {
-					Pinned = function(hasTag)
-						seenEventTag = hasTag
-					end,
-				},
-			},
+			}),
+			Flux.changed.attr({
+				Score = function(newScore)
+					seenScore = newScore
+				end,
+			}),
+			Flux.changed.tag({
+				Pinned = function(hasTag)
+					seenEventTag = hasTag
+				end,
+			}),
 		})
 	end)
 	expect(
@@ -965,97 +957,106 @@ test("edit · __EVENT, __EVENT.__ATTR, and __EVENT.__TAG connect changed listene
 	label:SetAttribute("Score", 42)
 	label:AddTag("Pinned")
 	settle()
-	expect(seenText == "hello", "__EVENT listener received new property value")
-	expect(seenScore == 42, "__EVENT.__ATTR listener received new attribute value")
-	expect(seenEventTag == true, "__EVENT.__TAG listener received true when tag added")
+	expect(seenText == "hello", "Flux.changed map listener received new property value")
+	expect(seenScore == 42, "Flux.changed.attr map listener received new attribute value")
+	expect(seenEventTag == true, "Flux.changed.tag map listener received true when tag added")
 
 	label:RemoveTag("Pinned")
 	settle()
-	expect(seenEventTag == false, "__EVENT.__TAG listener received false when tag removed")
+	expect(seenEventTag == false, "Flux.changed.tag map listener received false when tag removed")
 
 	label:Destroy()
 	s:Destroy()
 end)
 
-test("new · nested flattened tables deduplicate __ATTR, __TAG map, and Parent while accumulating __EVENT", function()
-	const p1 = Instance.new("Folder")
-	const p2 = Instance.new("Folder")
-	p1.Parent = workspace
-	p2.Parent = workspace
-	const useSecond = Flux.signal(false)
-	local rootTextSeen = 0
-	local childTextSeen = 0
-	local rootAttrSeen = 0
-	local childAttrSeen = 0
-	local rootTagSeen = 0
-	local childTagSeen = 0
+test(
+	"new · nested flattened tables deduplicate Flux.attr, Flux.tag map, and Parent while accumulating Flux.changed",
+	function()
+		const p1 = Instance.new("Folder")
+		const p2 = Instance.new("Folder")
+		p1.Parent = workspace
+		p2.Parent = workspace
+		const useSecond = Flux.signal(false)
+		local rootTextSeen = 0
+		local childTextSeen = 0
+		local rootAttrSeen = 0
+		local childAttrSeen = 0
+		local rootTagSeen = 0
+		local childTagSeen = 0
 
-	local label
-	const s = Flux.scope(function()
-		label = Flux.new("TextLabel")({
-			Parent = function()
-				return if useSecond() then p2 else p1
-			end,
-			__ATTR = { A = "root-attr", B = "root-table" },
-			__TAG = { Boss = true },
-			__EVENT = {
-				Text = function()
-					rootTextSeen += 1
+		local label
+		const s = Flux.scope(function()
+			label = Flux.new("TextLabel")({
+				Parent = function()
+					return if useSecond() then p2 else p1
 				end,
-				__ATTR = {
+				Flux.attr({ A = "root-attr", B = "root-table" }),
+				Flux.tag({ Boss = true }),
+				Flux.changed({
+					Text = function()
+						rootTextSeen += 1
+					end,
+				}),
+				Flux.changed.attr({
 					Count = function()
 						rootAttrSeen += 1
 					end,
-				},
-				__TAG = {
+				}),
+				Flux.changed.tag({
 					Tracked = function()
 						rootTagSeen += 1
 					end,
-				},
-			},
-			{
-				__ATTR = { A = "child-attr", B = "child-attr-b", C = "child-only" },
-				__TAG = { Boss = false },
-				__EVENT = {
-					Text = function()
-						childTextSeen += 1
-					end,
-					__ATTR = {
+				}),
+				{
+					Flux.attr({ A = "child-attr", B = "child-attr-b", C = "child-only" }),
+					Flux.tag({ Boss = false }),
+					Flux.changed({
+						Text = function()
+							childTextSeen += 1
+						end,
+					}),
+					Flux.changed.attr({
 						Count = function()
 							childAttrSeen += 1
 						end,
-					},
-					__TAG = {
+					}),
+					Flux.changed.tag({
 						Tracked = function()
 							childTagSeen += 1
 						end,
-					},
+					}),
 				},
-			},
-		})
-	end)
-	flush()
-	expect(label:GetAttribute("A") == "root-attr", "root __ATTR.A wins over flattened __ATTR.A")
-	expect(label:GetAttribute("B") == "root-table", "root __ATTR.B wins over flattened __ATTR.B")
-	expect(label:GetAttribute("C") == "child-only", "unseen flattened __ATTR.C is applied")
-	expect(label:HasTag("Boss"), "root __TAG.Boss wins over flattened __TAG.Boss")
-	expect(label.Parent == p1, "initial Parent getter mounted under p1")
-	useSecond:set(true)
-	flush()
-	expect(label.Parent == p2, "Parent getter updated parent to p2")
+			})
+		end)
+		flush()
+		expect(label:GetAttribute("A") == "root-attr", "root Flux.attr.A wins over flattened Flux.attr.A")
+		expect(label:GetAttribute("B") == "root-table", "root Flux.attr.B wins over flattened Flux.attr.B")
+		expect(label:GetAttribute("C") == "child-only", "unseen flattened Flux.attr.C is applied")
+		expect(label:HasTag("Boss"), "root Flux.tag.Boss wins over flattened Flux.tag.Boss")
+		expect(label.Parent == p1, "initial Parent getter mounted under p1")
+		useSecond:set(true)
+		flush()
+		expect(label.Parent == p2, "Parent getter updated parent to p2")
 
-	label.Text = "changed"
-	label:SetAttribute("Count", 5)
-	label:AddTag("Tracked")
-	settle()
-	expect(rootTextSeen == 1 and childTextSeen == 1, "both root and flattened __EVENT.Text listeners fire")
-	expect(rootAttrSeen == 1 and childAttrSeen == 1, "both root and flattened __EVENT.__ATTR.Count listeners fire")
-	expect(rootTagSeen == 1 and childTagSeen == 1, "both root and flattened __EVENT.__TAG.Tracked listeners fire")
+		label.Text = "changed"
+		label:SetAttribute("Count", 5)
+		label:AddTag("Tracked")
+		settle()
+		expect(rootTextSeen == 1 and childTextSeen == 1, "both root and flattened Flux.changed Text listeners fire")
+		expect(
+			rootAttrSeen == 1 and childAttrSeen == 1,
+			"both root and flattened Flux.changed.attr Count listeners fire"
+		)
+		expect(
+			rootTagSeen == 1 and childTagSeen == 1,
+			"both root and flattened Flux.changed.tag Tracked listeners fire"
+		)
 
-	s:Destroy()
-	p1:Destroy()
-	p2:Destroy()
-end)
+		s:Destroy()
+		p1:Destroy()
+		p2:Destroy()
+	end
+)
 
 test("new · defaults applied and toggleable via Flux.Flags", function()
 	local btn
@@ -1080,44 +1081,47 @@ test("new · defaults applied and toggleable via Flux.Flags", function()
 	expect(autoColorOverridden == true, "your own properties still win")
 end)
 
-test("edit · __CLEAN runs once on an immediate destroy, owned or not; a node Parent keeps following", function()
-	const screen = Instance.new("ScreenGui")
-	const parentFrame = Instance.new("Frame")
-	parentFrame.Parent = screen
-	const parentNode = Flux.signal(parentFrame)
-	for _, owned in { false, true } do
-		local cleaned = 0
-		const child = Instance.new("Frame")
-		const function build()
-			Flux.edit(child)({
-				Parent = parentNode,
-				__CLEAN = {
-					function()
+test(
+	"edit · Flux.clean runs once on an immediate destroy, owned or not; variadic & nil-safe; node Parent keeps following",
+	function()
+		const screen = Instance.new("ScreenGui")
+		const parentFrame = Instance.new("Frame")
+		parentFrame.Parent = screen
+		const parentNode = Flux.signal(parentFrame)
+		for _, owned in { false, true } do
+			local cleaned = 0
+			const child = Instance.new("Frame")
+			const function build()
+				Flux.edit(child)({
+					Parent = parentNode,
+					Flux.clean(),
+					Flux.clean(nil),
+					Flux.clean(nil, function()
 						cleaned += 1
-					end,
-				},
-			})
+					end, nil),
+				})
+			end
+			const s = if owned then Flux.scope(build) else build()
+			expect(child.Parent == parentFrame, `node-driven Parent applied (owned: {owned})`)
+			child:Destroy()
+			settle()
+			expect(cleaned == 1, `Flux.clean flushed on immediate destroy (owned: {owned})`)
+			if s then
+				s:Destroy()
+				expect(cleaned == 1, "scope destroy does not re-run the cleanup")
+			end
 		end
-		const s = if owned then Flux.scope(build) else build()
-		expect(child.Parent == parentFrame, `node-driven Parent applied (owned: {owned})`)
-		child:Destroy()
-		settle()
-		expect(cleaned == 1, `__CLEAN flushed on immediate destroy (owned: {owned})`)
-		if s then
-			s:Destroy()
-			expect(cleaned == 1, "scope destroy does not re-run the cleanup")
-		end
-	end
 
-	const child2 = Instance.new("Frame")
-	Flux.edit(child2)({ Parent = parentNode })
-	const otherParent = Instance.new("Frame")
-	otherParent.Parent = screen
-	parentNode:set(otherParent)
-	flush()
-	expect(child2.Parent == otherParent, "node Parent retargets")
-	screen:Destroy()
-end)
+		const child2 = Instance.new("Frame")
+		Flux.edit(child2)({ Parent = parentNode })
+		const otherParent = Instance.new("Frame")
+		otherParent.Parent = screen
+		parentNode:set(otherParent)
+		flush()
+		expect(child2.Parent == otherParent, "node Parent retargets")
+		screen:Destroy()
+	end
+)
 
 const TAG_POOL = { { "A" }, { "B" }, { "A", "B" }, { "B", "C" }, {} }
 
@@ -1169,13 +1173,13 @@ sert.model(
 				box = Flux.new("TextBox")({
 					Parent = workspace,
 					Text = Flux.model(textSig),
-					__ATTR = { Score = Flux.model(attrSig) },
-					__TAG = { "Static", tagSet, Flag = Flux.model(tagBool) },
+					Flux.attr("Score", Flux.model(attrSig)),
+					Flux.tag({ "Static", tagSet, Flag = Flux.model(tagBool) }),
 					childrenSig,
 				})
 				propText = Flux.property(box, "Text")
-				propAttr = Flux.property(box, "$Score")
-				propFlag = Flux.property(box, "#Flag")
+				propAttr = Flux.attr(box, "Score")
+				propFlag = Flux.tag(box, "Flag")
 			end)
 			flush()
 			settle()
@@ -1445,12 +1449,12 @@ test("edit · attribute and Parent overrides replace their bindings", function()
 	const parent = Flux.signal(p1)
 	local frame
 	const s = Flux.scope(function()
-		frame = Flux.new("Frame")({ __ATTR = { Score = score }, Parent = parent })
+		frame = Flux.new("Frame")({ Flux.attr("Score", score), Parent = parent })
 	end)
 	flush()
 	expect(frame:GetAttribute("Score") == 1 and frame.Parent == p1, "initial attribute and Parent bound")
 
-	Flux.edit(frame)({ __ATTR = { Score = 7 }, Parent = p2 })
+	Flux.edit(frame)({ Flux.attr("Score", 7), Parent = p2 })
 	score:set(2)
 	parent:set(p1)
 	flush()
@@ -1581,15 +1585,15 @@ end)
 test("split · separates named keys from everything else", function()
 	const size = Flux("md")
 	const child = {}
-	const event = {}
+	const event = Flux.changed("Name", function() end)
 	const function onClick() end
-	const input = { variant = "filled", size = size, onClick = onClick, Name = "Save", [1] = child, __EVENT = event }
+	const input = { variant = "filled", size = size, onClick = onClick, Name = "Save", [1] = child, [2] = event }
 
 	const own, rest = Flux.split(input, { "variant", "size", "onClick" })
 	expect(own.variant == "filled" and own.size == size and own.onClick == onClick, "named keys move by reference")
 	expect(own.Name == nil and own[1] == nil, "nothing else lands in the named group")
 	expect(
-		rest.Name == "Save" and rest[1] == child and rest.__EVENT == event,
+		rest.Name == "Save" and rest[1] == child and rest[2] == event,
 		"instance props, children and directives stay in the rest"
 	)
 	expect(rest.variant == nil and rest.size == nil, "named keys leave the rest")
@@ -1633,7 +1637,7 @@ test("prop and own · schema freezing, merging, and schema-driven split", functi
 	expect(rest.Name == "SearchBox" and rest.label == nil and rest.searchable == nil, "remaining keys land in rest")
 end)
 
-test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF post-children ordering", function()
+test("edit · LayoutOrder model/node pinning, Find numeric ordering, and Flux.ref post-children ordering", function()
 	const orderNode = Flux.signal(0)
 	const c1 = Flux.new("Frame")({ Name = "C1", LayoutOrder = orderNode })
 	const c2 = Flux.new("Frame")({ Name = "C2" })
@@ -1660,23 +1664,23 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 		[10] = Flux.new("TextLabel")({ Name = "Second" }),
 		[2] = Flux.new("TextLabel")({ Name = "Target", Text = "Initial" }),
 		[5] = Flux.Find.Child("Target")({ Text = "Hydrated" }),
-		__REF = function(inst: Instance)
+		Flux.ref(function(inst: Instance)
 			const target = inst:FindFirstChild("Target") :: TextLabel?
 			refSawChild = target ~= nil
 			foundChild = target ~= nil and target.Text == "Hydrated"
 			return function()
 				refCleaned = true
 			end
-		end,
+		end),
 	})
-	expect(refSawChild and foundChild, "__REF runs after numeric children and Find selectors")
+	expect(refSawChild and foundChild, "Flux.ref runs after numeric children and Find selectors")
 	expect(
 		(host:FindFirstChild("Target") :: TextLabel).LayoutOrder == 1
 			and (host:FindFirstChild("Second") :: TextLabel).LayoutOrder == 2,
 		"sparse numeric child keys sort in ascending order"
 	)
 	host:Destroy()
-	expect(refCleaned, "__REF cleanup function runs on Destroy")
+	expect(refCleaned, "Flux.ref cleanup function runs on Destroy")
 
 	const auto1 = Flux.new("Frame")({ BackgroundTransparency = 0 })
 	const auto2 = Flux.new("Frame")({ BackgroundTransparency = Flux.signal(0.5) })
@@ -1691,8 +1695,8 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and __REF p
 
 	const preTagged = Instance.new("Folder")
 	const tagSig = Flux.signal(1 :: any)
-	Flux.edit(preTagged)({ __TAG = { Preexisting = Flux.model(tagSig) } })
-	expect(tagSig:peek() == true, "map __TAG model normalizes initial HasTag boolean")
+	Flux.edit(preTagged)({ Flux.tag("Preexisting", Flux.model(tagSig)) })
+	expect(tagSig:peek() == true, "Flux.tag model normalizes initial HasTag boolean")
 	preTagged:Destroy()
 
 	const childA = Instance.new("Frame")
@@ -1771,13 +1775,13 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	expect(inputBox.Text == "userTyped", "static edit releases prior two-way Flux.model writer")
 	local activeChanges = 0
 	Flux.edit(inputBox)({
-		_Active = function()
+		Flux.changed("Active", function()
 			activeChanges += 1
-		end,
+		end),
 	})
 	inputBox.Active = not inputBox.Active
 	settle()
-	expect(activeChanges == 1, "_Active connects Active property listener rather than _attr_")
+	expect(activeChanges == 1, "Flux.changed connects Active property listener")
 	inputBox:Destroy()
 
 	-- Multi-source tag refcounting across 3 sources
@@ -1786,7 +1790,7 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	const t2 = Flux.signal(true)
 	const t3 = Flux.signal(true)
 	Flux.edit(tagHost)({
-		__TAG = { Flux.pick(t1, "SharedTag", nil), Flux.pick(t2, "SharedTag", nil), Flux.pick(t3, "SharedTag", nil) },
+		Flux.tag({ Flux.pick(t1, "SharedTag", nil), Flux.pick(t2, "SharedTag", nil), Flux.pick(t3, "SharedTag", nil) }),
 	})
 	expect(tagHost:HasTag("SharedTag"), "tag added when 3 sources claim it")
 	t1:set(false)
@@ -1811,19 +1815,17 @@ test("edit · defaults, scope cleanup, Parent/model replacement, tag refcounts, 
 	local dynFolder: Folder = nil :: any
 	const dynScope = Flux.scope(function()
 		dynFolder = Flux.new("Folder")({
-			__TAG = {
+			Flux.tag({
 				DynTag = function()
 					return dynSig()
 				end,
 				function()
 					return if dynSig() then "ArrTag" else nil
 				end,
-			},
-			__ATTR = {
-				DynNum = function()
-					return if dynSig() then 10 else 20
-				end,
-			},
+			}),
+			Flux.attr("DynNum", function()
+				return if dynSig() then 10 else 20
+			end),
 		})
 	end)
 	expect(
@@ -2346,7 +2348,7 @@ test("prop & flags · Flux.prop clones plain defaults per split and Flags.defaul
 end)
 
 test(
-	"edit & split · diamond default cloning, non-table split args, __TAG model guard, and sorted deferred inits",
+	"edit & split · diamond default cloning, non-table split args, Flux.tag model guard, and sorted deferred inits",
 	function()
 		-- 1. Diamond leaf default cloning preserves internal aliasing while isolating instances
 		const leaf = { count = 1 }
@@ -2370,12 +2372,12 @@ test(
 		const g1, g2, gRest = Flux.split({ a = 1, b = 2 }, 123 :: any, { "a" })
 		expect(next(g1) == nil and g2.a == 1 and gRest.b == 2, "non-table multi-group skips bad group cleanly")
 
-		-- 3. __TAG rejects Flux.model
+		-- 3. Flux.tag rejects bare Flux.model
 		const tagNode = Flux.signal(true)
 		const tagHost = Instance.new("Frame")
 		expectError(function()
 			Flux.edit(tagHost)({
-				__TAG = Flux.model(tagNode) :: any,
+				Flux.tag(Flux.model(tagNode) :: any),
 			})
 		end)
 		tagHost:Destroy()
@@ -2384,7 +2386,7 @@ test(
 		-- 4. Reactive tag cleanup guard prevents updates after destroy
 		const dynTag = Flux.signal("Alpha" :: any)
 		const dynFrame = Flux.new("Frame")({
-			__TAG = dynTag,
+			Flux.tag(dynTag),
 		})
 		flush()
 		expect(tagsOf(dynFrame) == "Alpha", "initial reactive tag applied")
@@ -2448,17 +2450,15 @@ test(
 			expectError(function()
 				Flux.new("Frame")({
 					Name = "Doomed",
-					__ATTR = { Ready = true },
-					__CLEAN = {
-						function()
-							leakedScopeCalls += 1
-						end,
-					},
+					Flux.attr("Ready", true),
+					Flux.clean(function()
+						leakedScopeCalls += 1
+					end),
 					NoSuchPropertyForBoom = 123 :: any,
 				})
 			end)
 		end)
-		expect(leakedScopeCalls == 1, "throwing Flux.new runs __CLEAN cleanup synchronously without leaking")
+		expect(leakedScopeCalls == 1, "throwing Flux.new runs Flux.clean synchronously without leaking")
 		outer:Destroy()
 		leakProbe:Destroy()
 	end
@@ -2467,17 +2467,17 @@ test(
 test(
 	"edit · tag refcounting/cleanup, nested Parent vs root Parent, nested action destroy guard, and split table props",
 	function()
-		-- 1. Shared tag refcounting across two separate reactive edits + double cleanup + reactive map __TAG
+		-- 1. Shared tag refcounting across two separate reactive edits + double cleanup + reactive map Flux.tag
 		const target = Instance.new("Frame")
 		const tags1 = Flux.signal({ "Shared", "First" } :: any)
 		const tags2 = Flux.signal({ "Shared" } :: any)
 		const roleSig = Flux.signal(true)
 		const sRole = Flux.scope(function()
-			Flux.edit(target)({ __TAG = { Role = roleSig } })
+			Flux.edit(target)({ Flux.tag("Role", roleSig) })
 		end)
-		Flux.edit(target)({ __TAG = tags1 })
+		Flux.edit(target)({ Flux.tag(tags1) })
 		const c2 = Flux.scope(function()
-			Flux.edit(target)({ __TAG = tags2 })
+			Flux.edit(target)({ Flux.tag(tags2) })
 		end)
 		flush()
 		expect(
@@ -2487,7 +2487,7 @@ test(
 
 		roleSig:set(false)
 		flush()
-		expect(not target:HasTag("Role"), "reactive map __TAG removes tag when falsy")
+		expect(not target:HasTag("Role"), "reactive named Flux.tag removes tag when falsy")
 		sRole:Destroy()
 		roleSig:Destroy()
 
@@ -2503,7 +2503,7 @@ test(
 		tags2:Destroy()
 
 		-- Destroying instance cleans up tagCounts safely
-		const inst2 = Flux.new("Frame")({ __TAG = { "AutoClean" } })
+		const inst2 = Flux.new("Frame")({ Flux.tag({ "AutoClean" }) })
 		expect(inst2:HasTag("AutoClean"))
 		inst2:Destroy()
 		expect(inst2.Parent == nil, "destroying tagged instance runs cleanup cleanly")
@@ -2512,26 +2512,26 @@ test(
 		const nestParent = Instance.new("Folder")
 		const rootParent = Instance.new("Folder")
 		const usedNested = Flux.new("Frame")({
-			{ Parent = nestParent, __ATTR = { NestedAttr = 1 } },
-			__ATTR = { Direct = "yes" },
+			{ Parent = nestParent, Flux.attr("NestedAttr", 1) },
+			Flux.attr("Direct", "yes"),
 		})
 		expect(
 			usedNested.Parent == nestParent
 				and usedNested:GetAttribute("NestedAttr") == 1
 				and usedNested:GetAttribute("Direct") == "yes",
-			"nested Parent and merged nested __ATTR apply when root omits Parent"
+			"nested Parent and merged nested Flux.attr apply when root omits Parent"
 		)
 
 		const rootWins = Flux.new("Frame")({
 			Parent = rootParent,
-			__ATTR = { NestedAttr = 9 },
-			{ Parent = nestParent, __ATTR = { NestedAttr = 2, Extra = true } },
+			Flux.attr("NestedAttr", 9),
+			{ Parent = nestParent, Flux.attr({ NestedAttr = 2, Extra = true }) },
 		})
 		expect(
 			rootWins.Parent == rootParent
 				and rootWins:GetAttribute("NestedAttr") == 9
 				and rootWins:GetAttribute("Extra") == true,
-			"root Parent and root __ATTR key override nested directives while preserving unoverridden attrs"
+			"root Parent and root Flux.attr override nested directives while preserving unoverridden attrs"
 		)
 
 		-- 3. Nested numeric action callback skipped if instance destroyed before settle()
@@ -2563,7 +2563,7 @@ test(
 	end
 )
 
-test("scope + __CLEAN tears down cleanly via scope:Destroy() or root:Destroy() without re-entrancy", function()
+test("scope + Flux.clean tears down cleanly via scope:Destroy() or root:Destroy() without re-entrancy", function()
 	local cleansA = 0
 	const scopeA, rootA = Flux.scope(function(scope): Frame
 		Flux.cleanup(function()
@@ -2571,7 +2571,7 @@ test("scope + __CLEAN tears down cleanly via scope:Destroy() or root:Destroy() w
 		end)
 		return Flux.new("Frame")({ Name = "ScopedA" })
 	end)
-	Flux.edit(rootA)({ __CLEAN = { scopeA } })
+	Flux.edit(rootA)({ Flux.clean(scopeA) })
 	scopeA:Destroy()
 	expect.eq(cleansA, 1, "scope:Destroy runs cleanup once")
 	scopeA:Destroy()
@@ -2584,11 +2584,11 @@ test("scope + __CLEAN tears down cleanly via scope:Destroy() or root:Destroy() w
 		end)
 		return Flux.new("Frame")({
 			Name = "ScopedB",
-			__CLEAN = { scope },
+			Flux.clean(scope),
 		})
 	end)
 	rootB:Destroy()
-	expect.eq(cleansB, 1, "root:Destroy tears down owning scope once even when __CLEAN is attached inside scope")
+	expect.eq(cleansB, 1, "root:Destroy tears down owning scope once even when Flux.clean is attached inside scope")
 	scopeB:Destroy()
 	expect.eq(cleansB, 1, "later scope:Destroy does not re-run cleanup")
 end)
@@ -2667,7 +2667,7 @@ test("Flux.takeChildren extracts children cleanly without mutating frozen or pla
 end)
 
 test(
-	"edit · reactive __TAG error is warned and recovered, and synchronous ChildAdded destroy unbinds Parent",
+	"edit · reactive Flux.tag error is warned and recovered, and synchronous ChildAdded destroy unbinds Parent",
 	function()
 		const tagSig = Flux.signal("Init" :: any)
 		const stubTags: { [string]: boolean } = {}
@@ -2688,26 +2688,26 @@ test(
 			end,
 		}
 		const scope = Flux.scope(function()
-			Flux.edit(stub)({ __TAG = tagSig })
+			Flux.edit(stub)({ Flux.tag(tagSig) })
 		end)
 		flush()
 		expect(stubTags.Init == true, "initial tag applied")
 
-		-- Falsy/non-string entries in reactive __TAG arrays are skipped cleanly
+		-- Falsy/non-string entries in reactive Flux.tag arrays are skipped cleanly
 		tagSig:set({ false :: any, "Filtered" })
 		flush()
-		expect(stubTags.Filtered == true and stubTags.Init == nil, "reactive __TAG filters falsy entries cleanly")
+		expect(stubTags.Filtered == true and stubTags.Init == nil, "reactive Flux.tag filters falsy entries cleanly")
 
 		tagSig:set({ "BadTag" })
 		const warnings = env.warnings(flush)
 		expect(
 			#warnings == 1 and string.find(warnings[1], "effect error", 1, true) ~= nil,
-			"reactive __TAG error is caught and reported rather than swallowed"
+			"reactive Flux.tag error is caught and reported rather than swallowed"
 		)
 
 		tagSig:set("Recovered")
 		flush()
-		expect(stubTags.Recovered == true, "reactive __TAG recovers on subsequent valid write")
+		expect(stubTags.Recovered == true, "reactive Flux.tag recovers on subsequent valid write")
 		scope:Destroy()
 		tagSig:Destroy()
 
@@ -2732,17 +2732,19 @@ test(
 )
 
 test("edit · 0.6.0 regressions: takeChildren filtering + mixed orderFrom and tag model initial push", function()
-	-- 1. takeChildren keeps Find selectors, action functions, and plain prop tables in rest
+	-- 1. takeChildren keeps Find selectors, directives, action functions, and plain prop tables in rest
 	const kid = Flux.new("Frame")({ Name = "Kid" })
 	const cond = Flux.signal(true)
 	const dynKid = Flux.show(cond, function()
 		return Flux.new("Frame")({ Name = "DynKid" })
 	end)
 	const findSel = Flux.Find.Child("Target")({ Visible = false })
+	const attrDir = Flux.attr("Role", "Card")
 	const actionFn = function(_inst: Instance) end
 	const propBag = { BackgroundTransparency = 0.5 }
 	const kids, rest = Flux.takeChildren({
 		findSel,
+		attrDir,
 		actionFn,
 		propBag,
 		kid,
@@ -2752,8 +2754,8 @@ test("edit · 0.6.0 regressions: takeChildren filtering + mixed orderFrom and ta
 	expect.eq(#kids, 2, "takeChildren extracts only GuiObjects and reactive children")
 	expect(kids[1] == kid and kids[2] == dynKid, "extracted children preserve order")
 	expect(
-		rest[1] == findSel and rest[2] == actionFn and rest[3] == propBag,
-		"Find, action, and prop table stay in rest"
+		rest[1] == findSel and rest[2] == attrDir and rest[3] == actionFn and rest[4] == propBag,
+		"Find, directive, action, and prop table stay in rest"
 	)
 	expect.eq(kid.LayoutOrder, 11, "static child gets orderFrom + 1")
 
@@ -2770,7 +2772,7 @@ test("edit · 0.6.0 regressions: takeChildren filtering + mixed orderFrom and ta
 	tagged:AddTag("Selected")
 	const sel = Flux.signal(false)
 	const s = Flux.scope(function()
-		Flux.edit(tagged)({ __TAG = { Selected = Flux.model(sel) } })
+		Flux.edit(tagged)({ Flux.tag("Selected", Flux.model(sel)) })
 	end)
 	expect(not tagged:HasTag("Selected") and sel:peek() == false, "tag model pushes initial false and strips tag")
 	s:Destroy()
@@ -2926,7 +2928,7 @@ test("edit · Defaults, own, split, and takeChildren edge cases", function()
 	end
 end)
 
-test("edit · __TAG ref counting across scopes and named tag claim replacement", function()
+test("edit · Flux.tag ref counting across scopes and named tag claim replacement", function()
 	-- 1. Ref counting across overlapping scopes for static string, static named, reactive named, and reactive list tags
 	const frame = Instance.new("Frame")
 	const listSig = Flux.signal({ "S", "N", "R", "L" })
@@ -2934,19 +2936,19 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	const list2Sig = Flux.signal({ "L" })
 
 	const sOwner = Flux.scope(function()
-		Flux.edit(frame)({ __TAG = listSig })
+		Flux.edit(frame)({ Flux.tag(listSig) })
 	end)
 	const sStaticStr = Flux.scope(function()
-		Flux.edit(frame)({ __TAG = "S" })
+		Flux.edit(frame)({ Flux.tag("S") })
 	end)
 	const sStaticNamed = Flux.scope(function()
-		Flux.edit(frame)({ __TAG = { N = true } })
+		Flux.edit(frame)({ Flux.tag("N", true) })
 	end)
 	const sReactiveNamed = Flux.scope(function()
-		Flux.edit(frame)({ __TAG = { R = namedSig } })
+		Flux.edit(frame)({ Flux.tag("R", namedSig) })
 	end)
 	const sReactiveList = Flux.scope(function()
-		Flux.edit(frame)({ __TAG = list2Sig })
+		Flux.edit(frame)({ Flux.tag(list2Sig) })
 	end)
 	flush()
 	expect.eq(tagsOf(frame), "L,N,R,S", "all four overlapping tags applied")
@@ -2967,11 +2969,11 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	-- Solo static named tag stays on instance when its scope destroys, but is stripped on explicit false overwrite
 	const solo = Instance.new("Frame")
 	const sSolo = Flux.scope(function()
-		Flux.edit(solo)({ __TAG = { KeepMe = true } })
+		Flux.edit(solo)({ Flux.tag("KeepMe", true) })
 	end)
 	sSolo:Destroy()
 	expect(solo:HasTag("KeepMe"), "static named tag stays in place when its scope destroys")
-	Flux.edit(solo)({ __TAG = { KeepMe = false } })
+	Flux.edit(solo)({ Flux.tag("KeepMe", false) })
 	expect(not solo:HasTag("KeepMe"), "explicit false strips unmanaged tag")
 
 	-- 2. Named tag claim replacement: destroying replaced scope does not corrupt replacement or sibling claims
@@ -2980,13 +2982,13 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	const sig2 = Flux.signal(true)
 	const sigB = Flux.signal(true)
 	const s1 = Flux.scope(function()
-		Flux.edit(claimed)({ __TAG = { T = sig1 } })
+		Flux.edit(claimed)({ Flux.tag("T", sig1) })
 	end)
 	const s2 = Flux.scope(function()
-		Flux.edit(claimed)({ __TAG = { T = sig2, B = sigB } })
+		Flux.edit(claimed)({ Flux.tag({ T = sig2, B = sigB }) })
 	end)
 	s1:Destroy()
-	Flux.edit(claimed)({ __TAG = { T = false } })
+	Flux.edit(claimed)({ Flux.tag("T", false) })
 	sig2:set(false)
 	sig2:set(true)
 	flush()
@@ -2995,9 +2997,9 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	-- Destroying scope after namedTagClaims[inst] became nil handles nil cleanly
 	const cleared = Instance.new("Frame")
 	const sCleared = Flux.scope(function()
-		Flux.edit(cleared)({ __TAG = { Gone = true } })
+		Flux.edit(cleared)({ Flux.tag("Gone", true) })
 	end)
-	Flux.edit(cleared)({ __TAG = { Gone = false } })
+	Flux.edit(cleared)({ Flux.tag("Gone", false) })
 	sCleared:Destroy()
 	expect(not cleared:HasTag("Gone"), "destroying scope after claim table emptied succeeds")
 
@@ -3006,13 +3008,13 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	const sibA = Flux.signal(true)
 	const sibB = Flux.signal(true)
 	const sSibA = Flux.scope(function()
-		Flux.edit(sib)({ __TAG = { A = sibA } })
+		Flux.edit(sib)({ Flux.tag("A", sibA) })
 	end)
 	const sSibB = Flux.scope(function()
-		Flux.edit(sib)({ __TAG = { B = sibB } })
+		Flux.edit(sib)({ Flux.tag("B", sibB) })
 	end)
 	sSibA:Destroy()
-	Flux.edit(sib)({ __TAG = { B = false } })
+	Flux.edit(sib)({ Flux.tag("B", false) })
 	sibB:set(false)
 	sibB:set(true)
 	flush()
@@ -3026,18 +3028,16 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	local namedFnCleaned = 0
 	const sFnNamed = Flux.scope(function()
 		Flux.edit(fnHost)({
-			__TAG = {
-				Dyn = function()
-					Flux.cleanup(function()
-						namedFnCleaned += 1
-					end)
-					return fnSrc()
-				end,
-			},
+			Flux.tag("Dyn", function()
+				Flux.cleanup(function()
+					namedFnCleaned += 1
+				end)
+				return fnSrc()
+			end),
 		})
 	end)
 	flush()
-	Flux.edit(fnHost)({ __TAG = { Dyn = false } })
+	Flux.edit(fnHost)({ Flux.tag("Dyn", false) })
 	expect.eq(namedFnCleaned, 1, "replacing function named tag destroys its computed immediately")
 	sFnNamed:Destroy()
 
@@ -3051,12 +3051,10 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	end)
 	expectError(function()
 		Flux.edit(fnHost)({
-			__TAG = {
-				Boom = function()
-					errSrc()
-					error("tag boom", 0)
-				end,
-			},
+			Flux.tag("Boom", function()
+				errSrc()
+				error("tag boom", 0)
+			end),
 		})
 	end, "tag boom")
 	expect(not errObserved, "throwing function named tag disposes its computed")
@@ -3064,21 +3062,21 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	local listFnCleaned = 0
 	const sFnList = Flux.scope(function()
 		Flux.edit(fnHost)({
-			__TAG = function()
+			Flux.tag(function()
 				Flux.cleanup(function()
 					listFnCleaned += 1
 				end)
 				return "ListTag"
-			end,
+			end),
 		})
 	end)
 	flush()
 	sFnList:Destroy()
-	expect.eq(listFnCleaned, 1, "destroying scope destroys function __TAG computed")
+	expect.eq(listFnCleaned, 1, "destroying scope destroys function Flux.tag computed")
 
 	const falsySig = Flux.signal(false :: any)
 	const sFalsy = Flux.scope(function()
-		Flux.edit(fnHost)({ __TAG = { Unmanaged = falsySig } })
+		Flux.edit(fnHost)({ Flux.tag("Unmanaged", falsySig) })
 	end)
 	flush()
 	fnHost:AddTag("Unmanaged")
@@ -3096,15 +3094,15 @@ test("edit · __TAG ref counting across scopes and named tag claim replacement",
 	end
 end)
 
-test("edit · __TAG Flux.model ref counting across external AddTag, RemoveTag, and shared tags", function()
+test("edit · Flux.tag Flux.model ref counting across external AddTag, RemoveTag, and shared tags", function()
 	-- 1. External AddTag on model(false) increments refcount so sibling add/remove preserves tag
 	const f1 = Instance.new("Frame")
 	f1.Parent = workspace
 	const m1 = Flux.signal(false)
 	const sib1 = Flux.signal({} :: { string })
 	const s1 = Flux.scope(function()
-		Flux.edit(f1)({ __TAG = { Active = Flux.model(m1) } })
-		Flux.edit(f1)({ __TAG = sib1 })
+		Flux.edit(f1)({ Flux.tag("Active", Flux.model(m1)) })
+		Flux.edit(f1)({ Flux.tag(sib1) })
 	end)
 	flush()
 	f1:AddTag("Active")
@@ -3125,10 +3123,10 @@ test("edit · __TAG Flux.model ref counting across external AddTag, RemoveTag, a
 	const m2 = Flux.signal(true)
 	const sib2 = Flux.signal({} :: { string })
 	const s2Model = Flux.scope(function()
-		Flux.edit(f2)({ __TAG = { Active = Flux.model(m2) } })
+		Flux.edit(f2)({ Flux.tag("Active", Flux.model(m2)) })
 	end)
 	const s2Sib = Flux.scope(function()
-		Flux.edit(f2)({ __TAG = sib2 })
+		Flux.edit(f2)({ Flux.tag(sib2) })
 	end)
 	flush()
 	f2:RemoveTag("Active")
@@ -3146,7 +3144,7 @@ test("edit · __TAG Flux.model ref counting across external AddTag, RemoveTag, a
 	f2b.Parent = workspace
 	const m2b = Flux.signal(true)
 	const s2b = Flux.scope(function()
-		Flux.edit(f2b)({ __TAG = { Active = Flux.model(m2b) } })
+		Flux.edit(f2b)({ Flux.tag("Active", Flux.model(m2b)) })
 	end)
 	flush()
 	f2b:RemoveTag("Active")
@@ -3161,8 +3159,8 @@ test("edit · __TAG Flux.model ref counting across external AddTag, RemoveTag, a
 	const m3 = Flux.signal(true)
 	const sib3 = Flux.signal({} :: { string })
 	const s3 = Flux.scope(function()
-		Flux.edit(f3)({ __TAG = { Active = Flux.model(m3) } })
-		Flux.edit(f3)({ __TAG = sib3 })
+		Flux.edit(f3)({ Flux.tag("Active", Flux.model(m3)) })
+		Flux.edit(f3)({ Flux.tag(sib3) })
 	end)
 	flush()
 	sib3:set({ "Active" })
@@ -3178,10 +3176,10 @@ test("edit · __TAG Flux.model ref counting across external AddTag, RemoveTag, a
 	const m4 = Flux.signal(false)
 	const m4Absent = Flux.signal(false)
 	const s4Sib = Flux.scope(function()
-		Flux.edit(f4)({ __TAG = sib4 })
+		Flux.edit(f4)({ Flux.tag(sib4) })
 	end)
 	const s4Model = Flux.scope(function()
-		Flux.edit(f4)({ __TAG = { Active = Flux.model(m4), Absent = Flux.model(m4Absent) } })
+		Flux.edit(f4)({ Flux.tag({ Active = Flux.model(m4), Absent = Flux.model(m4Absent) }) })
 	end)
 	expect(m4:peek() == true and m4Absent:peek() == false, "model adopts managed Active tag and keeps Absent false")
 	sib4:set({})
@@ -3266,7 +3264,7 @@ test("edit · nested props, prefix events, cleanup/restore on error, Parent clai
 	const threeHost = Flux.new("Frame")(threeNested)
 	expect.eq(threeHost.Name, "Third", "three sparse nested tables apply highest integer key last")
 
-	-- 3. Prefix listeners starting with _a or _t (not _attr_/_tag_) connect as property change listeners
+	-- 3. Flux.changed connects property change listeners for arbitrary property names
 	const propListeners: { [string]: () -> () } = {}
 	const prefixStub: any = {
 		active = 1,
@@ -3289,19 +3287,19 @@ test("edit · nested props, prefix events, cleanup/restore on error, Parent clai
 	local titleSeen: any = nil
 	const sPrefix = Flux.scope(function()
 		Flux.edit(prefixStub)({
-			_active = function(v: any)
+			Flux.changed("active", function(v: any)
 				activeSeen = v
-			end,
-			_title = function(v: any)
+			end),
+			Flux.changed("title", function(v: any)
 				titleSeen = v
-			end,
+			end),
 		})
 	end)
 	prefixStub.active = 2
 	prefixStub.title = "b"
 	propListeners.active()
 	propListeners.title()
-	expect(activeSeen == 2 and titleSeen == "b", "_active and _title connect as property listeners, not _attr_/_tag_")
+	expect(activeSeen == 2 and titleSeen == "b", "Flux.changed connects active and title property listeners")
 	sPrefix:Destroy()
 
 	-- 4. Top-level event handler disconnects when scope destroys while instance stays alive
@@ -3608,9 +3606,9 @@ test("edit · abandoned instances with static and reactive named tags collect wi
 		for _ = 1, 10 do
 			const flag = Flux.signal(true)
 			const fStatic = iso.Instance.new("Frame")
-			Flux.edit(fStatic)({ __TAG = { StaticTag = true } })
+			Flux.edit(fStatic)({ Flux.tag("StaticTag", true) })
 			const fDynamic = iso.Instance.new("Frame")
-			Flux.edit(fDynamic)({ __TAG = { DynamicTag = flag } })
+			Flux.edit(fDynamic)({ Flux.tag("DynamicTag", flag) })
 			weak[#weak + 1] = flag
 			weak[#weak + 1] = fStatic
 			weak[#weak + 1] = fDynamic
@@ -3626,23 +3624,23 @@ test("edit · abandoned instances with static and reactive named tags collect wi
 	expect.eq(retained, 0, "abandoned tagged instances and signals must be garbage collected")
 end)
 
-test("edit · __REF callback runs untracked and nested Defaults are not double-written", function()
+test("edit · Flux.ref callback runs untracked and nested Defaults are not double-written", function()
 	const tracked = Flux.signal(1)
 	local effRuns = 0
 	local frame: any = nil
 	const eff = Flux.effect(function()
 		effRuns += 1
 		frame = Flux.new("Frame")({
-			__REF = function()
+			Flux.ref(function()
 				const _ = tracked()
-			end,
+			end),
 		})
 	end)
 	flush()
 	expect.eq(effRuns, 1, "initial effect run builds frame")
 	tracked(2)
 	flush()
-	expect.eq(effRuns, 1, "__REF callback reads must not subscribe outer effect")
+	expect.eq(effRuns, 1, "Flux.ref callback reads must not subscribe outer effect")
 	eff:Destroy()
 	frame:Destroy()
 	tracked:Destroy()

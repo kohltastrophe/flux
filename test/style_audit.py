@@ -51,7 +51,7 @@ RAW_LAYOUT = re.compile(
 )
 RAW_OWN_SCHEMA = re.compile(r"\b(?:local|const)\s+(?:[A-Z0-9_]+_OWN|OWN|COMMON|ASKED)\b(?:\s*:[^=\n]+)?\s*=\s*\{")
 BOOL_DEFAULT_TRAP = re.compile(r"\bown\.[A-Za-z_]\w*\s+or\s+true\b")
-LEGACY_DIRECTIVE = re.compile(r"(?<![A-Za-z0-9_])(_ATTR|_TAG|_EVENT|_REF|_CLEAN)\b")
+LEGACY_DIRECTIVE = re.compile(r"(?<![A-Za-z0-9_])(__(?:ATTR|TAG|EVENT|REF|CLEAN)|_(?:ATTR|TAG|EVENT|REF|CLEAN))\b")
 REMOVED_CONTROL_CLEANUP = re.compile(r"\bControl\.cleanup\b")
 FLUX_NEW_OPEN = re.compile(r"\bFlux\.new\s*(?:\(\s*['\"][A-Za-z0-9_]+['\"]\s*\)\s*\(\s*|\s+['\"][A-Za-z0-9_]+['\"]\s*)\{")
 REST_ELEM = re.compile(r"^\s*(?:rest|[a-z]\w*Rest)\s*,?\s*$")
@@ -476,9 +476,11 @@ def primitives_findings(path: pathlib.Path, lines: list[str], code_lines: list[s
         if BOOL_DEFAULT_TRAP.search(bare):
             found.append(f'{where}: boolean default trap ("or true" overrides false); use Flux.prop(true) or Flux.fallback')
         for match in LEGACY_DIRECTIVE.finditer(bare):
-            found.append(f"{where}: removed legacy Flux directive {match.group(1)}; use _{match.group(1)}")
+            found.append(
+                f"{where}: removed legacy Flux directive {match.group(1)}; use Flux.attr/tag/changed/ref/clean"
+            )
         if REMOVED_CONTROL_CLEANUP.search(bare):
-            found.append(f"{where}: removed Control.cleanup; use Flux.scope with Flux.cleanup or __CLEAN")
+            found.append(f"{where}: removed Control.cleanup; use Flux.scope with Flux.cleanup or Flux.clean")
     return found
 
 

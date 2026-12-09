@@ -1,8 +1,8 @@
 --!strict
 --[[
-	Compile-time checks for `Flux.property`, `_Prop` change listeners, and `__EVENT` / `__ATTR` / `__TAG`: a property
-	node takes the property's type, `#Tag` / `_tag_Tag` gives `boolean`, `$Attr` / `_attr_Attr` or an unknown key gives
-	`any`, and `_Prop` / `__EVENT` listeners receive the property's value. Lint type-checks this file; it is never run.
+	Compile-time checks for `Flux.property`, `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, and `Flux.clean`: a
+	property node takes the property's type, `Flux.tag(inst, name)` gives `boolean`, `Flux.attr(inst, name)` gives
+	`any`, and directive helpers type-check their arguments strictly. Lint type-checks this file; it is never run.
 ]]
 
 const Flux = require("../../src")
@@ -14,38 +14,46 @@ const size: Flux.Node<Vector2> = Flux.property(box, "AbsoluteSize")
 const parent: Flux.Node<Instance?> = Flux.property(box, "Parent")
 const borderMode: Flux.Node<Enum.BorderMode> = Flux.property(box, "BorderMode")
 const selObj: Flux.Node<GuiObject?> = Flux.property(box, "SelectionImageObject")
-const tagged: Flux.Node<boolean> = Flux.property(box, "#Focused")
-const taggedPrefix: Flux.Node<boolean> = Flux.property(box, "_tag_Focused")
+const tagged: Flux.Node<boolean> = Flux.tag(box, "Focused")
 const _name: string = Flux.property(box, "Name"):get()
-const _health: number = Flux.property(box, "$Health"):get() -- an attribute is `any`
-const _healthPrefix: number = Flux.property(box, "_attr_Health"):get()
+const _health: number = Flux.attr(box, "Health"):get() -- an attribute is `any`
 const _terse: string = Flux(box, "Text"):get()
+
+const _attrDir: Flux.Directive = Flux.attr("Kind", "Input")
+const _tagDir: Flux.Directive = Flux.tag("Focused", true)
+const _changedDir: Flux.Directive = Flux.changed("Text", function(_v: string) end)
+const _cleanDir: Flux.Directive = Flux.clean(function() end)
 
 Flux.edit(box)({
 	BorderMode = Flux.signal(Enum.BorderMode.Inset),
 	SelectionImageObject = Flux.signal(nil :: GuiObject?),
-	_Text = function(_value: string) end,
-	_AbsoluteSize = function(_value: Vector2) end,
-	__TAG = {
-		"Static",
+	Flux.attr("Kind", "Input"),
+	Flux.attr({ Level = 2, Score = Flux.signal(10) }),
+	Flux.tag("Static"),
+	Flux.tag("Active", Flux.model(Flux.signal(true))),
+	Flux.tag({
+		"Static2",
 		Focused = true,
 		Cond = Flux.signal(false),
 		Active = Flux.model(Flux.signal(true)),
-	},
-	__EVENT = {
+	}),
+	Flux.changed("Text", function(_value: string) end),
+	Flux.changed({
 		Text = function(_value: string) end,
 		AbsoluteSize = function(_value: Vector2) end, -- read-only properties have listeners too
-		__ATTR = {
-			Health = function(_value: number) end,
-		},
-		__TAG = {
-			Focused = function(_has: boolean) end,
-		},
-	},
+	}),
+	Flux.changed.attr("Health", function(_value: number) end),
+	Flux.changed.attr({
+		Health = function(_value: number) end,
+	}),
+	Flux.changed.tag("Focused", function(_has: boolean) end),
+	Flux.changed.tag({
+		Focused = function(_has: boolean) end,
+	}),
 	FocusLost = function() end, -- signals connect at the top level
 })
 
-assert(text:peek() == box.Text and taggedPrefix:peek() == false and _healthPrefix == nil)
+assert(text:peek() == box.Text and tagged:peek() == false and _health == nil)
 
 const unionTarget: TextButton | TextLabel = Instance.new("TextButton")
 const unionText: Flux.Node<string> = Flux.property(unionTarget, "Text")
@@ -87,14 +95,14 @@ end))
 const _refFrameSignal = Flux.signal(nil :: Frame?)
 const _refInstanceSignal = Flux.signal(nil :: Instance?)
 const _withTypedRefs = Flux.new("Frame")({
-	__REF = _refFrameSignal,
+	Flux.ref(_refFrameSignal),
 	LayoutOrder = _onComputed,
 })
-const _withInstanceRef = Flux.new("Frame")({ __REF = _refInstanceSignal })
+const _withInstanceRef = Flux.new("Frame")({ Flux.ref(_refInstanceSignal) })
 const _withCallbackRef = Flux.new("Frame")({
-	__REF = function(frame: Frame)
+	Flux.ref(function(frame: Frame)
 		const _ = frame.BackgroundTransparency
-	end,
+	end),
 })
 const _tweenCfg: Flux.TweenConfig = { Time = 0.25, DelayTime = 0.1 }
 const _phase: Flux.ClockPhase = "RenderStepped"
@@ -256,10 +264,10 @@ const function _SplitLargeUnionComp(props: Flux.Props<"Frame", typeof(LARGE_OWN)
 	})
 end
 
-const _singleCleanFrame = Flux.new("Frame")({ __CLEAN = function() end })
+const _singleCleanFrame = Flux.new("Frame")({ Flux.clean(function() end) })
 const _cleanConn = box.Changed:Connect(function() end)
 const _cleanArrayFrame = Flux.new("Frame")({
-	__CLEAN = { function() end, _cleanConn, { function() end } },
+	Flux.clean(function() end, _cleanConn, { function() end }),
 })
 const _condFlag: boolean = true
 const _nestedKids: { Frame } = { Flux.new("Frame")({}) }
@@ -292,7 +300,7 @@ const function _SplitOwnOptional(props: Flux.Props<"Frame", typeof(SPLIT_OWN_DEF
 	return Flux.new("Frame")(rest)
 end
 
--- Dynamic class names, strict Find class selectors, Flux.property prefixes, Flux(...) overloads, Model/PropValue, and children
+-- Dynamic class names, strict Find class selectors, Flux.attr/tag reads, Flux(...) overloads, Model/PropValue, and children
 const dynClass: string = "Frame"
 const _dynInst: Instance = Flux.new(dynClass)({ Name = "Dyn" })
 const _findChildClass = Flux.Find.ChildClass("TextButton")({ Text = "Go" })
@@ -301,9 +309,8 @@ const _findAncClass = Flux.Find.AncestorClass("ScreenGui")({ Enabled = true })
 const _findAncIsA = Flux.Find.AncestorIsA("BasePart")({ Anchored = true })
 const _findDynClass = Flux.Find.ChildClass(dynClass)({ Name = "DynFound" })
 const dynProp: string = "Name"
-const _attrProp: Flux.Node<unknown> = Flux.property(box, "$Title")
-const _attrPrefixProp: Flux.Node<unknown> = Flux.property(box, "_attr_Score")
-const _tagPrefixProp: Flux.Node<boolean> = Flux.property(box, "_tag_Hot")
+const _attrNode: Flux.Node<unknown> = Flux.attr(box, "Title")
+const _tagNode: Flux.Node<boolean> = Flux.tag(box, "Hot")
 const _dynPropNode: Flux.Node<unknown> = Flux.property(box, dynProp)
 const _fluxNum: Flux.Node<number> = Flux(42)
 const _fluxFn: Flux.Node<string> = Flux(function()
@@ -319,7 +326,7 @@ const _propValModel: Flux.PropValue<string> = _strModel
 const _frozenNested = table.freeze({ Name = "FrozenChild" })
 const _modelBox = Flux.new("TextBox")({
 	Text = _strModel,
-	__TAG = { Active = Flux.model(_boolSig) },
+	Flux.tag("Active", Flux.model(_boolSig)),
 	Flux.new("Frame")({}),
 	function(inst: TextBox)
 		inst.Name = "Actioned"
@@ -338,6 +345,10 @@ return {
 	borderMode,
 	selObj,
 	tagged,
+	_attrDir,
+	_tagDir,
+	_changedDir,
+	_cleanDir,
 	unionText,
 	_mergedFrame,
 	_mergedFrozen,
@@ -368,9 +379,8 @@ return {
 	_findAncClass,
 	_findAncIsA,
 	_findDynClass,
-	_attrProp,
-	_attrPrefixProp,
-	_tagPrefixProp,
+	_attrNode,
+	_tagNode,
 	_dynPropNode,
 	_fluxNum,
 	_fluxFn,

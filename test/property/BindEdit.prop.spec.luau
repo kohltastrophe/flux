@@ -130,25 +130,27 @@ test("prop(edit): property tables and split/merge/takeChildren inputs are never 
 		withCleanScope(function()
 			const tagName = `t_{case.tag}`
 			const refSig = Flux.signal(nil :: any)
-			const eventTable = { Name = function() end }
-			const attrTable = { Score = case.attrVal }
-			const props: { [string]: any } = {
+			const eventDir = Flux.changed("Name", function() end)
+			const attrDir = Flux.attr("Score", case.attrVal)
+			const tagDir = Flux.tag(tagName)
+			const refDir = Flux.ref(refSig)
+			const props: { [any]: any } = {
 				Name = case.name,
-				__ATTR = attrTable,
-				__TAG = { tagName },
-				__EVENT = eventTable,
-				__REF = refSig,
+				attrDir,
+				tagDir,
+				eventDir,
+				refDir,
 			}
 
 			for _ = 1, case.reuses do
 				const inst = Flux.new("Frame")(props)
 				assertEq(inst.Name, case.name, "Name applied on reuse")
-				assertEq(inst:GetAttribute("Score"), case.attrVal, "__ATTR applied on reuse")
-				assertEq(inst:HasTag(tagName), true, "__TAG applied on reuse")
-				assertEq(refSig:peek(), inst, "__REF applied on reuse")
-				assertEq(props.__ATTR, attrTable, "__ATTR key preserved on caller table")
-				assertEq(props.__EVENT, eventTable, "__EVENT key preserved on caller table")
-				assertEq(props.__REF, refSig, "__REF key preserved on caller table")
+				assertEq(inst:GetAttribute("Score"), case.attrVal, "Flux.attr applied on reuse")
+				assertEq(inst:HasTag(tagName), true, "Flux.tag applied on reuse")
+				assertEq(refSig:peek(), inst, "Flux.ref applied on reuse")
+				assertEq(props[1], attrDir, "Flux.attr directive preserved on caller table")
+				assertEq(props[3], eventDir, "Flux.changed directive preserved on caller table")
+				assertEq(props[4], refDir, "Flux.ref directive preserved on caller table")
 				inst:Destroy()
 			end
 		end)
@@ -174,7 +176,7 @@ test("prop(bind): Bind.to & claim replacement sync immediately and never stack b
 
 			const frame = Flux.new("Frame")({
 				Name = s1,
-				__ATTR = { Label = s1 },
+				Flux.attr("Label", s1),
 			})
 			-- Immediate initial sync BEFORE flush (B087)
 			assertEq(frame.Name, case.vals1[1], "initial property synced immediately")
@@ -182,9 +184,9 @@ test("prop(bind): Bind.to & claim replacement sync immediately and never stack b
 
 			-- Replace binding via Flux.edit: old binding must NOT fight the new claim!
 			if case.replaceWithStatic then
-				Flux.edit(frame)({ Name = case.staticVal, __ATTR = { Label = case.staticVal } })
+				Flux.edit(frame)({ Name = case.staticVal, Flux.attr("Label", case.staticVal) })
 			else
-				Flux.edit(frame)({ Name = comp2, __ATTR = { Label = comp2 } })
+				Flux.edit(frame)({ Name = comp2, Flux.attr("Label", comp2) })
 			end
 			flush()
 
@@ -209,8 +211,8 @@ test("prop(bind): Bind.to & claim replacement sync immediately and never stack b
 	end, { trials = 35 })
 end)
 
--- B089, B097, B101: Directives (__ATTR/__TAG/__EVENT/__REF/__CLEAN) & prefixes uphold ordering and cleanup
-test("prop(edit): directives (__ATTR/__TAG/__EVENT/__REF/__CLEAN) & prefixes uphold ordering and cleanup", function()
+-- B089, B097, B101: Directives (Flux.attr/tag/changed/ref/clean) uphold ordering and cleanup
+test("prop(edit): directives (Flux.attr/tag/changed/ref/clean) uphold ordering and cleanup", function()
 	const gen = Prop.record({
 		childCount = Prop.int(1, 5),
 		attrUpdates = Prop.array(Prop.int(-50, 50), 2, 6),
@@ -230,29 +232,25 @@ test("prop(edit): directives (__ATTR/__TAG/__EVENT/__REF/__CLEAN) & prefixes uph
 			const seenAttrs: { any } = {}
 			const props: { [any]: any } = {
 				Name = "init",
-				__ATTR = { Count = 0 },
-				__EVENT = {
-					Name = function(v: string)
-						table.insert(seenNames, v)
-					end,
-					__ATTR = {
-						Count = function(v: any)
-							table.insert(seenAttrs, v)
-						end,
-					},
-				},
-				__REF = function(inst: Instance)
+				Flux.attr("Count", 0),
+				Flux.changed("Name", function(v: string)
+					table.insert(seenNames, v)
+				end),
+				Flux.changed.attr("Count", function(v: any)
+					table.insert(seenAttrs, v)
+				end),
+				Flux.ref(function(inst: Instance)
 					refSawChildren = #inst:GetChildren()
-				end,
-				__CLEAN = userClean,
+				end),
+				Flux.clean(userClean),
 			}
 			for i = 1, case.childCount do
-				props[i] = Flux.new("Frame")({ Name = `C{i}` })
+				props[#props + 1] = Flux.new("Frame")({ Name = `C{i}` })
 			end
 
 			const inst = Flux.new("Frame")(props)
-			-- __REF runs AFTER children are applied (B097)
-			assertEq(refSawChildren, case.childCount, "__REF sees all children parented")
+			-- Flux.ref runs AFTER children are applied (B097)
+			assertEq(refSawChildren, case.childCount, "Flux.ref sees all children parented")
 
 			-- Property and attribute change listeners pass the new value (B089)
 			local lastName = "init"
@@ -260,7 +258,7 @@ test("prop(edit): directives (__ATTR/__TAG/__EVENT/__REF/__CLEAN) & prefixes uph
 				if nm ~= lastName then
 					inst.Name = nm
 					lastName = nm
-					assertEq(seenNames[#seenNames], nm, "__EVENT.Name received updated value")
+					assertEq(seenNames[#seenNames], nm, "Flux.changed Name received updated value")
 				end
 			end
 			local lastAttr = 0
@@ -268,26 +266,26 @@ test("prop(edit): directives (__ATTR/__TAG/__EVENT/__REF/__CLEAN) & prefixes uph
 				if av ~= lastAttr then
 					inst:SetAttribute("Count", av)
 					lastAttr = av
-					assertEq(seenAttrs[#seenAttrs], av, "__EVENT.__ATTR received updated value")
+					assertEq(seenAttrs[#seenAttrs], av, "Flux.changed.attr received updated value")
 				end
 			end
 
-			-- __TAG array rejects Flux.model (B101)
+			-- Flux.tag array rejects Flux.model (B101)
 			const modelSig = Flux.signal(true)
 			const okBadTag = pcall(function()
-				Flux.new("Frame")({ __TAG = { Flux.model(modelSig) } })
+				Flux.new("Frame")({ Flux.tag({ Flux.model(modelSig) }) })
 			end)
-			assertEq(okBadTag, false, "__TAG array rejects Flux.model")
+			assertEq(okBadTag, false, "Flux.tag array rejects Flux.model")
 
-			-- Destroying instance runs user __CLEAN and disconnects listeners
+			-- Destroying instance runs user Flux.clean and disconnects listeners
 			inst:Destroy()
-			assertEq(userCleanRan, 1, "user __CLEAN ran on Destroy")
+			assertEq(userCleanRan, 1, "user Flux.clean ran on Destroy")
 		end)
 	end, { trials = 35 })
 end)
 
--- B090, B107: __TAG ref-counting, named tag claims, and tag models stay exact across scopes
-test("prop(edit): __TAG ref-counting, named tag claims, and tag models stay exact across scopes", function()
+-- B090, B107: Flux.tag ref-counting, named tag claims, and tag models stay exact across scopes
+test("prop(edit): Flux.tag ref-counting, named tag claims, and tag models stay exact across scopes", function()
 	const gen = Prop.record({
 		tag = Prop.string(5),
 		steps = Prop.actions(Prop.elements({ "toggleA", "toggleB", "destroyA", "destroyB" }), 3, 10),
@@ -304,12 +302,12 @@ test("prop(edit): __TAG ref-counting, named tag claims, and tag models stay exac
 
 			const scopeA = Flux.scope(function()
 				Flux.edit(inst)({
-					__TAG = { Flux.pick(sigA, tagName) },
+					Flux.tag(Flux.pick(sigA, tagName)),
 				})
 			end)
 			const scopeB = Flux.scope(function()
 				Flux.edit(inst)({
-					__TAG = { Flux.pick(sigB, tagName) },
+					Flux.tag(Flux.pick(sigB, tagName)),
 				})
 			end)
 			flush()
@@ -317,7 +315,7 @@ test("prop(edit): __TAG ref-counting, named tag claims, and tag models stay exac
 			-- Overlapping scopes ref-count tags:
 			-- 1. While both hold the tag, turning one off keeps the tag (refcount 2 -> 1).
 			-- 2. Destroying scopeA decrements refcount without stripping; turning scopeB off then strips it (1 -> 0).
-			-- 3. Named tag { [tagName] = false } strips unmanaged tags immediately.
+			-- 3. Named tag Flux.tag(tagName, false) strips unmanaged tags immediately.
 			const function checkTag()
 				if aliveA and aliveB then
 					const want = sigA:peek() or sigB:peek()
@@ -350,7 +348,7 @@ test("prop(edit): __TAG ref-counting, named tag claims, and tag models stay exac
 				sigB:set(false)
 			end
 			flush()
-			Flux.edit(inst)({ __TAG = { [tagName] = false } })
+			Flux.edit(inst)({ Flux.tag(tagName, false) })
 			assertEq(inst:HasTag(tagName), false, "named tag false strips remaining/unmanaged tag")
 
 			if aliveA then
@@ -391,21 +389,21 @@ test("prop(edit): Find selectors traverse random trees accurately and execute in
 			const fullPath = table.concat(pathParts, ".")
 			Flux.edit(root)({
 				[1] = Flux.Find.Descendant(`Leaf_{case.leafName}`)({
-					__ATTR = { Step1 = case.tagVal },
-					__REF = function()
+					Flux.attr("Step1", case.tagVal),
+					Flux.ref(function()
 						table.insert(order, 1)
-					end,
+					end),
 				}),
 				[2] = Flux.Find.Path(fullPath)({
-					__ATTR = { Step2 = case.tagVal + 1 },
-					__REF = function()
+					Flux.attr("Step2", case.tagVal + 1),
+					Flux.ref(function()
 						table.insert(order, 2)
-					end,
+					end),
 				}),
 				[3] = Flux.Find.Path(`{fullPath}.^`)({
-					__REF = function()
+					Flux.ref(function()
 						table.insert(order, 3)
-					end,
+					end),
 				}),
 			})
 
@@ -434,37 +432,33 @@ test("prop(edit): nested flattened tables uphold rightmost-wins precedence and s
 			local cleaned = 0
 			const t1 = {
 				LayoutOrder = case.v1,
-				__ATTR = { A = case.v1, Only1 = 1 },
-				__CLEAN = {
-					function()
-						cleaned += 1
-					end,
-				},
+				Flux.attr({ A = case.v1, Only1 = 1 }),
+				Flux.clean(function()
+					cleaned += 1
+				end),
 			}
 			const t2 = {
 				LayoutOrder = case.v2,
-				__ATTR = { A = case.v2, Only2 = 2 },
-				__CLEAN = {
-					function()
-						cleaned += 1
-					end,
-				},
+				Flux.attr({ A = case.v2, Only2 = 2 }),
+				Flux.clean(function()
+					cleaned += 1
+				end),
 			}
 			const rootProps: { [any]: any } = { t1, t2 }
 			if case.hasRootOverride then
 				rootProps.LayoutOrder = case.vRoot
-				rootProps.__ATTR = { A = case.vRoot }
+				rootProps[#rootProps + 1] = Flux.attr("A", case.vRoot)
 			end
 
 			const inst = Flux.new("Frame")(rootProps)
 			const expected = if case.hasRootOverride then case.vRoot else case.v2
 			assertEq(inst.LayoutOrder, expected, "root > rightmost nested > earlier nested")
-			assertEq(inst:GetAttribute("A"), expected, "__ATTR precedence matches")
+			assertEq(inst:GetAttribute("A"), expected, "Flux.attr precedence matches")
 			assertEq(inst:GetAttribute("Only1"), 1, "non-overridden attr from t1 kept")
 			assertEq(inst:GetAttribute("Only2"), 2, "non-overridden attr from t2 kept")
 
 			inst:Destroy()
-			assertEq(cleaned, 2, "inherited cleanup ran all nested __CLEAN entries")
+			assertEq(cleaned, 2, "inherited cleanup ran all nested Flux.clean entries")
 		end)
 	end, { trials = 35 })
 end)
@@ -482,7 +476,7 @@ test("prop(bind): failing instance write warns and never starves sibling binding
 			const goodFrames: { any } = {}
 			for i = 1, case.goodCount do
 				goodFrames[i] = Flux.new("Frame")({
-					__ATTR = { Val = sig },
+					Flux.attr("Val", sig),
 				})
 			end
 			-- Bind ZIndex (number) to same signal, then write strings on subsequent flushes -> write fails & warns,

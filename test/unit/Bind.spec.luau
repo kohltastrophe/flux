@@ -15,97 +15,71 @@ const Bind = if IS_ROBLOX
 const expectError = sert.throws
 const flush = Flux.flush
 
-test("property · follows a property and an attribute via $ and _attr_, and stops when destroyed", function()
+test("property, attr, tag · follow a property, attribute, and tag, and stop when destroyed", function()
 	const box = Instance.new("TextBox")
 	box.Text = "a"
 	box:SetAttribute("Health", 10)
 	const text = Flux.property(box, "Text")
-	const health = Flux.property(box, "$Health")
-	const healthUnderscore = Flux.property(box, "_attr_Health")
+	const health = Flux.attr(box, "Health")
 	const terse = Flux(box, "Text")
-	const terseAttr = Flux(box, "$Health")
-	expect(
-		text:get() == "a"
-			and terse:get() == "a"
-			and health:get() == 10
-			and healthUnderscore:get() == 10
-			and terseAttr:get() == 10,
-		"seeded from the instance"
-	)
+	expect(text:get() == "a" and terse:get() == "a" and health:get() == 10, "seeded from the instance")
 	box.Text = "b"
 	box:SetAttribute("Health", 5)
 	settle()
-	expect(
-		text:get() == "b"
-			and terse:get() == "b"
-			and health:get() == 5
-			and healthUnderscore:get() == 5
-			and terseAttr:get() == 5,
-		"follows changes"
-	)
+	expect(text:get() == "b" and terse:get() == "b" and health:get() == 5, "follows changes")
 	text:Destroy()
-	healthUnderscore:Destroy()
-	terseAttr:Destroy()
+	health:Destroy()
 	box.Text = "c"
+	box:SetAttribute("Health", 1)
 	settle()
-	expect(text:peek() ~= "c" and terse:get() == "c", "a destroyed node stops following")
+	expect(text:peek() ~= "c" and health:peek() ~= 1 and terse:get() == "c", "a destroyed node stops following")
+	terse:Destroy()
 	box:Destroy()
 end)
 
-test("property · follows an instance tag reactively via # and _tag_ prefixes", function()
+test("tag · follows an instance tag reactively via Flux.tag(instance, tag)", function()
 	const frame = Instance.new("Frame")
 	const other = Instance.new("Frame")
 	frame:AddTag("PreExisting")
 	frame.Parent = workspace
 	other.Parent = workspace
 
-	const hasEnemy = Flux.property(frame, "#Enemy")
-	const hasEnemyUnderscore = Flux.property(frame, "_tag_Enemy")
-	const viaCall = Flux(frame, "#Enemy")
-	const hasPre = Flux.property(frame, "#PreExisting")
-	expect(
-		hasEnemy:get() == false and hasEnemyUnderscore:get() == false and viaCall:get() == false,
-		"seeded with false when tag is absent"
-	)
+	const hasEnemy = Flux.tag(frame, "Enemy")
+	const hasEnemy2 = Flux.tag(frame, "Enemy")
+	const hasPre = Flux.tag(frame, "PreExisting")
+	expect(hasEnemy:get() == false and hasEnemy2:get() == false, "seeded with false when tag is absent")
 	expect(hasPre:get() == true, "seeded with true when tag is already present")
 
 	other:AddTag("Enemy")
 	settle()
-	expect(hasEnemy:get() == false and hasEnemyUnderscore:get() == false, "tag added to another instance is ignored")
+	expect(hasEnemy:get() == false and hasEnemy2:get() == false, "tag added to another instance is ignored")
 
 	frame:AddTag("Enemy")
 	settle()
-	expect(
-		hasEnemy:get() == true and hasEnemyUnderscore:get() == true and viaCall:get() == true,
-		"updates to true when tag is added"
-	)
+	expect(hasEnemy:get() == true and hasEnemy2:get() == true, "updates to true when tag is added")
 
 	frame.Parent = nil
 	settle()
-	expect(hasEnemy:get() == true, "unparenting an instance does not falsely clear its #Tag node")
+	expect(hasEnemy:get() == true, "unparenting an instance does not falsely clear its Flux.tag node")
 	frame.Parent = workspace
 
 	frame:RemoveTag("Enemy")
 	settle()
-	expect(
-		hasEnemy:get() == false and hasEnemyUnderscore:get() == false and viaCall:get() == false,
-		"updates to false when tag is removed"
-	)
+	expect(hasEnemy:get() == false and hasEnemy2:get() == false, "updates to false when tag is removed")
 
 	hasEnemy:Destroy()
-	hasEnemyUnderscore:Destroy()
 	frame:AddTag("Enemy")
 	settle()
-	expect(hasEnemy:get() == nil and viaCall:get() == true, "destroyed tag node stops following")
+	expect(hasEnemy:get() == nil and hasEnemy2:get() == true, "destroyed tag node stops following")
 
-	viaCall:Destroy()
+	hasEnemy2:Destroy()
 	hasPre:Destroy()
 	other:Destroy()
 	frame:Destroy()
 
 	const doomed = Instance.new("Frame")
 	doomed.Parent = workspace
-	const doomedTag = Flux.property(doomed, "#Enemy")
+	const doomedTag = Flux.tag(doomed, "Enemy")
 	expect(doomedTag:get() == false, "seeded before instance destroy")
 	const cs = env.Compat.services.CollectionService
 	const addedBefore = cs:GetInstanceAddedSignal("Enemy"):connections()
@@ -117,7 +91,7 @@ test("property · follows an instance tag reactively via # and _tag_ prefixes", 
 	doomedTag:Destroy()
 end)
 
-test("property & call · reject non-Instance, missing property, non-string or empty prefix names", function()
+test("property, attr, tag & call · reject non-Instance, missing property, non-string or empty names", function()
 	expectError(function()
 		Flux.property({} :: any, "Text")
 	end, "expects an Instance")
@@ -136,17 +110,17 @@ test("property & call · reject non-Instance, missing property, non-string or em
 		Flux.property(box, 5 :: any)
 	end, "expects a property")
 	expectError(function()
-		Flux.property(box, "$")
-	end, 'after "$" cannot be empty')
+		Flux.attr(box, "")
+	end, "attribute name cannot be empty")
 	expectError(function()
-		Flux.property(box, "#")
-	end, 'after "#" cannot be empty')
+		Flux.attr(box, 5 :: any)
+	end, "expects an attribute name string")
 	expectError(function()
-		Flux.property(box, "_attr_")
-	end, 'after "_attr_" cannot be empty')
+		Flux.tag(box, "")
+	end, "tag name cannot be empty")
 	expectError(function()
-		Flux.property(box, "_tag_")
-	end, 'after "_tag_" cannot be empty')
+		Flux.tag(box, 5 :: any)
+	end, "expects a tag name string")
 	box:Destroy()
 end)
 
@@ -348,8 +322,8 @@ test("bind · late Bind.children attachment, model destroy pruning, and untracke
 
 	const shared = Flux.signal("hello")
 	const sharedTag = Flux.signal(true)
-	const boxA = Flux.new("TextBox")({ Text = Flux.model(shared), __TAG = { Active = Flux.model(sharedTag) } })
-	const boxB = Flux.new("TextBox")({ Text = Flux.model(shared), __TAG = { Active = Flux.model(sharedTag) } })
+	const boxA = Flux.new("TextBox")({ Text = Flux.model(shared), Flux.tag("Active", Flux.model(sharedTag)) })
+	const boxB = Flux.new("TextBox")({ Text = Flux.model(shared), Flux.tag("Active", Flux.model(sharedTag)) })
 	boxA:Destroy()
 	boxB:Destroy()
 	const afterCount = if (shared :: any)[1].destroys then #(shared :: any)[1].destroys else 0
@@ -435,13 +409,13 @@ sert.model("bind · dynamic DOM hierarchy and two-way Flux.property/Flux.model b
 				Name = "BindHost",
 				Parent = workspace,
 				Text = Flux.model(textSig),
-				__ATTR = { Score = Flux.model(attrSig) },
-				__TAG = { Active = Flux.model(tagSig) },
+				Flux.attr("Score", Flux.model(attrSig)),
+				Flux.tag("Active", Flux.model(tagSig)),
 				childrenSig,
 			})
 			propText = Flux.property(host, "Text")
-			propAttr = Flux.property(host, "$Score")
-			propTag = Flux.property(host, "#Active")
+			propAttr = Flux.attr(host, "Score")
+			propTag = Flux.tag(host, "Active")
 		end)
 		flush()
 		settle()
@@ -817,8 +791,8 @@ test("property & Bind.from · owning scope teardown disconnects property, attrib
 	local tagNode: any
 	const scope = Flux.scope(function()
 		propNode = Flux.property(frame, "Name")
-		attrNode = Flux.property(frame, "$Score")
-		tagNode = Flux.property(frame, "#Highlighted")
+		attrNode = Flux.attr(frame, "Score")
+		tagNode = Flux.tag(frame, "Highlighted")
 	end)
 
 	frame.Name = "Updated"

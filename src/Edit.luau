@@ -71,6 +71,10 @@ Mutable table of per-class default properties applied by
 const Defaults: { [string]: { [string]: unknown } } = buildDefaults()
 const FIND_SYMBOL: any, rawGame: any = table.freeze({ type = "Symbol" }), game
 const PROP_DEFAULT: any = table.freeze({ type = "PropDefault" })
+const DIRECTIVE_SYMBOL: any = table.freeze({ type = "Directive" })
+const DIR_ATTR, DIR_ATTR_MAP, DIR_TAG, DIR_TAG_NAMED, DIR_CHANGED, DIR_CHANGED_MAP, DIR_REF, DIR_CLEAN =
+	1, 2, 3, 4, 5, 6, 7, 8
+const EMPTY_CLEAN_DIR: any = table.freeze({ DIRECTIVE_SYMBOL, DIR_CLEAN, nil })
 
 const function makeSelector(find: any): any
 	const fn = if type(find) ~= "string"
@@ -436,7 +440,13 @@ const function isTakeableChild(v: any, seen: { [any]: boolean }?): boolean
 		return (v :: Instance):IsA("GuiObject")
 	elseif isNode(v) or Bind.isPortal(v) then
 		return true
-	elseif type(v) ~= "table" or isModel(v) or rawget(v, 1) == FIND_SYMBOL or (seen and seen[v]) then
+	elseif
+		type(v) ~= "table"
+		or isModel(v)
+		or rawget(v, 1) == FIND_SYMBOL
+		or rawget(v, 1) == DIRECTIVE_SYMBOL
+		or (seen and seen[v])
+	then
 		return false
 	end
 	const ns = seen or {}
@@ -657,7 +667,10 @@ const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [st
 		holdStaticTag(inst, val, clean, false)
 		return
 	elseif isModel(val) then
-		error("__TAG does not accept Flux.model; wrap named tags as __TAG = { TagName = Flux.model(node) }", 0)
+		error(
+			'Flux.tag does not accept Flux.model; use Flux.tag("TagName", Flux.model(node)) or Flux.tag({ TagName = Flux.model(node) })',
+			0
+		)
 	elseif type(val) == "function" then
 		val = isolate(newNode, val)
 		clean[#clean + 1] = val
@@ -721,6 +734,181 @@ const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [st
 	end
 end
 
+-- Directives ----------------------------------------------------------------------------------------------------------
+
+--- @ignore
+type TagNode = setmetatable<
+	{ read get: (unknown) -> unknown, read peek: (unknown) -> unknown, read __fluxProp: unknown },
+	{}
+>
+--- @ignore
+type TagSource = setmetatable<{ read __fluxProp: unknown }, {}>
+--- @ignore
+type TagAtom = string | TagNode | (() -> unknown)
+--- @ignore
+type TagValue = boolean? | TagSource | (() -> unknown)
+--- @ignore
+type TagSpec =
+	TagAtom
+	| { read [number]: TagAtom }
+	| { read [string]: TagValue }
+	| { read [number | string]: TagAtom | TagValue }
+--- @ignore
+type ChangedListener = (value: any) -> ()
+--- @ignore
+type TagChangedListener = (present: boolean) -> ()
+--- @ignore
+type AttrFn =
+	((instance: Instance, name: string) -> Graph.Node<any>)
+	& ((name: string, value: any) -> Type.Directive)
+	& ((attrs: { read [string]: any }) -> Type.Directive)
+--- @ignore
+type TagFn =
+	((instance: Instance, tag: string) -> Graph.Node<boolean>)
+	& ((name: string, value: TagValue) -> Type.Directive)
+	& ((tags: TagSpec) -> Type.Directive)
+--- @ignore
+type ChangedMapFn =
+	((name: string, listener: ChangedListener) -> Type.Directive)
+	& ((listeners: { read [string]: ChangedListener }) -> Type.Directive)
+--- @ignore
+type TagChangedMapFn =
+	((tag: string, listener: TagChangedListener) -> Type.Directive)
+	& ((listeners: { read [string]: TagChangedListener }) -> Type.Directive)
+--- @ignore
+type Changed = setmetatable<
+	{
+		read attr: ChangedMapFn,
+		read tag: TagChangedMapFn,
+	},
+	{
+		__call: ((self: any, property: string, listener: ChangedListener) -> Type.Directive)
+			& ((self: any, listeners: { read [string]: ChangedListener }) -> Type.Directive),
+	}
+>
+--- @ignore
+type RefState = {
+	read set: (unknown, never, boolean?) -> unknown,
+	read get: (unknown) -> Instance?,
+}
+--- @ignore
+type RefFn = (target: RefState | ((instance: any) -> ...any)) -> Type.Directive
+--- @ignore
+type CleanFn = (...Graph.Cleanable?) -> Type.Directive
+
+const function attr(a: any, b: any): any
+	if kindOf(a) == "Instance" then
+		return Bind.attrNode(a, b)
+	elseif type(a) == "string" then
+		if a == "" then
+			error("Flux.attr attribute name cannot be empty", 2)
+		end
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_ATTR, a, b })
+	elseif type(a) == "table" and not isNode(a) and not isModel(a) and rawget(a, 1) ~= DIRECTIVE_SYMBOL then
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_ATTR_MAP, a })
+	end
+	error(`Flux.attr expects (name, value), an attribute map, or (instance, name), got {compatTypeof(a)}`, 2)
+end
+
+const function tag(a: any, ...: any): any
+	if kindOf(a) == "Instance" then
+		return Bind.tagNode(a, (...))
+	elseif type(a) == "string" then
+		if a == "" then
+			error("Flux.tag tag name cannot be empty", 2)
+		elseif select("#", ...) >= 1 then
+			return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG_NAMED, a, (...) })
+		end
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG, a })
+	elseif isModel(a) then
+		error(
+			'Flux.tag does not accept Flux.model; use Flux.tag("TagName", Flux.model(node)) or Flux.tag({ TagName = Flux.model(node) })',
+			2
+		)
+	elseif isNode(a) or type(a) == "function" or (type(a) == "table" and rawget(a, 1) ~= DIRECTIVE_SYMBOL) then
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG, a })
+	end
+	error(`Flux.tag expects a tag name, (name, value), tag spec, or (instance, tag), got {compatTypeof(a)}`, 2)
+end
+
+const function makeChanged(isAttr: boolean, isTag: boolean, label: string, level: number): (any, any) -> any
+	return function(a: any, b: any): any
+		if type(a) == "string" then
+			if a == "" then
+				error(`{label} name cannot be empty`, level)
+			elseif isNode(b) then
+				error(
+					`{label}("{a}") is a node: use Flux.model(node) for two-way binding or Flux.property / Flux.attr / Flux.tag to follow changes`,
+					level
+				)
+			elseif type(b) ~= "function" then
+				error(`{label}("{a}") expects a listener function, got {compatTypeof(b)}`, level)
+			end
+			return table.freeze({ DIRECTIVE_SYMBOL, DIR_CHANGED, a, isAttr, isTag, b })
+		elseif type(a) == "table" and not isNode(a) and not isModel(a) and rawget(a, 1) ~= DIRECTIVE_SYMBOL then
+			return table.freeze({ DIRECTIVE_SYMBOL, DIR_CHANGED_MAP, isAttr, isTag, a })
+		end
+		error(`{label} expects (name, listener) or a listener map, got {compatTypeof(a)}`, level)
+	end
+end
+
+const changedProp = makeChanged(false, false, "Flux.changed", 3)
+const changedAttr = makeChanged(true, false, "Flux.changed.attr", 2)
+const changedTag = makeChanged(false, true, "Flux.changed.tag", 2)
+const changed: Changed = table.freeze(setmetatable(
+	{
+		--[[
+	Connects `GetAttributeChangedSignal(name)` listeners inside a `Flux.new` or `Flux.edit` table. Accepts
+	`(name, listener)` or `{ Name = listener }`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+	]]
+		attr = changedAttr :: ChangedMapFn,
+		--[[
+	Connects `CollectionService` tag change listeners inside a `Flux.new` or `Flux.edit` table. Listeners receive
+	`present: boolean`. Accepts `(tag, listener)` or `{ Tag = listener }`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+	]]
+		tag = changedTag :: TagChangedMapFn,
+	},
+	table.freeze({
+		__call = function(_: any, a: any, b: any): any
+			return changedProp(a, b)
+		end,
+	})
+)) :: any
+
+const function ref(target: any): any
+	if type(target) ~= "function" and not isNode(target) then
+		error(`Flux.ref expects a writable state node or callback, got {compatTypeof(target)}`, 2)
+	end
+	return table.freeze({ DIRECTIVE_SYMBOL, DIR_REF, target })
+end
+
+const function cleanDir(...: any): any
+	const n = select("#", ...)
+	if n == 0 then
+		return EMPTY_CLEAN_DIR
+	elseif n == 1 then
+		const c = select(1, ...)
+		return if c == nil then EMPTY_CLEAN_DIR else table.freeze({ DIRECTIVE_SYMBOL, DIR_CLEAN, c })
+	end
+	const list: { any } = {}
+	for i = 1, n do
+		const c = select(i, ...)
+		if c ~= nil then
+			list[#list + 1] = c
+		end
+	end
+	if #list == 0 then
+		return EMPTY_CLEAN_DIR
+	elseif #list == 1 then
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_CLEAN, list[1] })
+	end
+	return table.freeze({ DIRECTIVE_SYMBOL, DIR_CLEAN, list })
+end
+
 -- Edit & Construct ----------------------------------------------------------------------------------------------------
 
 --- @ignore
@@ -728,7 +916,8 @@ type EditPlan = {
 	props: Type.Map<any>,
 	keys: { number }?,
 	signals: { any }?,
-	prefixEvents: { any }?,
+	changed: { number }?,
+	refs: { number }?,
 	nested: { [number]: EditPlan }?,
 }
 --- @ignore
@@ -774,7 +963,6 @@ type Own =
 const pooledState: EditState = { parent = nil, clean = {} }
 local stateInUse, freeClean: { any }? = false, {}
 const classSignalKeys: { [string]: { [string]: boolean } } = {}
-const DIRECTIVES: { [string]: boolean } = { __TAG = true, __ATTR = true, __CLEAN = true, __EVENT = true, __REF = true }
 
 const function applyVal(
 	inst: Instance,
@@ -828,7 +1016,7 @@ const function connectChanged(
 )
 	if isNode(val) then
 		error(
-			`{lbl} is a node: use Flux.model(node) for two-way binding or Flux.property(instance, prop) to follow a property`,
+			`{lbl} is a node: use Flux.model(node) for two-way binding or Flux.property / Flux.attr / Flux.tag to follow changes`,
 			0
 		)
 	elseif type(val) ~= "function" then
@@ -855,30 +1043,11 @@ const function isSignalKey(inst: Instance, rawInst: any, prop: string, state: Ed
 	const s = rawInst[prop]
 	return s ~= nil and (type(s) == "table" or type(s) == "userdata") and kindOf(s) == "RBXScriptSignal"
 end
-const function stripReq(prop: string, prefix: string, label: string): string
-	const n = string.sub(prop, #prefix + 1)
-	if n == "" then
-		error(`{label} name after "{prefix}" cannot be empty`, 0)
-	end
-	return n
-end
 const function disposeCleanList(clean: { any })
 	for i = 1, #clean do
 		dispose(clean[i])
 	end
 	table.clear(clean)
-end
-const function pushPrefixEvent(prefixEvents: { any }?, key: string, b2: number, val: any): { any }
-	const isAttr = b2 == 95 and string.sub(key, 1, 7) == "__attr_"
-	const isTag = not isAttr and b2 == 95 and string.sub(key, 1, 6) == "__tag_"
-	const name = if isAttr
-		then stripReq(key, "__attr_", "attribute")
-		elseif isTag then stripReq(key, "__tag_", "tag")
-		else string.sub(key, 2)
-	const pe = prefixEvents or {}
-	const idx = #pe
-	pe[idx + 1], pe[idx + 2], pe[idx + 3], pe[idx + 4], pe[idx + 5] = name, isAttr, isTag, val, `"{key}"`
-	return pe
 end
 const function collectNestedPlans(
 	inst: Instance,
@@ -917,17 +1086,14 @@ const function collectProps(
 		return nil
 	end
 	const clean, seenProps, rawInst: any, isNew = state.clean, state.seenProps, inst, state.isNew
-	if props.__CLEAN ~= nil then
-		clean[#clean + 1] = props.__CLEAN
-	end
 	if props.Parent ~= nil and (seenProps == nil or not seenProps.Parent) then
 		if seenProps then
 			seenProps.Parent = true
 		end
 		state.parent = props.Parent
 	end
-	local signals: { any }?, prefixEvents: { any }?, childKeys: { number }?, nestedKeys: { number }? =
-		nil, nil, nil, nil
+	local signals: { any }?, dirKeys: { number }?, changedKeys: { number }?, refKeys: { number }?, childKeys: { number }?, nestedKeys: { number }? =
+		nil, nil, nil, nil, nil, nil
 	local isSusp, sa, s3, s1: any, s2: any, s4: any, s5: any, s6: any = false, false, false, nil, nil, nil, nil, nil
 	const function resumeIfSuspended()
 		if isSusp then
@@ -940,36 +1106,28 @@ const function collectProps(
 		if pt == "number" and isFiniteInt(key) then
 			const isInst = kindOf(val) == "Instance"
 			const isTbl = not isInst and type(val) == "table" and not isModel(val)
-			if isInst or isTbl or type(val) == "function" then
+			if isTbl and rawget(val, 1) == DIRECTIVE_SYMBOL then
+				const kind = val[2]
+				if kind == DIR_CLEAN then
+					if val[3] ~= nil then
+						clean[#clean + 1] = val[3]
+					end
+				elseif kind == DIR_CHANGED or kind == DIR_CHANGED_MAP then
+					changedKeys = push(changedKeys, key)
+				elseif kind == DIR_REF then
+					refKeys = push(refKeys, key)
+				else
+					dirKeys = push(dirKeys, key)
+				end
+			elseif isInst or isTbl or type(val) == "function" then
 				childKeys = push(childKeys, key)
 				if isTbl and rawget(val, 1) ~= FIND_SYMBOL and not Bind.isPortal(val) and not isNode(val) then
 					nestedKeys = push(nestedKeys, key)
 				end
 			end
 			continue
-		elseif pt == "string" then
-			const b1 = string.byte(key, 1)
-			if b1 == 95 then
-				const b2 = string.byte(key, 2)
-				if b2 == 95 and DIRECTIVES[key] then
-					continue
-				elseif b2 == 97 and string.sub(key, 1, 6) == "_attr_" then
-					resumeIfSuspended()
-					state.seenAttrs = state.seenAttrs or {}
-					applyVal(inst, stripReq(key, "_attr_", "attribute"), val, true, state.seenAttrs, clean, isNew)
-				elseif b2 == 116 and string.sub(key, 1, 5) == "_tag_" then
-					resumeIfSuspended()
-					state.seenTags = state.seenTags or {}
-					bindNamedTag(inst, stripReq(key, "_tag_", "tag"), val, clean, state.seenTags)
-				elseif b2 == nil then
-					error('property name after "_" cannot be empty', 0)
-				else
-					prefixEvents = pushPrefixEvent(prefixEvents, key, b2, val)
-				end
-				continue
-			elseif b1 == 80 and key == "Parent" then
-				continue
-			end
+		elseif pt == "string" and key == "Parent" then
+			continue
 		end
 		const vt = type(val)
 		if vt ~= "function" and (vt ~= "table" or (not isNode(val) and not isModel(val))) then
@@ -1001,15 +1159,35 @@ const function collectProps(
 		applyVal(inst, key, val, false, seenProps, clean, isNew)
 	end
 	resumeIfSuspended()
-	if props.__ATTR then
-		state.seenAttrs = state.seenAttrs or {}
-		for k, v in props.__ATTR do
-			applyVal(inst, k, v, true, state.seenAttrs, clean, isNew)
+	if dirKeys then
+		if #dirKeys > 1 then
+			table.sort(dirKeys)
+		end
+		for i = #dirKeys, 1, -1 do
+			const d = props[dirKeys[i]]
+			const kind = d[2]
+			if kind == DIR_ATTR then
+				state.seenAttrs = state.seenAttrs or {}
+				applyVal(inst, d[3], d[4], true, state.seenAttrs, clean, isNew)
+			elseif kind == DIR_ATTR_MAP then
+				state.seenAttrs = state.seenAttrs or {}
+				for k, v in d[3] do
+					applyVal(inst, k, v, true, state.seenAttrs, clean, isNew)
+				end
+			elseif kind == DIR_TAG_NAMED then
+				state.seenTags = state.seenTags or {}
+				bindNamedTag(inst, d[3], d[4], clean, state.seenTags)
+			elseif kind == DIR_TAG then
+				state.seenTags = state.seenTags or {}
+				bindTag(inst, d[3], clean, state.seenTags)
+			end
 		end
 	end
-	if props.__TAG then
-		state.seenTags = state.seenTags or {}
-		bindTag(inst, props.__TAG, clean, state.seenTags)
+	if changedKeys and #changedKeys > 1 then
+		table.sort(changedKeys)
+	end
+	if refKeys and #refKeys > 1 then
+		table.sort(refKeys)
 	end
 	local nestedPlans: { [number]: EditPlan }? = nil
 	if childKeys then
@@ -1017,10 +1195,17 @@ const function collectProps(
 		if nestedKeys then
 			nestedPlans = collectNestedPlans(inst, props, state, nestedKeys, seen, collectProps)
 		end
-	elseif signals == nil and prefixEvents == nil and props.__EVENT == nil and props.__REF == nil then
+	elseif signals == nil and changedKeys == nil and refKeys == nil then
 		return nil
 	end
-	return { props = props, keys = childKeys, signals = signals, prefixEvents = prefixEvents, nested = nestedPlans }
+	return {
+		props = props,
+		keys = childKeys,
+		signals = signals,
+		changed = changedKeys,
+		refs = refKeys,
+		nested = nestedPlans,
+	}
 end
 
 local editInstance: (instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?) -> Instance
@@ -1055,25 +1240,31 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 			clean[#clean + 1] = plan.signals[i]:Connect(bindContext(plan.signals[i + 1]))
 		end
 	end
-	if plan.prefixEvents then
-		const pe = plan.prefixEvents
-		for i = 1, #pe, 5 do
-			connectChanged(inst, pe[i], pe[i + 1], pe[i + 2], pe[i + 3], pe[i + 4], clean)
-		end
-	end
-	if props.__EVENT then
-		for k, v in props.__EVENT do
-			if k == "__ATTR" or k == "__TAG" then
-				for sk, sv in v do
-					connectChanged(inst, sk, k == "__ATTR", k == "__TAG", sv, `__EVENT.{k}.{sk}`, clean)
-				end
+	if plan.changed then
+		for _, key in plan.changed do
+			const d = props[key]
+			if d[2] == DIR_CHANGED then
+				const lbl = if d[4]
+					then `Flux.changed.attr("{d[3]}")`
+					elseif d[5] then `Flux.changed.tag("{d[3]}")`
+					else `Flux.changed("{d[3]}")`
+				connectChanged(inst, d[3], d[4], d[5], d[6], lbl, clean)
 			else
-				connectChanged(inst, k, false, false, v, `__EVENT.{k}`, clean)
+				const isAttr, isTag = d[3], d[4]
+				const prefix = if isAttr
+					then "Flux.changed.attr"
+					elseif isTag then "Flux.changed.tag"
+					else "Flux.changed"
+				for k, v in d[5] do
+					connectChanged(inst, k, isAttr, isTag, v, `{prefix}.{k}`, clean)
+				end
 			end
 		end
 	end
-	if props.__REF then
-		state.refs = push(state.refs, props.__REF)
+	if plan.refs then
+		for _, key in plan.refs do
+			state.refs = push(state.refs, props[key][3])
+		end
 	end
 end
 const function runEdit(
@@ -1320,6 +1511,48 @@ return table.freeze({
 	end,
 	--- @ignore
 	_internal = table.freeze({ construct = construct, edit = editInstance }),
+	--[[
+	Sets or binds [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) attributes inside a
+	`Flux.new` or `Flux.edit` table (`Flux.attr(name, value)` or `Flux.attr({ Name = value })`, supporting static
+	values, reactive nodes, getters, and `Flux.model`), or creates a reactive `Node<any>` mirroring an existing
+	instance's attribute (`Flux.attr(instance, name)`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#attributes-flux-attr)
+	]]
+	attr = attr :: AttrFn,
+	--[[
+	Applies or binds [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService)
+	tags inside a `Flux.new` or `Flux.edit` table (`Flux.tag("Name")`, `Flux.tag("Name", condOrModel)`,
+	`Flux.tag(nodeOrFn)`, or `Flux.tag({ "Static", Active = cond })`), or creates a reactive `Node<boolean>` mirroring
+	an existing instance's tag (`Flux.tag(instance, tag)`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#tags-flux-tag)
+	]]
+	tag = tag :: TagFn,
+	--[[
+	Connects `GetPropertyChangedSignal` listeners inside a `Flux.new` or `Flux.edit` table (`Flux.changed(prop, fn)` or
+	`Flux.changed({ Prop = fn })`). Use `Flux.changed.attr` for attribute changes and `Flux.changed.tag` for tag
+	changes.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+	]]
+	changed = changed,
+	--[[
+	Captures the constructed or edited [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance)
+	synchronously after children and listeners are wired and before `Parent` is set. Accepts a writable state node
+	(`Flux.signal(nil :: Frame?)`) or a callback `(instance) -> Cleanable?`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#references-flux-ref)
+	]]
+	ref = ref :: RefFn,
+	--[[
+	Registers one or more [`Cleanable`](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup) values
+	inside a `Flux.new` or `Flux.edit` table to be disposed when the instance is destroyed or its owning scope tears
+	down.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#cleanup-flux-clean)
+	]]
+	clean = cleanDir :: CleanFn,
 	--[[
 	Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into
 	`target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function. Never

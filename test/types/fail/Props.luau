@@ -25,14 +25,14 @@ const function idNum(v: number): number
 	return v
 end
 
-Button({ label = "Save", __EVENT = { Text = 123 } }) -- expect-error: __EVENT change listener must be a function
-const _badRef = Flux.new("Frame")({ __REF = 123 }) -- expect-error: __REF expects a callback or state node
-const _badRefClass = Flux.new("Frame")({ __REF = Flux.signal(nil :: TextLabel?) }) -- expect-error: State<TextLabel?> is incompatible with Frame
+Button({ label = "Save", __EVENT = { Text = 123 } }) -- expect-error: removed __EVENT key is an unknown prop
+Button({ label = "Save", __ATTR = { Kind = "Btn" } }) -- expect-error: removed __ATTR key is an unknown prop
+Button({ label = "Save", __TAG = "Active" }) -- expect-error: removed __TAG key is an unknown prop
 const _badTextNode = Flux.new("TextLabel")({ Text = Flux.signal(123) }) -- expect-error: Text expects string or Node<string>
 const _badReadOnly: Flux.Props<ReadOnlyHost> = { Locked = 1 } -- expect-error: read-only properties map to nil
 const _badDeferredOn: Flux.Node<number> = Flux.computed(Flux.on(Flux.signal(1), idNum, true)) -- expect-error: deferred Flux.on returns (number?) -> number?
 const _badFrame: Flux.Props<"Frame"> = { BackgroundTransparency = "opaque" } -- expect-error: BackgroundTransparency is a number
-const _badCleanNum = Flux.new("Frame")({ __CLEAN = { 123 } }) -- expect-error: __CLEAN rejects non-Cleanable array items
+Button({ label = "Save", __CLEAN = function() end }) -- expect-error: removed __CLEAN key is an unknown prop
 
 -- Own props given as an intersection merge like a single table: every part's members are checked.
 type FieldProps = Flux.Props<"Frame", { label: string } & { help: string? }>
@@ -75,14 +75,7 @@ const function SplitOwnOptFailComp(props: Flux.Props<"Frame", typeof(SPLIT_OWN_O
 	return Flux.new("Frame")(rest)
 end
 
-const _badChildNum = Flux.new("Frame")({ 123 }) -- expect-error: numbers are not valid children
-const _badChildBool = Flux.new("Frame")({ true }) -- expect-error: booleans are not valid children
-const _badChildStr = Flux.new("Frame")({ "hello" }) -- expect-error: strings are not valid children
-const _badChildColor = Flux.new("Frame")({ Color3.new() }) -- expect-error: Color3 is not a valid child
-const _badChildUDim2 = Flux.new("Frame")({ UDim2.new() }) -- expect-error: UDim2 is not a valid child
-const _badChildVec3 = Flux.new("Frame")({ Vector3.zero }) -- expect-error: Vector3 is not a valid child
 const _strModel = Flux.model(Flux.signal("hello"))
-const _badChildModel = Flux.new("Frame")({ _strModel }) -- expect-error: Model<T> is not a valid child
 const _badModelAsStr: string = _strModel -- expect-error: Model<string> is not a plain string
 const _badModelMethod = _strModel:upper() -- expect-error: Model<string> does not expose string methods
 

@@ -508,27 +508,6 @@ const function applyChildren(bind: BindData, value: any)
 	isolate(commitDom, bind, data, parent, children, portals)
 end
 
-const function resolveKey(name: string, isAttr: boolean?): (string, boolean, boolean)
-	if isAttr ~= nil then
-		return name, isAttr, false
-	end
-	const b = string.byte(name)
-	const isUA, isUT = b == 95 and string.sub(name, 1, 6) == "_attr_", b == 95 and string.sub(name, 1, 5) == "_tag_"
-	const pfxLen = if b == 36 or b == 35 then 1 elseif isUA then 6 elseif isUT then 5 else 0
-	if pfxLen == 0 then
-		return name, false, false
-	end
-	const sub, isA = string.sub(name, pfxLen + 1), b == 36 or isUA
-	if sub == "" then
-		const label = if b == 36
-			then 'attribute name after "$"'
-			elseif b == 35 then 'tag name after "#"'
-			elseif isUA then 'attribute name after "_attr_"'
-			else 'tag name after "_tag_"'
-		error(`{label} cannot be empty`, 4)
-	end
-	return sub, isA, not isA
-end
 const function onTagChanged(instance: Instance, tag: string, fn: (boolean) -> ()): () -> ()
 	const cs = Compat.getService("CollectionService")
 	if cs == nil then
@@ -803,8 +782,9 @@ const Bind = {
 
 --[[
 Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) for two-way binding on an
-[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, `__ATTR` attribute, or `__TAG`
-entry. Updates the instance from `node` and writes changes back to `node` when the instance fires its changed signal.
+[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, `Flux.attr` attribute, or
+`Flux.tag` entry. Updates the instance from `node` and writes changes back to `node` when the instance fires its changed
+signal.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
@@ -938,8 +918,8 @@ function Bind.listen<T>(node: Graph.Node<T>, fn: (value: T) -> ()): () -> ()
 end
 
 --- @ignore
-function Bind.from<T>(node: Graph.Node<T>, instance: Instance, property: string, isAttribute: boolean?)
-	const name, attribute, isTag = resolveKey(property, isAttribute)
+function Bind.from<T>(node: Graph.Node<T>, instance: Instance, name: string, isAttribute: boolean?, isTag: boolean?)
+	const attribute = isAttribute == true
 	const rawNode: any, rawInst: any = node, instance
 	const function applyValue(v: any)
 		rawNode:set(v)
@@ -1062,14 +1042,13 @@ Bind.fromSignal = fromSignal :: (<S>(
 
 --[[
 Creates a [node](https://flux.kohl.gg/guide/concepts/signals) mirroring an
-[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, an attribute (`$Name` or
-`_attr_Name`), or a [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService)
-tag (`#Tag` or `_tag_Tag`). Disconnects automatically when `instance`, the node, or its owning scope is destroyed.
+[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property. Disconnects automatically when
+`instance`, the node, or its owning scope is destroyed.
 
 ```luau
 const text = Flux.property(textBox, "Text")
-const health = Flux.property(character, "$Health")
-const isEnemy = Flux.property(character, "#Enemy")
+const health = Flux.attr(character, "Health")
+const isEnemy = Flux.tag(character, "Enemy")
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals#binding-from-an-instance-property)
@@ -1081,14 +1060,29 @@ function Bind.property<I, K>(
 	if not isInstance(instance) then
 		error(`Flux.property expects an Instance, got {compatTypeof(instance)}`, 2)
 	elseif type(property) ~= "string" then
-		error(
-			`Flux.property expects a property, "$Attribute" / "_attr_Attribute", or "#Tag" / "_tag_Tag" name, got {compatTypeof(
-				property
-			)}`,
-			2
-		)
+		error(`Flux.property expects a property name, got {compatTypeof(property)}`, 2)
 	end
-	return (Bind.from(signal(NO_VALUE), instance, property))
+	return (Bind.from(signal(NO_VALUE), instance, property, false, false))
+end
+
+--- @ignore
+function Bind.attrNode(instance: Instance, name: string): Graph.Node<any>
+	if type(name) ~= "string" then
+		error(`Flux.attr expects an attribute name string, got {compatTypeof(name)}`, 3)
+	elseif name == "" then
+		error("Flux.attr attribute name cannot be empty", 3)
+	end
+	return (Bind.from(signal(NO_VALUE), instance, name, true, false))
+end
+
+--- @ignore
+function Bind.tagNode(instance: Instance, tag: string): Graph.Node<boolean>
+	if type(tag) ~= "string" then
+		error(`Flux.tag expects a tag name string, got {compatTypeof(tag)}`, 3)
+	elseif tag == "" then
+		error("Flux.tag tag name cannot be empty", 3)
+	end
+	return (Bind.from(signal(NO_VALUE), instance, tag, false, true))
 end
 
 --[[
@@ -1319,12 +1313,9 @@ end
 function Bind.node(obj: any, second: any?): Graph.Node<any>
 	if isInstance(obj) then
 		if type(second) ~= "string" then
-			error(
-				`Flux(instance, property) expects a property, "$Attribute", or "#Tag" name, got {compatTypeof(second)}`,
-				3
-			)
+			error(`Flux(instance, property) expects a property name, got {compatTypeof(second)}`, 3)
 		end
-		return (Bind.from(signal(NO_VALUE), obj, second))
+		return (Bind.from(signal(NO_VALUE), obj, second, false, false))
 	elseif getSignalConnector(obj) ~= nil then
 		return (Bind.fromSignal :: any)(obj, second)
 	elseif second ~= nil then
