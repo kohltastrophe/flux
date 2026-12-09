@@ -52,18 +52,18 @@ Wrap every test in a `Flux.scope` (or `Flux.mount`), check `Flux.getOwner() == n
 
 | Anti-Pattern / Trap | What Happens | Fix |
 |---|---|---|
-| `_attr_*`, `_tag_*`, `__attr_*`, `__tag_*` in `--!strict` | Fails sealed `Properties<T>` | Use grouped `__ATTR`, `__TAG`, and `__EVENT` in `--!strict` (or `--!nonstrict` / cast tables) |
+| `__ATTR`, `__TAG`, `__EVENT`, `__REF`, `__CLEAN`, `_Prop`, `_attr_*`, `_tag_*` | Removed; throws invalid member at runtime | Use `Flux.attr`, `Flux.tag`, `Flux.changed` (`.attr`/`.tag`), `Flux.ref`, `Flux.clean` at numeric slots |
 | `if count == 5` or `if count > 3` | `==` compares table identity (`false`); `>` throws | Read explicitly: `if count() == 5` and `if count() > 3` |
 | ``Text = `Count: {count}` `` | Evaluates string once at mount; never updates | Wrap in getter: ``Text = function() return `Count: {count()}` end`` |
 | `node(nil)` to clear a signal | Indistinguishable from `node()`; performs a **read** | Call `node:set(nil)` or `node(nil, true)` |
 | `table.insert(store.list, x)` / `pairs(store)` | Bypasses store proxy; observers and `#store.list` stay stale | Use `Flux.Store.insert`/`remove`/`move` and generalized `for` |
 | `Flux.cleanup(store)` in `--!strict` | `Flux.store<T>` returns `T`, not `Cleanable` | Pass `function() Flux.Store.Destroy(store) end` |
 | `props.enabled or true` | Turns explicit `false` into `true` | Use `Flux.fallback(props.enabled, true)` (or `Flux.prop(true)`) |
-| `Size = Flux.tween(fn)` outside a scope | Motion driver effect outlives `instance.Destroying` and leaks | Create inside `Flux.scope`/`Flux.mount` or add `__CLEAN = motion` |
+| `Size = Flux.tween(fn)` outside a scope | Motion driver effect outlives `instance.Destroying` and leaks | Create inside `Flux.scope`/`Flux.mount` or add `Flux.clean(motion)` |
 | `slot:delay(0.1, fn)` / `slot:cancel()` | Colon shifts `self` into arg 1; fails `--!strict` and breaks at runtime | Call `slot.delay(...)`, `slot.defer(...)`, `slot.cancel()`, `slot.active()`; only `slot:Destroy()` uses `:` |
 | `Flux.on({ a = sigA }, fn)` | Dictionary deps are rejected under `--!strict` and silently never subscribe at runtime | Pass an array `{ sigA, sigB }` or single dep |
 | Standalone `Flux.on(...)` or `Flux.portal(...)` | Discards runner / `Portal` descriptor; never subscribes or mounts | Pass `Flux.on` to `effect`/`computed`; return or embed `Flux.portal` |
-| `Flux.signal(nil)` passed to `__REF` | Infers `State<nil>` and fails `--!strict` | Annotate explicitly: `Flux.signal(nil :: TextBox?)` |
+| `Flux.signal(nil)` passed to `Flux.ref` | Infers `State<nil>` and fails `--!strict` | Annotate explicitly: `Flux.signal(nil :: TextBox?)` |
 | Mutating `Flux.merge(...)` result | `Flux.merge` returns a frozen table; mutating throws at runtime | Clone via `Flux.split(merged)` or pass into `Flux.new`/`Flux.edit` |
 | `Flux.forValue` on snapshot tables or duplicate primitives | Rebuilds rows on snapshot swap / collides on duplicates | Use `Flux.forKey(list, keyOf, fn)` for records and `Flux.forIndex` for primitives |
 | `row().id` inside `Flux.forKey` selection / click handlers | Subscribes selection to every row payload update | Capture invariant `const id = row:peek().id` once in the mapper (annotate `row: Flux.Node<Row>`) |

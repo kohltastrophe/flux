@@ -44,7 +44,7 @@ const drawer: Flux.Node<Frame?> = Flux.presence(selectedUser, function(exiting, 
 		end
 	end)
 	return Flux.new "Frame" {
-		__TAG = { Exiting = exiting },
+		Flux.tag("Exiting", exiting),
 		Flux.new "TextLabel" { Text = function() return user().name end },
 	}
 end)
@@ -52,7 +52,7 @@ end)
 
 ## Value Conditionals (`pick` and `fallback`)
 
-- **`Flux.pick(condition, whenTrue, whenFalse?)`**: Lazy reactive ternary reading only the active branch (all arguments may be plain values, `Node`s, or getters). Useful inside `__TAG` arrays: `Flux.pick(isActive, "Active")` produces `"Active"` or `nil`.
+- **`Flux.pick(condition, whenTrue, whenFalse?)`**: Lazy reactive ternary reading only the active branch (all arguments may be plain values, `Node`s, or getters). Useful inside `Flux.tag` for non-boolean truthiness: `Flux.tag(Flux.pick(user, "SignedIn"))` produces `"SignedIn"` or `nil`.
 - **`Flux.fallback(value, default)`**: Returns `value` whenever non-`nil` (preserving `false`), falling back to `default` only when `value` is `nil`. Always prefer `Flux.fallback(props.enabled, true)` over `props.enabled or true` for optional boolean props.
 
 ## Keyed List Mapping (`forKey`, `forValue`, `forIndex`)
@@ -100,7 +100,7 @@ Flux.forKey(rows, function(r: Row) return r.id end, function(index, row: Flux.No
 	const id = row:peek().id -- invariant for this keyed row; avoids re-running selection on score/name edits
 	return Flux.new "TextButton" {
 		LayoutOrder = index,
-		__TAG = { Selected = function() return isSelected(id) end },
+		Flux.tag("Selected", function() return isSelected(id) end),
 		Activated = function() selectedId(id) end,
 	}
 end)

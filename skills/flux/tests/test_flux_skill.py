@@ -367,7 +367,7 @@ class FluxSkillIntegrityTests(unittest.TestCase):
         pkg_doc = (REPO_ROOT / "references" / "packages.md").read_text(encoding="utf-8")
 
         for pkg_name, init_path, table_var, min_exports in (
-            ("FluxPrimitives", FLUX_REPO / "packages" / "primitives" / "src" / "init.luau", "FluxPrimitives", 35),
+            ("FluxPrimitives", FLUX_REPO / "packages" / "primitives" / "src" / "init.luau", "FluxPrimitives", 26),
             ("FluxInspect", FLUX_REPO / "packages" / "inspect" / "src" / "init.luau", "FluxInspect", 5),
         ):
             src = init_path.read_text(encoding="utf-8")
@@ -426,7 +426,7 @@ local function Toggle(props: ToggleProps): TextButton
 	return Flux.new "TextButton" {
 		{
 			Name = "Toggle",
-			__TAG = { Checked = source },
+			Flux.tag("Checked", source),
 			Flux.corner(own.radius),
 			Activated = function()
 				if backing then
@@ -610,7 +610,7 @@ local function runSuite(): boolean
 		local toggleBtn = Toggle({
 			checked = Flux.model(checked),
 			Text = "Mute",
-			__REF = btnRef,
+			Flux.ref(btnRef),
 		})
 		assert(btnRef() == toggleBtn)
 		assert(toggleBtn:HasTag("Checked") == false)
@@ -621,7 +621,7 @@ local function runSuite(): boolean
 		local activatedCount = Flux.fromSignal(toggleBtn.Activated, 0)
 		local mergedProps = Flux.merge({ BackgroundTransparency = 0.5, LayoutOrder = 2 }, { LayoutOrder = 0 })
 		local card = Flux.new "Frame" {
-			__ATTR = { Role = "Card" },
+			Flux.attr("Role", "Card"),
 			LayoutOrder = mergedProps.LayoutOrder,
 			BackgroundTransparency = mergedProps.BackgroundTransparency,
 			Flux.new "TextLabel" { Name = "Title", Text = "Old" },
@@ -633,17 +633,15 @@ local function runSuite(): boolean
 		Flux.edit(card)({
 			Flux.Find.Child "Title" {
 				Text = "NewTitle",
-				__EVENT = {
-					Text = function(nextText: string)
-						textLog = nextText
-					end,
-				},
+				Flux.changed("Text", function(nextText: string)
+					textLog = nextText
+				end),
 			},
 		})
 		local titleLabel = card:FindFirstChild("Title") :: TextLabel
 		titleLabel.Text = "FinalTitle"
 		local titleProp = Flux.property(titleLabel, "Text")
-		local roleAttr = Flux.property(card, "$Role")
+		local roleAttr = Flux.attr(card, "Role")
 		assert(titleProp() == "FinalTitle" and textLog == "FinalTitle" and roleAttr() == "Card")
 
 		-- 3. Control Flow & Lists (forKey + fallback, forValue, forIndex, selector, show, switch, presence)
@@ -672,7 +670,7 @@ local function runSuite(): boolean
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
 				Text = item.id,
-				__TAG = { Flux.pick(function() return isSelected(item.id) end, "Selected") },
+				Flux.tag("Selected", function() return isSelected(item.id) end),
 			}
 		end)
 		local tags = Flux.signal({ "x", "x" })
@@ -704,7 +702,7 @@ local function runSuite(): boolean
 			end)
 			return Flux.new "Frame" {
 				Name = function() return `Drawer_{current()}` end,
-				__TAG = { Flux.pick(exiting, "Exiting") },
+				Flux.tag("Exiting", exiting),
 			}
 		end)
 		local taggedItems = Flux.collection(".TaggedItem")
@@ -887,7 +885,7 @@ const function runSuite(): boolean
 		detachDrag()
 		drag:Destroy()
 
-		const roving = FluxPrimitives.RovingFocus.new(host, {
+		const roving = FluxPrimitives.Focus.roving(host, {
 			items = function(): { GuiObject }
 				return { btn }
 			end,
@@ -1068,10 +1066,9 @@ local rows = Flux.forKey(store.items, function(r) return r.id end, function(idx,
 \t\tName = `Task_{item().id}`,
 \t\tTitle = `Hello {user.name}`,
 \t\tLayoutOrder = idx,
-\t\t__ATTR = { Role = "Row", _PrivAttr = true },
-\t\t__TAG = { Active = function() return count() > 0 end },
-\t\t_Text = function() end,
-\t\t__EVENT = { Text = function() end },
+\t\tFlux.attr({ Role = "Row", _PrivAttr = true }),
+\t\tFlux.tag("Active", function() return count() > 0 end),
+\t\tFlux.changed("Text", function() end),
 \t\tText = function() return `Coins: {coins()}` end,
 \t}
 end)
@@ -1571,7 +1568,7 @@ const function BadCard(props: any)
 	return Flux.new "TextLabel" {
 		Text = function() return label() end,
 		Name = function() return count:get() end,
-		__TAG = { Flux.pick(function() return count() > 0 end, "Active") },
+		Flux.tag(Flux.pick(function() return count() > 0 end, "Active")),
 		OWN,
 	}
 end
@@ -1589,7 +1586,7 @@ end)
 const badList = Flux.forKey(rows, function(r) return r.id end, function(idx, row)
 	return Flux.new "TextButton" {
 		LayoutOrder = idx,
-		__TAG = { Selected = function() return selectedId() == row:peek().id end },
+		Flux.tag("Selected", function() return selectedId() == row:peek().id end),
 	}
 end)
 
@@ -1628,11 +1625,11 @@ const function GoodCard(props: any)
 	return Flux.new "TextLabel" {
 		Text = label,
 		Name = function() return `{count()}` end,
-		__TAG = {
+		Flux.tag({
 			Active = function() return count() > 0 end,
 			Flux.pick(nullableUser, "HasUser"),
 			Flux.pick(function() return count() > 0 end, "Pos", "Zero"),
-		},
+		}),
 		OWN,
 	}
 end
@@ -1651,7 +1648,7 @@ const goodList = Flux.forKey(rows, function(r) return r.id end, function(idx, ro
 	return Flux.new "TextButton" {
 		LayoutOrder = idx,
 		Visible = ok,
-		__TAG = { Selected = function() return isSelected(id) end },
+		Flux.tag("Selected", function() return isSelected(id) end),
 	}
 end)
 
@@ -1686,7 +1683,7 @@ const card = Flux.new "TextButton" {
 	{
 		_attr_Role = "btn",
 		Text = function() return label() end,
-		__TAG = { Flux.pick(function() return num() > 0 end, "Active") },
+		Flux.tag(Flux.pick(function() return num() > 0 end, "Active")),
 	} :: Flux.Props<"TextButton">,
 }
 
@@ -1740,7 +1737,7 @@ const list = Flux.forKey(rows, function(r) return r.id end, function(_idx, row)
 				selectedId:set(nil)
 			end
 		end,
-		__TAG = { Flux.pick(function() return (not disabled()) and user() end, "Ready") },
+		Flux.tag(Flux.pick(function() return (not disabled()) and user() end, "Ready")),
 	}
 end)
 

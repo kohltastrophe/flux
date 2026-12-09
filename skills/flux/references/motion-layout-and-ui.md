@@ -16,7 +16,7 @@ Exported types: `Flux.Spring<T>`, `Flux.Tween<T>`, `Flux.TweenConfig`.
 - **Animatable types and `Flux.Motion.step(dt?)`:** `number`, `vector`, `UDim`, `UDim2`, `Vector2`, `Vector3`, `Color3` (Oklab gamut-clipped `[0, 1]`, unclipped only for HDR `< 0` or `> 1`), `ColorSequence`, `ColorSequenceKeypoint`, `NumberRange`, `NumberSequence`, `NumberSequenceKeypoint`, `CFrame`, `Rect`. Sequences snap if keypoint count changes; `dt == math.huge` snaps immediately.
 
 > [!CAUTION] Bound Motions Are Not Owned by Instances
-> Passing `Flux.spring(fn)`/`tween(fn)` to a property (`Size = motion`) only binds the property; `Destroying` does **not** stop the driver effect. Create motions in `Flux.scope`/`mount`, or pass `__CLEAN = motion`.
+> Passing `Flux.spring(fn)`/`tween(fn)` to a property (`Size = motion`) only binds the property; `Destroying` does **not** stop the driver effect. Create motions in `Flux.scope`/`mount`, or pass `Flux.clean(motion)`.
 
 ## Perceptual Color (`Flux.Color`)
 
@@ -24,14 +24,15 @@ Exported types: `Flux.Spring<T>`, `Flux.Tween<T>`, `Flux.TweenConfig`.
 
 | Function | Description |
 |---|---|
-| `Color.lighten(c: Color3, amount: number): Color3` | Shifts Oklab lightness by `amount` (negative darkens) |
-| `Color.saturate(c: Color3, amount: number): Color3` | Shifts Oklab chroma by `amount` (negative desaturates) |
-| `Color.rotateHue(c: Color3, degrees: number): Color3` | Rotates hue in degrees around the Oklab wheel (`360` = full turn) |
-| `Color.grayscale(c: Color3): Color3` | Removes chroma while preserving perceptual lightness |
-| `Color.mix(a: Color3, b: Color3, t: number): Color3` | Blends `a` (`0`) to `b` (`1`) in Oklab (`t` unclamped) |
-| `Color.luminance(c: Color3): number` | WCAG relative luminance in `[0, 1]` |
-| `Color.contrast(a: Color3, b: Color3): number` | WCAG contrast ratio in `[1, 21]` (`>= 4.5` body, `>= 3` large text) |
-| `Color.readable(bg: Color3, dark?: Color3, light?: Color3): Color3` | Picks candidate (`dark` black, `light` white) with higher WCAG contrast on `bg` |
+| `Color.lighten(c, amount): Color3` | Shifts Oklab lightness (negative darkens) |
+| `Color.saturate(c, amount): Color3` | Shifts Oklab chroma (negative desaturates) |
+| `Color.rotateHue(c, degrees): Color3` | Rotates Oklab hue in degrees (`360` = full turn) |
+| `Color.grayscale(c): Color3` | Removes chroma, keeping perceptual lightness |
+| `Color.mix(a, b, t): Color3` | Blends `a` (`0`) to `b` (`1`) in Oklab (`t` unclamped) |
+| `Color.luminance(c): number` | WCAG relative luminance `[0, 1]` |
+| `Color.contrast(a, b): number` | WCAG contrast `[1, 21]` (`>= 4.5` body, `>= 3` large) |
+| `Color.readable(bg, dark?, light?): Color3` | Picks `dark` (black) or `light` (white) with higher WCAG contrast on `bg` |
+| `Color.ensureContrast(c, bg, minContrast?): Color3` | Shifts Oklab lightness (keeping hue/proportional chroma) to reach `minContrast` (default `4.5`) on `bg`; unchanged if met |
 | `Color.Oklab.{fromRGB, toRGB, fromLinear, toLinear, lighten, saturate, rotateHue, grayscale, mix}` | Direct Oklab `Vector3` (`X=L, Y=a, Z=b`) transforms (`toRGB(lab, clamped?)`, `toLinear(lab, clamped?)`) |
 | `Color.sRGB.{fromLinear, toLinear}` | Converts between sRGB `Color3` and linear sRGB `Color3` |
 
@@ -44,7 +45,7 @@ Children for `Flux.new`/`edit`. Numbers become offset px (`UDim.new(0, n)`); fie
 | `Flux.padding(v): UIPadding` | `Reactive<Length \| PaddingSides>` (`Length`, `PaddingSides`: **`{ top?, bottom?, left?, right?, x?, y? }`**, `Node`, or getter) |
 | `Flux.corner(v?): UICorner` | `ReactiveLength` (`nil` defaults `8` px) or `CornerSides`: **`{ radius?, topLeft?, topRight?, bottomLeft?, bottomRight?, top?, bottom?, left?, right? }`** (omitted corners default `radius` or `0`) |
 | `Flux.stroke(cfg?): UIStroke` | `StrokeConfig`: **`{ thickness?, color?, transparency?, mode?: "contextual"\|"border", joins?: "round"\|"bevel"\|"miter", position?: "inner"\|"center"\|"outer", offset?: number\|UDim, sizing?: "fixed"\|"scaled" }`** |
-| `Flux.shadow(cfg?): UIShadow` | `ShadowConfig`: **`{ blurRadius?, color?, transparency?, offset?, spread?, mode?: "shape"\|"text"\|Enum.ApplyShadowMode, inset?, showBehindParent?, zIndex?, enabled? }`** |
+| `Flux.shadow(cfg?): UIShadow` | `ShadowConfig`: **`{ blurRadius?, color?, transparency?, offset?, spread?, mode?: "shape"\|"text"\|Enum.ApplyShadowMode, inset?, showBehindParent?, zIndex?, enabled? }`** (`showBehindParent` defaults `false`) |
 | `Flux.list(cfg?): UIListLayout` | `ListConfig`: **`{ gap?, direction?: "x"\|"y", align?: FlexAlign, justify?: FlexAlign, horizontalAlign?, verticalAlign?, lineAlign?: LineAlign, wraps?: boolean }`** |
 | `Flux.grid(cfg?): UIGridLayout` | `GridConfig`: **`{ cell?: number\|Vector2\|UDim2, gap?: number\|Vector2\|UDim2, fill?: "x"\|"y", align?: Align, justify?: Align, maxCells?: number }`** |
 | `Flux.flex(cfg?): UIFlexItem` | `nil` (`"fill"`), `number` (`Custom` `GrowRatio`), `FlexMode` / `Enum.UIFlexMode`, or `FlexConfig`: **`{ mode?, grow?, shrink?, lineAlign? }`** (omitting `mode` with `grow`/`shrink` defaults `"custom"`) |

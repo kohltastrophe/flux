@@ -221,10 +221,10 @@ end
     ),
     BenchmarkTask(
         task_id="T2",
-        title="Strict Schemas (own/prop/split/merge), __ATTR/__TAG, mount, portal, model & Find",
+        title="Strict Schemas (own/prop/split/merge), Flux.attr/tag/changed/ref, mount, portal, model & Find",
         reference_file="references/instances-and-components.md",
         spec_markdown="""\
-### Task T2: Strict Schemas (`Flux.own`/`prop`/`split`/`merge`), `__ATTR`/`__TAG`, `Flux.mount`/`portal`, `Flux.model` & `Flux.Find`
+### Task T2: Strict Schemas (`Flux.own`/`prop`/`split`/`merge`), `Flux.attr`/`tag`/`changed`/`ref`, `Flux.mount`/`portal`, `Flux.model` & `Flux.Find`
 
 Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports:
 
@@ -238,15 +238,15 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports:
    Derive `export type SearchBarProps = Flux.Props<"Frame", typeof(SEARCH_OWN)>`.
    Requirements for `SearchBar`:
    - Split via `local own, rest = Flux.split(props, SEARCH_OWN)` and `local isEnabled = Flux.fallback(own.enabled, true)`.
-   - Use **grouped `--!strict` directives** (`__ATTR`, `__TAG`, `__EVENT`):
-     - `__ATTR = { Component = "SearchBar" }`
-     - `__TAG = { Flux.pick(function() return isEnabled() and #own.query() > 0 end, "Active"), Flux.pick(function() return not isEnabled() end, "Disabled") }`
+   - Use **`--!strict` directive helpers** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`):
+     - `Flux.attr("Component", "SearchBar")`
+     - `Flux.tag({ Active = function() return isEnabled() and #own.query() > 0 end, Disabled = function() return not isEnabled() end })`
      - Child `TextBox` (`Name = "Input"`):
        - Two-way bound `Text = Flux.model(own.query)`
        - `PlaceholderText = own.placeholder`
        - `TextEditable = isEnabled`
-       - `__EVENT = { Text = own.onTextChanged }`
-       - `__REF = own.inputRef`
+       - `if own.onTextChanged then Flux.changed("Text", own.onTextChanged) else nil`
+       - `if own.inputRef then Flux.ref(own.inputRef) else nil`
    - Layer pass-through `rest` onto the root `Frame` via `Flux.edit(root)(rest)` and return the `Frame`.
 
 2. `mountWithOverlay(host: Instance, overlayTarget: Instance, modalVisible: Flux.Node<boolean>, cardProps: Flux.Props<"Frame">?): () -> ()`
@@ -255,10 +255,10 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports:
    - Projects a conditional `"ModalDialog"` `Frame` into `overlayTarget` using `Flux.portal(overlayTarget, { Flux.show(modalVisible, function() return Flux.new "Frame" { Name = "ModalDialog" } end) })`.
 
 3. `hydrateCard(card: Instance, title: Flux.Reactive<string>, subtitle: Flux.Reactive<string>): Instance`
-   - Uses `Flux.edit(card)` with `__ATTR = { Hydrated = true }`, `Flux.Find.Child "Title" { Text = title }`, and `Flux.Find.Path "Body.Subtitle" { Text = subtitle }`.
+   - Uses `Flux.edit(card)` with `Flux.attr("Hydrated", true)`, `Flux.Find.Child "Title" { Text = title }`, and `Flux.Find.Path "Body.Subtitle" { Text = subtitle }`.
 
 4. `trackInstance(target: TextLabel): { text: Flux.Node<string>, category: Flux.Node<unknown>, highlighted: Flux.Node<boolean> }`
-   - Returns reactive follower nodes created with `Flux.property` for `"Text"`, `"$Category"`, and `"#Highlighted"`.
+   - Returns reactive follower nodes created with `Flux.property(target, "Text")`, `Flux.attr(target, "Category")`, and `Flux.tag(target, "Highlighted")`.
 """,
         luau_test_script="""\
 local Shim = require("./shim")
@@ -375,20 +375,20 @@ end
             (r"\bFlux\.merge\s*\(", "Uses Flux.merge"),
             (r"\bFlux\.mount\s*\(", "Uses Flux.mount"),
             (r"\bFlux\.portal\s*\(", "Uses Flux.portal"),
-            (r"\b__ATTR\b", "Uses strict __ATTR"),
-            (r"\b__TAG\b", "Uses strict __TAG"),
-            (r"\b__EVENT\b", "Uses strict __EVENT"),
+            (r"\bFlux\.attr\s*[({]", "Uses Flux.attr"),
+            (r"\bFlux\.tag\s*[({]", "Uses Flux.tag"),
+            (r"\bFlux\.changed\s*[({]", "Uses Flux.changed"),
             (r"\bFlux\.model\s*\(", "Uses Flux.model"),
             (r"\bFlux\.property\s*\(", "Uses Flux.property"),
             (r"\bFlux\.Find\.Child\b", "Uses Flux.Find.Child"),
             (r"\bFlux\.Find\.Path\b", "Uses Flux.Find.Path"),
         ],
         forbidden_patterns=[
-            (r"\b_attr_\w+\s*=", "Uses grouped __ATTR rather than _attr_* key"),
-            (r"\b_tag_\w+\s*=", "Uses grouped __TAG rather than _tag_* key"),
-            (r"(?<![_\w])_(?!ATTR\b|TAG\b|EVENT\b|REF\b|CLEAN\b)[A-Z]\w*\s*=(?!=)", "Uses grouped __EVENT rather than _Prop key"),
+            (r"\b_attr_\w+\s*=|\b__ATTR\b", "Uses Flux.attr rather than legacy __ATTR/_attr_*"),
+            (r"\b_tag_\w+\s*=|\b__TAG\b", "Uses Flux.tag rather than legacy __TAG/_tag_*"),
+            (r"\b__EVENT\b|(?<![_\w])_(?!ATTR\b|TAG\b|EVENT\b|REF\b|CLEAN\b)[A-Z]\w*\s*=(?!=)", "Uses Flux.changed rather than legacy __EVENT/_Prop"),
             (r"\bFlux\.wrap\s*\(", "Does not use 0.2.0 Flux.wrap"),
-            (r"\[\s*[\"']?_REF[\"']?\s*\]|\b_REF\s*=", "Does not use 0.2.0 _REF"),
+            (r"\[\s*[\"']?__?REF[\"']?\s*\]|\b__?REF\s*=", "Uses Flux.ref rather than legacy _REF/__REF"),
         ],
     ),
     BenchmarkTask(
@@ -408,13 +408,13 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports `
     - `LayoutOrder = index`
     - `Name = \`Task_{item().id}\``
     - `Text = function() return item().name end`
-    - `__TAG = { Flux.pick(function() return isSelected(item().id) end, "Selected") }`
+    - `Flux.tag("Selected", function() return isSelected(item().id) end)`
     - `Activated = function() selectedId(item().id) end`
   - Empty fallback function `function()` returning `Flux.new "TextLabel" { Name = "EmptyTasks", Text = "No tasks" }`
 - `tagNodes`: `Flux.Node<{ TextLabel }>` created with `Flux.forIndex(tags, function(index, tagNode) ... end)` incrementing `board.tagMapCalls += 1` (`LayoutOrder = index`, `Text = tagNode`).
 - `tabView`: `Flux.Node<TextLabel?>` via `Flux.switch(tab)` (`"tasks"` -> `"Tasks"`, `"stats"` -> `"Stats"`, `[Flux.otherwise]` -> `` `Unknown: {currentTab()}` ``).
 - `selectionBanner`: `Flux.Node<TextLabel?>` via `Flux.show(selectedId, ...)` returning `` `Selected #{idGetter()}` `` or `"None"`.
-- `drawer`: `Flux.Node<Frame?>` via `Flux.presence(drawerOpen, ...)` scheduling `Flux.Clock.delay(0.2, done)` when `exiting()` and attaching `__TAG = { Flux.pick(exiting, "Exiting") }`.
+- `drawer`: `Flux.Node<Frame?>` via `Flux.presence(drawerOpen, ...)` scheduling `Flux.Clock.delay(0.2, done)` when `exiting()` and attaching `Flux.tag("Exiting", exiting)`.
 - `destroy()`: calls `scope:Destroy()`.
 """,
         luau_test_script="""\
@@ -886,7 +886,7 @@ end
 
 Requirements for the migrated `0.6.0` solution:
 - Declare `OWN` with `Flux.own` and `Flux.prop`, export `WidgetProps = Flux.Props<"TextButton", typeof(OWN)>`, and split via `Flux.split` / `Flux.splitOwn`.
-- Use `--!strict` `0.6.0` grouped directives: `__ATTR = { Role = "CounterWidget", Version = 2 }`, `__TAG = { Flux.pick(isEnabled, "Active") }`, `__EVENT = { Text = function(_t) textEvents += 1 end }`, `__REF = buttonRef`, `__CLEAN = { scope }`.
+- Use `--!strict` `0.6.0` directive helpers: `Flux.attr({ Role = "CounterWidget", Version = 2 })`, `Flux.tag("Active", isEnabled)`, `Flux.changed("Text", function(_t) textEvents += 1 end)`, `Flux.ref(buttonRef)`, `Flux.clean(scope)`.
 - Replace `Flux.untrack()` / `Flux.retrack()` with callback-scoped `Flux.untrack(function() ... end)`.
 - Fix `Flux.property(root, "Text")`, `Flux.otherwise`, `Flux.Store.insert`, `activeFilter:set(nil)`, `Flux.Responsive.viewport()`, `scope:Destroy()` / `Flux.dispose(scope)`.
 """,
@@ -979,15 +979,17 @@ end
             (r"\bFlux\.Color\.readable\s*\(", "Uses Flux.Color.readable"),
             (r"\bFlux\.Color\.rotateHue\s*\(", "Uses Flux.Color.rotateHue"),
             (r"\bFlux\.Responsive\.viewport\b", "Uses Flux.Responsive.viewport"),
-            (r"\b__ATTR\b", "Uses __ATTR"),
-            (r"\b__TAG\b", "Uses __TAG"),
-            (r"\b__EVENT\b", "Uses __EVENT"),
+            (r"\bFlux\.attr\s*[({]", "Uses Flux.attr"),
+            (r"\bFlux\.tag\s*[({]", "Uses Flux.tag"),
+            (r"\bFlux\.changed\s*[({]", "Uses Flux.changed"),
+            (r"\bFlux\.ref\s*\(", "Uses Flux.ref"),
+            (r"\bFlux\.clean\s*\(", "Uses Flux.clean"),
         ],
         forbidden_patterns=[
-            (r"\b_attr_\w+\s*=|\b_tag_\w+\s*=", "Migrated _attr_/_tag_ keys to grouped __ATTR/__TAG"),
-            (r"(?<![_\w])_(?!ATTR\b|TAG\b|EVENT\b|REF\b|CLEAN\b)[A-Z]\w*\s*=(?!=)", "Migrated _Prop key to grouped __EVENT"),
+            (r"\b_attr_\w+\s*=|\b_tag_\w+\s*=|\b__ATTR\b|\b__TAG\b|\b__EVENT\b|\b__REF\b|\b__CLEAN\b", "Migrated legacy directive/prefix keys to Flux.attr/tag/changed/ref/clean"),
+            (r"(?<![_\w])_(?!ATTR\b|TAG\b|EVENT\b|REF\b|CLEAN\b)[A-Z]\w*\s*=(?!=)", "Migrated _Prop key to Flux.changed"),
             (r"\bFlux\.retrack\b|\bFlux\.untrack\s*\(\s*\)", "Removed 0.6.0 Flux.retrack / 0-arg Flux.untrack()"),
-            (r"\bFlux\.wrap\b|\bFlux\.default\b|\bFlux\.catch\b|\bFlux\.clean\b", "Removed 0.2.0 APIs"),
+            (r"\bFlux\.wrap\b|\bFlux\.default\b|\bFlux\.catch\b", "Removed 0.2.0 APIs"),
             (r":consume\s*\(", "Removed 0.2.0 :consume()"),
             (r"\bFlux\.Color\.contrastText\b|\bFlux\.Color\.spin\b", "Removed 0.2.0 contrastText/spin"),
             (r"(?<![.\w])_ATTR\b|(?<![.\w])_TAG\b|(?<![.\w])_REF\b|(?<![.\w])_CLEAN\b", "Removed 0.2.0 single-underscore directives"),
@@ -1096,7 +1098,7 @@ Write a `--!strict` (`--!optimize 2`) Luau module (`local Flux = require("./src"
 2. Module-hoisted `CHIP_OWN = Flux.own({ label = Flux.prop() :: Flux.Reactive<string>, active = Flux.prop(false :: Flux.Reactive<boolean>) })`, `export type ChipProps = Flux.Props<"TextButton", typeof(CHIP_OWN)>`, and `Chip(props: ChipProps): TextButton`:
    - Uses `Flux.splitOwn(props, CHIP_OWN)`.
    - Uses single-pass prop forwarding (`Flux.new "TextButton" { { ... } :: Flux.Props<"TextButton">, rest }`) so caller `rest` overrides defaults without a second `Flux.edit` pass.
-   - Binds `Text = own.label` directly (never wrapping in `function() return own.label() end`) and uses a named boolean tag `__TAG = { Active = own.active }`.
+   - Binds `Text = own.label` directly (never wrapping in `function() return own.label() end`) and uses a named boolean tag `Flux.tag("Active", own.active)`.
 3. `createFastHud(initialRows: { Row })` running inside a `Flux.scope` and returning:
    - `scope`: `Flux.Scope`
    - `setX(v: number?)`, `peekX(): number?`, `setY(v: number)`: backed by `Flux.createSignal` (supporting `setX(nil)` and untracked `Flux.raw(getX)`).
@@ -1105,7 +1107,7 @@ Write a `--!strict` (`--!optimize 2`) Luau module (`local Flux = require("./src"
    - `sharedTone`: `Flux.Node<Color3>` created with `Flux.computed` (incrementing an internal `toneEvals` counter) reading `getX()` (`Color3.fromRGB(230, 70, 70)` when `(getX() or 0) < 0` else `Color3.fromRGB(70, 210, 120)`), bound directly (`BackgroundColor3 = sharedTone`) onto 3 `Frame`s (`bars = { b1, b2, b3 }`).
    - `toneEvalCount()`: returns `toneEvals` (proving `sharedTone` evaluates once per change across all 3 bars).
    - `rows`: `Flux.State<{ Row }>`, `selectedId`: `Flux.State<number>` (initialized `0`, meaning none selected), `getSelectedId`: `Flux.getter(selectedId)`, `setSelectedId`: `Flux.setter(selectedId)`, `isSelected`: `Flux.selector(selectedId)`.
-   - `listHost`: `Frame` mounting `Flux.forKey(rows, function(r: Row) return r.id end, function(index, row: Flux.Node<Row>) ... end)` where each row captures invariant `const id = row:peek().id`, binds `LayoutOrder = index`, `Text = function() const r = row(); return \`{r.name}: {r.score}\` end`, `__TAG = { Selected = function() tagChecks += 1; return isSelected(id) end }`, and `Activated = function() setSelectedId(id) end`.
+   - `listHost`: `Frame` mounting `Flux.forKey(rows, function(r: Row) return r.id end, function(index, row: Flux.Node<Row>) ... end)` where each row captures invariant `const id = row:peek().id`, binds `LayoutOrder = index`, `Text = function() const r = row(); return \`{r.name}: {r.score}\` end`, `Flux.tag("Selected", function() tagChecks += 1; return isSelected(id) end)`, and `Activated = function() setSelectedId(id) end`.
    - `tagCheckCount()`: returns `tagChecks` (proving row score updates trigger **0** selection tag checks and selecting a row wakes only the affected row).
    - `destroy()`: calls `scope:Destroy()`.
 """,
@@ -1209,12 +1211,12 @@ end
             (r"\bFlux\.splitOwn\s*\(", "Uses Flux.splitOwn"),
             (r"\bFlux\.selector\s*\(", "Uses Flux.selector"),
             (r":peek\s*\(\s*\)\.id\b", "Captures invariant row:peek().id in forKey"),
-            (r"\b__TAG\s*=\s*\{[^}]*\bSelected\s*=", "Uses named boolean __TAG entry"),
+            (r"\bFlux\.tag\s*(?:\(\s*[\"']Selected[\"']|\(\s*\{[^}]*\bSelected\s*=|\{\s*[^}]*\bSelected\s*=)", "Uses named boolean Flux.tag entry"),
         ],
         forbidden_patterns=[
             (r"function\s*\(\s*\)\s+return\s+\w+\s*\(\s*\)\s+end", "No redundant getter wrapper around bare node"),
             (r"Flux\.edit\s*\(\s*Flux\.new", "Uses single-pass Flux.new forwarding instead of two-pass Flux.edit(Flux.new(...))"),
-            (r"Flux\.pick\s*\([^)]*,[^)]*[\"'](?:Active|Selected)[\"']\s*\)", "Uses named boolean __TAG instead of Flux.pick"),
+            (r"Flux\.pick\s*\([^)]*,[^)]*[\"'](?:Active|Selected)[\"']\s*\)", "Uses named boolean Flux.tag instead of Flux.pick"),
         ],
     ),
 ]

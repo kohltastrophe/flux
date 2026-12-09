@@ -65,7 +65,7 @@ Hoist `Flux.own(...)` schemas to module scope so `schemasWithDefaults` caches by
 
 Forward `rest` in a single `runEdit` pass whenever possible. Put component-owned keys at the outer level (`Flux.new "Frame" { Name = "Card", ..., rest }`) when component keys should win. Wrap defaults inside a strictly cast nested table (`Flux.new "Frame" { { BackgroundTransparency = 0.2, ... } :: Flux.Props<"Frame">, rest }`) when caller `rest` should override defaults: `collectNestedPlans` walks reverse numeric order, so overridden default bindings are never created or released and `Parent` plus `Destroying:Once` wire only once. Reserve `Flux.edit(existing)(patch)` for hydrating or patching already-built instances.
 
-Prefer named boolean `__TAG = { Active = isActive }` entries over `Flux.pick` whenever the condition is boolean. `bindNamedTag` toggles a boolean directly with zero per-update table allocations and zero extra `computed` when `isActive` is a `Node<boolean>` (such as `exiting` from `Flux.presence`), whereas `Flux.pick(cond, "Active")` creates a `computed` and allocates a fresh `nextSet = {}` diff table on every toggle. Reserve `Flux.pick(val, "Tag")` for non-boolean truthy values (`User?`) or dynamic tag-name selection.
+Prefer named boolean `Flux.tag("Active", isActive)` (or `Flux.tag { Active = isActive }`) entries over `Flux.pick` whenever the condition is boolean. `bindNamedTag` toggles a boolean directly with zero per-update table allocations and zero extra `computed` when `isActive` is a `Node<boolean>` (such as `exiting` from `Flux.presence`), whereas `Flux.pick(cond, "Active")` creates a `computed` and allocates a fresh `nextSet = {}` diff table on every toggle. Reserve `Flux.pick(val, "Tag")` for non-boolean truthy values (`User?`) or dynamic tag-name selection.
 
 ## 5. Lists, Selection, and Large Collections
 
@@ -80,7 +80,7 @@ Prefer named boolean `__TAG = { Active = isActive }` entries over `Flux.pick` wh
   			const r = row()
   			return `{r.name}: {r.score}`
   		end,
-  		__TAG = { Selected = function() return isSelected(id) end },
+  		Flux.tag("Selected", function() return isSelected(id) end),
   		Activated = function() selectedId(id) end,
   	}
   end)
@@ -91,6 +91,6 @@ Prefer named boolean `__TAG = { Active = isActive }` entries over `Flux.pick` wh
 ## 6. Stores, Motion, Sync, and Compiler Flags
 
 - **Stores vs flat signals:** Use `Flux.store` + `Flux.Store.reconcile(proxy, snap, "id")` for nested snapshots and structured records so unchanged leaf fields stay silent. For hot 60 Hz scalars (timers, camera/pointer offsets, spring drivers), use `createSignal` or `signal` to skip proxy metatable indirection.
-- **Drive multi-property animations from one motion:** Instead of creating 4 parallel `spring`s per button (background, border, scale, text), animate **one** `0..1` `Flux.spring` (or `Flux.tween`) and derive properties with `Bind.toFn` or `Color.mix`. Hoist static `TweenInfo`/`TweenConfig` tables to module scope, keep `Flux.Flags.reducedMotion = true`, and always create bound motions inside `Flux.scope`/`mount` or attach `__CLEAN = motion`.
+- **Drive multi-property animations from one motion:** Instead of creating 4 parallel `spring`s per button (background, border, scale, text), animate **one** `0..1` `Flux.spring` (or `Flux.tween`) and derive properties with `Bind.toFn` or `Color.mix`. Hoist static `TweenInfo`/`TweenConfig` tables to module scope, keep `Flux.Flags.reducedMotion = true`, and always create bound motions inside `Flux.scope`/`mount` or attach `Flux.clean(motion)`.
 - **Keep `Flux.Sync` lean on the wire:** Split high-frequency values into separate `:unreliable(true)` signals well below the ~900-byte MTU, keep large rarely-changing tables in separate reliable signals, and never put server-only state in `Flux.Sync`.
 - **Compiler header:** Start Flux modules with `--!strict` and `--!optimize 2`, and use `const` for immutable bindings (Roblox Studio ≥ 713 / Luau ≥ 0.713) so Luau inlines constants and generates tighter bytecode.

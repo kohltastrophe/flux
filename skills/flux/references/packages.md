@@ -10,7 +10,7 @@ Three lockstep packages share one singleton (`Flux` / `FluxPrimitives.Flux` / `F
 ## Shared Conventions
 
 - **Barrel exports:** `FluxPrimitives` re-exports `Flux`, core types (`Node<T>`, `Reactive<T>`, `State<T>`, `Signal<T>`, `Portal`), and module types. `FluxInspect` re-exports `Flux` and inspect types (`const Flux = FluxInspect.Flux`). `Testing` is internal.
-- **Unified `:Destroy()`:** All stateful handles (`DismissableLayer`, `Draft`, `Drag`, `FocusScope`, `FocusWithin`, `FrameBudget.Job`, `Hotkeys.Binding`, `Popper.Attached`, `Pressable`, `RovingFocus`, `Swipe`, `Virtualizer`, `WindowManager`, `InstanceTreeAdapter`, `InstancePropertiesAdapter`) implement `Flux.Cleanable` via `:Destroy()` (never `.destroy()`/`:destroy()`).
+- **Unified `:Destroy()`:** All stateful handles (`DismissableLayer`, `Controllable.draft`, `Drag`, `Focus.{scope, within, roving}`, `Hotkeys.Binding`, `Popper.Attached`, `Pressable`, `Swipe`, `Virtualizer`, `WindowManager`, `InstanceTreeAdapter`, `InstancePropertiesAdapter`) implement `Flux.Cleanable` via `:Destroy()` (never `.destroy()`/`:destroy()`).
 
 ## `FluxPrimitives` (`packages/primitives`)
 
@@ -18,36 +18,34 @@ Three lockstep packages share one singleton (`Flux` / `FluxPrimitives.Flux` / `F
 
 | Module | Key APIs and Traps |
 |---|---|
-| `LayerHost` | 11 `LayerName` tiers (`"base"`, `"sticky"`, `"window"`, `"dropdown"`, `"topbar"`, `"scrim"`, `"modal"`, `"popover"`, `"toast"`, `"tooltip"`, `"drag"`). `portal(layer, children)`, `get`, `backdrop`, `hostOf`, `provide`/`provideBase`/`provideDisplay`, `currentRoot`/`scopedRoot`/`currentBase`/`currentDisplay`/`currentDisplaySource`, `topbar`, `viewport`, `LAYERS`; nodes `root`, `insets`, `reserve`, `margin`, `scale`, `fill` (space `base` by ≥ 3 for `BasePlayerGui` collectors) |
+| `LayerHost` | 11 `LayerName` tiers (`"base"`, `"sticky"`, `"window"`, `"dropdown"`, `"topbar"`, `"scrim"`, `"modal"`, `"popover"`, `"toast"`, `"tooltip"`, `"drag"`). `portal(layer, children)`, `get`, `backdrop`, `hostOf`, `provide`/`provideBase`, `currentRoot`/`scopedRoot`/`currentBase`, `topbar`, `fullscreenBounds` (`LayerFullscreenBounds`), `viewport`, `LAYERS`; nodes `root`, `insets`, `reserve`, `margin`, `scale`, `fill` (space `base` by ≥ 3 for `BasePlayerGui` collectors; display overrides live on internal `Testing.provideDisplay`) |
 | `DismissableLayer` | `new(el, { onDismiss, outsidePress?, escape?, inside?, passThrough?, focus? })` (`.active`, `.dismiss()`, `:Destroy()`); `depth(pluginGui?)`, `dismissTop(pluginGui?)` |
 | `Overlay` | `hold(exiting, attach)` (returns `nil`; `attach` returns `() -> ()`), `holdModal(exiting, surface, opts)`, `group`, `provideGroup`, `currentGroup`, `joinGroup`, `float`, `closeFloats`, `countModal`, `openStamp`, `whenGone`, `modalOpen`, `foremostModal` |
 | `WindowManager` | Context-scoped `.focused`/`.version`/`.clearing` (`ManagerContext:get()`). Use `new()` + `provide(mgr, fn)` for isolation; `current`, `register`, `focus`, `depth` (reactive), `refresh`, `keepClear`, `windows`, `others`, `closeAll`, `overlays`, `ceiling`, `minimizeOthers`, `geometry`, `remember`, `configure` |
-| `FocusScope` | `new(root, { initial?, autoFocus?, restore?, trap?, contains? })` (`.focus()`, `:Destroy()`); `blankSelectionImage()` |
-| `CoreGui` | `hide(req) -> () -> ()` uses **`true` = hide** (`resetButton = true` hides reset; `false` keeps enabled); refcounted, scope-cleaned; read-only `Node`s `state`, `hidden`; `releaseAll()`, `resync()` |
-| `Hotkeys` | `bind(combo, fn, opts?) -> Binding` (`"Mod+K"` matches Ctrl/Meta; `opts.when` reads via `Flux.raw`; `opts.target` scopes to `PluginGui`) |
-| `TouchControls` / `Ticker` / `UserLookup` | `TouchControls` tracks `TouchGui`/keyboard bounds (`areas`, `keyboard`, `origin`; hide via `CoreGui.hide({ touchControls = true })`); `Ticker` (`frame`, `render`, `every` via `Clock.slot()`, `active`); `UserLookup` (`byId`, `byIds`, `byQuery`, `peek` incl. live `Players`, `remember`, `watch`, `invalidate`, `clear`, `configure`; `UserLookupBackend`) |
+| `Focus` | Unified focus coordinator: `scope(root, { initial?, autoFocus?, restore?, trap?, contains? })` (`.focus()`, `.restore()`, `:Destroy()`), `within(root, opts?)`, `roving(container?, opts)` (required `opts.items`; `withTextBox` supports `processed = true`), `blankSelectionImage()` |
+| `CoreGui` | `hide(req) -> () -> ()` uses **`true` = hide** (`chat = true` toggles `TextChatService` window/input bar; `resetButton = true` hides reset); refcounted, scope-cleaned; frozen `state`, `hidden` `Node`s; `releaseAll()`, `resync()` |
+| `Hotkeys` | `bind(combo, fn, opts?) -> Binding` (`"Mod+K"` matches Ctrl/Meta; `opts.when` reads via `Flux.raw`; `opts.target` scopes to `PluginGui`); `InputBinding` bridge: `fromBinding`, `formatBinding`, `applyBinding` |
+| `TouchControls` / `Ticker` | `TouchControls` tracks `TouchGui`/`InputBinding.UIButton`/keyboard bounds (`areas`, `keyboard`, `origin`; hide via `CoreGui.hide({ touchControls = true })`); `Ticker` (`frame`, `render` via `PreRender`, `every` via `Clock.slot()`, `active`) |
 
 ### Interaction and Layout
 
 | Module | Key APIs and Traps |
 |---|---|
-| `Pressable` | `new(target, opts)` (`onPress`, `onLongPress`, `holdRepeat` overrides `onLongPress`; sets `InputSink = Activate`; `HitTargetMode = "auto" \| "compact" \| boolean`, `"compact"` caps 32px, touch 48px); `of`, `provide`, `configured`, `emitFeedback`, `target`, `hitArea` |
-| `Interact` | `hover`, `press`, `selected`, `focused`, `pointIn`, `sunk`, `covered`, `isViewport2D` (moved from core `Flux` in 0.6.0) |
+| `Pressable` | `new(target, opts)` (`onPress`, `onLongPress`, `holdRepeat` overrides `onLongPress`; `syncInteractable?` default `false`; sets `InputSink = Activate`; `HitTargetMode = "auto" \| "compact" \| boolean`, `"compact"` caps 32px, touch 48px); `secondary(target, { onSecondary, longPress?, disabled? }) -> () -> ()`; `of`, `provide`, `configured`, `emitFeedback`, `target`, lazy `hitArea` (`Node<TextButton?>`) |
+| `Interact` | `hover`, `press`, `selected`, `focused`, `pointIn`, `sunk`, `covered`, `isViewport2D` (respects `Interactable == false` on self/ancestors; moved from core `Flux` in 0.6.0) |
 | `Input` / `Pointer` | `Input`: `watchPluginGui`, `onInputBegan`, `onInputEnded`, `onWindowFocusReleased`, `onSelectedChanged`, `onChatFocusChanged`, `isKeyDown`, `isTyping` (ignores `TextEditable == false`), `typing`, `focusedTextBox`, `focusedTextBoxNow`, `chatFocused`, `chatFocusedNow`. `Pointer`: `SLOP = 10`, `isPrimary`, `follow` |
-| `Drag` / `Swipe` / `Secondary` | `Drag.new(opts)` + `drag.attach(target) -> detach` (`snap = 24`, edges `"left"\|"right"\|"top"\|"bottom"`); `Swipe.new`/`of`; **`Secondary.attach(target, fn, opts?) -> () -> ()`** (not `.on`) |
+| `Drag` / `Swipe` | `Drag.new(opts)` + `drag.attach(target) -> detach` (`snap = 24`, edges `"left"\|"right"\|"top"\|"bottom"`); `Swipe.new`/`of` |
 | `Adjust` | **`Adjust.drag(opts) -> (Node<boolean>, () -> ())`** (2-tuple); `Adjust.keys(selected, onStep, opts?) -> () -> ()` |
-| `FocusWithin` / `RovingFocus` | `FocusWithin.new(root, opts?)`, `RovingFocus.new(container?, opts)` (required `opts.items`; `:Destroy()`) |
-| `Popper` | **`Popper.compute(opts)`** (not `.place`), **`Popper.attach(anchor, el, opts?)`**, `viewport(el)`. Auto-sizing surfaces: bind `AnchorPoint = pop.anchorPoint`, `Position = pop.anchored` (not `pop.position`) |
-| `Geometry` / `LayoutReady` | `Geometry`: `scaleOf`, `track`, `measure`, `viewport`, `viewportNow`, `sync`, `onSync`, `bindScale`. `LayoutReady`: `new(el, onReady, opts?) -> () -> ()`, `reveal(el, open?, opts?) -> Node<boolean>`, `registerGate` |
-| `Virtualizer` | **`Virtualizer.mount(scroller, opts)`** (not `.new`), `layout`, `range`, `scrollOffset`. Requires **either** `size` (number / `Node<number>` / 0-arg `() -> number`, O(1)) **or** `rowSize: (row) -> number` (O(N)); both/neither/1-arg `size` throw. `render(index: Node<number?>)` receives `nil` when pooled; keep `anchorPrepend` falsy for bottom-append |
-| `Visible` / `TextMeasure` | `Visible.{new, now, onScreen, once}` (all accept optional `root`); `TextMeasure.{bounds, guess, peek, node, width, maxWidth, clear}` |
+| `Popper` | **`Popper.compute(opts)`** (not `.place`), **`Popper.attach(anchor, el, opts?)`** (includes lazy `.anchorVisible`), `viewport(el)`. Auto-sizing surfaces: bind `AnchorPoint = pop.anchorPoint`, `Position = pop.anchored` (not `pop.position`) |
+| `Geometry` / `LayoutReady` | `Geometry`: `scaleOf`, `track`, `measure` (watches `UIScale`), `viewport`/`viewportNow` (resolves enclosing `LayerCollector`), `sync`, `onSync`, `bindScale`. `LayoutReady`: `new(el, onReady, opts?) -> () -> ()`, `reveal(el, open?, opts?) -> Node<boolean>`, `registerGate` |
+| `Virtualizer` | **`Virtualizer.mount(scroller, opts)`** (not `.new`), `layout`, `range`, `scrollOffset`. Requires **either** `size` (number / `Node<number>` / 0-arg `() -> number`, O(1)) **or** `rowSize: (row) -> number` (O(N)); optional `maxPool`. `render(index: Node<number?>)` receives `nil` when pooled; keep `anchorPrepend` falsy for bottom-append |
+| `Visible` / `TextMeasure` | `Visible.{new, now, onScreen, clipRect, inClip, clipped, once}` (optional `root`); `TextMeasure.{bounds, guess, peek, node, width, maxWidth, clear}` (`maxWidth` accepts `{ string }` or `{ { text, options? } }`) |
 
-### State and Formatters
+### State and Handles
 
-- **`Controllable`**: `value(props, fallback)`, `field(props, "checked", false)` (`checked`/`defaultChecked`/`onCheckedChange`), `open(opts)` (`{ open, controlled, setOpen, close, toggle }`). Supports `Flux.model`.
-- **`Variants`**: `Variants.new(def)` is callable (`v({ size = "sm" })`) with `:resolve`, `:node`, `:extend`, `:options` (`VariantCompound`, `VariantSelection`). Unknown axis values throw.
-- **`Handles`**: `Handles.new<K, V>()` returns a proxy over `{}`. Never call `next(h)` or `table.clear(h)`; use `isEmpty(h)` / `clear(h)` (`onDestroying`).
-- **Utilities:** `Draft.new(opts)`, `DateMath` (`DAY`, `WEEKS`, `COLUMNS`, `GRID_CELLS`, UTC calendar helpers), `Fuzzy` (`rank`, `filter`, `best`, `match`, `distance`), `LookupCache.new(capacity, onEvict?)`, `FrameBudget.run(work, opts?) -> Job`, `ValueList` (`of`, `has`, `toggle`), `Format` (`Duration`, `Number`, `Relative`, `Rich`, `TimeOfDay`).
+- **`Controllable`**: `value(props, fallback)`, `field(props, "checked", false)` (`checked`/`defaultChecked`/`onCheckedChange`), `open(opts)` (`{ open, controlled, setOpen, close, toggle }`), `draft(opts)` (`{ text, editing, set, focus, commit, reset, Destroy }`), and `list.{of, has, order, remove, toggle}`. Supports `Flux.model`.
+- **`Handles`**: `Handles.new<K, V>()` returns an instance-keyed proxy dropping entries on `Destroying`. Never call `next(h)` or `table.clear(h)`; use `isEmpty(h)` / `clear(h)` (`onDestroying`).
+- **`LookupCache`**: `LookupCache.new(capacity, onEvict?)` deduplicated async LRU cache (`watch` auto-cleans inside an active owner scope).
 
 ```luau
 --!strict

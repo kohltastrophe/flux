@@ -437,22 +437,22 @@ local function SearchBar(props: SearchBarProps): Frame
 	local isEnabled = Flux.fallback(own.enabled, true)
 
 	local root = Flux.new "Frame" {
-		__ATTR = { Component = "SearchBar" },
-		__TAG = {
-			Flux.pick(function()
+		Flux.attr("Component", "SearchBar"),
+		Flux.tag({
+			Active = function()
 				return isEnabled() and #own.query() > 0
-			end, "Active"),
-			Flux.pick(function()
+			end,
+			Disabled = function()
 				return not isEnabled()
-			end, "Disabled"),
-		},
+			end,
+		}),
 		Flux.new "TextBox" {
 			Name = "Input",
 			Text = Flux.model(own.query),
 			PlaceholderText = own.placeholder,
 			TextEditable = isEnabled,
-			__EVENT = { Text = own.onTextChanged },
-			__REF = own.inputRef,
+			if own.onTextChanged then Flux.changed("Text", own.onTextChanged) else nil,
+			if own.inputRef then Flux.ref(own.inputRef) else nil,
 		},
 	}
 	return Flux.edit(root)(rest)
@@ -483,7 +483,7 @@ end
 
 local function hydrateCard(card: Instance, title: Flux.Reactive<string>, subtitle: Flux.Reactive<string>): Instance
 	return Flux.edit(card) {
-		__ATTR = { Hydrated = true },
+		Flux.attr("Hydrated", true),
 		Flux.Find.Child "Title" { Text = title },
 		Flux.Find.Path "Body.Subtitle" { Text = subtitle },
 	}
@@ -492,8 +492,8 @@ end
 local function trackInstance(target: TextLabel): { text: Flux.Node<string>, category: Flux.Node<unknown>, highlighted: Flux.Node<boolean> }
 	return {
 		text = Flux.property(target, "Text"),
-		category = Flux.property(target, "$Category"),
-		highlighted = Flux.property(target, "#Highlighted"),
+		category = Flux.attr(target, "Category"),
+		highlighted = Flux.tag(target, "Highlighted"),
 	}
 end
 
@@ -549,11 +549,9 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 				Text = function()
 					return item().name
 				end,
-				__TAG = {
-					Flux.pick(function()
-						return isSelected(item().id)
-					end, "Selected"),
-				},
+				Flux.tag("Selected", function()
+					return isSelected(item().id)
+				end),
 				Activated = function()
 					selectedId(item().id)
 				end,
@@ -612,7 +610,7 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 			end)
 			return Flux.new "Frame" {
 				Name = "Drawer",
-				__TAG = { Flux.pick(exiting, "Exiting") },
+				Flux.tag("Exiting", exiting),
 			}
 		end)
 
@@ -860,15 +858,13 @@ local function createLegacyWidget(props: WidgetProps)
 			end,
 			BackgroundColor3 = baseColor,
 			TextColor3 = textColor,
-			__ATTR = { Role = "CounterWidget", Version = 2 },
-			__TAG = { Flux.pick(isEnabled, "Active") },
-			__EVENT = {
-				Text = function(_t: string)
-					textEvents += 1
-				end,
-			},
-			__REF = buttonRef,
-			__CLEAN = { scope },
+			Flux.attr({ Role = "CounterWidget", Version = 2 }),
+			Flux.tag("Active", isEnabled),
+			Flux.changed("Text", function(_t: string)
+				textEvents += 1
+			end),
+			Flux.ref(buttonRef),
+			Flux.clean(scope),
 			Activated = function()
 				count(count() + 1)
 			end,
@@ -995,7 +991,7 @@ const function Chip(props: ChipProps): TextButton
 	return Flux.new "TextButton" {
 		{
 			Text = own.label,
-			__TAG = { Active = own.active },
+			Flux.tag("Active", own.active),
 		} :: Flux.Props<"TextButton">,
 		rest,
 	}
@@ -1052,12 +1048,10 @@ const function createFastHud(initialRows: { Row })
 						const r = row()
 						return `{r.name}: {r.score}`
 					end,
-					__TAG = {
-						Selected = function()
-							tagChecks += 1
-							return isSelected(id)
-						end,
-					},
+					Flux.tag("Selected", function()
+						tagChecks += 1
+						return isSelected(id)
+					end),
 					Activated = function()
 						setSelectedId(id)
 					end,

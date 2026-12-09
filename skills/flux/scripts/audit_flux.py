@@ -27,9 +27,9 @@ SKIP_DIRS = {
 }
 
 RULE_CATALOG: list[tuple[str, str, str]] = [
-    ("F001", "error", "Legacy 0.2.0 single-underscore directive key (_ATTR/_TAG/_EVENT/_REF/_CLEAN)"),
+    ("F001", "error", "Removed table directive key (_ATTR/_TAG/_EVENT/_REF/_CLEAN or __ATTR/__TAG/__EVENT/__REF/__CLEAN)"),
     ("F002", "error", "Removed 0.2.0-0.5.x core or companion API / wrong companion constructor"),
-    ("F003", "warning", "Prefix key (_attr_*/_tag_*/__attr_*/__tag_*) under --!strict"),
+    ("F003", "warning", "Removed prefix key (_attr_*/_tag_*/__attr_*/__tag_*) in Flux.new / Flux.edit"),
     ("F004", "error", "Assignment to frozen Flux.Sync namespace or removed __index auto-minting"),
     ("F005", "warning", "Calling :Destroy() on a shared SyncSignal (throws at runtime)"),
     ("F006", "warning", "Raw table.* or pairs/ipairs on a Flux.store proxy"),
@@ -50,7 +50,7 @@ RULE_CATALOG: list[tuple[str, str, str]] = [
     ("F021", "warning", "Unannotated Flux.signal(nil) / createSignal(nil) under --!strict (infers nil)"),
     ("F022", "warning", "Direct yield inside a computed, effect, or Flux.Sync validator"),
     ("F023", "warning", "O(N) outer-signal equality check inside forKey/forValue/forIndex (use Flux.selector)"),
-    ("F024", "warning", "Redundant boolean Flux.pick(..., \"Tag\") inside __TAG (use named `{ Tag = cond }`)"),
+    ("F024", "warning", "Redundant boolean Flux.pick(..., \"Tag\") inside Flux.tag (use Flux.tag(\"Tag\", cond))"),
     ("F025", "warning", "Returning a cleanup function from Flux.effect / createEffect (ignored; use Flux.cleanup)"),
 ]
 
@@ -459,8 +459,8 @@ _RHS_KIND_RULES: list[tuple[re.Pattern[str], frozenset[str]]] = [
     (re.compile(r"^(?:FluxPrimitives\.)?Handles\.new\s*\("), frozenset({"handles"})),
     (
         re.compile(
-            r"^(?:(?:FluxPrimitives\.)?(?:DismissableLayer|Draft|Drag|FocusScope|FocusWithin|Pressable|RovingFocus|Swipe|WindowManager)\.new"
-            r"|(?:FluxPrimitives\.)?(?:Hotkeys\.bind|Popper\.attach|Virtualizer\.mount|FrameBudget\.run)"
+            r"^(?:(?:FluxPrimitives\.)?(?:DismissableLayer|Drag|Pressable|Swipe|WindowManager)\.new"
+            r"|(?:FluxPrimitives\.)?(?:Focus\.(?:scope|within|roving)|Controllable\.draft|Hotkeys\.bind|Popper\.attach|Virtualizer\.mount)"
             r"|(?:FluxInspect\.)?(?:InstanceTree|InstanceProperties)\.adapter)\s*\("
         ),
         frozenset({"destroyable"}),
@@ -1054,7 +1054,7 @@ def _top_level_tracked_body_ranges(masked: str, body_start: int, body_end: int) 
 F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     (
         re.compile(
-            r"\bFlux\.(?:attr|tag|event|ref|onDestroy|wrap|props|catch|strict|clean|default|uiScale|forValues|forKeys|safeArea|pointIn|sunk|viewport)\b"
+            r"\bFlux\.(?:event|onDestroy|wrap|props|catch|strict|default|uiScale|forValues|forKeys|safeArea|pointIn|sunk|viewport)\b"
         ),
         "Removed 0.2.0 Flux helper API",
         "Replace with 0.6.0 equivalents (see references/migration.md).",
@@ -1106,10 +1106,10 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     ),
     (
         re.compile(
-            r"\bFluxPrimitives\.(?:Testing|Compat|Presence|Children|ClockSlot|Here|SelectionImage|SurfaceFade|Search|Transient|PathGuard)\b"
+            r"\bFluxPrimitives\.(?:Testing|Compat|Presence|Children|ClockSlot|Here|SelectionImage|SurfaceFade|Search|Transient|PathGuard|UserLookup|Fuzzy|DateMath|FrameBudget|Variants|Format|Secondary|ValueList|Draft|FocusScope|FocusWithin|RovingFocus)\b"
         ),
         "Removed/internal 0.6.0 FluxPrimitives barrel export",
-        "Use core `Flux.{Compat, presence, takeChildren, Clock.slot, here}`, `Overlay.group`, or `FocusScope.blankSelectionImage` (see references/migration.md).",
+        "Use core `Flux.{Compat, presence, takeChildren, Clock.slot, here}`, `Overlay.group`, `Focus.{scope, within, roving, blankSelectionImage}`, `Pressable.secondary`, or `Controllable.{draft, list}` (see references/migration.md).",
     ),
     (
         re.compile(r"\bFluxPrimitives\.OverlayGroup\s*[.(:]"),
@@ -1133,7 +1133,7 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     ),
     (
         re.compile(
-            r"\b(?:FluxPrimitives\.)?(?:FocusWithin\.pressed|Overlay\.insetSpace|Hotkeys\.recorder|WindowManager\.minimized)\b"
+            r"\b(?:FluxPrimitives\.)?(?:FocusWithin\.pressed|Focus\.pressed|LayerHost\.provideDisplay|Overlay\.insetSpace|Hotkeys\.recorder|WindowManager\.minimized)\b"
         ),
         "Removed/internal 0.6.0 FluxPrimitives member",
         "See references/migration.md for 0.6.0 companion package changes.",
@@ -1146,7 +1146,7 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     (
         re.compile(r"\b(?:FluxPrimitives\.)?Secondary\.on\s*\("),
         "Nonexistent Secondary.on() method",
-        "Use `Secondary.attach(target, onSecondary, options?)`.",
+        "Use `Pressable.secondary(target, { onSecondary = ... })`.",
     ),
     (
         re.compile(r"\b(?:FluxPrimitives\.)?Popper\.place\s*\("),
@@ -1160,13 +1160,29 @@ def _alt_pattern(names: set[str]) -> str:
     return "|".join(re.escape(v) for v in sorted(names))
 
 
+_DIRECTIVE_REPLACEMENTS = {
+    "ATTR": "Flux.attr(name, value) / Flux.attr({ ... })",
+    "TAG": "Flux.tag(name, cond?) / Flux.tag({ ... })",
+    "EVENT": "Flux.changed / Flux.changed.attr / Flux.changed.tag",
+    "REF": "Flux.ref(target)",
+    "CLEAN": "Flux.clean(...cleanables)",
+}
+
+
 def _check_f001_f002(ctx: _AuditContext) -> None:
-    for m in re.finditer(r"(?<![.\w:])_(ATTR|TAG|EVENT|REF|CLEAN)\s*=(?!=)", ctx.masked):
-        key = "_" + m.group(1)
+    for m in re.finditer(r"(?<![.\w:])(__?(ATTR|TAG|EVENT|REF|CLEAN))\s*=(?!=)", ctx.masked):
+        key = m.group(1)
+        kind = m.group(2)
         key_offset = m.start() + m.group(0).find(key)
         line_before = ctx.masked[ctx.masked.rfind("\n", 0, key_offset) + 1 : key_offset]
         if not re.search(r"\b(?:export\s+type|type|local|const)\b[^=\n;{(]*$", line_before):
-            ctx.emit(key_offset, "error", "F001", f"Legacy 0.2.0 directive key `{key}`", f"Rename to `_{key}` (`__{m.group(1)}`).")
+            ctx.emit(
+                key_offset,
+                "error",
+                "F001",
+                f"Removed table directive key `{key}`",
+                f"Replace with `{_DIRECTIVE_REPLACEMENTS[kind]}` at a numeric slot.",
+            )
 
     for pat, msg, hint in F002_PATTERNS:
         for m in pat.finditer(ctx.masked):
@@ -1197,21 +1213,27 @@ def _check_f001_f002(ctx: _AuditContext) -> None:
 
 
 def _check_f003_f004(ctx: _AuditContext) -> None:
-    if ctx.is_strict:
-        for m in re.finditer(r"(?:^|[,{\s;])((?:__|_)attr_[A-Za-z_]\w*|(?:__|_)tag_[A-Za-z_]\w*)\s*=(?!=)", ctx.masked):
-            key = m.group(1)
-            key_offset = m.start() + m.group(0).find(key)
-            if _inside_direct_flux_prop(
-                ctx.masked, key_offset, ctx.flux_ranges, top_brace_only=True, allow_nested_defaults=True
-            ):
-                group = "__ATTR" if "attr_" in key else "__TAG"
-                ctx.emit(
-                    key_offset,
-                    "warning",
-                    "F003",
-                    f"Prefix key `{key}` fails sealed table typechecking under `--!strict`",
-                    f"Move into grouped `{group} = {{ ... }}`.",
-                )
+    for m in re.finditer(r"(?:^|[,{\s;])((?:__|_)attr_[A-Za-z_]\w*|(?:__|_)tag_[A-Za-z_]\w*)\s*=(?!=)", ctx.masked):
+        key = m.group(1)
+        key_offset = m.start() + m.group(0).find(key)
+        if _inside_direct_flux_prop(
+            ctx.masked, key_offset, ctx.flux_ranges, top_brace_only=True, allow_nested_defaults=True
+        ):
+            if key.startswith("__attr_"):
+                repl = "Flux.changed.attr(name, fn)"
+            elif key.startswith("__tag_"):
+                repl = "Flux.changed.tag(tag, fn)"
+            elif "attr_" in key:
+                repl = "Flux.attr(name, val)"
+            else:
+                repl = "Flux.tag(name, cond)"
+            ctx.emit(
+                key_offset,
+                "warning",
+                "F003",
+                f"Removed prefix key `{key}` in Flux.new / Flux.edit",
+                f"Replace with `{repl}` at a numeric slot.",
+            )
 
     for m in re.finditer(r"(?<![.\w:])Flux\.Sync\.([A-Za-z_]\w*)(\s*=(?!=))?", ctx.masked):
         key = m.group(1)
@@ -1789,23 +1811,25 @@ def _check_f022_to_f025(ctx: _AuditContext) -> None:
                         f"Hoist `const isSelected = Flux.selector({var_name})` outside `Flux.{m.group(1)}` for O(1) selection.",
                     )
 
-    # F024: Redundant 2-arg boolean Flux.pick(function() return <bool cmp> end, "Tag") inside __TAG = { ... }
+    # F024: Redundant 2-arg boolean Flux.pick(function() return <bool cmp> end, "Tag") inside Flux.tag(...)
     bool_fn_re = re.compile(r"^function\s*\(\s*\)(?:\s*:\s*boolean)?\s+return\b([\s\S]+?)\bend$")
     cmp_expr_re = re.compile(r"(?:==|~=|<=|>=|<|>)")
     pure_not_re = re.compile(r"^\s*not\b")
     logic_comb_re = re.compile(r"\b(?:and|or)\b")
     lit_tag_re = re.compile(r"""^["']([A-Za-z_][A-Za-z0-9_]*)["']$""")
     pick_re = re.compile(r"(?<![.\w:])Flux\.pick\s*\(")
-    for tm in re.finditer(r"\b__TAG\s*=\s*\{", ctx.masked):
-        brace_open = tm.end() - 1
-        brace_close = _find_matching_delim(ctx.masked, brace_open, "{", "}")
-        if brace_close is None or not _inside_direct_flux_prop(
+    for tm in re.finditer(r"(?<![.\w:])Flux\.tag\s*([({])", ctx.masked):
+        open_ch = tm.group(1)
+        close_ch = ")" if open_ch == "(" else "}"
+        open_idx = tm.end() - 1
+        close_idx = _find_matching_delim(ctx.masked, open_idx, open_ch, close_ch)
+        if close_idx is None or not _inside_direct_flux_prop(
             ctx.masked, tm.start(), ctx.flux_ranges, top_brace_only=True, allow_nested_defaults=True
         ):
             continue
-        for pm in pick_re.finditer(ctx.masked, brace_open + 1, brace_close):
+        for pm in pick_re.finditer(ctx.masked, open_idx + 1, close_idx):
             p_close = _find_matching_paren(ctx.masked, pm.end() - 1)
-            if p_close is None or p_close > brace_close:
+            if p_close is None or p_close > close_idx:
                 continue
             arg_spans = _split_top_arg_spans(ctx.masked, pm.end(), p_close)
             if len(arg_spans) != 2:
@@ -1827,8 +1851,8 @@ def _check_f022_to_f025(ctx: _AuditContext) -> None:
                     pm.start(),
                     "warning",
                     "F024",
-                    f"`Flux.pick(..., \"{tag_name}\")` inside `__TAG` allocates an extra computed and per-update tag-set diff table",
-                    f"Use a named boolean entry `__TAG = {{ {tag_name} = {arg0_raw} }}` instead.",
+                    f"`Flux.pick(..., \"{tag_name}\")` inside `Flux.tag` allocates an extra computed and per-update tag-set diff table",
+                    f'Use a named boolean directive `Flux.tag("{tag_name}", {arg0_raw})` instead.',
                 )
 
 
