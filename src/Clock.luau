@@ -18,11 +18,11 @@ Clock.step(1) -- advances 1 second in 1/60s frames
 const IS_ROBLOX, EPOCH, EPSILON, DRAIN_LIMIT, osClock = game ~= nil, 1767225600, 1e-9, 10000, os.clock
 
 --[[
-Frame phase passed to `Flux.Clock.connect`: `"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`.
+Frame phase passed to `Flux.Clock.connect`: `"PreRender"`, `"RenderStepped"`, `"PostSimulation"`, or `"Heartbeat"`.
 
 [Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
-export type Phase = "PreRender" | "RenderStepped" | "Heartbeat"
+export type Phase = "PreRender" | "RenderStepped" | "PostSimulation" | "Heartbeat"
 
 --[[
 Single-slot timer handle created by `Flux.Clock.slot()`. Cancels prior pending callbacks on reschedule and on
@@ -290,21 +290,27 @@ function Clock.cancel(thread: thread)
 end
 
 --[[
-Calls `fn(dt)` every frame at `phase` (`"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`) and returns a disconnect
-function. A manual clock invokes subscribers from `step` instead of engine frames.
+Calls `fn(dt)` every frame at `phase` (`"PreRender"`, `"RenderStepped"`, `"PostSimulation"`, or `"Heartbeat"`) and
+returns a disconnect function. A manual clock invokes subscribers from `step` instead of engine frames.
 
 [Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.connect(phase: Phase, fn: (dt: number) -> ()): () -> ()
-	const list = if phase == "Heartbeat"
+	const list = if phase == "Heartbeat" or phase == "PostSimulation"
 		then heartbeat
 		elseif phase == "PreRender" or phase == "RenderStepped" then render
-		else error(`Clock.connect: unknown phase "{phase}" (PreRender, RenderStepped or Heartbeat)`, 2)
+		else error(
+			`Clock.connect: unknown phase "{phase}" (PreRender, RenderStepped, PostSimulation or Heartbeat)`,
+			2
+		)
 	const live = not manual
 	assert(not live or RunService ~= nil, "Clock.connect requires Roblox RunService or Clock.manual(true)")
 	const entry: Subscriber = { fn = fn, active = true, live = live, conn = nil }
+	const engineSignal = if live
+		then (RunService[phase] or (if phase == "PostSimulation" then RunService.Heartbeat else nil))
+		else nil
 	entry.conn = if live
-		then RunService[phase]:Connect(function(dt: number)
+		then engineSignal:Connect(function(dt: number)
 			if not manual and entry.active then
 				fn(dt)
 			end
