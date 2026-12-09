@@ -1468,125 +1468,140 @@ test(
 	end
 )
 
-test("layout · list flex EnumItems, pinned-only alignment, reactive nil fallbacks, and __CLEAN ownership", function()
-	-- 1. Raw Enum.UIFlexAlignment values route to HorizontalFlex/VerticalFlex
-	const staticFlex = Flux.list({
-		direction = "x",
-		justify = Enum.UIFlexAlignment.SpaceBetween,
-	})
-	expect.eq(
-		staticFlex.HorizontalFlex,
-		Enum.UIFlexAlignment.SpaceBetween,
-		"raw Enum.UIFlexAlignment routes to HorizontalFlex"
-	)
-	expect.eq(
-		staticFlex.HorizontalAlignment,
-		Enum.HorizontalAlignment.Left,
-		"flex justify keeps HorizontalAlignment at start"
-	)
-	staticFlex:Destroy()
-
-	const flexSig = Flux.signal(Enum.UIFlexAlignment.SpaceEvenly :: any)
-	const reactiveFlex = Flux.list({ direction = "x", justify = flexSig })
-	flush()
-	expect.eq(
-		reactiveFlex.HorizontalFlex,
-		Enum.UIFlexAlignment.SpaceEvenly,
-		"reactive raw Enum.UIFlexAlignment routes to HorizontalFlex"
-	)
-	expect.eq(
-		reactiveFlex.HorizontalAlignment,
-		Enum.HorizontalAlignment.Left,
-		"reactive flex alignment keeps start alignment"
-	)
-	flexSig:set("end")
-	flush()
-	expect.eq(reactiveFlex.HorizontalFlex, Enum.UIFlexAlignment.None, "switching away from flex clears HorizontalFlex")
-	expect.eq(reactiveFlex.HorizontalAlignment, Enum.HorizontalAlignment.Right, "switching to 'end' sets Right")
-	reactiveFlex:Destroy()
-	flexSig:Destroy()
-
-	-- 2. Pinned-only horizontalAlign/verticalAlign without align or justify
-	const pinnedOnly = Flux.list({ horizontalAlign = "center", verticalAlign = "end" })
-	expect.eq(pinnedOnly.HorizontalAlignment, Enum.HorizontalAlignment.Center, "pinned-only horizontalAlign applies")
-	expect.eq(pinnedOnly.VerticalAlignment, Enum.VerticalAlignment.Bottom, "pinned-only verticalAlign applies")
-	pinnedOnly:Destroy()
-
-	-- 3. Reactive list justify and direction nil fallbacks
-	const dirSig = Flux.signal("x" :: any)
-	const justSig = Flux.signal("end" :: any)
-	const fallList = Flux.list({ direction = dirSig, justify = justSig })
-	flush()
-	expect.eq(fallList.FillDirection, Enum.FillDirection.Horizontal, "reactive list direction starts horizontal")
-	expect.eq(fallList.HorizontalAlignment, Enum.HorizontalAlignment.Right, "reactive list justify starts Right")
-	justSig:set(nil)
-	flush()
-	expect.eq(
-		fallList.HorizontalAlignment,
-		Enum.HorizontalAlignment.Left,
-		"reactive list justify nil falls back to map.start"
-	)
-	dirSig:set(nil)
-	flush()
-	expect.eq(fallList.FillDirection, Enum.FillDirection.Vertical, "reactive list direction nil falls back to Vertical")
-	fallList:Destroy()
-	dirSig:Destroy()
-	justSig:Destroy()
-
-	-- 4. Caller-owned signal passed to Flux.padding is NOT destroyed when UIPadding is destroyed
-	const ownedPadSig = Flux.signal(8)
-	const ownedPad = Flux.padding(ownedPadSig)
-	flush()
-	expect.eq(ownedPad.PaddingTop, UDim.new(0, 8), "signal-backed padding applies")
-	ownedPad:Destroy()
-	expect.eq(ownedPadSig:get(), 8, "destroying padding leaves caller-owned signal intact")
-	ownedPadSig:set(16)
-	expect.eq(ownedPadSig:get(), 16, "caller-owned signal remains writable after padding destroy")
-	ownedPadSig:Destroy()
-
-	-- 5. Function-backed padding cleans its internal computed via __CLEAN on scope teardown
-	local scopedPad: any = nil
-	local padReads = 0
-	const padSrc = Flux.signal(6)
-	const padScope = Flux.scope(function()
-		scopedPad = Flux.padding(function()
-			padReads += 1
-			return padSrc:get()
-		end)
-	end)
-	flush()
-	expect(padReads >= 1 and scopedPad.PaddingTop == UDim.new(0, 6), "function-backed padding tracks source")
-	const padReadsBefore = padReads
-	padScope:Destroy()
-	padSrc:set(14)
-	flush()
-	expect.eq(padReads, padReadsBefore, "destroying padding scope cleans internal source computed")
-	scopedPad:Destroy()
-	padSrc:Destroy()
-
-	-- 6. Function-backed list direction cleans its internal computed via __CLEAN on scope teardown
-	local scopedList: any = nil
-	local dirReads = 0
-	const dirSrc = Flux.signal("x")
-	const listScope = Flux.scope(function()
-		scopedList = Flux.list({
-			direction = function()
-				dirReads += 1
-				return dirSrc:get()
-			end,
-			justify = "end",
+test(
+	"layout · list flex EnumItems, pinned-only alignment, reactive nil fallbacks, and Flux.clean ownership",
+	function()
+		-- 1. Raw Enum.UIFlexAlignment values route to HorizontalFlex/VerticalFlex
+		const staticFlex = Flux.list({
+			direction = "x",
+			justify = Enum.UIFlexAlignment.SpaceBetween,
 		})
-	end)
-	flush()
-	expect(
-		dirReads >= 1 and scopedList.HorizontalAlignment == Enum.HorizontalAlignment.Right,
-		"function-backed list direction routes axis"
-	)
-	const dirReadsBefore = dirReads
-	listScope:Destroy()
-	dirSrc:set("y")
-	flush()
-	expect.eq(dirReads, dirReadsBefore, "destroying list scope cleans internal direction computed")
-	scopedList:Destroy()
-	dirSrc:Destroy()
-end)
+		expect.eq(
+			staticFlex.HorizontalFlex,
+			Enum.UIFlexAlignment.SpaceBetween,
+			"raw Enum.UIFlexAlignment routes to HorizontalFlex"
+		)
+		expect.eq(
+			staticFlex.HorizontalAlignment,
+			Enum.HorizontalAlignment.Left,
+			"flex justify keeps HorizontalAlignment at start"
+		)
+		staticFlex:Destroy()
+
+		const flexSig = Flux.signal(Enum.UIFlexAlignment.SpaceEvenly :: any)
+		const reactiveFlex = Flux.list({ direction = "x", justify = flexSig })
+		flush()
+		expect.eq(
+			reactiveFlex.HorizontalFlex,
+			Enum.UIFlexAlignment.SpaceEvenly,
+			"reactive raw Enum.UIFlexAlignment routes to HorizontalFlex"
+		)
+		expect.eq(
+			reactiveFlex.HorizontalAlignment,
+			Enum.HorizontalAlignment.Left,
+			"reactive flex alignment keeps start alignment"
+		)
+		flexSig:set("end")
+		flush()
+		expect.eq(
+			reactiveFlex.HorizontalFlex,
+			Enum.UIFlexAlignment.None,
+			"switching away from flex clears HorizontalFlex"
+		)
+		expect.eq(reactiveFlex.HorizontalAlignment, Enum.HorizontalAlignment.Right, "switching to 'end' sets Right")
+		reactiveFlex:Destroy()
+		flexSig:Destroy()
+
+		-- 2. Pinned-only horizontalAlign/verticalAlign without align or justify
+		const pinnedOnly = Flux.list({ horizontalAlign = "center", verticalAlign = "end" })
+		expect.eq(
+			pinnedOnly.HorizontalAlignment,
+			Enum.HorizontalAlignment.Center,
+			"pinned-only horizontalAlign applies"
+		)
+		expect.eq(pinnedOnly.VerticalAlignment, Enum.VerticalAlignment.Bottom, "pinned-only verticalAlign applies")
+		pinnedOnly:Destroy()
+
+		-- 3. Reactive list justify and direction nil fallbacks
+		const dirSig = Flux.signal("x" :: any)
+		const justSig = Flux.signal("end" :: any)
+		const fallList = Flux.list({ direction = dirSig, justify = justSig })
+		flush()
+		expect.eq(fallList.FillDirection, Enum.FillDirection.Horizontal, "reactive list direction starts horizontal")
+		expect.eq(fallList.HorizontalAlignment, Enum.HorizontalAlignment.Right, "reactive list justify starts Right")
+		justSig:set(nil)
+		flush()
+		expect.eq(
+			fallList.HorizontalAlignment,
+			Enum.HorizontalAlignment.Left,
+			"reactive list justify nil falls back to map.start"
+		)
+		dirSig:set(nil)
+		flush()
+		expect.eq(
+			fallList.FillDirection,
+			Enum.FillDirection.Vertical,
+			"reactive list direction nil falls back to Vertical"
+		)
+		fallList:Destroy()
+		dirSig:Destroy()
+		justSig:Destroy()
+
+		-- 4. Caller-owned signal passed to Flux.padding is NOT destroyed when UIPadding is destroyed
+		const ownedPadSig = Flux.signal(8)
+		const ownedPad = Flux.padding(ownedPadSig)
+		flush()
+		expect.eq(ownedPad.PaddingTop, UDim.new(0, 8), "signal-backed padding applies")
+		ownedPad:Destroy()
+		expect.eq(ownedPadSig:get(), 8, "destroying padding leaves caller-owned signal intact")
+		ownedPadSig:set(16)
+		expect.eq(ownedPadSig:get(), 16, "caller-owned signal remains writable after padding destroy")
+		ownedPadSig:Destroy()
+
+		-- 5. Function-backed padding cleans its internal computed via Flux.clean on scope teardown
+		local scopedPad: any = nil
+		local padReads = 0
+		const padSrc = Flux.signal(6)
+		const padScope = Flux.scope(function()
+			scopedPad = Flux.padding(function()
+				padReads += 1
+				return padSrc:get()
+			end)
+		end)
+		flush()
+		expect(padReads >= 1 and scopedPad.PaddingTop == UDim.new(0, 6), "function-backed padding tracks source")
+		const padReadsBefore = padReads
+		padScope:Destroy()
+		padSrc:set(14)
+		flush()
+		expect.eq(padReads, padReadsBefore, "destroying padding scope cleans internal source computed")
+		scopedPad:Destroy()
+		padSrc:Destroy()
+
+		-- 6. Function-backed list direction cleans its internal computed via Flux.clean on scope teardown
+		local scopedList: any = nil
+		local dirReads = 0
+		const dirSrc = Flux.signal("x")
+		const listScope = Flux.scope(function()
+			scopedList = Flux.list({
+				direction = function()
+					dirReads += 1
+					return dirSrc:get()
+				end,
+				justify = "end",
+			})
+		end)
+		flush()
+		expect(
+			dirReads >= 1 and scopedList.HorizontalAlignment == Enum.HorizontalAlignment.Right,
+			"function-backed list direction routes axis"
+		)
+		const dirReadsBefore = dirReads
+		listScope:Destroy()
+		dirSrc:set("y")
+		flush()
+		expect.eq(dirReads, dirReadsBefore, "destroying list scope cleans internal direction computed")
+		scopedList:Destroy()
+		dirSrc:Destroy()
+	end
+)

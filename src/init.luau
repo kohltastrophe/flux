@@ -106,7 +106,8 @@ Merges component prop table types `Base` and `Extra` (`Extra` overrides matching
 ]]
 export type Merge<Base, Extra> = Type.Merge<Base, Extra>
 --[[
-Any value a property table accepts at a numeric index (`Instance`, node, portal, action callback, or nested table).
+Any value a property table accepts at a numeric index (`Instance`, node, portal, directive, action callback, or nested
+table).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#creating-hierarchies-children)
 ]]
@@ -148,14 +149,20 @@ Portal handle returned by `Flux.portal(target, children)`.
 ]]
 export type Portal = Type.Portal
 --[[
+Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean`.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
+]]
+export type Directive = Type.Directive
+--[[
 Descriptor returned by `Flux.Find.*` selectors and embedded as a child entry in `Flux.new` or `Flux.edit` tables.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 ]]
 export type Selection = Edit.Selection
 --[[
-Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `__ATTR` attributes, and `__TAG`
-entries.
+Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and
+`Flux.tag` entries.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
@@ -506,6 +513,11 @@ const Flux = table.freeze(setmetatable({
 	isModel = Bind.isModel,
 	modelNode = Bind.modelNode,
 	portal = Edit.portal,
+	attr = Edit.attr,
+	tag = Edit.tag,
+	changed = Edit.changed,
+	ref = Edit.ref,
+	clean = Edit.clean,
 	show = Conditional.show,
 	showKeyed = Conditional.showKeyed,
 	switch = Conditional.switch,

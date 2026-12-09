@@ -16,12 +16,13 @@ const Edit = require("./Edit")
 const Graph = require("./Graph")
 
 const construct: (className: string, props: Props) -> any = Edit._internal.construct
+const cleanDir = Edit.clean
 const typeof, warn = Compat.typeof, Compat.warn
 const computed, isDynamic, isNode, new = Graph.computed, Graph._internal.isDynamic, Graph.isNode, Graph._internal.new
 const read: (source: any) -> any = Graph.read
 
 --- @ignore
-type Props = { [string]: any }
+type Props = { [any]: any }
 --- @ignore
 type EnumMap = { [string]: EnumItem }
 --- @ignore
@@ -430,7 +431,7 @@ const function bindDirection(raw: any, label: string, fb: EnumItem, props: Props
 		const node = computed(function(): EnumItem
 			return resolveEnum(E.dir, read(raw), label) or fb
 		end)
-		props.__CLEAN, props.FillDirection = { node }, node
+		props[1], props.FillDirection = cleanDir(node), node
 		return node
 	elseif raw ~= nil then
 		const r = resolveEnum(E.dir, raw, label)
@@ -473,7 +474,7 @@ function Layout.padding(value: Reactive<Length | PaddingSides>): UIPadding
 			end
 		end
 		if src ~= value then
-			props.__CLEAN = { src }
+			props[1] = cleanDir(src)
 		end
 	elseif typeof(value) == "table" then
 		const s: any = value
@@ -613,7 +614,7 @@ function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFl
 		const isFn = type(config) == "function"
 		const src = if isFn then new(config) else config
 		return construct("UIFlexItem", {
-			__CLEAN = if isFn then { src } else nil,
+			if isFn then cleanDir(src) else nil,
 			FlexMode = function()
 				const v = read(src)
 				if type(v) == "number" then
