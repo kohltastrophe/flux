@@ -205,6 +205,9 @@ test("clock · a frame runs render subscribers, then Flux's step and flush, then
 		Clock.connect("Heartbeat", function()
 			table.insert(order, "heartbeat")
 		end)
+		const disconnectPostSim = Clock.connect("PostSimulation", function()
+			table.insert(order, "postsim")
+		end)
 		Clock.delay(0, function()
 			table.insert(order, "timer")
 			Clock.defer(function()
@@ -222,8 +225,12 @@ test("clock · a frame runs render subscribers, then Flux's step and flush, then
 			table.insert(order, "renderstepped")
 		end)
 		Clock.step(1 / 60)
-		eq(order, { "timer", "timer-defer", "prerender", "renderstepped", "render-defer", "flush", "heartbeat" })
+		eq(
+			order,
+			{ "timer", "timer-defer", "prerender", "renderstepped", "render-defer", "flush", "heartbeat", "postsim" }
+		)
 		disconnect()
+		disconnectPostSim()
 		table.clear(order)
 		Clock.step(1 / 60)
 		eq(order, { "prerender", "render-defer", "flush", "heartbeat" }, "a disconnected subscriber stops")
