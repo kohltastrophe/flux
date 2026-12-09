@@ -72,7 +72,7 @@ Use `--root packages/primitives` or `--root packages/inspect` with `python3 tool
 CI runs static checks, unit tests, line coverage, and mutation testing in fastest-first order.
 
 ```sh
-npx --yes luaudocs@0.6.0 check                       # verify API docs, links, and root llms.txt
+npx --yes luaudocs@0.6.2 check                       # verify API docs, links, and root llms.txt
 python3 -m unittest discover -s skills/flux/tests -v # verify skills/flux API, type, schema, and --!strict checks
 python3 skills/flux/tests/benchmark/grade.py --gold  # verify Flux skill gold solutions (T1-T7)
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning test/types
@@ -132,13 +132,13 @@ The documentation site in `.luaudocs/` is built with [LuauDocs](https://github.c
 - `test/style_audit.py` (invoked by `sert lint` across `src/`, `packages/primitives/src/`, and `packages/inspect/src/`) enforces documentation coverage, `flux.kohl.gg` URL/anchor validity, and `src/init.luau` barrel purity.
 
 ```sh
-npx --yes luaudocs@0.6.0 dev     # start local VitePress dev server with live reload
-npx --yes luaudocs@0.6.0 build   # build static site into .luaudocs/.vitepress/dist
-npx --yes luaudocs@0.6.0 check   # verify API extraction, links, and llms.txt freshness
-npx --yes luaudocs@0.6.0 llms    # regenerate the root llms.txt file
+npx --yes luaudocs@0.6.2 dev     # start local VitePress dev server with live reload
+npx --yes luaudocs@0.6.2 build   # build static site into .luaudocs/.vitepress/dist
+npx --yes luaudocs@0.6.2 check   # verify API extraction, links, and llms.txt freshness
+npx --yes luaudocs@0.6.2 llms    # regenerate the root llms.txt file
 ```
 
-Any change to public API doc comments across those source trees or guide pages in `.luaudocs/guide/` can change the generated `llms.txt` at the repository root. CI verifies docs and `llms.txt` freshness on every push and pull request with `npx --yes luaudocs@0.6.0 check`, so run `npx --yes luaudocs@0.6.0 llms` locally before committing doc changes.
+Any change to public API doc comments across those source trees or guide pages in `.luaudocs/guide/` can change the generated `llms.txt` at the repository root. CI verifies docs and `llms.txt` freshness on every push and pull request with `npx --yes luaudocs@0.6.2 check`, so run `npx --yes luaudocs@0.6.2 llms` locally before committing doc changes.
 
 ## Releasing
 

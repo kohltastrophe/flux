@@ -76,7 +76,7 @@ jobs:
         run: luau --codegen test/standalone.luau
 
       - name: Check docs and llms.txt
-        run: npx --yes luaudocs@0.6.0 check
+        run: npx --yes luaudocs@0.6.2 check
 
       - name: Flux skill tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s skills/flux/tests -v
