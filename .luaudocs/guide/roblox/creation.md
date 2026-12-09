@@ -62,27 +62,52 @@ const panel = Flux.new "Frame" {
 ```
 
 - **Automatic `LayoutOrder`:** Unpinned [`GuiObject`](https://create.roblox.com/docs/reference/engine/classes/GuiObject) children and reactive child-node slots get numbered sequentially (`1, 2, 3, ...`) in array order, skipping non-`GuiObject` modifiers like `UICorner` or `UIListLayout`. Any explicit `LayoutOrder` in the child's table (including `LayoutOrder = 0`) stays pinned at that value.
-- **Configuration order and `Parent`:** `Flux.new` applies (1) class [defaults](/guide/roblox/defaults), (2) properties, `_attr_*` / `_tag_*`, and `__ATTR` / `__TAG` (including flattened nested tables), (3) array children, `Find` selectors, and flattened nested children, (4) top-level `RBXScriptSignal` connections, (5) `_Prop` / `__attr_*` / `__tag_*` change listeners and `__EVENT`, and (6) `__REF` (`Parent` is still `nil` here) before assigning `Parent` (which also accepts reactive nodes or getters). Numeric `(instance) -> ()` init callbacks run via `Flux.Clock.defer` after `Parent` is set.
+- **Configuration order and `Parent`:** `Flux.new` applies (1) class [defaults](/guide/roblox/defaults), (2) properties and `Flux.attr` / `Flux.tag` directives (including flattened nested tables, with outer and rightmost entries winning), (3) array children, `Flux.Find` selectors, and flattened nested children, (4) top-level `RBXScriptSignal` connections, (5) `Flux.changed` listeners, and (6) `Flux.ref` (`Parent` is still `nil` here) before assigning `Parent` (which also accepts reactive nodes or getters). `Flux.clean` entries register immediately so teardown still runs if a later property throws. Numeric `(instance) -> ()` init callbacks run via `Flux.Clock.defer` after `Parent` is set.
 
-## Prefix Keys and Directives {#directives}
+## Directives {#directives}
 
-Both `Flux.new` and [`Flux.edit`](/guide/roblox/hydration) accept bare `_`-prefixed identifier keys right on the properties table alongside grouped `__` directive tables (double-prefixed so they sort at the top of autocomplete above single-`_` property change listeners):
+Both `Flux.new` and [`Flux.edit`](/guide/roblox/hydration) accept directive descriptors at numeric indices. Every directive type-checks strictly on its own signature without adding non-Roblox keys to property autocomplete.
 
-| Prefix / Directive | Purpose | Example |
+| Directive | Purpose | Example |
 | :--- | :--- | :--- |
-| **`_attr_Name`** / **`__ATTR`** | Sets static, reactive, or [`Flux.model`](#flux-model-two-way-binding-in-one-key) Instance attributes | `_attr_Health = healthNode` / `__ATTR = { Health = healthNode }` |
-| **`_tag_Name`** / **`__TAG`** | Adds/removes [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tags from booleans (`_tag_*` or `{ Tag = boolOrModel }`), tag names, or arrays (non-string entries in reactive arrays are skipped) | `_tag_Active = isActive` / `__TAG = { "Enemy", Active = isActive }` |
-| **`_Prop`** / **`__EVENT`** | Connects typed `GetPropertyChangedSignal("Prop")`, `GetAttributeChangedSignal` (`__attr_*` / `__EVENT.__ATTR`), or tag-changed (`__tag_*` / `__EVENT.__TAG`) listeners receiving the new value (both `_Prop` and `__EVENT` accept nested handler tables) | `_Text = fn` / `__EVENT = { Text = fn }` |
-| **`__REF`** | Stores the created instance in a Node or passes it to a setup callback | `__REF = frameNode` |
-| **`__CLEAN`** | Attaches one `Cleanable` or an array of cleanup items to the instance's `Destroying` lifetime | `__CLEAN = scope` / `__CLEAN = { conn }` |
+| **[`Flux.attr`](#attributes-flux-attr)** | Sets static, reactive, or [`Flux.model`](#flux-model-two-way-binding-in-one-key) Instance attributes (or reads an attribute node via `Flux.attr(inst, name)`) | `Flux.attr("Health", hp)` / `Flux.attr { Health = hp }` |
+| **[`Flux.tag`](#tags-flux-tag)** | Adds/removes [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tags (or reads a tag node via `Flux.tag(inst, tag)`) | `Flux.tag("Enemy")` / `Flux.tag("Active", on)` / `Flux.tag { "Enemy", Active = on }` |
+| **[`Flux.changed`](#change-listeners-flux-changed)** | Connects `GetPropertyChangedSignal`, `GetAttributeChangedSignal` (`Flux.changed.attr`), or tag-changed (`Flux.changed.tag`) listeners | `Flux.changed("Text", fn)` / `Flux.changed.attr("Score", fn)` |
+| **[`Flux.ref`](#references-flux-ref)** | Stores the instance in a writable state node or passes it to a synchronous setup callback | `Flux.ref(frameNode)` / `Flux.ref(function(inst) ... end)` |
+| **[`Flux.clean`](#cleanup-flux-clean)** | Attaches one or more `Cleanable` items to the instance's `Destroying` and owning-scope lifetime | `Flux.clean(scope)` / `Flux.clean(conn1, conn2)` |
 
-Property tables are sealed under `--!strict`, so Luau checks regular properties and `_Prop` listeners strictly (`Nmae = "Hi"` and wrong `_Prop` callback types fail lint). Use grouped `__ATTR`, `__TAG`, and `__EVENT` tables in `--!strict` files so attribute and tag entries type-check cleanly; `_attr_*`, `_tag_*`, `__attr_*`, and `__tag_*` prefix keys work in `--!nonstrict` files or cast tables.
+### Attributes (`Flux.attr`) {#attributes-flux-attr}
 
-See [Hydration: Prefix Keys & Special Directives](/guide/roblox/hydration#prefix-keys-special-directives) for full examples of each directive.
+Pass `(name, value)` for a single attribute (passing `nil` clears it) or a `{ Name = value }` map for several. Values accept static primitives, reactive nodes, getters, and `Flux.model(node)`.
+
+```luau
+const card = Flux.new "Frame" {
+	Flux.attr("Kind", "Card"),
+	Flux.attr({ Level = levelNode, Status = Flux.model(statusNode) }),
+}
+```
+
+### Tags (`Flux.tag`) {#tags-flux-tag}
+
+Pass a static tag name (`Flux.tag("Enemy")`), a named boolean/reactive/model binding (`Flux.tag("Active", isActive)`), a dynamic tag-name node or getter (`Flux.tag(statusTag)`), or a table mixing array entries and named keys (`Flux.tag { "Enemy", Active = isActive, Selected = Flux.model(sel) }`). Tags are reference-counted per instance so reactive tags never clobber static sibling tags.
+
+### Change Listeners (`Flux.changed`) {#change-listeners-flux-changed}
+
+Connect `GetPropertyChangedSignal` listeners with `Flux.changed(prop, fn)` or `Flux.changed { Prop = fn }`. Use `Flux.changed.attr` for `GetAttributeChangedSignal` and `Flux.changed.tag` for `CollectionService` tag changes (`(present: boolean) -> ()`). Listeners fire on subsequent changes, not on initial mount, and accumulate across nested tables.
+
+### References (`Flux.ref`) {#references-flux-ref}
+
+Capture the instance synchronously after children and listeners are wired and before `Parent` is set. Pass a writable state node (`Flux.signal(nil :: Frame?)`) or a callback `(instance) -> Cleanable?` whose returned cleanup attaches to the instance.
+
+### Cleanup (`Flux.clean`) {#cleanup-flux-clean}
+
+Attach one or more `Cleanable` values (`Flux.clean(scope)` or `Flux.clean(conn, helper)`) to tear down when the instance destroys or its owning scope closes. `nil` arguments are skipped cleanly.
+
+See [Hydration: Directives](/guide/roblox/hydration#directives) for full hydration examples.
 
 ### `Flux.model`: Two-Way Binding in One Key
 
-When an input property (such as `TextBox.Text`), an attribute (`__ATTR`), or a tag (`__TAG = { Selected = ... }`) should both **read from** and **write back to** the same signal node, wrap the node in `Flux.model(node)`.
+When an input property (such as `TextBox.Text`), an attribute (`Flux.attr`), or a named tag (`Flux.tag("Selected", ...)` or `Flux.tag { Selected = ... }`) should both **read from** and **write back to** the same signal node, wrap the node in `Flux.model(node)`.
 
 ```luau
 const username = Flux.signal("")
@@ -93,7 +118,7 @@ const input = Flux.new "TextBox" {
 }
 ```
 
-`Flux.model` sets the property, attribute, or tag from `node` on mount, then listens to `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or `CollectionService` tag signals to update `node` whenever the instance changes. `CollectionService` tag signals fire while the instance is parented under `game` (`AncestryChanged` resyncs on parenting), and pass `Flux.model(node)` under a named tag key (`__TAG = { Selected = Flux.model(node) }`), not directly as `__TAG = Flux.model(node)` or in a numeric tag-name slot.
+`Flux.model` sets the property, attribute, or tag from `node` on mount, then listens to `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or `CollectionService` tag signals to update `node` whenever the instance changes. `CollectionService` tag signals fire while the instance is parented under `game` (`AncestryChanged` resyncs on parenting). Pass `Flux.model(node)` under a named tag (`Flux.tag("Selected", Flux.model(node))` or `Flux.tag { Selected = Flux.model(node) }`), not directly as `Flux.tag(Flux.model(node))` or in a numeric tag-name slot.
 
 When writing a custom [component](/guide/concepts/components) that accepts a two-way bound prop, type the prop as `Flux.PropValue<T>` (`Flux.Reactive<T> | Flux.Model<T>`), because `Flux.model(node)` returns a branded `Flux.Model<T>`. Use `Flux.isModel(value)` and `Flux.modelNode(value)` at runtime to extract the underlying `Flux.State<T>?` when the caller opted into two-way binding:
 

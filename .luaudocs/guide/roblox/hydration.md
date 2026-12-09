@@ -31,31 +31,30 @@ Flux.edit(existingButton) {
 - All bindings and event connections clean up automatically when `instance.Destroying` fires.
 - If you call `Flux.edit` inside a [`Flux.scope`](/guide/concepts/scopes), that scope also owns the bindings and disconnects them when `scope:Destroy()` runs (without destroying `instance` itself).
 
-## Prefix Keys & Special Directives {#prefix-keys-special-directives}
+## Directives {#directives}
 
-Both `Flux.edit` and [`Flux.new`](/guide/roblox/creation) support grouped `__` directive tables (`__ATTR`, `__TAG`, `__EVENT`, `__REF`, `__CLEAN`), which type-check under `--!strict`, alongside bare `_`-prefixed **prefix keys** (`_Prop` in `--!strict`, plus `_attr_Name`, `_tag_Name`, `__attr_Name`, and `__tag_Name` in `--!nonstrict` or cast tables).
+Both `Flux.edit` and [`Flux.new`](/guide/roblox/creation) accept array-slot directive helpers (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, and `Flux.clean`). Each helper type-checks its arguments directly under `--!strict` while keeping property tables pure Roblox properties and events.
 
-### `__ATTR` and `_attr_Name` (Attributes)
+### `Flux.attr` (Attributes)
 
-Group attributes under `__ATTR` (or prefix a key with `_attr_` in `--!nonstrict` mode) to assign static values, reactive nodes, getters, or [`Flux.model`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) two-way bindings to Roblox instance attributes:
+Pass `(name, value)` or a `{ Name = value }` map to assign static values, reactive nodes, getters, or [`Flux.model`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) two-way bindings to Roblox instance attributes:
 
 ```luau
 Flux.edit(character) {
-	__ATTR = {
+	Flux.attr("Class", "Warrior"),
+	Flux.attr({
 		IsStunned = false,
 		Health = healthNode,
 		Mana = Flux.model(manaNode),
-		Class = "Warrior",
-	},
+	}),
 }
-
--- In --!nonstrict files (or cast tables), _attr_Name works directly on the table:
--- _attr_Health = healthNode,
 ```
 
-### `__TAG` and `_tag_Name` (`CollectionService` Tags)
+Pass `Flux.attr("Name", nil)` to clear an attribute. To read an existing attribute as a reactive node, call `Flux.attr(character, "Health")`.
 
-Pass a tag string, a reactive tag-name source, a `{ TagName = booleanOrModel }` map, or an array combining them to `__TAG`. In `--!nonstrict` files, prefix a tag name with `_tag_` to toggle it from a boolean, node, getter, or [`Flux.model`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) binding:
+### `Flux.tag` (`CollectionService` Tags)
+
+Pass a tag string, a `(name, boolOrNodeOrModel)` pair, a reactive tag-name source, or a table combining array entries and named keys:
 
 ```luau
 const statusTag = Flux.signal("Idle")
@@ -65,100 +64,77 @@ const lowHealthTag = function(): string?
 end
 
 Flux.edit(npcModel) {
-	__TAG = {
-		"Enemy",
+	Flux.tag("Enemy"),
+	Flux.tag("Boss", isBoss),
+	Flux.tag({
 		statusTag,
 		lowHealthTag,
-		Boss = isBoss,
-	},
+	}),
 }
 ```
 
-```luau
---!nonstrict
-const isBoss = Flux.signal(true)
+Tags are reference-counted per instance so reactive tags never clobber static sibling tags. Setting `Flux.tag("Name", false)` or `Flux.tag { Name = false }` (or a falsy node/getter) strips an unmanaged pre-existing tag on that instance. To read an existing tag as a reactive `Node<boolean>`, call `Flux.tag(npcModel, "Enemy")`.
 
-Flux.edit(npcModel) {
-	_tag_Enemy = true,
-	_tag_Boss = isBoss,
-	_tag_LowHealth = function()
-		return healthNode() < 25
-	end,
-}
-```
+### `Flux.changed` (Change Listeners)
 
-Tags are reference-counted per instance so reactive tags never clobber static sibling tags. Setting an explicit `TagName = false` or `_tag_Name = false` (or falsy node/getter) strips an unmanaged pre-existing tag on that instance.
-
-### `_Prop`, `__EVENT`, `__attr_Name`, and `__tag_Name` (Change Listeners)
-
-Prefix any readable property on the class with `_` (or group property, attribute, and tag listeners under `__EVENT`) to connect a `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag-changed listener called with the new value on **subsequent changes** (not on mount). Every readable property appears as `_PropertyName` in `--!strict` autocomplete with its exact parameter type:
+Use `Flux.changed`, `Flux.changed.attr`, and `Flux.changed.tag` (either `(name, fn)` or `{ Name = fn }`) to connect `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag-changed listeners called with the new value on **subsequent changes** (not on mount):
 
 ```luau
 Flux.edit(existingTextBox) {
-	-- Connects to GetPropertyChangedSignal("Text") (`newText` is typed as `string`):
-	_Text = function(newText)
+	Flux.changed("Text", function(newText: string)
 		print("Text changed to:", newText)
-	end,
-
-	-- Property, attribute, and tag listeners grouped under __EVENT (--!strict):
-	__EVENT = {
-		BackgroundColor3 = function(color)
+	end),
+	Flux.changed({
+		BackgroundColor3 = function(color: Color3)
 			print("Color changed:", color)
 		end,
-		__ATTR = {
-			Score = function(score)
-				print("Score changed:", score)
-			end,
-		},
-		__TAG = {
-			Highlighted = function(hasTag)
-				print("Highlighted tag:", hasTag)
-			end,
-		},
-	},
+	}),
+	Flux.changed.attr("Score", function(score)
+		print("Score changed:", score)
+	end),
+	Flux.changed.tag("Highlighted", function(hasTag: boolean)
+		print("Highlighted tag:", hasTag)
+	end),
 }
-
--- In --!nonstrict files, __attr_Name and __tag_Name also work as bare keys:
--- __attr_IsStunned = function(stunning) print("Stunned:", stunning) end,
--- __tag_Focused = function(hasTag) print("Focused tag:", hasTag) end,
 ```
 
-`__EVENT` only accepts change callbacks; passing a `Node` or `RBXScriptSignal` inside `__EVENT` throws an error. Connect `RBXScriptSignal` events (`Activated`, `FocusLost`, etc.) directly at the top level of the table. To two-way bind a property, attribute, or tag to a signal node, use [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) (`Text = Flux.model(textNode)`, `__ATTR = { Score = Flux.model(scoreNode) }`, or `__TAG = { Selected = Flux.model(selectedNode) }` / `_tag_Selected = Flux.model(selectedNode)`). To follow an instance property, attribute, or tag as a read-only node, use [`Flux.property(instance, key)`](/guide/concepts/signals#binding-from-an-instance-property).
+`Flux.changed` only accepts change callbacks; passing a `Node` or `RBXScriptSignal` throws an error. Connect `RBXScriptSignal` events (`Activated`, `FocusLost`, etc.) directly at the top level of the table. To two-way bind a property, attribute, or tag to a signal node, use [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) (`Text = Flux.model(textNode)`, `Flux.attr("Score", Flux.model(scoreNode))`, or `Flux.tag("Selected", Flux.model(selectedNode))`). To follow an instance property, attribute, or tag as a read-only node, use [`Flux.property(instance, prop)`](/guide/concepts/signals#binding-from-an-instance-property), `Flux.attr(instance, name)`, or `Flux.tag(instance, tag)`.
 
-### `__REF` (Instance Reference)
+### `Flux.ref` (Instance Reference)
 
-Capture the target instance into a writable Node or pass it to a callback. Passing a signal node writes the instance on mount and leaves the node's value untouched on destroy. If a `__REF` callback returns a `Cleanable` (a connection, function, instance, or array), Flux ties that cleanup to the instance's lifetime:
+Capture the target instance into a writable state node or pass it to a synchronous callback (runs after children and listeners are wired, before `Parent` is set). Passing a signal node writes the instance on mount and leaves the node's value untouched on destroy. If a `Flux.ref` callback returns a `Cleanable` (a connection, function, instance, or array), Flux ties that cleanup to the instance's lifetime:
 
 ```luau
 const frameRef = Flux.signal(nil :: Frame?)
 
 Flux.edit(existingFrame) {
-	__REF = frameRef,
+	Flux.ref(frameRef),
 }
 ```
 
-### `__CLEAN` (Lifecycle Cleanup)
+### `Flux.clean` (Lifecycle Cleanup)
 
-Attach extra `Cleanable` items (connections, instances, functions, scopes, or arrays) to run when the instance is destroyed (or when the enclosing `Flux.scope` tears down):
+Attach one or more `Cleanable` items (connections, instances, functions, scopes, or arrays) to run when the instance is destroyed or when the enclosing `Flux.scope` tears down:
 
 ```luau
 Flux.edit(existingFrame) {
-	__CLEAN = {
+	Flux.clean(
 		RunService.PreRender:Connect(onFrame),
 		function()
 			print("Frame cleaned up")
-		end,
-	},
+		end
+	),
 }
 ```
 
-## Array Elements (Children & Deferred Actions)
+## Array Elements (Children, Directives & Deferred Actions)
 
 Elements at numeric indices inside `Flux.edit` (or `Flux.new`) run in order:
-1. **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`) are parented to the target instance with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
-2. **Nested property or directive tables** flatten into the enclosing `Flux.edit` / `Flux.new` table (outer keys win when both set the same property, while `__ATTR`, `__TAG`, `__EVENT`, `__REF`, and `__CLEAN` compose).
-3. **Functions** `(instance) -> ()` schedule via `Flux.Clock.defer` to run with the target instance after `Parent` is set.
-4. **`Flux.Find` selectors** locate related instances and apply nested `Flux.edit` tables to them.
+1. **Directives** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`) apply attributes and tags (outer and rightmost entries win), wire change listeners, capture refs, and attach cleanups.
+2. **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`) are parented to the target instance with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
+3. **Nested property or directive tables** flatten into the enclosing `Flux.edit` / `Flux.new` table (outer and rightmost keys win when both set the same property, attribute, or named tag, while `Flux.changed`, `Flux.ref`, and `Flux.clean` accumulate).
+4. **Functions** `(instance) -> ()` schedule via `Flux.Clock.defer` to run with the target instance after `Parent` is set.
+5. **`Flux.Find` selectors** locate related instances and apply nested `Flux.edit` tables to them.
 
 ## Instance Selectors (`Flux.Find`)
 

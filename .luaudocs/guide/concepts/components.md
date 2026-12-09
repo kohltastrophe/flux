@@ -113,7 +113,7 @@ end
 ```
 
 - **Single source of truth:** `Flux.prop()` marks the key in `OWN`, while the type cast beside it gives `typeof(OWN)` and `own` (`Flux.Pick<BadgeProps, typeof(OWN)>`) their exact `--!strict` property types (keeping required props required). Pass a default value (`Flux.prop(default)`) to make a key optional in `Flux.Props` while guaranteeing a non-`nil` `default` value inside `own` whenever callers omit it or pass `nil` (plain unfrozen table defaults without metatables are deep-cloned on each `Flux.split` call so mutations don't leak across component instances). Annotated key-literal arrays like `const OWN: { "label" | "accent" } = { "label", "accent" }` and schemas preserve exact `Pick` and `Omit` types for up to 3 groups (4 or more groups, or unannotated key arrays, widen to `Flux.Partial<T>`).
-- **Pass-through forwarding:** `rest` is typed as `Flux.Omit<BadgeProps, typeof(OWN)>` and holds every remaining property, event, numeric child, and `__ATTR` / `__EVENT` / `__TAG` / `__CLEAN` directive without mutating `props`. Use `Flux.splitOwn(props, OWN)` for a single-pass fast path on a single `Flux.own` schema (supporting optional `props`, exact `--!strict` types, and `Flux.prop(default)` defaults), and reserve `Flux.split` for multiple groups or key-literal arrays.
+- **Pass-through forwarding:** `rest` is typed as `Flux.Omit<BadgeProps, typeof(OWN)>` and holds every remaining property, event, numeric child, and `Flux.attr` / `Flux.tag` / `Flux.changed` / `Flux.ref` / `Flux.clean` directive without mutating `props`. Use `Flux.splitOwn(props, OWN)` for a single-pass fast path on a single `Flux.own` schema (supporting optional `props`, exact `--!strict` types, and `Flux.prop(default)` defaults), and reserve `Flux.split` for multiple groups or key-literal arrays.
 - **Composing schemas with `Flux.own`:** Freeze a standalone schema or merge several shared schemas into one with `Flux.own(...)`:
 
 ```luau
@@ -144,7 +144,7 @@ const function Card(props: Flux.Props<"Frame">?)
 end
 ```
 
-`Flux.merge` copies each table's keys shallowly without invoking reactive getters, nodes, or event callbacks, then freezes the resulting snapshot. Because merging is shallow per key, rightmost numeric children and directive tables (`__ATTR`, `__TAG`, `__CLEAN`) replace earlier ones at the same key; wrap `{ base, rest }` as nested arrays at numeric indices or chain `Flux.edit(base)(rest)` when defaults and caller additions should accumulate. In `--!strict`, a non-optional key on any of the 1 to 4 merged tables narrows away optionality from earlier tables (distinct from `Flux.Merge<Base, Extra>`, where `Extra` overwrites matching keys on `Base`). Call `Flux.split(resolved)` if you need a mutable shallow copy.
+`Flux.merge` copies each table's keys shallowly without invoking reactive getters, nodes, or event callbacks, then freezes the resulting snapshot. Because merging is shallow per key, rightmost numeric children and directives replace earlier ones at the same numeric index; wrap `{ base, rest }` as nested arrays at numeric indices or chain `Flux.edit(base)(rest)` when defaults and caller additions should accumulate. In `--!strict`, a non-optional key on any of the 1 to 4 merged tables narrows away optionality from earlier tables (distinct from `Flux.Merge<Base, Extra>`, where `Extra` overwrites matching keys on `Base`). Call `Flux.split(resolved)` if you need a mutable shallow copy.
 
 ## Accepting Children
 
@@ -168,7 +168,7 @@ Wrapper components often strip numeric `GuiObject` children before forwarding `r
 
 When you call a component inside a parent [`Flux.scope`](/guide/concepts/scopes), everything it creates attaches to that parent scope automatically.
 
-When a standalone component creates internal Effects or resources whose lifetime should follow its own root `Instance`, wrap its body in `Flux.scope` and bind the scope to `__CLEAN`:
+When a standalone component creates internal Effects or resources whose lifetime should follow its own root `Instance`, wrap its body in `Flux.scope` and pass the scope to `Flux.clean(scope)`:
 
 ```luau
 const function TimerLabel(): TextLabel
@@ -183,7 +183,7 @@ const function TimerLabel(): TextLabel
 			Text = function()
 				return string.format("%.1fs", elapsed())
 			end,
-			__CLEAN = scope,
+			Flux.clean(scope),
 		}
 	end)
 

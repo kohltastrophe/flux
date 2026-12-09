@@ -96,7 +96,7 @@ progress:snap(0) -- resets target and current value to 0 immediately
 When created inside a [Scope](/guide/concepts/scopes), a tween's per-frame step registration cleans up automatically when the scope is destroyed. To stop and dispose a tween early, call `tween:Destroy()`.
 
 > [!CAUTION] A Bound Tween Is Not Owned by Its Instance
-> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Size = function() ... end`), whereas a tween passed straight to a property (`Size = Flux.tween(fn)`) only attaches a property binding. Created outside any owner, a tween with a reactive target or `tweenInfo` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the tween inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `__CLEAN`.
+> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Size = function() ... end`), whereas a tween passed straight to a property (`Size = Flux.tween(fn)`) only attaches a property binding. Created outside any owner, a tween with a reactive target or `tweenInfo` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the tween inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `Flux.clean(...)`.
 
 ```luau
 const width = Flux.tween(function()
@@ -105,7 +105,7 @@ end)
 
 const panel = Flux.new "Frame" {
 	Size = width,
-	__CLEAN = width, -- destroying `panel` destroys the tween and its Effect
+	Flux.clean(width), -- destroying `panel` destroys the tween and its Effect
 }
 ```
 

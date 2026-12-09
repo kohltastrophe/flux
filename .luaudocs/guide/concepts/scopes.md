@@ -102,7 +102,7 @@ Flux.dispose(connections) -- disconnects both immediately
 
 ## Connecting a Scope to an Instance Lifetime
 
-When a component returns a root `Instance` that callers may `:Destroy()` directly, pass the scope to the `__CLEAN` directive. Destroying either the `Instance` or the `scope` then tears down the whole unit once.
+When a component returns a root `Instance` that callers may `:Destroy()` directly, pass the scope to `Flux.clean(scope)`. Destroying either the `Instance` or the `scope` then tears down the whole unit once.
 
 ```luau
 const function Toast(message: string): Frame
@@ -112,7 +112,7 @@ const function Toast(message: string): Frame
 		return Flux.new "Frame" {
 			BackgroundTransparency = opacity,
 			Size = UDim2.fromOffset(300, 60),
-			__CLEAN = scope,
+			Flux.clean(scope),
 
 			Flux.new "TextLabel" { Text = message },
 		}
@@ -122,4 +122,4 @@ const function Toast(message: string): Frame
 end
 ```
 
-The instance owns getter functions bound to its properties, but not a [spring](/guide/motion/spring#lifecycle) or [tween](/guide/motion/tween#lifecycle) node bound to one. Without the scope on `__CLEAN`, `opacity` would outlive `frame`.
+The instance owns getter functions bound to its properties, but not a [spring](/guide/motion/spring#lifecycle) or [tween](/guide/motion/tween#lifecycle) node bound to one. Without `Flux.clean(scope)`, `opacity` would outlive `frame`.

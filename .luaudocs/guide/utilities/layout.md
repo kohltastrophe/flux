@@ -83,7 +83,7 @@ Flux.shadow({
 	spread = 0,
 	mode = "shape",       -- "shape" (default) | "text" | Enum.ApplyShadowMode
 	inset = false,
-	showBehindParent = true,
+	showBehindParent = false, -- false (default)
 	zIndex = 1,
 	enabled = true,
 })
@@ -156,7 +156,7 @@ end, 4, 0.8)
 
 Flux.new "Frame" {
 	Size = UDim2.fromOffset(200, 120),
-	__CLEAN = { openScale },
+	Flux.clean(openScale),
 	Flux.scale(openScale),
 }
 ```

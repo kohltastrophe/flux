@@ -140,17 +140,17 @@ If Roblox rejects a bound property or attribute assignment (such as assigning th
 
 ## Binding from an Instance Property
 
-Use `Flux.property(instance, key)` or the shorthand `Flux(instance, key)` to mirror a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, attribute, or [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag into a reactive node. Both validate property names on typed instances. They return `Node<PropertyType>` for properties, `Node<any>` for attributes (`$` or `_attr_` prefix), and `Node<boolean>` for tags (`#` or `_tag_` prefix):
+Use `Flux.property(instance, property)` (or the shorthand `Flux(instance, property)`) to mirror a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property into a reactive `Node<PropertyType>`. Use `Flux.attr(instance, name)` to mirror an attribute into a `Node<any>`, and `Flux.tag(instance, tag)` to mirror a [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag into a `Node<boolean>`:
 
 ```luau
 -- Typed Node<string> mirroring TextBox.Text
 const text = Flux.property(textBox, "Text")
 
--- Typed Node<boolean> mirroring instance:HasTag("Enemy") ("#Enemy" or "_tag_Enemy")
-const isEnemy = Flux.property(character, "#Enemy")
+-- Typed Node<boolean> mirroring character:HasTag("Enemy")
+const isEnemy = Flux.tag(character, "Enemy")
 
--- Shorthand for a property, "$Attribute" / "_attr_Attribute" (Node<any>), or "#Tag" / "_tag_Tag" (Node<boolean>)
-const health = Flux(character, "$Health")
+-- Reactive Node<any> mirroring character:GetAttribute("Health")
+const health = Flux.attr(character, "Health")
 
 Flux.effect(function()
 	print(`User typed: {text()}`)

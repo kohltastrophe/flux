@@ -57,14 +57,16 @@ Built on WCAG relative luminance:
 | **`Color.luminance(c)`** | Relative luminance from `0` (black) to `1` (white) |
 | **`Color.contrast(a, b)`** | Contrast ratio from `1` (identical) to `21` (black/white) |
 | **`Color.readable(bg, dark?, light?)`** | Whichever candidate (`dark` or `light`) reads better |
+| **`Color.ensureContrast(c, bg, minContrast?)`** | Adjusts Oklab lightness (preserving hue and proportional chroma) until contrast on `bg` reaches `minContrast` (default `4.5`), returning `c` unchanged if already readable |
 
-`Color.readable` defaults to black and white, or accepts custom dark and light brand tints:
+`Color.readable` defaults to black and white, or accepts custom dark and light brand tints. Use `Color.ensureContrast` when you want to keep a tinted foreground color while guaranteeing a WCAG contrast floor:
 
 ```luau
 const label = Flux.new "TextLabel" {
 	BackgroundColor3 = brand,
 	TextColor3 = Color.readable(brand),
 }
+const linkColor = Color.ensureContrast(brand, Color3.fromRGB(24, 24, 28), 4.5)
 ```
 
 ## Working in Oklab Directly

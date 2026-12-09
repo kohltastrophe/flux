@@ -33,7 +33,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [Color](.luaudocs/guide/motion/color.md): A perceptual color toolkit built on the same Oklab space that powers Flux animations.
 - [Responsive](.luaudocs/guide/utilities/responsive.md): Shared reactive nodes for viewport size, UI scale, breakpoints, device platform, active input mode, and player accessibility preferences.
 - [Layout](.luaudocs/guide/utilities/layout.md): Terse helpers for padding, corners, strokes, gradients, constraints, and UI layouts that drop straight into a Flux tree.
-- [FluxPrimitives](.luaudocs/guide/packages/primitives.md): Headless UI primitives, global coordinators, and text formatters for Flux.
+- [FluxPrimitives](.luaudocs/guide/packages/primitives.md): Headless UI primitives and global coordinators for Flux.
 - [FluxInspect](.luaudocs/guide/packages/inspect.md): Roblox Instance reflection, explorer adapters, and value codecs for Flux.
 - [Optimization](.luaudocs/guide/tips/optimization.md): Best practices for maximizing performance and memory efficiency in Flux.
 - [Error Handling](.luaudocs/guide/tips/errors.md): Managing errors and isolating failures across the reactive graph in Flux.
@@ -54,15 +54,16 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Cleanable = Graph.Cleanable`](src/init.luau): Value that `Flux.cleanup` or `Flux.dispose` can tear down.
 - [`type Props<ClassName, Extra = {}> = Type.Merge<Type.Properties<Type.Resolve<ClassName>>, Extra>`](src/init.luau): Property table accepted by `Flux.new(className)` (typed properties, events, directives, and numeric children), with a component's own props from `Extra` merged in.
 - [`type Merge<Base, Extra> = Type.Merge<Base, Extra>`](src/init.luau): Merges component prop table types `Base` and `Extra` (`Extra` overrides matching keys in `Base`).
-- [`type Child`](src/init.luau): Any value a property table accepts at a numeric index (`Instance`, node, portal, action callback, or nested table).
+- [`type Child`](src/init.luau): Any value a property table accepts at a numeric index (`Instance`, node, portal, directive, action callback, or nested table).
 - [`type Children = { Child }`](src/init.luau): Array of `Child` entries accepted in component props or instance construction tables.
 - [`type Component<P, I = Instance> = (props: P) -> I`](src/init.luau): Component function that builds an instance from its props.
 - [`type Partial<T> = Edit.Partial<T>`](src/init.luau): `T` with every property optional.
 - [`type Pick<T, G> = Edit.Pick<T, G>`](src/init.luau): Subset of properties from `T` extracted into a `Flux.split` group `G`.
 - [`type Omit<T, G> = Edit.Omit<T, G>`](src/init.luau): Remaining properties of `T` not claimed by `Flux.split` group `G`.
 - [`type Portal = { read __fluxPortal: true }`](src/init.luau): Portal handle returned by `Flux.portal(target, children)`.
+- [`type Directive = { read __fluxDirective: true }`](src/init.luau): Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean`.
 - [`type Selection = Edit.Selection`](src/init.luau): Descriptor returned by `Flux.Find.*` selectors and embedded as a child entry in `Flux.new` or `Flux.edit` tables.
-- [`type Model<T> = setmetatable<{ read __fluxModel: T, read __fluxProp: T }, {}>`](src/init.luau): Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `__ATTR` attributes, and `__TAG` entries.
+- [`type Model<T> = setmetatable<{ read __fluxModel: T, read __fluxProp: T }, {}>`](src/init.luau): Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and `Flux.tag` entries.
 - [`type PropValue<T> = T | (() -> T) | PropSource<T>`](src/init.luau): Value accepted by a writable instance property in `Flux.new` / `Flux.edit` tables (`Reactive<T> | Model<T>`).
 - [`type Otherwise = Conditional.Otherwise`](src/init.luau): Unique sentinel key type of `Flux.otherwise` used for catch-all branches in `Flux.switch`.
 - [`type DefaultProp<T> = { read __fluxDefault: T }`](src/init.luau): Schema marker returned by `Flux.prop(default)` for optional defaulted component props.
@@ -118,6 +119,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Flux.Responsive`](src/Responsive.luau): [from Responsive] Alias of `Responsive.Responsive`.
 - [`Flux.Store`](src/Store.luau): [from Store] Alias of `Store.Store`.
 - [`Flux.Sync`](src/Sync.luau): [from Sync] Network-synchronized signals replicated from the server to clients once per frame.
+- [`Flux.changed`](src/Edit.luau): [from Edit] Alias of `Edit.changed`.
 - [`Flux.otherwise`](src/Conditional.luau): [from Conditional] Alias of `Conditional.otherwise`.
 - [`Flux.signal`](src/Graph.luau): [from Graph] Alias of `Graph.signal`.
 - [`Flux.computed`](src/Graph.luau): [from Graph] Alias of `Graph.computed`.
@@ -161,6 +163,10 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Flux.isModel`](src/Bind.luau): [from Bind] Alias of `Bind.isModel`.
 - [`Flux.modelNode`](src/Bind.luau): [from Bind] Alias of `Bind.modelNode`.
 - [`Flux.portal`](src/Bind.luau): [from Bind] Alias of `Bind.portal`.
+- [`Flux.attr`](src/Edit.luau): [from Edit] Alias of `Edit.attr`.
+- [`Flux.tag`](src/Edit.luau): [from Edit] Alias of `Edit.tag`.
+- [`Flux.ref`](src/Edit.luau): [from Edit] Alias of `Edit.ref`.
+- [`Flux.clean`](src/Edit.luau): [from Edit] Alias of `Edit.clean`.
 - [`Flux.show`](src/Conditional.luau): [from Conditional] Alias of `Conditional.show`.
 - [`Flux.showKeyed`](src/Conditional.luau): [from Conditional] Alias of `Conditional.showKeyed`.
 - [`Flux.switch`](src/Conditional.luau): [from Conditional] Alias of `Conditional.switch`.
@@ -202,13 +208,13 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 ## Bind
 
 - [Bind](src/Bind.luau): Instance property, attribute, tag, child, event, and two-way `model` bindings (`property`, `collection`, `fromSignal`, `on`, `listen`, `model`, `isModel`, `modelNode`, `portal`).
-- [`Bind.model<T>(node: { read get: (unknown) -> T, read peek: (unknown) -> T, read set: (unknown, T, boolean?) -> unknown, }): Type.Model<T>`](src/Bind.luau): Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) for two-way binding on an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, `__ATTR` attribute, or `__TAG` entry.
+- [`Bind.model<T>(node: { read get: (unknown) -> T, read peek: (unknown) -> T, read set: (unknown, T, boolean?) -> unknown, }): Type.Model<T>`](src/Bind.luau): Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) for two-way binding on an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, `Flux.attr` attribute, or `Flux.tag` entry.
 - [`Bind.isModel(v: unknown): boolean`](src/Bind.luau): Returns `true` when `v` is a [`Flux.model`](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key) wrapper.
 - [`Bind.modelNode<T>(v: T): Graph.State<Type.ModelValue<T>>?`](src/Bind.luau): Returns the underlying node from a [`Flux.model`](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key) wrapper, or `nil` if `v` is not a model.
 - [`Bind.listen<T>(node: Graph.Node<T>, fn: (value: T) -> ()): () -> ()`](src/Bind.luau): Subscribes `fn` to updates of `node` with [`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect) semantics and returns an unsubscribe function.
 - [`Bind.fromSignal<S>(signal: S & (RBXScriptSignal | { read Connect: unknown } | { read connect: unknown })): Graph.Node<Type.SignalPayload<S>?>`](src/Bind.luau): Creates a [node](https://flux.kohl.gg/guide/concepts/signals#bridging-signals) updated from the first argument of an [`RBXScriptSignal`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal) or signal table with `:Connect()` / `:connect()`.
 - [`Bind.fromSignal<S, I>(signal: S & (RBXScriptSignal | { read Connect: unknown } | { read connect: unknown }), initial: I): Graph.Node<Type.SignalPayload<S> | I>`](src/Bind.luau): Creates a [node](https://flux.kohl.gg/guide/concepts/signals#bridging-signals) updated from the first argument of an [`RBXScriptSignal`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal) or signal table with `:Connect()` / `:connect()`.
-- [`Bind.property<I, K>(instance: I & Instance, property: K | Type.PropKeys<I> | "Name"): Graph.Node<Type.PropertyType<I, K>>`](src/Bind.luau): Creates a [node](https://flux.kohl.gg/guide/concepts/signals) mirroring an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, an attribute (`$Name` or `_attr_Name`), or a [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag (`#Tag` or `_tag_Tag`).
+- [`Bind.property<I, K>(instance: I & Instance, property: K | Type.PropKeys<I> | "Name"): Graph.Node<Type.PropertyType<I, K>>`](src/Bind.luau): Creates a [node](https://flux.kohl.gg/guide/concepts/signals) mirroring an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property.
 - [`Bind.collection(query: string, root: Instance?): Graph.Node<{ Instance }>`](src/Bind.luau): Creates a reactive `Node<{ Instance }>` backed by `CollectionService:CreateCollection(query, root or game)`.
 - [`Bind.on<D, R>(deps: D, fn: (input: Type.OnInput<D>, prevInput: Type.OnInput<D>?, prevResult: R?) -> R, defer: boolean?): (prevResult: R?) -> R?`](src/Bind.luau): Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or [effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)` untracked.
 - [`Bind.portal(target: Graph.Reactive<Instance?>, children: Type.Child | Type.Children | (() -> unknown) | nil): Portal`](src/Bind.luau): Creates a portal that mounts `children` into `target` (static [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) or reactive target node) without transferring ownership of `target`.
@@ -221,7 +227,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 ## Clock
 
 - [Clock](src/Clock.luau): Shared clock for timers, frame callbacks, and deterministic stepping in tests.
-- [`type Phase = "PreRender" | "RenderStepped" | "Heartbeat"`](src/Clock.luau): Frame phase passed to `Flux.Clock.connect`: `"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`.
+- [`type Phase = "PreRender" | "RenderStepped" | "PostSimulation" | "Heartbeat"`](src/Clock.luau): Frame phase passed to `Flux.Clock.connect`: `"PreRender"`, `"RenderStepped"`, `"PostSimulation"`, or `"Heartbeat"`.
 - [`type Slot`](src/Clock.luau): Single-slot timer handle created by `Flux.Clock.slot()`.
 - [`Clock.Clock`](src/Clock.luau): Shared time source for timers, frame callbacks, and deterministic test stepping (`Flux.Clock`).
 - [`Clock.Clock.now(): number`](src/Clock.luau): Returns monotonic time in seconds for measuring intervals: `os.clock()` in live mode, or virtual time on a manual clock.
@@ -230,7 +236,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Clock.Clock.wait(seconds: number?): number`](src/Clock.luau): [Yields] Yields the running thread for `seconds` (default one frame), like `task.wait`, and returns the elapsed wait time.
 - [`Clock.Clock.defer<A...>(fn: ((A...) -> ...unknown) | thread, ...: A...): thread`](src/Clock.luau): Runs `fn(...)` (or resumes a thread) once current work finishes, like `task.defer`.
 - [`Clock.Clock.cancel(thread: thread)`](src/Clock.luau): Cancels a pending thread from `delay`, `defer`, or `wait`, like `task.cancel`.
-- [`Clock.Clock.connect(phase: Phase, fn: (dt: number) -> ()): () -> ()`](src/Clock.luau): Calls `fn(dt)` every frame at `phase` (`"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`) and returns a disconnect function.
+- [`Clock.Clock.connect(phase: Phase, fn: (dt: number) -> ()): () -> ()`](src/Clock.luau): Calls `fn(dt)` every frame at `phase` (`"PreRender"`, `"RenderStepped"`, `"PostSimulation"`, or `"Heartbeat"`) and returns a disconnect function.
 - [`Clock.Clock.slot(): Slot`](src/Clock.luau): Creates a single-slot timer handle over `Clock.defer` and `Clock.delay`.
 - [`Clock.Clock.manual(on: boolean)`](src/Clock.luau): Toggles manual clock mode for deterministic tests (defaults to `false` live mode in Roblox and `true` outside Roblox).
 - [`Clock.Clock.isManual(): boolean`](src/Clock.luau): Returns `true` when the clock is in manual mode (tests only).
@@ -263,6 +269,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Color.Color.luminance(c: Color3): number`](src/Color.luau): Returns the WCAG relative luminance of `c` from `0` (black) to `1` (white).
 - [`Color.Color.contrast(a: Color3, b: Color3): number`](src/Color.luau): Returns the WCAG contrast ratio between `a` and `b` from `1` (identical) to `21` (black on white).
 - [`Color.Color.readable(bg: Color3, dark: Color3?, light: Color3?): Color3`](src/Color.luau): Returns whichever of `dark` (default black) or `light` (default white) has the higher WCAG contrast ratio against `bg`.
+- [`Color.Color.ensureContrast(color: Color3, background: Color3, minContrast: number?): Color3`](src/Color.luau): Adjusts the Oklab lightness of `color` while preserving its hue and proportional chroma until its WCAG contrast ratio against `background` reaches `minContrast` (default `4.5`).
 
 ## Compat
 
@@ -311,10 +318,15 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Partial<T> = Type.Partial<T>`](src/Edit.luau): `T` with every property optional.
 - [`type Pick<T, G> = pickWhere<T, G, nil, true>`](src/Edit.luau): Members of `T` that a `split` group named by `G` receives.
 - [`type Omit<T, G> = pickWhere<T, nil, G, false>`](src/Edit.luau): Members of `T` that no `split` group claimed: properties forwarded to the root instance.
+- [`Edit.changed: any`](src/Edit.luau): [Read Only] Connects `GetPropertyChangedSignal` listeners inside a `Flux.new` or `Flux.edit` table (`Flux.changed(prop, fn)` or `Flux.changed({ Prop = fn })`).
 - [`Edit.Defaults: { [string]: { [string]: unknown } }`](src/Edit.luau): [Read Only] Mutable table of per-class default properties applied by [`Flux.new`](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function).
 - [`Edit.Flags: Flags`](src/Flags.luau): [Module]
 - [`Edit.edit<T>(instance: T & Instance)`](src/Edit.luau): Applies reactive properties, events, children, and directives to an existing [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance).
 - [`Edit.new<T>(className: T | keyof<Type.Creatable>)`](src/Edit.luau): Creates a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) of `className` with its per-class [defaults](https://flux.kohl.gg/guide/roblox/defaults) and applies a table of properties, events, children, and directives.
+- [`Edit.attr(a: any, b: any): any`](src/Edit.luau): Sets or binds [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) attributes inside a `Flux.new` or `Flux.edit` table (`Flux.attr(name, value)` or `Flux.attr({ Name = value })`, supporting static values, reactive nodes, getters, and `Flux.model`), or creates a reactive `Node<any>` mirroring an existing instance's attribute (`Flux.attr(instance, name)`).
+- [`Edit.tag(a: any, ...: any): any`](src/Edit.luau): Applies or binds [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tags inside a `Flux.new` or `Flux.edit` table (`Flux.tag("Name")`, `Flux.tag("Name", condOrModel)`, `Flux.tag(nodeOrFn)`, or `Flux.tag({ "Static", Active = cond })`), or creates a reactive `Node<boolean>` mirroring an existing instance's tag (`Flux.tag(instance, tag)`).
+- [`Edit.ref(target: any): any`](src/Edit.luau): Captures the constructed or edited [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) synchronously after children and listeners are wired and before `Parent` is set.
+- [`Edit.clean(...: any): any`](src/Edit.luau): Registers one or more [`Cleanable`](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup) values inside a `Flux.new` or `Flux.edit` table to be disposed when the instance is destroyed or its owning scope tears down.
 - [`Edit.mount(fn: () -> unknown, target: Graph.Reactive<Instance?>?): () -> ()`](src/Edit.luau): Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into `target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function.
 - [`Edit.split(props: any, keys: any, ...: any): ...any`](src/Edit.luau): Partitions `props` into one table per `keys` group plus a final table holding every remaining key, leaving `props` untouched.
 - [`Edit.splitOwn(props: any, keys: any, ...: any): ...any`](src/Edit.luau): Partitions `props` into `(own, rest)` for a single `Flux.own` schema.
@@ -483,54 +495,43 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 ## FluxPrimitives
 
-- [FluxPrimitives](packages/primitives/src/init.luau): FluxPrimitives: headless UI primitives, shared Roblox coordinators, and formatters for Flux.
+- [FluxPrimitives](packages/primitives/src/init.luau): FluxPrimitives: headless UI primitives and shared Roblox coordinators for Flux.
 - [`type Node<T> = Flux.Node<T>`](packages/primitives/src/init.luau): Read-only Flux reactive node holding a `T`.
 - [`type Reactive<T> = Flux.Reactive<T>`](packages/primitives/src/init.luau): Plain `T`, `Node<T>`, or `() -> T` getter function accepted by reactive options.
 - [`type State<T> = Flux.State<T>`](packages/primitives/src/init.luau): Writable Flux signal node holding a `T`.
 - [`type Signal<T> = Flux.Signal<T>`](packages/primitives/src/init.luau): Alias for `State<T>`: a writable Flux signal node holding a `T`.
 - [`type Portal = Flux.Portal`](packages/primitives/src/init.luau): Portal handle returned by `Flux.portal`.
-- [`type HighlightOptions = Format.HighlightOptions`](packages/primitives/src/init.luau): Highlight formatting options accepted by `Format.Rich.highlight`.
-- [`type RelativeStyle = Format.RelativeStyle`](packages/primitives/src/init.luau): Output style for `Format.Relative.format` (`"long"` or `"short"`).
-- [`type DurationFormatOptions = Format.DurationFormatOptions`](packages/primitives/src/init.luau): Formatting options accepted by `Format.Duration.compact` and `Format.Duration.long`.
-- [`type DurationUnit = Format.DurationUnit`](packages/primitives/src/init.luau): Named duration unit accepted by `Format.Duration.parse` and `Format.Duration.seconds`.
-- [`type RelativeOptions = Format.RelativeOptions`](packages/primitives/src/init.luau): Options accepted by `Format.Relative.format` and `Format.Relative.nextChange`.
-- [`type TimeOfDayOptions = Format.TimeOfDayOptions`](packages/primitives/src/init.luau): Clock formatting options accepted by `Format.TimeOfDay.format`.
 - [`type AdjustDragOptions = Adjust.DragOptions`](packages/primitives/src/init.luau): Pointer drag options accepted by `Adjust.drag`.
 - [`type AdjustKeyOptions = Adjust.KeyOptions`](packages/primitives/src/init.luau): Keyboard/gamepad step options accepted by `Adjust.keys`.
 - [`type Controllable<T> = Controllable.Controllable<T>`](packages/primitives/src/init.luau): Reactive controllable state handle returned by `Controllable.value` and `Controllable.field`.
 - [`type ControllableOpen = Controllable.Open`](packages/primitives/src/init.luau): Boolean open-state handle returned by `Controllable.open`.
+- [`type Draft = Controllable.Draft`](packages/primitives/src/init.luau): Draft text controller handle returned by `Controllable.draft`.
+- [`type DraftOptions = Controllable.DraftOptions`](packages/primitives/src/init.luau): Options accepted by `Controllable.draft`.
+- [`type ListValue = Controllable.ListValue`](packages/primitives/src/init.luau): Single or multi-selection value (`string | { string } | nil`) manipulated by `Controllable.list`.
+- [`type ListOptions = Controllable.ListOptions`](packages/primitives/src/init.luau): Selection rules accepted by `Controllable.list` helpers.
 - [`type CoreGuiRequest = CoreGui.Request`](packages/primitives/src/init.luau): CoreGui hide request descriptor accepted by `CoreGui.hide`.
 - [`type CoreGuiSnapshot = CoreGui.Snapshot`](packages/primitives/src/init.luau): Immutable snapshot of hidden CoreGui elements exposed by `CoreGui.state`.
-- [`type DateRange = DateMath.Range`](packages/primitives/src/init.luau): Inclusive UTC day endpoints `{ from, to }` for `DateMath` range helpers.
-- [`type DateValue = DateMath.Value`](packages/primitives/src/init.luau): Calendar selection value (`number | DateRange`) accepted by `DateMath.stateOf`.
-- [`type DateMode = DateMath.Mode`](packages/primitives/src/init.luau): Calendar selection mode (`"single" | "range"`) accepted by `DateMath.stateOf`.
-- [`type DateDayState = DateMath.DayState`](packages/primitives/src/init.luau): Day cell selection role returned by `DateMath.stateOf`.
-- [`type DateParts = DateMath.Parts`](packages/primitives/src/init.luau): Decomposed UTC calendar fields returned by `DateMath.parts`.
 - [`type DismissableLayer = DismissableLayer.Layer`](packages/primitives/src/init.luau): Layer handle returned by `DismissableLayer.new`.
 - [`type DismissableLayerOptions = DismissableLayer.Options`](packages/primitives/src/init.luau): Options accepted by `DismissableLayer.new`.
 - [`type DismissReason = DismissableLayer.Reason`](packages/primitives/src/init.luau): Trigger reason (`"outside" | "escape"`) passed to `DismissableLayerOptions.onDismiss`.
 - [`type DismissableFocus = DismissableLayer.Focus`](packages/primitives/src/init.luau): Focus configuration accepted by `DismissableLayer.new`.
-- [`type Draft = Draft.Draft`](packages/primitives/src/init.luau): Draft text controller handle returned by `Draft.new`.
-- [`type DraftOptions = Draft.Options`](packages/primitives/src/init.luau): Options accepted by `Draft.new`.
 - [`type Drag = Drag.Drag`](packages/primitives/src/init.luau): Drag controller handle returned by `Drag.new`.
 - [`type DragOptions = Drag.Options`](packages/primitives/src/init.luau): Options accepted by `Drag.new`.
 - [`type DragEdge = Drag.Edge`](packages/primitives/src/init.luau): Screen edge (`"left" | "right" | "top" | "bottom"`) a dragged element parks against.
 - [`type DragAxis = Drag.Axis`](packages/primitives/src/init.luau): Axis constraint type re-exported from `Drag.Axis`.
-- [`type FocusScope = FocusScope.Scope`](packages/primitives/src/init.luau): Focus scope handle returned by `FocusScope.new`.
-- [`type FocusScopeOptions = FocusScope.Options`](packages/primitives/src/init.luau): Options accepted by `FocusScope.new`.
-- [`type FocusWithin = FocusWithin.FocusWithin`](packages/primitives/src/init.luau): Region focus handle returned by `FocusWithin.new`.
-- [`type FocusWithinOptions = FocusWithin.Options`](packages/primitives/src/init.luau): Options accepted by `FocusWithin.new`.
-- [`type FrameBudgetCheckpoint = FrameBudget.Checkpoint`](packages/primitives/src/init.luau): Yield checkpoint callback passed to `FrameBudget.run` worker functions.
-- [`type FrameBudgetJob = FrameBudget.Job`](packages/primitives/src/init.luau): Running job handle returned by `FrameBudget.run`.
-- [`type FrameBudgetOptions = FrameBudget.Options`](packages/primitives/src/init.luau): Options accepted by `FrameBudget.run`.
-- [`type FuzzyTier = Fuzzy.Tier`](packages/primitives/src/init.luau): Match quality tier returned by `Fuzzy.match` and `Fuzzy.rank`.
-- [`type FuzzyMatch<T> = Fuzzy.Match<T>`](packages/primitives/src/init.luau): Ranked match record returned by `Fuzzy.rank` and `Fuzzy.best`.
-- [`type FuzzyOptions<T = unknown> = Fuzzy.Options<T>`](packages/primitives/src/init.luau): Options accepted by `Fuzzy.rank`, `Fuzzy.filter`, and `Fuzzy.best`.
-- [`type Handles<K, V> = Handles.Handles<K, V>`](packages/primitives/src/init.luau): Instance-keyed weak handle registry returned by `Handles.new`.
+- [`type FocusScope = Focus.ScopeHandle`](packages/primitives/src/init.luau): Focus scope handle returned by `Focus.scope`.
+- [`type FocusScopeOptions = Focus.ScopeOptions`](packages/primitives/src/init.luau): Options accepted by `Focus.scope`.
+- [`type FocusWithin = Focus.WithinHandle`](packages/primitives/src/init.luau): Region focus handle returned by `Focus.within`.
+- [`type FocusWithinOptions = Focus.WithinOptions`](packages/primitives/src/init.luau): Options accepted by `Focus.within`.
+- [`type RovingFocus = Focus.RovingHandle`](packages/primitives/src/init.luau): Roving-focus controller handle returned by `Focus.roving`.
+- [`type RovingFocusOptions = Focus.RovingOptions`](packages/primitives/src/init.luau): Options accepted by `Focus.roving`.
+- [`type RovingOrientation = Focus.RovingOrientation`](packages/primitives/src/init.luau): Keyboard navigation orientation (`"vertical" | "horizontal" | "both"`) accepted by `Focus.roving`.
+- [`type Handles<K, V> = Handles.Handles<K, V>`](packages/primitives/src/init.luau): Instance-keyed handle registry returned by `Handles.new`, automatically dropping entries on `Destroying`.
 - [`type Hotkey = Hotkeys.Binding`](packages/primitives/src/init.luau): Registered shortcut handle returned by `Hotkeys.bind`.
 - [`type HotkeysOptions = Hotkeys.Options`](packages/primitives/src/init.luau): Options accepted by `Hotkeys.bind`.
 - [`type HotkeyCombo = Hotkeys.Combo`](packages/primitives/src/init.luau): Parsed key-combination descriptor from `Hotkeys.parse`.
 - [`type HotkeyEntry = Hotkeys.Entry`](packages/primitives/src/init.luau): Registered shortcut entry exposed by `Hotkeys` introspection.
+- [`type InputBindingLike = Hotkeys.InputBindingLike`](packages/primitives/src/init.luau): Roblox `InputBinding` or structural binding table accepted by `Hotkeys.fromBinding`, `formatBinding`, and `applyBinding`.
 - [`type InputCallback = Input.InputCallback`](packages/primitives/src/init.luau): Callback signature accepted by `Input.onInputBegan` and related listeners.
 - [`type SelectedCallback = Input.SelectedCallback`](packages/primitives/src/init.luau): Callback signature accepted by `Input.onSelectedChanged`.
 - [`type FocusLostCallback = Input.FocusLostCallback`](packages/primitives/src/init.luau): Callback signature accepted by `Input.onWindowFocusReleased`.
@@ -539,10 +540,10 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type LayerName = LayerHost.LayerName`](packages/primitives/src/init.luau): Named overlay layer tier (`"base"` through `"drag"`) managed by `LayerHost`.
 - [`type LayerOptions = LayerHost.Options`](packages/primitives/src/init.luau): Host layer options accepted by `LayerHost`.
 - [`type LayerEdges = LayerHost.Edges`](packages/primitives/src/init.luau): Viewport edge inset record `{ left, top, right, bottom }` used by `LayerHost`.
-- [`type LayerDisplayOverride = LayerHost.DisplayOverride`](packages/primitives/src/init.luau): Display metric override table accepted by `LayerHost.provide`.
 - [`type LayerProvideOptions = LayerHost.ProvideOptions`](packages/primitives/src/init.luau): Provider options accepted by `LayerHost.provide`.
 - [`type LayerReserve = LayerHost.Reserve`](packages/primitives/src/init.luau): Reserved screen inset margins `{ top, bottom, left, right }` computed by `LayerHost`.
 - [`type LayerFill = LayerHost.Fill`](packages/primitives/src/init.luau): Full-layer fill frame geometry `{ position, size, inset }` computed by `LayerHost`.
+- [`type LayerFullscreenBounds = LayerHost.FullscreenBounds`](packages/primitives/src/init.luau): Topbar-aware fullscreen viewport bounds returned by `LayerHost.fullscreenBounds`.
 - [`type LayoutReadyOptions = LayoutReady.Options`](packages/primitives/src/init.luau): Options accepted by `LayoutReady.reveal`.
 - [`type LookupCache<K, V> = LookupCache.Cache<K, V>`](packages/primitives/src/init.luau): Shared reactive lookup cache handle returned by `LookupCache.new`.
 - [`type OverlayGroup = Overlay.Group`](packages/primitives/src/init.luau): Overlay group handle returned by `Overlay.group`.
@@ -563,27 +564,15 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type FeedbackEvent = Pressable.FeedbackEvent`](packages/primitives/src/init.luau): Sound/haptic feedback event passed to `onFeedback` callbacks.
 - [`type HitAreaTarget = Pressable.HitAreaTarget`](packages/primitives/src/init.luau): Hit-area dimension descriptor accepted by `Pressable` hit-target helpers.
 - [`type HitTargetMode = Pressable.HitTargetMode`](packages/primitives/src/init.luau): Hit-target padding mode (`"auto" | "compact" | boolean`) accepted by `Pressable`.
-- [`type RovingFocus = RovingFocus.RovingFocus`](packages/primitives/src/init.luau): Roving-focus controller handle returned by `RovingFocus.new`.
-- [`type RovingFocusOptions = RovingFocus.Options`](packages/primitives/src/init.luau): Options accepted by `RovingFocus.new`.
-- [`type RovingOrientation = RovingFocus.Orientation`](packages/primitives/src/init.luau): Keyboard navigation orientation (`"vertical" | "horizontal" | "both"`) accepted by `RovingFocus.new`.
-- [`type SecondaryOptions = Secondary.Options`](packages/primitives/src/init.luau): Options accepted by `Secondary.attach`.
+- [`type SecondaryOptions = Pressable.SecondaryOptions`](packages/primitives/src/init.luau): Options accepted by `Pressable.secondary`.
 - [`type Swipe = Swipe.Swipe`](packages/primitives/src/init.luau): Swipe recognizer handle returned by `Swipe.new`.
 - [`type SwipeOptions = Swipe.Options`](packages/primitives/src/init.luau): Options accepted by `Swipe.new`.
 - [`type SwipeDirection = Swipe.Direction`](packages/primitives/src/init.luau): Detected swipe direction (`"left" | "right" | "up" | "down"`).
 - [`type SwipeAxis = Swipe.Axis`](packages/primitives/src/init.luau): Allowed swipe axes (`"x" | "y" | "both"`) accepted by `Swipe.new`.
 - [`type TextMeasureOptions = TextMeasure.Options`](packages/primitives/src/init.luau): Text measurement options accepted by `TextMeasure`.
+- [`type TextMeasureEntry = TextMeasure.Entry`](packages/primitives/src/init.luau): Per-item text and optional typography override accepted by `TextMeasure.maxWidth`.
 - [`type TickerStop = Ticker.Stop`](packages/primitives/src/init.luau): Disconnect callback returned by `Ticker.frame`, `Ticker.render`, and `Ticker.every`.
 - [`type TouchArea = TouchControls.Area`](packages/primitives/src/init.luau): Screen-pixel bounding rectangle `{ left, top, right, bottom }` exposed by `TouchControls`.
-- [`type UserInfo = UserLookup.UserInfo`](packages/primitives/src/init.luau): Cached Roblox player identity record `{ userId, name, displayName, verified }` returned by `UserLookup`.
-- [`type UserLookupConfig = UserLookup.Config`](packages/primitives/src/init.luau): Cache configuration `{ ttl, capacity }` accepted by `UserLookup.configure`.
-- [`type UserLookupBackend = UserLookup.Backend`](packages/primitives/src/init.luau): Custom player-lookup backend table accepted by `UserLookup.setBackend`.
-- [`type ValueListValue = ValueList.Value`](packages/primitives/src/init.luau): Single or multi-selection value (`string | { string } | nil`) manipulated by `ValueList`.
-- [`type ValueListOptions = ValueList.Options`](packages/primitives/src/init.luau): Selection rules accepted by `ValueList` helpers.
-- [`type VariantStyle = Variants.Style`](packages/primitives/src/init.luau): Style map `{ [string]: any }` accepted by `Variants.new`.
-- [`type VariantCompound = Variants.Compound`](packages/primitives/src/init.luau): Compound variant rule entry accepted in `Variants.Definition.compound`.
-- [`type VariantSelection<A> = Variants.Selection<A>`](packages/primitives/src/init.luau): Selection table type derived from a `Variants` axis map `A`.
-- [`type Variants<S = Variants.Style, Sel = any> = Variants.Variants<S, Sel>`](packages/primitives/src/init.luau): Callable variant table returned by `Variants.new`.
-- [`type VariantsDefinition<S = Variants.Style, A = { [string]: { [string]: Variants.Style } }> = Variants.Definition<S, A>`](packages/primitives/src/init.luau): Variant schema definition accepted by `Variants.new`.
 - [`type Virtualizer = Virtualizer.Virtualizer`](packages/primitives/src/init.luau): Virtualized list/grid handle returned by `Virtualizer.mount`.
 - [`type VirtualizerAlign = Virtualizer.Align`](packages/primitives/src/init.luau): Scroll alignment target (`"start" | "center" | "end" | "nearest"`) accepted by `Virtualizer` scroll helpers.
 - [`type VirtualizerLayoutOptions = Virtualizer.LayoutOptions`](packages/primitives/src/init.luau): Stateless layout calculation options accepted by `Virtualizer.layout`.
@@ -597,21 +586,15 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type WindowManagerInstance = WindowManager.Manager`](packages/primitives/src/init.luau): Window coordinator instance type returned by `WindowManager.new`.
 - [`type Namespace = typeof(FluxPrimitives)`](packages/primitives/src/init.luau): Exact type of the `FluxPrimitives` module namespace (`typeof(FluxPrimitives)`).
 - [`FluxPrimitives.Flux: Flux`](src/init.luau): [Module] Shared `Flux` reactive core singleton re-exported for downstream primitives and apps.
-- [`FluxPrimitives.Format: Format`](packages/primitives/src/Format/init.luau): [Module] Headless text formatting utilities (`Duration`, `Number`, `Relative`, `Rich`, `TimeOfDay`).
 - [`FluxPrimitives.Adjust: Adjust`](packages/primitives/src/Adjust.luau): [Module] Pointer drag and keyboard/gamepad step handlers for continuous value controls.
-- [`FluxPrimitives.Controllable: Controllable`](packages/primitives/src/Controllable.luau): [Module] Controlled, uncontrolled, and two-way reactive state helper for component props.
+- [`FluxPrimitives.Controllable: Controllable`](packages/primitives/src/Controllable.luau): [Module] Controlled, uncontrolled, open-state, draft-text, and selection-list state helpers for component props.
 - [`FluxPrimitives.CoreGui: CoreGui`](packages/primitives/src/CoreGui.luau): [Module] Refcounted owner for Roblox CoreGui, topbar, chat, reset button, and touch controls.
-- [`FluxPrimitives.DateMath: DateMath`](packages/primitives/src/DateMath.luau): [Module] Pure UTC Gregorian calendar arithmetic and calendar grid helpers.
 - [`FluxPrimitives.DismissableLayer: DismissableLayer`](packages/primitives/src/DismissableLayer.luau): [Module] Per-surface dismissal stack for menus, popovers, drawers, and dialogs.
-- [`FluxPrimitives.Draft: Draft`](packages/primitives/src/Draft.luau): [Module] Draft text state controller for formatted input fields.
 - [`FluxPrimitives.Drag: Drag`](packages/primitives/src/Drag.luau): [Module] Bounded pointer drag controller with screen-edge snapping.
-- [`FluxPrimitives.FocusScope: FocusScope`](packages/primitives/src/FocusScope.luau): [Module] Gamepad selection scoping, navigation trapping, and selection restoration.
-- [`FluxPrimitives.FocusWithin: FocusWithin`](packages/primitives/src/FocusWithin.luau): [Module] Keyboard and gamepad region focus tracking.
-- [`FluxPrimitives.FrameBudget: FrameBudget`](packages/primitives/src/FrameBudget.luau): [Module] Time-sliced coroutine scheduler for spreading heavy work across frames.
-- [`FluxPrimitives.Fuzzy: Fuzzy`](packages/primitives/src/Fuzzy.luau): [Module] Case-insensitive fuzzy matching, ranking, and Levenshtein edit distance.
+- [`FluxPrimitives.Focus: Focus`](packages/primitives/src/Focus.luau): [Module] Gamepad focus scoping (`scope`), region focus tracking (`within`), and roving focus (`roving`).
 - [`FluxPrimitives.Geometry: Geometry`](packages/primitives/src/Geometry.luau): [Module] Scaled UI geometry measurement and synchronous refresh coordinator.
 - [`FluxPrimitives.Handles: Handles`](packages/primitives/src/Handles.luau): [Module] Instance-keyed handle registry for component `.of(instance)` lookups, automatically dropping entries on `Destroying`.
-- [`FluxPrimitives.Hotkeys: Hotkeys`](packages/primitives/src/Hotkeys.luau): [Module] Scoped keyboard and gamepad shortcut registry with priority and typing guards.
+- [`FluxPrimitives.Hotkeys: Hotkeys`](packages/primitives/src/Hotkeys.luau): [Module] Scoped keyboard and gamepad shortcut registry with priority, typing guards, and `InputBinding` bridge helpers.
 - [`FluxPrimitives.Input: Input`](packages/primitives/src/Input.luau): [Module] Shared Roblox and `PluginGui` input multiplexer with deduplication.
 - [`FluxPrimitives.Interact: Interact`](packages/primitives/src/Interact.luau): [Module] Reactive hover, press, selection, and focus nodes plus 2D GUI hit tests.
 - [`FluxPrimitives.LayerHost: LayerHost`](packages/primitives/src/LayerHost.luau): [Module] Z-ordered `ScreenGui` layer hosts and safe-area geometry helpers.
@@ -620,18 +603,13 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`FluxPrimitives.Overlay: Overlay`](packages/primitives/src/Overlay.luau): [Module] Global modal stack, float coordination, and overlay group lifecycle manager.
 - [`FluxPrimitives.Pointer: Pointer`](packages/primitives/src/Pointer.luau): [Module] Low-level mouse and touch gesture follower with scroll-lock coordination.
 - [`FluxPrimitives.Popper: Popper`](packages/primitives/src/Popper.luau): [Module] Anchor-relative floating placement solver with flip, shift, and arrow positioning.
-- [`FluxPrimitives.Pressable: Pressable`](packages/primitives/src/Pressable.luau): [Module] Unified button press, hover, disabled, long-press, repeat, and feedback behavior.
-- [`FluxPrimitives.RovingFocus: RovingFocus`](packages/primitives/src/RovingFocus.luau): [Module] Keyboard and gamepad roving focus with wrapping and typeahead navigation.
-- [`FluxPrimitives.Secondary: Secondary`](packages/primitives/src/Secondary.luau): [Module] Secondary action handler for right-click, touch long-press, and gamepad X.
+- [`FluxPrimitives.Pressable: Pressable`](packages/primitives/src/Pressable.luau): [Module] Unified button press, hover, disabled, long-press, repeat, secondary action, and feedback behavior.
 - [`FluxPrimitives.Swipe: Swipe`](packages/primitives/src/Swipe.luau): [Module] Directional touch and pointer swipe gesture recognizer.
 - [`FluxPrimitives.TextMeasure: TextMeasure`](packages/primitives/src/TextMeasure.luau): [Module] Cached `TextService:GetTextBoundsAsync` text measurement helpers.
 - [`FluxPrimitives.Ticker: Ticker`](packages/primitives/src/Ticker.luau): [Module] Shared frame-heartbeat coordinator for continuous animations and timers.
 - [`FluxPrimitives.TouchControls: TouchControls`](packages/primitives/src/TouchControls.luau): [Module] Reactive screen-space rectangles for Roblox touch controls and on-screen keyboard.
-- [`FluxPrimitives.UserLookup: UserLookup`](packages/primitives/src/UserLookup.luau): [Module] Cached Roblox user account lookup by `UserId` or username.
-- [`FluxPrimitives.ValueList: ValueList`](packages/primitives/src/ValueList.luau): [Module] Single- and multi-value selection state helpers.
-- [`FluxPrimitives.Variants: Variants`](packages/primitives/src/Variants.luau): [Module] Composable style variant resolver with defaults and compound rules.
 - [`FluxPrimitives.Virtualizer: Virtualizer`](packages/primitives/src/Virtualizer.luau): [Module] Virtualized scrolling list and grid range/offset calculator.
-- [`FluxPrimitives.Visible: Visible`](packages/primitives/src/Visible.luau): [Module] Reactive on-screen and ancestry visibility tracker for `GuiObject` hierarchies.
+- [`FluxPrimitives.Visible: Visible`](packages/primitives/src/Visible.luau): [Module] Reactive on-screen, clip-aware, and ancestry visibility tracker for `GuiObject` hierarchies.
 - [`FluxPrimitives.WindowManager: WindowManager`](packages/primitives/src/WindowManager.luau): [Module] Window stacking, focus, geometry persistence, and keep-clear region coordinator.
 
 ## FluxPrimitives.Adjust
@@ -640,18 +618,29 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type DragOptions`](packages/primitives/src/Adjust.luau): Configuration options accepted by `Adjust.drag`.
 - [`type KeyOptions`](packages/primitives/src/Adjust.luau): Configuration options accepted by `Adjust.keys`.
 - [`Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())`](packages/primitives/src/Adjust.luau): [Client] Starts pointer drag tracking across `options.targets` against `options.area` and returns `(dragging, destroy)`.
-- [`Adjust.keys(selected: Flux.Node<boolean>, onStep: (x: number, y: number) -> (), options: KeyOptions?): () -> ()`](packages/primitives/src/Adjust.luau): [Client] Steps `onStep(x, y)` on arrow/D-pad keys and left-thumbstick tilt while `selected` is `true`; returns a `destroy` callback.
+- [`Adjust.keys(selected: Flux.Reactive<boolean>, onStep: (x: number, y: number) -> (), options: KeyOptions?): () -> ()`](packages/primitives/src/Adjust.luau): [Client] Steps `onStep(x, y)` on arrow/D-pad keys and left-thumbstick tilt while `selected` is `true`; returns a `destroy` callback.
 
 ## FluxPrimitives.Controllable
 
-- [Controllable](packages/primitives/src/Controllable.luau): Controlled, uncontrolled, and two-way state for an input in one call.
+- [Controllable](packages/primitives/src/Controllable.luau): Controlled, uncontrolled, and two-way state for inputs, overlays, formatted draft fields, and single/multi-value selections.
 - [`type Props<T>`](packages/primitives/src/Controllable.luau): Prop descriptor accepted by `Controllable.value`.
 - [`type Controllable<T>`](packages/primitives/src/Controllable.luau): Reactive controllable state handle returned by `Controllable.value` and `Controllable.field`.
 - [`type OpenProps`](packages/primitives/src/Controllable.luau): Prop descriptor accepted by `Controllable.open`.
 - [`type Open`](packages/primitives/src/Controllable.luau): Boolean open-state handle returned by `Controllable.open`.
+- [`type DraftOptions`](packages/primitives/src/Controllable.luau): Configuration options accepted by `Controllable.draft`.
+- [`type Draft`](packages/primitives/src/Controllable.luau): Draft text handle returned by `Controllable.draft`.
+- [`type ListValue = string | { string } | nil`](packages/primitives/src/Controllable.luau): Single selected value, list of selected values, or `nil` when nothing is selected.
+- [`type ListOptions`](packages/primitives/src/Controllable.luau): Configuration for `Controllable.list` helpers controlling single vs.
 - [`Controllable.value<T>(props: Props<T>, fallback: T): Controllable<T>`](packages/primitives/src/Controllable.luau): Creates a `Controllable<T>` from `props.value`, `props.defaultValue`, and `props.onValueChange`, falling back to `fallback` when `defaultValue` is `nil`.
 - [`Controllable.field<P, T>(props: P, key: string, fallback: T): Controllable<T>`](packages/primitives/src/Controllable.luau): Creates a `Controllable<T>` from a named prop `key` and its partners: `field(props, "checked", false)` reads `checked`, `defaultChecked`, and `onCheckedChange`.
 - [`Controllable.open(options: OpenProps): Open`](packages/primitives/src/Controllable.luau): Creates an `Open` handle from `options.open`, `options.defaultOpen`, and `options.onOpenChange`, defaulting to `false`.
+- [`Controllable.draft(options: DraftOptions): Draft`](packages/primitives/src/Controllable.luau): Creates a `Draft` text controller bound to `options.format`, cleaning up automatically under an active scope.
+- [`Controllable.list`](packages/primitives/src/Controllable.luau): Selection state helpers (`of`, `has`, `toggle`, `remove`, `order`) for controls that hold one string or a list of strings.
+- [`Controllable.list.of(value: ListValue): { string }`](packages/primitives/src/Controllable.luau): Normalizes `value` to a fresh string array: clones tables, wraps a single string in a 1-element array, or returns `{}` for `nil`.
+- [`Controllable.list.has(value: ListValue, entry: string): boolean`](packages/primitives/src/Controllable.luau): Returns `true` if `value` equals `entry` or contains `entry` when `value` is a list.
+- [`Controllable.list.order(list: { string }, canonical: { string }): { string }`](packages/primitives/src/Controllable.luau): Returns a new string array ordered according to `canonical`, placing unlisted items last while preserving their original relative order.
+- [`Controllable.list.remove(current: ListValue, entry: string, options: ListOptions?): ListValue`](packages/primitives/src/Controllable.luau): Removes all occurrences of `entry` from `current` according to `options`, returning `current` unchanged if `entry` is absent or `options.required` blocks removing the last value.
+- [`Controllable.list.toggle(current: ListValue, entry: string, options: ListOptions?): ListValue`](packages/primitives/src/Controllable.luau): Returns `current` with `entry` toggled according to `options`.
 
 ## FluxPrimitives.CoreGui
 
@@ -664,55 +653,16 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`CoreGui.releaseAll()`](packages/primitives/src/CoreGui.luau): [Client] Drops all active requests and restores the snapshotted CoreGui state immediately.
 - [`CoreGui.resync()`](packages/primitives/src/CoreGui.luau): [Client] Re-reads the engine's current CoreGui state for any unheld elements while preserving active holds, so later releases restore external changes.
 
-## FluxPrimitives.DateMath
-
-- [DateMath](packages/primitives/src/DateMath.luau): Pure Gregorian calendar arithmetic in UTC Unix seconds.
-- [`type Range = { from: number?, to: number? }`](packages/primitives/src/DateMath.luau): Inclusive UTC day timestamp endpoints `{ from, to }` representing a selected date range.
-- [`type Value = number | Range`](packages/primitives/src/DateMath.luau): Selected calendar value: a single UTC timestamp or a `Range` table.
-- [`type Mode = "single" | "range"`](packages/primitives/src/DateMath.luau): Calendar selection mode (`"single"` or `"range"`).
-- [`type DayState = "none" | "start" | "end" | "single" | "inside"`](packages/primitives/src/DateMath.luau): Visual selection role of a calendar day cell (`"none"`, `"start"`, `"end"`, `"single"`, or `"inside"`).
-- [`type Parts = { year: number, month: number, day: number, wday: number, yday: number }`](packages/primitives/src/DateMath.luau): Decomposed UTC calendar fields: `year`, `month` (`1..12`), `day` (`1..31`), `wday` (`1..7`, Sunday = `1`), and `yday` (`1..366`).
-- [`DateMath.DAY: number`](packages/primitives/src/DateMath.luau): [Read Only] Seconds in one UTC day (`86400`).
-- [`DateMath.WEEKS: number`](packages/primitives/src/DateMath.luau): [Read Only] Number of week rows rendered in a standard calendar month grid (`6`).
-- [`DateMath.COLUMNS: number`](packages/primitives/src/DateMath.luau): [Read Only] Number of weekday columns in a calendar grid (`7`).
-- [`DateMath.GRID_CELLS: number`](packages/primitives/src/DateMath.luau): [Read Only] Total day cells in a calendar month grid (`WEEKS * COLUMNS = 42`).
-- [`DateMath.isLeapYear(year: number): boolean`](packages/primitives/src/DateMath.luau): Returns `true` when Gregorian `year` is a leap year.
-- [`DateMath.daysIn(year: number, month: number): number`](packages/primitives/src/DateMath.luau): Returns the number of days in `month` (`1..12`) for `year`, accounting for leap-year February.
-- [`DateMath.fromParts(year: number, month: number, day: number): number`](packages/primitives/src/DateMath.luau): Converts `(year, month, day)` to UTC midnight Unix seconds, clamping `month` and `day` into valid bounds (`0` if non-finite).
-- [`DateMath.day(time: number): number`](packages/primitives/src/DateMath.luau): Truncates `time` down to UTC midnight (`0` if non-finite).
-- [`DateMath.parts(time: number): Parts`](packages/primitives/src/DateMath.luau): Decomposes UTC Unix timestamp `time` into `{ year, month, day, wday, yday }`.
-- [`DateMath.weekdayOfFirst(year: number, month: number): number`](packages/primitives/src/DateMath.luau): Returns the 1-based weekday (`1` = Sunday ..
-- [`DateMath.month(time: number): number`](packages/primitives/src/DateMath.luau): Returns the UTC midnight timestamp of the first day of the month containing `time`.
-- [`DateMath.addMonths(time: number, delta: number): number`](packages/primitives/src/DateMath.luau): Shifts `time` by `delta` whole months, clamping the day of month to the target month's length.
-- [`DateMath.setYearMonth(time: number, year: number, month: number): number`](packages/primitives/src/DateMath.luau): Replaces the year and month of `time` with `(year, month)`, clamping the day of month to the target month's length.
-- [`DateMath.clamp(time: number, min: number?, max: number?): number`](packages/primitives/src/DateMath.luau): Clamps `time` (at day precision) between optional `min` and `max` timestamps.
-- [`DateMath.columns(weekStart: number?): { number }`](packages/primitives/src/DateMath.luau): Returns the 7 weekday indices (`1..7`, Sunday = `1`) ordered starting from `weekStart` (default `1`).
-- [`DateMath.days(month: number, weekStart: number?): { number }`](packages/primitives/src/DateMath.luau): Returns the 42 UTC midnight day timestamps forming a 6-week calendar grid for the month containing `month`.
-- [`DateMath.id(day: number): string`](packages/primitives/src/DateMath.luau): Formats `day` as an ISO-8601 date identifier (`"YYYY-MM-DD"`).
-- [`DateMath.same(a: number?, b: number?): boolean`](packages/primitives/src/DateMath.luau): Returns `true` when finite timestamps `a` and `b` fall on the same UTC day.
-- [`DateMath.inMonth(day: number, month: number): boolean`](packages/primitives/src/DateMath.luau): Returns `true` when `day` falls in the same UTC year and month as `month`.
-- [`DateMath.order(range: Range?): Range`](packages/primitives/src/DateMath.luau): Returns a normalized `Range` copy with `from <= to` when both endpoints are present.
-- [`DateMath.within(day: number, range: Range?): boolean`](packages/primitives/src/DateMath.luau): Returns `true` when `day` lies inclusively within `range` at day precision.
-- [`DateMath.pick(range: Range?, day: number): Range`](packages/primitives/src/DateMath.luau): Advances an interactive range selection by picking `day`: starts a fresh `{ from = day }` when empty or already completed, or completes `{ from, to }` ordered chronologically.
-- [`DateMath.stateOf(mode: Mode, day: number, value: Value?): DayState`](packages/primitives/src/DateMath.luau): Computes the `DayState` (`"none"`, `"start"`, `"end"`, `"single"`, or `"inside"`) of `day` for `mode` and `value`.
-
 ## FluxPrimitives.DismissableLayer
 
 - [DismissableLayer](packages/primitives/src/DismissableLayer.luau): Dismisses a floating element on a press outside it, on Escape, or on gamepad B.
 - [`type Reason = "outside" | "escape"`](packages/primitives/src/DismissableLayer.luau): Trigger reason passed to `options.onDismiss` (`"outside"` or `"escape"`).
-- [`type Focus`](packages/primitives/src/DismissableLayer.luau): Extended `FocusScope.Options` accepted by `DismissableLayer.new` when managing gamepad selection.
+- [`type Focus`](packages/primitives/src/DismissableLayer.luau): Extended `Focus.ScopeOptions` accepted by `DismissableLayer.new` when managing gamepad selection.
 - [`type Options`](packages/primitives/src/DismissableLayer.luau): Configuration options accepted by `DismissableLayer.new`.
 - [`type Layer`](packages/primitives/src/DismissableLayer.luau): Layer handle returned by `DismissableLayer.new`.
-- [`DismissableLayer.new(element: GuiObject, options: Options): Layer`](packages/primitives/src/DismissableLayer.luau): [Client] Registers `element` onto its surface dismiss stack, managing outside-press, Escape/ButtonB dismissal, optional pointer-blocking catchers, and optional `FocusScope`.
+- [`DismissableLayer.new(element: GuiObject, options: Options): Layer`](packages/primitives/src/DismissableLayer.luau): [Client] Registers `element` onto its surface dismiss stack, managing outside-press, Escape/ButtonB dismissal, optional pointer-blocking catchers, and optional `Focus.scope`.
 - [`DismissableLayer.depth(pluginGui: PluginGui?): number`](packages/primitives/src/DismissableLayer.luau): Returns the number of active layers on the stack for `pluginGui` (or the main screen when `nil`).
 - [`DismissableLayer.dismissTop(pluginGui: PluginGui?): boolean`](packages/primitives/src/DismissableLayer.luau): Dismisses the topmost layer on the stack for `pluginGui` (or the main screen when `nil`) and returns `true` if one was present.
-
-## FluxPrimitives.Draft
-
-- [Draft](packages/primitives/src/Draft.luau): Draft text controller for fields that edit a formatted value through text (numbers, durations, dates, hex codes).
-- [`type Options`](packages/primitives/src/Draft.luau): Configuration options accepted by `Draft.new`.
-- [`type Draft`](packages/primitives/src/Draft.luau): Draft text handle returned by `Draft.new`.
-- [`Draft.new(options: Options): Draft`](packages/primitives/src/Draft.luau): Creates a `Draft` text controller bound to `options.format`, cleaning up automatically under an active scope.
 
 ## FluxPrimitives.Drag
 
@@ -724,105 +674,20 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Drag`](packages/primitives/src/Drag.luau): Drag controller handle returned by `Drag.new`.
 - [`Drag.new(options: Options): Drag`](packages/primitives/src/Drag.luau): [Client] Creates a bounded `Drag` controller from `options`, attaching automatic cleanup when created inside a scope.
 
-## FluxPrimitives.FocusScope
+## FluxPrimitives.Focus
 
-- [FocusScope](packages/primitives/src/FocusScope.luau): Keeps gamepad selection inside a container while open: focuses the first selectable descendant (or `initial`) when a gamepad is active, traps navigation inside the container by default, and restores the prior selection on teardown.
-- [`type Options`](packages/primitives/src/FocusScope.luau): Configuration options accepted by `FocusScope.new`.
-- [`type Scope`](packages/primitives/src/FocusScope.luau): Focus scope handle returned by `FocusScope.new`.
-- [`FocusScope.new(container: GuiObject, options: Options?): Scope`](packages/primitives/src/FocusScope.luau): [Client] Creates a `FocusScope` managing `SelectionGroup` and `GuiService.SelectedObject` for `container`.
-- [`FocusScope.blankSelectionImage(): Frame`](packages/primitives/src/FocusScope.luau): Returns a shared transparent `Frame` suitable for `GuiObject.SelectionImageObject` when drawing custom focus rings.
-
-## FluxPrimitives.FocusWithin
-
-- [FocusWithin](packages/primitives/src/FocusWithin.luau): Tracks whether keyboard focus belongs to a UI region (a list, tree, or calendar grid).
-- [`type Options`](packages/primitives/src/FocusWithin.luau): Configuration options accepted by `FocusWithin.new`.
-- [`type FocusWithin`](packages/primitives/src/FocusWithin.luau): Region focus handle returned by `FocusWithin.new`.
-- [`FocusWithin.new(root: GuiObject, options: Options?): FocusWithin`](packages/primitives/src/FocusWithin.luau): [Client] Creates a `FocusWithin` handle tracking focus inside `root`.
-
-## FluxPrimitives.Format
-
-- [Format](packages/primitives/src/Format/init.luau): Text formatting shared across UI components: durations, numbers, relative times, times of day, and RichText helpers.
-- [`type DurationFormatOptions = Duration.FormatOptions`](packages/primitives/src/Format/init.luau): Formatting options accepted by `Duration.compact` and `Duration.long`.
-- [`type DurationUnit = Duration.Unit`](packages/primitives/src/Format/init.luau): Named duration unit accepted by `Duration.parse` and `Duration.seconds`.
-- [`type HighlightOptions = Rich.HighlightOptions`](packages/primitives/src/Format/init.luau): Highlight formatting options accepted by `Rich.highlight`.
-- [`type RelativeOptions = Relative.Options`](packages/primitives/src/Format/init.luau): Relative time formatting options accepted by `Relative.format` and `Relative.nextChange`.
-- [`type RelativeStyle = Relative.Style`](packages/primitives/src/Format/init.luau): Output style for `Relative.format`: `"long"` (`"5 minutes ago"`) or `"short"` (`"5m"`).
-- [`type TimeOfDayOptions = TimeOfDay.Options`](packages/primitives/src/Format/init.luau): Clock formatting options accepted by `TimeOfDay.format`.
-- [`Format.Duration: Duration`](packages/primitives/src/Format/Duration.luau): [Module] Duration parser and formatter (`parse`, `compact`, `long`, `clock`, `unit`, `seconds`, `SESSION`, `FOREVER`, `UNITS`).
-- [`Format.Number: Number`](packages/primitives/src/Format/Number.luau): [Module] Human-readable number formatters (`commas`, `abbreviate`, `ordinal`, `percent`, `decimal`).
-- [`Format.Relative: Relative`](packages/primitives/src/Format/Relative.luau): [Module] Relative timestamp formatting (`format`, `nextChange`).
-- [`Format.Rich: Rich`](packages/primitives/src/Format/Rich.luau): [Module] RichText helpers (`escape`, `hex`, `highlight`).
-- [`Format.TimeOfDay: TimeOfDay`](packages/primitives/src/Format/TimeOfDay.luau): [Module] Time-of-day clock helpers (`format`, `parse`, `hour12`, `parts`, `wrap`) in `ClockTime` hours (`[0, 24)`).
-
-## FluxPrimitives.Format.Duration
-
-- [Duration](packages/primitives/src/Format/Duration.luau): Durations in seconds, read from and written as text: `"1d2h"`, `"90m"`, `"1.5 hours"`, a bare number (seconds by default), `0` for the session (until the server shuts down), and `-1` for forever.
-- [`type Unit = "millisecond" | "second" | "minute" | "hour" | "day" | "week" | "month" | "year"`](packages/primitives/src/Format/Duration.luau): Named duration unit accepted by `Duration.parse` and `Duration.seconds`.
-- [`type FormatOptions`](packages/primitives/src/Format/Duration.luau): Formatting options accepted by `Duration.compact` and `Duration.long`.
-- [`Duration.SESSION: number`](packages/primitives/src/Format/Duration.luau): [Read Only] Sentinel duration (`0`) representing the current server session.
-- [`Duration.FOREVER: number`](packages/primitives/src/Format/Duration.luau): [Read Only] Sentinel duration (`-1`) representing a permanent duration.
-- [`Duration.UNITS: { Unit }`](packages/primitives/src/Format/Duration.luau): [Read Only] Ordered list of supported duration unit names, largest first.
-- [`Duration.unit(text: string): number?`](packages/primitives/src/Format/Duration.luau): Returns the number of seconds in a unit name or abbreviation (`"m"` is a minute, `"mo"` a month, `"ms"` a millisecond; trailing plural `"s"` is ignored), or `nil` when unrecognized.
-- [`Duration.parse(text: string, unit: Unit?): number?`](packages/primitives/src/Format/Duration.luau): Parses duration text into seconds, or returns `nil` for invalid text.
-- [`Duration.compact(seconds: number, options: FormatOptions?): string`](packages/primitives/src/Format/Duration.luau): Formats `seconds` into compact text that `Duration.parse` can read back (`"1d 2h"`, `"45s"`, `"0s"`, or `"∞"`).
-- [`Duration.long(seconds: number, options: FormatOptions?): string`](packages/primitives/src/Format/Duration.luau): Formats `seconds` as full words (`"1 day, 2 hours"`, `"0 seconds"`, or `"∞"`).
-- [`Duration.seconds(unit: Unit): number`](packages/primitives/src/Format/Duration.luau): Returns the number of seconds in one `unit` (`Duration.seconds("day")` returns `86400`).
-- [`Duration.clock(seconds: number, pad: boolean?): string`](packages/primitives/src/Format/Duration.luau): Formats `seconds` as a timer clock (`"1:02:03"`, `"2:03"`, `"0:03"`, or `"9d 0:00:03"`).
-
-## FluxPrimitives.Format.Number
-
-- [Number](packages/primitives/src/Format/Number.luau): Numbers for people: thousands separators and short forms (`1.2K`, `3.4M`, `5B`), as currency displays, prices, and stat cards show them.
-- [`Number.decimal(value: number, places: number?): string`](packages/primitives/src/Format/Number.luau): Formats `value` rounded to `places` decimals (default `0`), trimming trailing zeros and any bare decimal point.
-- [`Number.commas(value: number, decimals: number?, separator: string?): string`](packages/primitives/src/Format/Number.luau): Formats `value` with thousands grouping using `separator` (default `","`) and up to `decimals` trimmed decimal places.
-- [`Number.abbreviate(value: number, decimals: number?): string`](packages/primitives/src/Format/Number.luau): Formats `value` using compact suffixes (`K`, `M`, `B`, `T`, `Qa`, `Qi`) above `1000` with `decimals` trimmed places (default `1`), promoting values that round up to `1000` into the next unit.
-- [`Number.ordinal(value: number): string`](packages/primitives/src/Format/Number.luau): Formats `value` as an English ordinal string (`"1st"`, `"2nd"`, `"3rd"`, `"11th"`, `"22nd"`).
-- [`Number.percent(fraction: number, decimals: number?): string`](packages/primitives/src/Format/Number.luau): Formats `fraction` (`0.256`) as a percentage string (`"26%"`, or `"25.6%"` with `decimals = 1`).
-
-## FluxPrimitives.Format.Relative
-
-- [Relative](packages/primitives/src/Format/Relative.luau): Times relative to now: `"just now"`, `"5 minutes ago"`, `"in 2 days"`, or the short `"5m"`.
-- [`type Style = "long" | "short"`](packages/primitives/src/Format/Relative.luau): Output style for `Relative.format`: `"long"` (`"5 minutes ago"`) or `"short"` (`"5m"`).
-- [`type Options`](packages/primitives/src/Format/Relative.luau): Options accepted by `Relative.format` and `Relative.nextChange`.
-- [`Relative.format(time: number, options: Options?): string`](packages/primitives/src/Format/Relative.luau): Formats a Unix timestamp `time` relative to `options.now` (or `Flux.Clock.wall()`).
-- [`Relative.nextChange(time: number, options: Options?): number`](packages/primitives/src/Format/Relative.luau): Returns the seconds (at least `1`) until `Relative.format` produces a different string for `time`.
-
-## FluxPrimitives.Format.Rich
-
-- [Rich](packages/primitives/src/Format/Rich.luau): RichText helpers: escaping text so it renders literally, formatting `Color3` as `#RRGGBB`, and marking search matches.
-- [`type HighlightOptions`](packages/primitives/src/Format/Rich.luau): Options accepted by `Rich.highlight`.
-- [`Rich.escape(text: string): string`](packages/primitives/src/Format/Rich.luau): Escapes `&`, `<`, `>`, `"`, and `'` as RichText entities so `text` renders literally.
-- [`Rich.hex(color: Color3): string`](packages/primitives/src/Format/Rich.luau): Formats `color` as an uppercase `#RRGGBB` hex string, clamping out-of-range channels.
-- [`Rich.highlight(text: string, query: string, options: HighlightOptions?): string`](packages/primitives/src/Format/Rich.luau): Returns `text` RichText-escaped with case-insensitive matches of `query` wrapped in `<b>` and optional `<font color>` tags.
-
-## FluxPrimitives.Format.TimeOfDay
-
-- [TimeOfDay](packages/primitives/src/Format/TimeOfDay.luau): Time-of-day formatting and parsing in hours from `0` to `24` with fractional minutes, matching `Lighting.ClockTime`.
-- [`type Options`](packages/primitives/src/Format/TimeOfDay.luau): Options accepted by `TimeOfDay.format`.
-- [`TimeOfDay.wrap(hours: number): number`](packages/primitives/src/Format/TimeOfDay.luau): Wraps `hours` into the half-open day range `[0, 24)` (`0` for non-finite numbers).
-- [`TimeOfDay.hour12(locale: string?): boolean`](packages/primitives/src/Format/TimeOfDay.luau): Reports whether `locale` (or the player's `LocalizationService.RobloxLocaleId` when omitted) uses a 12-hour clock.
-- [`TimeOfDay.parts(hours: number, seconds: boolean?): (number, number, number)`](packages/primitives/src/Format/TimeOfDay.luau): Returns `(hour, minute, second)` rounded to the nearest second (when `seconds` is `true`) or minute and wrapped into `[0, 24)`.
-- [`TimeOfDay.format(hours: number, options: Options?): string`](packages/primitives/src/Format/TimeOfDay.luau): Formats `hours` as a clock string (`"6:30 AM"`, `"06:30"`, or `"Noon"`/`"Midnight"` when `options.words` is enabled).
-- [`TimeOfDay.parse(text: string): number?`](packages/primitives/src/Format/TimeOfDay.luau): Parses time-of-day text into fractional hours in `[0, 24)`, or returns `nil` when invalid.
-
-## FluxPrimitives.FrameBudget
-
-- [FrameBudget](packages/primitives/src/FrameBudget.luau): Time-sliced coroutine scheduler that spreads work across frames so long sorts or filters never stall a frame.
-- [`type Checkpoint = () -> ()`](packages/primitives/src/FrameBudget.luau): Yield checkpoint callback passed to `FrameBudget.run` workers to surrender the frame once the slice budget elapses.
-- [`type Options`](packages/primitives/src/FrameBudget.luau): Configuration options accepted by `FrameBudget.run`.
-- [`type Job`](packages/primitives/src/FrameBudget.luau): Running budget job handle returned by `FrameBudget.run`.
-- [`FrameBudget.run(work: (checkpoint: Checkpoint) -> ...unknown, options: Options?): Job`](packages/primitives/src/FrameBudget.luau): Runs `work(checkpoint)` across frame slices of `options.budget` seconds and delivers its return value to `options.onDone`.
-
-## FluxPrimitives.Fuzzy
-
-- [Fuzzy](packages/primitives/src/Fuzzy.luau): Search ranking for search fields, command bars, and "did you mean" suggestions: ranks items across `exact`, `prefix`, `contains`, and bounded-edit-distance `similar` tiers, ignoring case and supporting aliases and highlight spans.
-- [`type Tier = "exact" | "prefix" | "contains" | "similar" | "all"`](packages/primitives/src/Fuzzy.luau): Match quality tier ordered from strongest (`"exact"`) to fallback (`"all"` for empty queries).
-- [`type Match<T>`](packages/primitives/src/Fuzzy.luau): Ranked match record returned by `Fuzzy.rank` and `Fuzzy.best`.
-- [`type Options<T>`](packages/primitives/src/Fuzzy.luau): Configuration options accepted by `Fuzzy.rank`, `Fuzzy.filter`, and `Fuzzy.best`.
-- [`Fuzzy.distance(a: string, b: string, max: number?): number`](packages/primitives/src/Fuzzy.luau): Computes the case-sensitive Levenshtein edit distance between `a` and `b` (over Unicode codepoints for valid UTF-8, falling back to bytes otherwise).
-- [`Fuzzy.match(query: string, text: string): (Tier?, number?, number?)`](packages/primitives/src/Fuzzy.luau): Matches `query` against `text` case-insensitively and returns `(tier, start, finish)` for `"exact"`, `"prefix"`, `"contains"`, or `"all"` (empty query), or `nil` when `query` does not appear in `text`.
-- [`Fuzzy.rank<T>(query: string, items: { T }, options: Options<T>?): { Match<T> }`](packages/primitives/src/Fuzzy.luau): Ranks items matching `query` from best tier to worst, appending closest `"similar"` fallbacks within `maxDistance`.
-- [`Fuzzy.filter<T>(query: string, items: { T }, options: Options<T>?): { T }`](packages/primitives/src/Fuzzy.luau): Returns the matching items from `Fuzzy.rank(query, items, options)` in ranked order.
-- [`Fuzzy.best<T>(query: string, items: { T }, options: Options<T>?): Match<T>?`](packages/primitives/src/Fuzzy.luau): Returns the single highest-ranked `Match<T>` for `query`, or `nil` when nothing matches.
+- [Focus](packages/primitives/src/Focus.luau): Unified focus management: gamepad selection scopes with save/restore (`Focus.scope`), region focus tracking (`Focus.within`), roving focus navigation with typeahead and TextBox support (`Focus.roving`), and a shared blank selection image (`Focus.blankSelectionImage`) for custom focus rings.
+- [`type ScopeOptions`](packages/primitives/src/Focus.luau): Configuration options accepted by `Focus.scope`.
+- [`type ScopeHandle`](packages/primitives/src/Focus.luau): Focus scope handle returned by `Focus.scope`.
+- [`type WithinOptions`](packages/primitives/src/Focus.luau): Configuration options accepted by `Focus.within`.
+- [`type WithinHandle`](packages/primitives/src/Focus.luau): Region focus handle returned by `Focus.within`.
+- [`type RovingOrientation = "vertical" | "horizontal" | "both"`](packages/primitives/src/Focus.luau): Navigation axes handled by arrow and D-pad keys in `Focus.roving`: `"vertical"` (default), `"horizontal"`, or `"both"`.
+- [`type RovingOptions`](packages/primitives/src/Focus.luau): Configuration options accepted by `Focus.roving`.
+- [`type RovingHandle`](packages/primitives/src/Focus.luau): Handle returned by `Focus.roving` for inspecting and imperatively driving roving focus.
+- [`Focus.scope(container: GuiObject, options: ScopeOptions?): ScopeHandle`](packages/primitives/src/Focus.luau): [Client] Creates a focus scope managing `SelectionGroup`, navigation trapping, and gamepad `GuiService.SelectedObject` save/restore for `container`.
+- [`Focus.within(root: GuiObject, options: WithinOptions?): WithinHandle`](packages/primitives/src/Focus.luau): [Client] Creates a region focus handle tracking keyboard and gamepad focus inside `root`.
+- [`Focus.roving(container: GuiObject?, options: RovingOptions): RovingHandle`](packages/primitives/src/Focus.luau): [Client] Creates a roving focus controller bound to optional `container` and `options`.
+- [`Focus.blankSelectionImage(): Frame`](packages/primitives/src/Focus.luau): Returns a shared transparent `Frame` suitable for `GuiObject.SelectionImageObject` when drawing custom focus rings.
 
 ## FluxPrimitives.Geometry
 
@@ -833,8 +698,8 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Geometry.onSync(callback: () -> ()): () -> ()`](packages/primitives/src/Geometry.luau): Subscribes `callback` to run synchronously whenever `Geometry.sync()` runs, returning an unsubscribe callback (also cleaned up with the caller's scope if present).
 - [`Geometry.track(object: Instance, property: string): Flux.Node<unknown>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking `object[property]`, refreshed synchronously when `Geometry.sync()` runs.
 - [`Geometry.measure(object: Instance, property: string?): Flux.Node<Vector2>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking `object`'s `AbsoluteSize` (or `property`) divided by its active `UIScale` multiplier into inner offset units.
-- [`Geometry.viewport(target: Instance?): Flux.Node<Vector2>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking the unscaled viewport size of `target` (or `Flux.Responsive.viewport` when `target` has no enclosing `GuiBase2d`).
-- [`Geometry.viewportNow(target: Instance?): Vector2`](packages/primitives/src/Geometry.luau): Reads and returns the current unscaled viewport size of `target` (or `Flux.Responsive.viewport:peek()`) synchronously without allocating nodes.
+- [`Geometry.viewport(target: Instance?): Flux.Node<Vector2>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking the unscaled viewport size of `target`'s enclosing `LayerCollector` (or `Flux.Responsive.viewport` when `target` is `nil` or has no enclosing `LayerCollector`).
+- [`Geometry.viewportNow(target: Instance?): Vector2`](packages/primitives/src/Geometry.luau): Reads and returns the current unscaled viewport size of `target`'s enclosing `LayerCollector` (or `Flux.Responsive.viewport:peek()`) synchronously without allocating nodes.
 
 ## FluxPrimitives.Handles
 
@@ -852,9 +717,13 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Options`](packages/primitives/src/Hotkeys.luau): Configuration passed to `Hotkeys.bind`.
 - [`type Binding`](packages/primitives/src/Hotkeys.luau): Registered shortcut handle returned by `Hotkeys.bind`.
 - [`type Entry`](packages/primitives/src/Hotkeys.luau): Described shortcut entry returned by `Hotkeys.list()`.
+- [`type InputBindingLike`](packages/primitives/src/Hotkeys.luau): Roblox `InputBinding` instance or compatible table accepted by `Hotkeys.fromBinding`, `Hotkeys.formatBinding`, and `Hotkeys.applyBinding`.
 - [`Hotkeys.parse(combo: string): Combo`](packages/primitives/src/Hotkeys.luau): Parses a combo string such as `"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"` into a `Combo` record; errors on an empty or unknown key.
 - [`Hotkeys.label(combo: string | Combo): string`](packages/primitives/src/Hotkeys.luau): Formats a combo string or `Combo` into a human-readable shortcut label (for example, `"Ctrl+Shift+K"` or `"LB+A"`).
 - [`Hotkeys.format(combo: Combo): string`](packages/primitives/src/Hotkeys.luau): Formats a `Combo` into its canonical string form (`"Mod+Shift+K"`, `"ButtonL1+ButtonA"`) suitable for `Hotkeys.parse` and deduplication keys.
+- [`Hotkeys.fromBinding(binding: InputBindingLike?): Combo?`](packages/primitives/src/Hotkeys.luau): Reads a Roblox `InputBinding` (or compatible table) into a `Combo` record, returning `nil` when unbound or invalid.
+- [`Hotkeys.formatBinding(binding: InputBindingLike?): string?`](packages/primitives/src/Hotkeys.luau): Formats a Roblox `InputBinding` (or compatible table) into a canonical `Hotkeys` combo string (for example, `"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"`), or `nil` when unbound.
+- [`Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo)?): boolean`](packages/primitives/src/Hotkeys.luau): Writes a `Hotkeys` combo string or `Combo` onto a Roblox `InputBinding` (`KeyCode`, `PrimaryModifier`, `SecondaryModifier`), or clears all three to `Enum.KeyCode.Unknown` when `combo` is `nil` or empty.
 - [`Hotkeys.image(keyName: string): string?`](packages/primitives/src/Hotkeys.luau): [Client] Returns Roblox's controller button icon asset URI for `keyName`, or `nil` if unavailable or off-Roblox.
 - [`Hotkeys.bind(combo: string | { string }, callback: (input: any?) -> (), options: Options?): Binding`](packages/primitives/src/Hotkeys.luau): Binds one or more combo strings to `callback`, returning a `Binding` handle (also cleaned up with the caller's scope or when `options.target` is destroyed).
 - [`Hotkeys.trigger(combo: string): boolean`](packages/primitives/src/Hotkeys.luau): Triggers the highest-priority active binding matching `combo` (bypassing typing and processed-input checks), returning `true` if a binding fired.
@@ -907,10 +776,10 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type LayerName`](packages/primitives/src/LayerHost.luau): Named Z-order tier accepted by `LayerHost.get`, `LayerHost.portal`, and `LayerHost.backdrop`.
 - [`type Options`](packages/primitives/src/LayerHost.luau): Options passed to `LayerHost.get` and `LayerHost.portal`.
 - [`type Edges = { left: number, top: number, right: number, bottom: number }`](packages/primitives/src/LayerHost.luau): Edge inset distances in pixels (`left`, `top`, `right`, `bottom`).
-- [`type DisplayOverride`](packages/primitives/src/LayerHost.luau): Virtual screen and safe-area metrics supplied under custom roots via `LayerHost.provideDisplay` or `LayerHost.provide`.
 - [`type ProvideOptions`](packages/primitives/src/LayerHost.luau): Scoped options passed to `LayerHost.provide`.
 - [`type Reserve = { top: number, bottom: number, left: number, right: number }`](packages/primitives/src/LayerHost.luau): Reserved edge padding in pixels set on `LayerHost.reserve`.
 - [`type Fill = { position: UDim2, size: UDim2, inset: number }`](packages/primitives/src/LayerHost.luau): Full-bleed frame position, size, and inset margin emitted by `LayerHost.fill`.
+- [`type FullscreenBounds`](packages/primitives/src/LayerHost.luau): Topbar-aware fullscreen viewport bounds returned by `LayerHost.fullscreenBounds`.
 - [`LayerHost.LAYERS: any`](packages/primitives/src/LayerHost.luau): [Read Only] Frozen map from `LayerName` to its relative order offset (`base = 0` through `drag = 600`).
 - [`LayerHost.root: any`](packages/primitives/src/LayerHost.luau): [Read Only] Global root `Instance` where hosts are created (`nil` uses the local player's `PlayerGui`).
 - [`LayerHost.insets: any`](packages/primitives/src/LayerHost.luau): [Read Only] Writable signal controlling the default `Enum.ScreenInsets` mode applied to non-modal host frames (defaults to `Enum.ScreenInsets.CoreUISafeInsets`).
@@ -918,15 +787,13 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`LayerHost.margin: Flux.Node<number>`](packages/primitives/src/LayerHost.luau): [Read Only] Read-only node returning the overscan safe-area fraction (`0.05` on `"console"` and `"vr"`, `0` elsewhere).
 - [`LayerHost.scale: Flux.Node<number>`](packages/primitives/src/LayerHost.luau): [Read Only] Read-only node returning the `UIScale` factor applied to host frames (scales up from `1280x720` safe bounds on console; `1` elsewhere).
 - [`LayerHost.fill: Flux.Node<Fill>`](packages/primitives/src/LayerHost.luau): [Read Only] Read-only node computing full-bleed `position`, `size`, and `inset` compensation for backdrop frames inside an inset console host.
-- [`LayerHost.provide<R>(root: Instance?, fn: () -> R, options: ProvideOptions?): R`](packages/primitives/src/LayerHost.luau): Provides a scoped host `root` (and optional `base` order or `display` override) while running `fn`, then restores the previous context values.
+- [`LayerHost.provide<R..., A...>(root: Instance?, fn: (A...) -> R..., options: ProvideOptions?, ...: A...): R...`](packages/primitives/src/LayerHost.luau): Provides a scoped host `root` (and optional `base` order) while calling `fn(...)`, then restores the previous context values.
 - [`LayerHost.scopedRoot(): Instance?`](packages/primitives/src/LayerHost.luau): Returns the currently scoped host root from `LayerHost.provide`, or `nil` when none is active.
 - [`LayerHost.currentRoot(): Instance?`](packages/primitives/src/LayerHost.luau): Returns the active host root: the innermost `LayerHost.provide` root if present, otherwise `LayerHost.root:get()`.
 - [`LayerHost.provideBase<R..., A...>(base: Flux.Reactive<number>, fn: (A...) -> R..., ...: A...): R...`](packages/primitives/src/LayerHost.luau): Provides a scoped base order offset `base` while calling `fn(...)`, then restores the previous base context.
 - [`LayerHost.currentBase(): Flux.Reactive<number>?`](packages/primitives/src/LayerHost.luau): Returns the currently scoped base order source from `LayerHost.provide` or `LayerHost.provideBase`.
-- [`LayerHost.provideDisplay<R..., A...>(display: Flux.Reactive<DisplayOverride?>, fn: (A...) -> R..., ...: A...): R...`](packages/primitives/src/LayerHost.luau): Provides virtual `display` metrics while calling `fn(...)`, then restores the previous display context.
-- [`LayerHost.currentDisplaySource(): Flux.Reactive<DisplayOverride?>?`](packages/primitives/src/LayerHost.luau): Returns the reactive `DisplayOverride` source from the active display context, or `nil` when unset.
-- [`LayerHost.currentDisplay(): DisplayOverride?`](packages/primitives/src/LayerHost.luau): Reads and returns the current `DisplayOverride` value from the active display context, or `nil` when unset.
 - [`LayerHost.topbar(): (Rect?, Vector2)`](packages/primitives/src/LayerHost.luau): [Client] Returns `(freeRect, guiOrigin)` for Roblox's topbar where layers render: `GuiService.TopbarInset` (or `nil` in VR or when absent) and the top-left `GuiInset` origin.
+- [`LayerHost.fullscreenBounds(minTopbarHeight: number?): FullscreenBounds`](packages/primitives/src/LayerHost.luau): [Client] Computes fullscreen overlay bounds that expand seamlessly into Roblox's topbar while reporting the left/right CoreGui button clearance (`topbarLeft`, `topbarRight`) and effective `topbarHeight` (clamped to at least `minTopbarHeight`, default `44`).
 - [`LayerHost.viewport(target: Instance?): Flux.Node<Vector2>`](packages/primitives/src/LayerHost.luau): Returns a caller-owned node tracking the unscaled viewport size of `target` (defaulting to `LayerHost.currentRoot()` or `Flux.Responsive.viewport`).
 - [`LayerHost.backdrop(layer: LayerName, base: Flux.Reactive<number>?): Instance`](packages/primitives/src/LayerHost.luau): [Yields] [Client] Acquires and pins a full-bleed backdrop frame placed one `ZIndex` below `layer` (`base + LAYERS[layer] - 1`).
 - [`LayerHost.get(layer: LayerName, options: Options?): Instance`](packages/primitives/src/LayerHost.luau): [Yields] [Client] Acquires and pins a host canvas for `layer`.
@@ -968,7 +835,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 ## FluxPrimitives.Pointer
 
-- [Pointer](packages/primitives/src/Pointer.luau): Low-level pointer gesture follower (`follow`, `isPrimary`, `SLOP`): tracks a mouse or touch press across screen, releases `PluginGui` drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore on end, object destroy, or owning scope teardown.
+- [Pointer](packages/primitives/src/Pointer.luau): Low-level pointer gesture follower (`follow`, `isPrimary`, `SLOP`): tracks a mouse or touch press across screen, releases drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore on end, object destroy, or owning scope teardown.
 - [`type Axis = "x" | "y"`](packages/primitives/src/Pointer.luau): Preferred drag axis for touch disambiguation against ancestor `ScrollingFrame`s (`"x"` or `"y"`).
 - [`type FollowOptions`](packages/primitives/src/Pointer.luau): Configuration passed to `Pointer.follow` for touch scrolling disambiguation and `PluginGui` scoping.
 - [`Pointer.SLOP: number`](packages/primitives/src/Pointer.luau): [Read Only] Pixel movement threshold before a touch gesture resolves as a drag along `axis` or yields to scrolling across it (`10`).
@@ -996,6 +863,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type FeedbackEvent`](packages/primitives/src/Pressable.luau): Feedback event emitted to `Config.onFeedback` or `Options.onFeedback` when a button is hovered or pressed.
 - [`type Config`](packages/primitives/src/Pressable.luau): Ambient configuration provided through `Pressable.provide` to descendant `Pressable` and `Adjust` controls.
 - [`type Options`](packages/primitives/src/Pressable.luau): Configuration passed to `Pressable.new`.
+- [`type SecondaryOptions`](packages/primitives/src/Pressable.luau): Configuration passed to `Pressable.secondary`.
 - [`type HitTargetMode = "auto" | "compact" | boolean`](packages/primitives/src/Pressable.luau): Sizing preset passed to `Pressable.target` and `Pressable.hitArea`: `"auto"`, `"compact"` (capped at 32px), or `false` to disable expansion.
 - [`type Pressable`](packages/primitives/src/Pressable.luau): Interactive button handle returned by `Pressable.new` and `Pressable.of`.
 - [`type HitAreaTarget = (() -> number) | { width: () -> number, height: () -> number }`](packages/primitives/src/Pressable.luau): Dimension provider accepted by `Pressable.hitArea`: either a single square side getter `() -> number` or separate `width` and `height` getters.
@@ -1004,22 +872,9 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Pressable.emitFeedback(event: FeedbackEvent)`](packages/primitives/src/Pressable.luau): Dispatches `event` to the enclosing `Pressable.provide` `onFeedback` handler if one is active.
 - [`Pressable.target(object: GuiObject, mode: Flux.Reactive<HitTargetMode>?, hitTarget: Flux.Reactive<number>?): Flux.Node<number>`](packages/primitives/src/Pressable.luau): Returns a caller-owned node computing the minimum hit-target side length for `object` in its own unscaled offset pixels, tracking `UIScale` and ancestry changes.
 - [`Pressable.of(instance: Instance): Pressable?`](packages/primitives/src/Pressable.luau): Looks up the live `Pressable` handle registered for `instance` (or its `Options.as` alias), returning `nil` if none is attached.
-- [`Pressable.hitArea(target: HitAreaTarget, disabled: Flux.Reactive<boolean>?, mode: Flux.Reactive<HitTargetMode>?, hitTargetOverride: Flux.Reactive<number>?): TextButton`](packages/primitives/src/Pressable.luau): Builds a centered invisible `TextButton` hit-target expander sized to at least the resolved minimum touch target bounds in offset pixels.
+- [`Pressable.hitArea(target: HitAreaTarget, disabled: Flux.Reactive<boolean>?, mode: Flux.Reactive<HitTargetMode>?, hitTargetOverride: Flux.Reactive<number>?): Flux.Node<TextButton?>`](packages/primitives/src/Pressable.luau): Lazily builds a centered invisible `TextButton` hit-target expander as a `Flux.Node<TextButton?>` sized to at least the resolved minimum touch target bounds in offset pixels.
+- [`Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -> ()`](packages/primitives/src/Pressable.luau): [Client] Attaches secondary-action listeners (right-click, touch long-press, and gamepad `ButtonX` when selected) to `target` (both `GuiButton` and non-`GuiButton` `GuiObject` targets) and invokes `options.onSecondary(position)` when triggered.
 - [`Pressable.new(button: GuiButton, options: Options?): Pressable`](packages/primitives/src/Pressable.luau): Attaches press, hover, selection, disabled gating, optional long-press or hold-repeat behavior, and ambient feedback to `button`, returning a `Pressable` handle (cleaned up on owning scope disposal or button destruction).
-
-## FluxPrimitives.RovingFocus
-
-- [RovingFocus](packages/primitives/src/RovingFocus.luau): Roving focus controller: tracks one active `GuiObject` across a dynamic list with arrow/D-pad navigation, `Home`/`End`, `Enter`/`Space` activation, prefix typeahead, and optional `GuiService.SelectedObject` synchronization.
-- [`type Orientation = "vertical" | "horizontal" | "both"`](packages/primitives/src/RovingFocus.luau): Navigation axes handled by arrow and D-pad keys: `"vertical"` (default), `"horizontal"`, or `"both"`.
-- [`type Options`](packages/primitives/src/RovingFocus.luau): Configuration for `RovingFocus.new`.
-- [`type RovingFocus`](packages/primitives/src/RovingFocus.luau): Handle returned by `RovingFocus.new` for inspecting and imperatively driving roving focus.
-- [`RovingFocus.new(container: GuiObject?, options: Options): RovingFocus`](packages/primitives/src/RovingFocus.luau): [Client] Creates a roving focus controller bound to optional `container` and `options`.
-
-## FluxPrimitives.Secondary
-
-- [Secondary](packages/primitives/src/Secondary.luau): Secondary interaction handler for right-click (`MouseButton2`), touch long-press, and gamepad `ButtonX` while selected.
-- [`type Options`](packages/primitives/src/Secondary.luau): Configuration for `Secondary.attach`.
-- [`Secondary.attach(target: GuiObject, onSecondary: (position: Vector2) -> (), options: Options?): () -> ()`](packages/primitives/src/Secondary.luau): [Client] Attaches secondary-action listeners (right-click, touch long-press, and gamepad `ButtonX` when selected) to `target` and invokes `onSecondary(position)` when triggered.
 
 ## FluxPrimitives.Swipe
 
@@ -1035,12 +890,13 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 - [TextMeasure](packages/primitives/src/TextMeasure.luau): Cached text measurement via `TextService:GetTextBoundsAsync` with character-width estimation before the async result lands.
 - [`type Options`](packages/primitives/src/TextMeasure.luau): Measurement options controlling font face, text size, wrap width, and rich-text parsing.
+- [`type Entry`](packages/primitives/src/TextMeasure.luau): Per-item text and optional measurement options accepted by `TextMeasure.maxWidth`.
 - [`TextMeasure.guess(text: string, options: Options?): Vector2`](packages/primitives/src/TextMeasure.luau): Estimates `text` bounds synchronously from UTF-8 character count and `options.size` (wrapping at `options.width`) before engine measurement completes.
 - [`TextMeasure.peek(text: string, options: Options?): Vector2?`](packages/primitives/src/TextMeasure.luau): Returns the cached `Vector2` bounds for `text` and `options` if already measured, or `nil` on cache miss.
 - [`TextMeasure.bounds(text: string, options: Options?): Vector2`](packages/primitives/src/TextMeasure.luau): Returns the measured `Vector2` size of `text` via `TextService:GetTextBoundsAsync` and caches the result.
 - [`TextMeasure.node(text: Flux.Reactive<string>, options: Flux.Reactive<Options>?): Flux.Node<Vector2>`](packages/primitives/src/TextMeasure.luau): Creates a reactive `Flux.Node<Vector2>` holding the size of `text`, re-measuring whenever `text`, `options`, or `Flux.Responsive.textSize` changes.
 - [`TextMeasure.width(text: Flux.Reactive<string>, options: Flux.Reactive<Options>?): Flux.Node<number>`](packages/primitives/src/TextMeasure.luau): Creates a reactive `Flux.Node<number>` tracking only the measured pixel width (`X`) of `text`; see `TextMeasure.node`.
-- [`TextMeasure.maxWidth(items: Flux.Reactive<{ string }>, options: Flux.Reactive<Options>?): Flux.Node<number>`](packages/primitives/src/TextMeasure.luau): Creates a reactive `Flux.Node<number>` tracking the widest measured pixel width (`X`) across `items` (returns `0` when empty).
+- [`TextMeasure.maxWidth(items: Flux.Reactive<{ string } | { Entry }>, options: Flux.Reactive<Options>?): Flux.Node<number>`](packages/primitives/src/TextMeasure.luau): Creates a reactive `Flux.Node<number>` tracking the widest measured pixel width (`X`) across `items` (returns `0` when empty).
 - [`TextMeasure.clear()`](packages/primitives/src/TextMeasure.luau): Clears all cached text measurements and destroys pooled `GetTextBoundsParams` instances.
 
 ## FluxPrimitives.Ticker
@@ -1049,59 +905,18 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Stop = () -> ()`](packages/primitives/src/Ticker.luau): Cleanup function returned by `Ticker` subscription methods; disconnects and unregisters the subscriber idempotently.
 - [`Ticker.active: Context<Flux.Node<boolean>?>`](packages/primitives/src/Ticker.luau): [Read Only] Context holding an optional `Flux.Node<boolean>` that gates whether subscriptions created inside it tick.
 - [`Ticker.frame(anchor: Instance?, fn: (step: number, now: number) -> ()): Stop`](packages/primitives/src/Ticker.luau): Calls `fn(step, now)` on `Heartbeat` each frame `anchor` is visible and `Ticker.active` permits (or every frame when `anchor` is `nil`).
-- [`Ticker.render(anchor: Instance?, fn: (step: number, now: number) -> ()): Stop`](packages/primitives/src/Ticker.luau): Calls `fn(step, now)` on `RenderStepped` (falling back to `Heartbeat` on servers) each frame `anchor` is visible and `Ticker.active` permits.
+- [`Ticker.render(anchor: Instance?, fn: (step: number, now: number) -> ()): Stop`](packages/primitives/src/Ticker.luau): Calls `fn(step, now)` on `PreRender` (falling back to `Heartbeat` on servers) each frame `anchor` is visible and `Ticker.active` permits.
 - [`Ticker.every(anchor: Instance?, seconds: number, fn: (now: number) -> ()): Stop`](packages/primitives/src/Ticker.luau): Calls `fn(now)` every `seconds` while `anchor` is visible and `Ticker.active` permits, starting one period after subscription.
 
 ## FluxPrimitives.TouchControls
 
-- [TouchControls](packages/primitives/src/TouchControls.luau): Tracks Roblox's touch controls (`TouchGui`) and on-screen keyboard as screen-pixel rectangles so floating UI can avoid overlapping them.
+- [TouchControls](packages/primitives/src/TouchControls.luau): Tracks Roblox's touch controls (`TouchGui` and Input Action System `InputBinding.UIButton` controls) and on-screen keyboard as screen-pixel rectangles so floating UI can avoid overlapping them.
 - [`type Area = { left: number, top: number, right: number, bottom: number }`](packages/primitives/src/TouchControls.luau): Screen-pixel bounding rectangle (`left`, `top`, `right`, `bottom` edges).
 - [`TouchControls.origin(root: Instance?): Vector2`](packages/primitives/src/TouchControls.luau): [Client] Returns the pixel offset to add to a `GuiObject.AbsolutePosition` when comparing against `Area` rectangles.
 - [`TouchControls.areasNow(root: Instance?): { Area }`](packages/primitives/src/TouchControls.luau): [Client] Reads active touch control bounding rectangles without allocating Flux nodes.
 - [`TouchControls.keyboardNow(root: Instance?): Area?`](packages/primitives/src/TouchControls.luau): [Client] Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden.
-- [`TouchControls.areas(): Flux.Node<{ Area }>`](packages/primitives/src/TouchControls.luau): [Client] Creates a caller-owned `Flux.Node<{ Area }>` tracking active touch control rectangles, respecting scoped `LayerHost` display overrides.
-- [`TouchControls.keyboard(): Flux.Node<Area?>`](packages/primitives/src/TouchControls.luau): [Client] Creates a caller-owned `Flux.Node<Area?>` tracking the active on-screen keyboard rectangle (or `nil` when closed), respecting scoped `LayerHost` display overrides.
-
-## FluxPrimitives.UserLookup
-
-- [UserLookup](packages/primitives/src/UserLookup.luau): Shared Roblox user account lookup and TTL/LRU cache (`UserId` <-> `Username`, `DisplayName`, `HasVerifiedBadge`).
-- [`type UserInfo`](packages/primitives/src/UserLookup.luau): Normalized Roblox user account metadata returned by `UserLookup` queries.
-- [`type Config`](packages/primitives/src/UserLookup.luau): Cache configuration passed to `UserLookup.configure`.
-- [`type Backend`](packages/primitives/src/UserLookup.luau): Custom lookup backend table accepted by the `"UserLookup"` test seam (`Testing.seam("UserLookup").setBackend`).
-- [`UserLookup.byId(userId: number): UserInfo?`](packages/primitives/src/UserLookup.luau): Resolves user metadata for `userId` from live `Players`, bounded TTL cache, or `UserService`/`Players` async APIs.
-- [`UserLookup.byQuery(query: string): UserInfo?`](packages/primitives/src/UserLookup.luau): Resolves user metadata from a trimmed numeric user ID string or case-insensitive username, yielding on cache miss.
-- [`UserLookup.byIds(userIds: { number }): { [number]: UserInfo }`](packages/primitives/src/UserLookup.luau): [Yields] Resolves user metadata for multiple `userIds` in batches of up to 200 IDs per `UserService:GetUserInfosByUserIdsAsync` call, checking live `Players` and the bounded TTL cache first.
-- [`UserLookup.peek(userId: number): UserInfo?`](packages/primitives/src/UserLookup.luau): Reads `UserInfo` synchronously for `userId` from live `Players` or the active TTL cache, returning `nil` when missing or expired.
-- [`UserLookup.remember(userId: number, info: UserInfo?)`](packages/primitives/src/UserLookup.luau): Stores `info` in the cache with the active TTL (updating its lowercase name index), or evicts `userId` when `info` is `nil`.
-- [`UserLookup.watch(userId: number, callback: () -> ()): () -> ()`](packages/primitives/src/UserLookup.luau): Subscribes `callback` to cache changes for `userId` and returns an unsubscribe function (automatically cleaned up with the caller's scope if present).
-- [`UserLookup.invalidate(userId: number?)`](packages/primitives/src/UserLookup.luau): Evicts `userId` and its cached username mapping, or clears all cached entries when `userId` is `nil`.
-- [`UserLookup.clear()`](packages/primitives/src/UserLookup.luau): Clears all cached user entries and increments the epoch so stale in-flight fetches do not repopulate the cache.
-- [`UserLookup.configure(config: Config)`](packages/primitives/src/UserLookup.luau): Updates cache `ttl` (seconds) and `capacity`, rebuilding bounded caches when capacity changes.
-
-## FluxPrimitives.ValueList
-
-- [ValueList](packages/primitives/src/ValueList.luau): Selection state helpers for controls that hold one string or, with `multiple`, a list of strings (selects, toggle groups, accordions, user pickers).
-- [`type Value = string | { string } | nil`](packages/primitives/src/ValueList.luau): Single selected value, list of selected values, or `nil` when nothing is selected.
-- [`type Options`](packages/primitives/src/ValueList.luau): Configuration for `ValueList.toggle` controlling single vs.
-- [`ValueList.of(value: Value): { string }`](packages/primitives/src/ValueList.luau): Normalizes `value` to a fresh string array: clones tables, wraps a single string in a 1-element array, or returns `{}` for `nil`.
-- [`ValueList.has(value: Value, entry: string): boolean`](packages/primitives/src/ValueList.luau): Returns `true` if `value` equals `entry` or contains `entry` when `value` is a list.
-- [`ValueList.toggle(current: Value, entry: string, options: Options?): Value`](packages/primitives/src/ValueList.luau): Returns `current` with `entry` toggled according to `options`.
-
-## FluxPrimitives.Variants
-
-- [Variants](packages/primitives/src/Variants.luau): Variant style resolver in the style of `cva`: combines a base style, per-axis variant styles (`variant`, `size`, ...), compound rules matching multiple axes, and defaults into frozen style tables or reactive style nodes.
-- [`type Style = { [string]: any }`](packages/primitives/src/Variants.luau): Plain key-value style token map merged and frozen by `Variants`.
-- [`type Compound = { [string]: any }`](packages/primitives/src/Variants.luau): Compound rule matching axis values (a single string or list of strings per axis key) plus a `style` map to merge when all listed axes match.
-- [`type Definition<S = Style, A = { [string]: { [string]: Style } }>`](packages/primitives/src/Variants.luau): Variant table schema passed to `Variants.new` and `VariantTable:extend`.
-- [`type function Selection(axes: type)`](packages/primitives/src/Variants.luau): Luau type function that maps an axes table `A` to a selection table with optional reactive values (`T | Flux.Node<T> | () -> T`) for each axis.
-- [`type Variants<S = Style, Sel = any>`](packages/primitives/src/Variants.luau): Callable variant resolver handle returned by `Variants.new`.
-- [`Variants.new<S, A>(definition: Definition<S, A>): Variants<S, Selection<A>>`](packages/primitives/src/Variants.luau): Builds a callable `Variants` table from `definition` with axes pre-sorted in merge order.
-- [`VariantTable`](packages/primitives/src/Variants.luau): Metatable implementing `Variants` methods and callable resolution. Constructors: `Variants.new`.
-- [`VariantTable:options(axis: string): { string }`](packages/primitives/src/Variants.luau): Returns the sorted list of variant option names defined for `axis` (or an empty table if `axis` has no entries).
-- [`VariantTable:resolve(selection: Picked?): Style`](packages/primitives/src/Variants.luau): Resolves and caches the frozen merged style for `selection`, applying `defaults` for omitted/`nil` axes and matching `compound` entries.
-- [`VariantTable:node(selection: Picked?): Flux.Node<Style>`](packages/primitives/src/Variants.luau): Creates a reactive `Flux.Node<Style>` computed that resolves `selection` whenever its reactive axis values change, suppressing downstream updates when shallow-equal styles are produced.
-- [`VariantTable:extend(definition: Definition): Table`](packages/primitives/src/Variants.luau): Returns a new `Variants` table extending `self` with `definition`.
-- [`VariantTable.__call(self: Table, selection: Picked?): Style`](packages/primitives/src/Variants.luau): Invokes `self:resolve(selection)` so a `Variants` handle can be called directly as a function.
+- [`TouchControls.areas(): Flux.Node<{ Area }>`](packages/primitives/src/TouchControls.luau): [Client] Creates a caller-owned `Flux.Node<{ Area }>` tracking active touch control rectangles.
+- [`TouchControls.keyboard(): Flux.Node<Area?>`](packages/primitives/src/TouchControls.luau): [Client] Creates a caller-owned `Flux.Node<Area?>` tracking the active on-screen keyboard rectangle (or `nil` when closed).
 
 ## FluxPrimitives.Virtualizer
 
@@ -1121,8 +936,11 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 - [Visible](packages/primitives/src/Visible.luau): Event-driven screen visibility queries and reactive nodes for Roblox instances.
 - [`Visible.now(object: Instance, root: Instance?): boolean`](packages/primitives/src/Visible.luau): Returns `true` if `object` is currently visible.
+- [`Visible.clipRect(object: GuiObject, root: Instance?): (Vector2?, Vector2?)`](packages/primitives/src/Visible.luau): Returns the clamped visible `(min, max)` rectangle of `object` in viewport coordinates across every ancestor `ScrollingFrame`, `CanvasGroup`, `ClipsDescendants` container, and enclosing `LayerCollector` up to `root`, or `nil` when `object` is invisible or completely clipped away.
+- [`Visible.inClip(object: GuiObject, point: Vector2, root: Instance?): boolean`](packages/primitives/src/Visible.luau): Returns `true` if `object` is visible and `point` (in viewport coordinates) lies within `Visible.clipRect(object, root)`.
 - [`Visible.onScreen(object: Instance, root: Instance?): boolean`](packages/primitives/src/Visible.luau): Returns `true` if `object` is visible (`Visible.now(object, root?)`) and its clipped rectangle intersects every ancestor `ScrollingFrame`, `CanvasGroup`, and `ClipsDescendants` container up to `root`.
 - [`Visible.new(object: Instance, root: Instance?): Flux.Node<boolean>`](packages/primitives/src/Visible.luau): Creates a reactive `Flux.Node<boolean>` tracking whether `object` is visible (`Visible.now(object, root?)`).
+- [`Visible.clipped(object: GuiObject, root: Instance?): Flux.Node<boolean>`](packages/primitives/src/Visible.luau): Creates a reactive `Flux.Node<boolean>` tracking whether `object` is visible with a non-empty clipped rectangle across ancestor `ClipsDescendants`, `ScrollingFrame`, `CanvasGroup`, and `LayerCollector` bounds up to `root`.
 - [`Visible.once(object: Instance, fn: () -> (), root: Instance?): () -> ()`](packages/primitives/src/Visible.luau): Invokes `fn()` once as soon as `object` is visible (`Visible.now(object, root?)`) — immediately if already visible, or on the first visible transition.
 
 ## FluxPrimitives.WindowManager

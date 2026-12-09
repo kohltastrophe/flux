@@ -114,7 +114,7 @@ offset:snap()
 When created inside a [Scope](/guide/concepts/scopes) (such as a component), a spring's per-frame step registration cleans up automatically when the scope is destroyed. To stop and dispose a spring early, call `spring:Destroy()`.
 
 > [!CAUTION] A Bound Spring Is Not Owned by Its Instance
-> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Position = function() ... end`), whereas a spring passed straight to a property (`Position = Flux.spring(fn)`) only attaches a property binding. Created outside any owner, a spring with a reactive `target`, `frequency`, or `damping` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the spring inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `__CLEAN`.
+> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Position = function() ... end`), whereas a spring passed straight to a property (`Position = Flux.spring(fn)`) only attaches a property binding. Created outside any owner, a spring with a reactive `target`, `frequency`, or `damping` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the spring inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `Flux.clean(...)`.
 
 ```luau
 const _, button = Flux.scope(function(scope)
@@ -122,7 +122,7 @@ const _, button = Flux.scope(function(scope)
 		Size = Flux.spring(function()
 			return if isHovering() then UDim2.fromScale(1.1, 1.1) else UDim2.fromScale(1, 1)
 		end, 3, 0.75),
-		__CLEAN = scope, -- destroying `button` destroys the scope, which owns the spring
+		Flux.clean(scope), -- destroying `button` destroys the scope, which owns the spring
 	}
 end)
 ```
