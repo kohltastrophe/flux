@@ -97,14 +97,18 @@ const Overlay = {}
 const groupContext = Flux.context(nil :: Group?)
 const groupMembers: { [Group]: { Member } } = setmetatable({}, { __mode = "k" }) :: any
 
-const modalSurfaces = Flux.signal({} :: { GuiObject })
+const modalSurfaces = Flux.withOwner(nil, function(): Flux.State<{ GuiObject }>
+	return Flux.signal({} :: { GuiObject })
+end)
 --[[
 Read-only boolean node that is `true` while at least one modal surface is open.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#modalopen)
 ]]
-Overlay.modalOpen = Flux.computed(function(): boolean
-	return #modalSurfaces:get() > 0
+Overlay.modalOpen = Flux.withOwner(nil, function(): Flux.Node<boolean>
+	return Flux.computed(function(): boolean
+		return #modalSurfaces:get() > 0
+	end)
 end) :: Flux.Node<boolean>
 
 --[[
@@ -112,9 +116,11 @@ Read-only node holding the topmost currently open modal `GuiObject`, or `nil` wh
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#foremostmodal)
 ]]
-Overlay.foremostModal = Flux.computed(function(): GuiObject?
-	const surfaces = modalSurfaces:get()
-	return surfaces[#surfaces]
+Overlay.foremostModal = Flux.withOwner(nil, function(): Flux.Node<GuiObject?>
+	return Flux.computed(function(): GuiObject?
+		const surfaces = modalSurfaces:get()
+		return surfaces[#surfaces]
+	end)
 end) :: Flux.Node<GuiObject?>
 
 const floats: { Float } = {}

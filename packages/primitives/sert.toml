@@ -21,12 +21,7 @@ codegen = false
 [coverage]
 min = 90
 include = [
-	"src/Format",
 	"src/Controllable.luau",
-	"src/DateMath.luau",
-	"src/Draft.luau",
-	"src/FrameBudget.luau",
-	"src/Fuzzy.luau",
 	"src/Handles.luau",
 	"src/Hotkeys.luau",
 	"src/InteractHit.luau",
@@ -34,10 +29,9 @@ include = [
 	"src/LookupCache.luau",
 	"src/Overlay.luau",
 	"src/PluginHost.luau",
+	"src/TextMeasure.luau",
 	"src/Ticker.luau",
-	"src/UserLookup.luau",
-	"src/ValueList.luau",
-	"src/Variants.luau",
+	"src/Virtualizer.luau",
 	"src/Testing.luau",
 	"src/init.luau",
 ]

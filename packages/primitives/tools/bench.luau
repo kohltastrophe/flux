@@ -18,12 +18,10 @@ const FluxPrimitives = Helpers.FluxPrimitives
 const Testing = Helpers.Testing
 const sert = Helpers.sert
 
-const Fuzzy = FluxPrimitives.Fuzzy
 const Hotkeys = FluxPrimitives.Hotkeys
 const Input = FluxPrimitives.Input
 const Pressable = FluxPrimitives.Pressable
 const TextMeasure = FluxPrimitives.TextMeasure
-const Variants = FluxPrimitives.Variants
 const Virtualizer = FluxPrimitives.Virtualizer
 
 const InputSeam = Testing.seam("Input")
@@ -43,56 +41,7 @@ end
 
 const function noop() end
 
--- 1 & 2. Fuzzy ranking over 5,000 generated item names ---------------------------------------------------------------
-
-const FUZZY_PREFIXES = {
-	"player",
-	"command",
-	"action",
-	"widget",
-	"setting",
-	"channel",
-	"profile",
-	"message",
-	"toolbar",
-	"window",
-	"dialog",
-	"button",
-	"drawer",
-	"tooltip",
-	"popover",
-	"listbox",
-}
-
-const FUZZY_ITEMS_5K: { string } = table.create(5000)
-for index = 1, 5000 do
-	const prefix = FUZZY_PREFIXES[((index - 1) % #FUZZY_PREFIXES) + 1]
-	FUZZY_ITEMS_5K[index] = `{prefix}_{index}_{string.rep("x", index % 7)}`
-end
-
-sert.bench("fuzzy · rank 5k items (similar=0)", function(b)
-	local count = 0
-	b:iter(function()
-		const ranked = Fuzzy.rank("command_42", FUZZY_ITEMS_5K, { similar = 0 })
-		count = #ranked
-	end)
-	if count == 0 then
-		error("expected matches in fuzzy 5k similar=0 benchmark", 0)
-	end
-end)
-
-sert.bench("fuzzy · rank 5k items (similar=5)", function(b)
-	local count = 0
-	b:iter(function()
-		const ranked = Fuzzy.rank("commnd_42", FUZZY_ITEMS_5K, { similar = 5 })
-		count = #ranked
-	end)
-	if count == 0 then
-		error("expected similar matches in fuzzy 5k similar=5 benchmark", 0)
-	end
-end)
-
--- 3. Hotkeys dispatch across 100 bindings -----------------------------------------------------------------------------
+-- 1. Hotkeys dispatch across 100 bindings -----------------------------------------------------------------------------
 
 const HOTKEY_KEYS = {
 	"A",
@@ -183,98 +132,7 @@ sert.bench("hotkeys · dispatch across 100 bindings", function(b)
 	end
 end)
 
--- 4. Variants multi-axis + compound resolve ---------------------------------------------------------------------------
-
-const VARIANT_DEF = {
-	base = {
-		height = 40,
-		radius = 8,
-		paddingX = 16,
-		container = "surface",
-		content = "onSurface",
-		border = false,
-	},
-	variants = {
-		variant = {
-			filled = { container = "primary", content = "onPrimary" },
-			tonal = { container = "secondaryContainer", content = "onSecondaryContainer" },
-			outlined = { container = false, content = "primary", border = true },
-			text = { container = false, content = "primary" },
-		},
-		size = {
-			sm = { height = 32, paddingX = 12 },
-			md = { height = 40, paddingX = 16 },
-			lg = { height = 48, paddingX = 24 },
-		},
-		tone = {
-			neutral = {},
-			brand = { accent = "primary" },
-			danger = { container = "error", content = "onError" },
-		},
-		density = {
-			comfortable = {},
-			compact = { height = 28, paddingX = 10 },
-		},
-	},
-	compound = {
-		{ variant = "filled", size = "lg", style = { radius = 12 } } :: { [string]: any },
-		{ variant = { "filled", "tonal" }, size = "sm", style = { radius = 6 } } :: { [string]: any },
-		{ variant = "outlined", tone = "danger", style = { border = "error", content = "error" } } :: { [string]: any },
-		{ variant = { "filled", "tonal", "outlined" }, density = "compact", style = { radius = 4 } } :: { [string]: any },
-	},
-	defaults = {
-		variant = "filled",
-		size = "md",
-		tone = "neutral",
-		density = "comfortable",
-	},
-	order = { "variant", "tone", "size", "density" },
-}
-
-sert.bench("variants · resolve repeated calls", function(b)
-	const buttonVariants = Variants.new(VARIANT_DEF)
-	const dynVariant = Flux.signal("filled")
-	local dynSize = "md"
-
-	const staticSelection = { variant = "filled", size = "lg", tone = "brand" }
-	const changingSelections: { any } = {
-		{ variant = "tonal", size = "sm", tone = "neutral", density = "comfortable" },
-		{ variant = "outlined", size = "md", tone = "danger", density = "compact" },
-		{ variant = "text", size = "lg", tone = "brand", density = "comfortable" },
-		{
-			variant = dynVariant,
-			size = function()
-				return dynSize
-			end,
-			tone = "danger",
-			density = "compact",
-		},
-	}
-	const dynVariantNames = { "filled", "tonal", "outlined", "text" }
-	const dynSizeNames = { "sm", "md", "lg" }
-	local step = 0
-	local lastRadius: any = nil
-
-	b:iter(function()
-		step += 1
-		const idx = ((step - 1) % 4) + 1
-		if idx == 4 then
-			dynVariant:set(dynVariantNames[((step // 4) % 4) + 1])
-			dynSize = dynSizeNames[((step // 4) % 3) + 1]
-		end
-		const s1 = buttonVariants:resolve(staticSelection)
-		const s2 = buttonVariants:resolve(changingSelections[idx])
-		lastRadius = s1.radius or s2.radius
-	end)
-
-	dynVariant:Destroy()
-	Testing.reset()
-	if lastRadius == nil then
-		error("expected resolved variant style", 0)
-	end
-end)
-
--- 5. TextMeasure.guess across 500 single-line and multi-line strings --------------------------------------------------
+-- 2. TextMeasure.guess across 500 single-line and multi-line strings --------------------------------------------------
 
 const TEXT_SAMPLES: { string } = table.create(500)
 const TEXT_OPTIONS: { any } = table.create(500)
@@ -315,7 +173,7 @@ sert.bench("textmeasure · guess 500 strings", function(b)
 	end
 end)
 
--- 6. Virtualizer 10k row scroll steps (fixed & variable height over 4-deep hierarchy) ---------------------------------
+-- 3. Virtualizer 10k row scroll steps (fixed & variable height over 4-deep hierarchy) ---------------------------------
 
 const function makeHierarchyNode(parent: any, className: string): any
 	return {

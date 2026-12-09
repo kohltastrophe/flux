@@ -323,3 +323,74 @@ test("ticker · every uses Clock.slot timers (no Heartbeat loop) and pauses/resu
 	stop()
 	expect.eq(Testing.seam("Ticker").count(), 0)
 end)
+
+test("ticker · math.huge early returns noop and render ticks on PreRender", function()
+	Testing.seam("Ticker").reset()
+	const noopStop = Ticker.every(nil, math.huge, function() end)
+	expect.eq(Testing.seam("Ticker").count(), 0, "math.huge returns noop without registering subscriber")
+	noopStop()
+
+	local renderCalls = 0
+	const stopRender = Ticker.render(nil, function()
+		renderCalls += 1
+	end)
+	tick(1 / 60)
+	expect(renderCalls >= 1, "Ticker.render runs on frame step")
+	stopRender()
+	Testing.seam("Ticker").reset()
+end)
+
+ctest("ticker · ClipsDescendants toggle on ancestor pauses and resumes anchored Ticker", function()
+	Testing.seam("Ticker").reset()
+	const gui = Helpers.screen("FluxPrimitives.TickerClipSpec")
+	const parent = Instance.new("Frame")
+	parent.Size = UDim2.fromOffset(50, 50)
+	parent.ClipsDescendants = false
+	parent.Parent = gui
+	const anchor = Instance.new("Frame")
+	anchor.Position = UDim2.fromOffset(100, 100)
+	anchor.Size = UDim2.fromOffset(40, 40)
+	anchor.Parent = parent
+	Helpers.frames(1)
+
+	local hits = 0
+	const stopAnchor = Ticker.frame(anchor, function()
+		hits += 1
+	end)
+	tick(1 / 60)
+	expect.eq(hits, 1, "ticks while parent ClipsDescendants is false")
+
+	parent.ClipsDescendants = true
+	Helpers.frames(1)
+	tick(1 / 60)
+	expect.eq(hits, 1, "enabling ClipsDescendants on ancestor pauses clipped anchor")
+
+	parent.ClipsDescendants = false
+	Helpers.frames(1)
+	tick(1 / 60)
+	expect.eq(hits, 2, "disabling ClipsDescendants resumes anchor")
+
+	stopAnchor()
+	gui:Destroy()
+	Testing.seam("Ticker").reset()
+end)
+
+test("ticker · isolates throwing frame and every callbacks", function()
+	Testing.seam("Ticker").reset()
+	local goodCalls = 0
+	const s1 = Ticker.frame(nil, function()
+		error("frame boom", 0)
+	end)
+	const s2 = Ticker.frame(nil, function()
+		goodCalls += 1
+	end)
+	const s3 = Ticker.every(nil, 0, function()
+		error("every boom", 0)
+	end)
+	tick(1 / 60)
+	expect.eq(goodCalls, 1, "throwing subscriber does not prevent sibling subscriber from ticking")
+	s1()
+	s2()
+	s3()
+	Testing.seam("Ticker").reset()
+end)

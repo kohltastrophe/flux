@@ -257,6 +257,7 @@ export type Partial<T> = Flux.Partial<T>
 export type Pick<T, G> = Flux.Pick<T, G>
 export type Omit<T, G> = Flux.Omit<T, G>
 export type Portal = Flux.Portal
+export type Directive = Flux.Directive
 export type DefaultProp<T> = Flux.DefaultProp<T>
 
 -- Exact type of the `Flux` module table (`typeof(Flux)`), including its `__call` metatable.

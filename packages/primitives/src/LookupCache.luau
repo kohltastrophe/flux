@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Shared lookup cache for asynchronous Roblox queries (user names, catalog prices, favorites): deduplicates concurrent
 in-flight lookups per slot, caches answers by key, and notifies mounted watchers when values change.
@@ -7,11 +8,13 @@ in-flight lookups per slot, caches answers by key, and notifies mounted watchers
 local cache = LookupCache.new() :: LookupCache.Cache<string, boolean>
 local found = cache.once(key, function() return service.get(id) end) -- yields; nil when it errored
 if found ~= nil then cache.set(key, found) end
-Flux.cleanup(cache.watch(key, refresh))
+cache.watch(key, refresh) -- auto-cleaned under active scope
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
+
+const Flux = require("./Flux")
 
 --[[
 Keyed lookup cache handle returned by `LookupCache.new`, with optional LRU eviction that preserves watched, kept, and
@@ -46,8 +49,8 @@ export type Cache<K, V> = {
 	]]
 	read once: <R>(slot: unknown, finder: () -> R) -> R?,
 	--[[
-	Subscribes `callback` to value changes for `key`, pins `key` against LRU eviction while active, and returns an
-	unsubscribe function.
+	Subscribes `callback` to value changes for `key`, pins `key` against LRU eviction while active, registers automatic
+	cleanup with the active Flux scope if present, and returns an idempotent unsubscribe function.
 
 	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
 	]]
@@ -293,7 +296,7 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 			set[callback] = (set[callback] or 0) + 1
 			syncNode(key, false)
 			local active = true
-			return function()
+			const function stop()
 				if not active then
 					return
 				end
@@ -309,6 +312,10 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 				syncNode(key, false)
 				trim()
 			end
+			if Flux.getOwner() ~= nil then
+				Flux.cleanup(stop)
+			end
+			return stop
 		end,
 		keep = function(key: K): () -> ()
 			kept[key] = (kept[key] or 0) + 1

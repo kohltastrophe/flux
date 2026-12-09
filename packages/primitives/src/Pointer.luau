@@ -1,8 +1,9 @@
 --!strict
+--!optimize 2
 --[[
 Low-level pointer gesture follower (`follow`, `isPrimary`, `SLOP`): tracks a mouse or touch press across screen, releases
-`PluginGui` drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore
-on end, object destroy, or owning scope teardown.
+drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore on end,
+object destroy, or owning scope teardown.
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
@@ -10,6 +11,7 @@ on end, object destroy, or owning scope teardown.
 const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
+const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 const Ticker = require("./Ticker")
 
@@ -92,17 +94,21 @@ function Pointer.follow(
 	if Enum ~= nil and (state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel) then
 		if onEnd then
 			const cancelled = state == Enum.UserInputState.Cancel
-			const slot = Flux.Clock.slot()
+			const slot = Flux.withOwner(nil, Flux.Clock.slot)
+			const function stopEarly()
+				stopped = true
+				slot.cancel()
+			end
 			slot.defer(function()
 				if not stopped then
 					stopped = true
 					onEnd(cancelled)
 				end
 			end)
-			return function()
-				stopped = true
-				slot.cancel()
+			if Flux.getOwner() ~= nil then
+				Flux.cleanup(stopEarly)
 			end
+			return stopEarly
 		end
 		return noop
 	end
@@ -112,9 +118,7 @@ function Pointer.follow(
 		or input.UserInputType == Enum.UserInputType.MouseButton2
 	const optionTarget = if options then options.target else nil
 	local target = if optionTarget and input.UserInputType == Enum.UserInputType.Touch then optionTarget else nil
-	const pluginGui: PluginGui? = if optionTarget ~= nil
-		then optionTarget:FindFirstAncestorWhichIsA("PluginGui")
-		else nil
+	const pluginGui: PluginGui? = if optionTarget ~= nil then PluginHost.of(optionTarget) else nil
 	const axis: Flux.Reactive<Axis?>? = if options then options.axis else nil
 	const start = Vector2.new(input.Position.X, input.Position.Y)
 	const held: { ScrollingFrame } = {}
@@ -269,14 +273,14 @@ function Pointer.follow(
 		unwatchPlugin = Flux.withOwner(nil, function()
 			return Input.watchPluginGui(pluginGui)
 		end)
-		focusReleased = Flux.withOwner(nil, function()
-			return Input.onWindowFocusReleased(function(source: PluginGui?)
-				if source == pluginGui then
-					cancel()
-				end
-			end)
-		end)
 	end
+	focusReleased = Flux.withOwner(nil, function()
+		return Input.onWindowFocusReleased(function(source: PluginGui?)
+			if source == pluginGui then
+				cancel()
+			end
+		end)
+	end)
 	if optionTarget ~= nil then
 		const destroySig = (optionTarget :: any).Destroying
 		if destroySig ~= nil then

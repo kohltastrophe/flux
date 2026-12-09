@@ -179,6 +179,18 @@ export type Entry = {
 	active: boolean,
 }
 
+--[[
+Roblox `InputBinding` instance or compatible table accepted by `Hotkeys.fromBinding`, `Hotkeys.formatBinding`, and
+`Hotkeys.applyBinding`.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#inputbindinglike)
+]]
+export type InputBindingLike = InputBinding | {
+	KeyCode: any,
+	PrimaryModifier: any?,
+	SecondaryModifier: any?,
+}
+
 --- @ignore
 type Record = {
 	combos: { Combo },
@@ -448,6 +460,188 @@ function Hotkeys.format(combo: Combo): string
 	end
 	table.insert(parts, combo.key)
 	return table.concat(parts, "+")
+end
+
+const function keyCodesEnum(): any
+	return if Enum ~= nil then Enum.KeyCode else nil
+end
+
+const function lookupKeyCode(keyCodes: any, name: string): EnumItem?
+	if keyCodes == nil then
+		return nil
+	end
+	const ok, item = pcall(function(): any
+		return keyCodes[name]
+	end)
+	if not ok or Flux.Compat.typeof(item) ~= "EnumItem" then
+		return nil
+	end
+	return item
+end
+
+const function readBindingKey(binding: any, field: string): EnumItem?
+	const ok, value = pcall(function(): any
+		return binding[field]
+	end)
+	if not ok or Flux.Compat.typeof(value) ~= "EnumItem" then
+		return nil
+	end
+	const enumType = (value :: any).EnumType
+	if enumType ~= nil and tostring(enumType) ~= "KeyCode" then
+		return nil
+	end
+	const name = value.Name
+	if name == "Unknown" or name == "None" or name == "" then
+		return nil
+	end
+	return value
+end
+
+--[[
+Reads a Roblox `InputBinding` (or compatible table) into a `Combo` record, returning `nil` when unbound or invalid.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#frombinding)
+]]
+function Hotkeys.fromBinding(binding: InputBindingLike?): Combo?
+	if binding == nil then
+		return nil
+	end
+	const keyCode = readBindingKey(binding, "KeyCode")
+	if keyCode == nil then
+		return nil
+	end
+	local ctrl, alt, shift, meta = false, false, false, false
+	const held: { string } = {}
+	for _, field in { "PrimaryModifier", "SecondaryModifier" } do
+		const modifier = readBindingKey(binding, field)
+		if modifier ~= nil then
+			const name = modifier.Name
+			const flag = SELF_MODIFIERS[name]
+			if flag == "ctrl" then
+				ctrl = true
+			elseif flag == "alt" then
+				alt = true
+			elseif flag == "shift" then
+				shift = true
+			elseif flag == "meta" then
+				meta = true
+			else
+				table.insert(held, name)
+			end
+		end
+	end
+	return {
+		key = keyCode.Name,
+		held = held,
+		ctrl = ctrl,
+		shift = shift,
+		alt = alt,
+		meta = meta,
+		mod = false,
+	}
+end
+
+--[[
+Formats a Roblox `InputBinding` (or compatible table) into a canonical `Hotkeys` combo string (for example,
+`"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"`), or `nil` when unbound.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#formatbinding)
+]]
+function Hotkeys.formatBinding(binding: InputBindingLike?): string?
+	const combo = Hotkeys.fromBinding(binding)
+	if combo == nil then
+		return nil
+	end
+	const formatted = Hotkeys.format(combo)
+	return if formatted ~= "" then formatted else nil
+end
+
+--[[
+Writes a `Hotkeys` combo string or `Combo` onto a Roblox `InputBinding` (`KeyCode`, `PrimaryModifier`,
+`SecondaryModifier`), or clears all three to `Enum.KeyCode.Unknown` when `combo` is `nil` or empty. Returns `false`
+without mutating `binding` if `combo` is malformed, uses an invalid key, or requires more than two modifiers.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#applybinding)
+]]
+function Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo)?): boolean
+	if binding == nil then
+		return false
+	end
+	const keyCodes = keyCodesEnum()
+	const unknownKey = lookupKeyCode(keyCodes, "Unknown") or lookupKeyCode(keyCodes, "None")
+	local parsed: Combo
+	if combo == nil then
+		const ok = pcall(function()
+			const target: any = binding
+			target.KeyCode = unknownKey
+			target.PrimaryModifier = unknownKey
+			target.SecondaryModifier = unknownKey
+		end)
+		return ok
+	elseif type(combo) == "string" then
+		const trimmed = string.match(combo, "^%s*(.-)%s*$") or ""
+		if trimmed == "" then
+			const ok = pcall(function()
+				const target: any = binding
+				target.KeyCode = unknownKey
+				target.PrimaryModifier = unknownKey
+				target.SecondaryModifier = unknownKey
+			end)
+			return ok
+		end
+		const okParse, result = pcall(Hotkeys.parse, trimmed)
+		if not okParse then
+			return false
+		end
+		parsed = result
+	elseif type(combo) == "table" then
+		if type(combo.key) ~= "string" or combo.key == "" then
+			return false
+		end
+		parsed = combo
+	else
+		return false
+	end
+	const keyCode = lookupKeyCode(keyCodes, parsed.key)
+	if keyCode == nil or keyCode == unknownKey or keyCode.Name == "Unknown" or keyCode.Name == "None" then
+		return false
+	end
+	const modifierNames: { string } = {}
+	if parsed.ctrl or parsed.mod then
+		table.insert(modifierNames, "LeftControl")
+	end
+	if parsed.alt then
+		table.insert(modifierNames, "LeftAlt")
+	end
+	if parsed.shift then
+		table.insert(modifierNames, "LeftShift")
+	end
+	if parsed.meta then
+		table.insert(modifierNames, "LeftMeta")
+	end
+	if type(parsed.held) == "table" then
+		for _, name in parsed.held do
+			table.insert(modifierNames, name)
+		end
+	end
+	if #modifierNames > 2 then
+		return false
+	end
+	const modifiers: { EnumItem } = {}
+	for _, name in modifierNames do
+		const modKey = lookupKeyCode(keyCodes, name)
+		if modKey == nil or modKey == unknownKey or modKey.Name == "Unknown" or modKey.Name == "None" then
+			return false
+		end
+		table.insert(modifiers, modKey)
+	end
+	const okWrite = pcall(function()
+		const target: any = binding
+		target.KeyCode = keyCode
+		target.PrimaryModifier = modifiers[1] or unknownKey
+		target.SecondaryModifier = modifiers[2] or unknownKey
+	end)
+	return okWrite
 end
 
 --[[

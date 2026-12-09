@@ -208,11 +208,11 @@ test("geometry · scaleOf, track/sync, measure, caller-owned viewport, and viewp
 		"destroying caller node never destroys Flux.Responsive.viewport"
 	)
 
-	expect.eq(Geometry.viewportNow(guiTarget), Vector2.new(800, 600))
+	expect.eq(Geometry.viewportNow(guiTarget), Vector2.new(1920, 1022))
 	const measured = Geometry.measure(guiTarget)
 	expect.eq(measured:get(), Vector2.new(800, 600))
 	const scopedVp = Geometry.viewport(guiTarget)
-	expect.eq(scopedVp:get(), Vector2.new(800, 600))
+	expect.eq(scopedVp:get(), Vector2.new(1920, 1022))
 	scopedVp:Destroy()
 	measured:Destroy()
 
@@ -382,7 +382,10 @@ test(
 		end)
 		const unwatch = Input.watchPluginGui(gui)
 
-		expect.eq(createdQuery, "GuiButton, TextBox, GuiObject[Active = true]")
+		expect.eq(
+			createdQuery,
+			"GuiButton, TextBox, GuiObject[Active = true], GuiObject[InputSink = Activate], GuiObject[InputSink = All]"
+		)
 		expect.eq(createdRoot, gui)
 		expect.eq(mockCol.OnAdded:listeners(), 1)
 		expect.eq(mockCol.OnRemoved:listeners(), 1)
@@ -576,8 +579,8 @@ test("input · PluginGui CreateCollection still binds InputSink descendants via 
 	Testing.reset()
 end)
 
-test("input · chatFocused and onChatFocusChanged drive FocusWithin chat dismissal", function()
-	const FocusWithin = Helpers.FluxPrimitives.FocusWithin
+test("input · chatFocused and onChatFocusChanged drive Focus.within chat dismissal", function()
+	const Focus = Helpers.FluxPrimitives.Focus
 	const events = {}
 	const unsub = Input.onChatFocusChanged(function(focused: boolean)
 		table.insert(events, focused)
@@ -586,7 +589,7 @@ test("input · chatFocused and onChatFocusChanged drive FocusWithin chat dismiss
 	expect.eq(Input.isTyping(), false)
 
 	const region = Helpers.fakeElement(0, 0, 200, 100)
-	const gate = FocusWithin.new(region)
+	const gate = Focus.within(region)
 	gate.set(true)
 	expect.eq(gate.focused:get(), true)
 
@@ -594,7 +597,7 @@ test("input · chatFocused and onChatFocusChanged drive FocusWithin chat dismiss
 	expect.eq(Input.chatFocused:get(), true, "Input.chatFocused updates reactively")
 	expect.eq(Input.isTyping(), true, "Input.isTyping reflects chat focus")
 	expect.eq(events, { true }, "onChatFocusChanged fires on focus")
-	expect.eq(gate.focused:get(), false, "FocusWithin clears focus when Input reports chat focus")
+	expect.eq(gate.focused:get(), false, "Focus.within clears focus when Input reports chat focus")
 
 	InputSeam.setChatFocused(false)
 	expect.eq(Input.chatFocused:get(), false)
@@ -714,8 +717,8 @@ test(
 
 		const unwatch = Input.watchPluginGui(gui)
 
-		-- Passive nested Frame with InputSink = None only probes IsA("GuiObject").
-		const passiveClasses: { string } = {}
+		-- Passive nested Frame with InputSink = None does not bind initially, and watches post-mount InputSink changes.
+		const sinkChanged = Helpers.fakeSignal()
 		const passiveFrame: any = {
 			ClassName = "Frame",
 			Parent = {},
@@ -723,21 +726,24 @@ test(
 			InputSink = Enum.InputSink.None,
 			InputBegan = Helpers.fakeSignal(),
 			InputEnded = Helpers.fakeSignal(),
+			GetPropertyChangedSignal = function(_, prop: string)
+				return if prop == "InputSink" then sinkChanged else Helpers.fakeSignal()
+			end,
 			IsA = function(_, cls: string)
-				table.insert(passiveClasses, cls)
 				return cls == "GuiObject" or cls == "Frame"
+			end,
+			IsDescendantOf = function(_, anc: any)
+				return anc == gui
 			end,
 		}
 		gui.DescendantAdded:Fire(passiveFrame)
 		expect.eq(passiveFrame.InputBegan:listeners(), 0, "passive nested Frame does not bind")
-		expect.eq(
-			passiveClasses,
-			{ "GuiObject" },
-			"narrow DescendantAdded only calls IsA('GuiObject') when activeCollection is active"
-		)
+		expect.eq(sinkChanged:listeners(), 1, "passive nested Frame watches post-mount InputSink mutation")
+		passiveFrame.InputSink = Enum.InputSink.Activate
+		sinkChanged:Fire()
+		expect.eq(passiveFrame.InputBegan:listeners(), 1, "post-mount InputSink mutation binds Frame dynamically")
 
 		-- Nested GuiButton without InputSink is left to activeCollection rather than bound by DescendantAdded.
-		const btnClasses: { string } = {}
 		const nestedBtn: any = {
 			ClassName = "TextButton",
 			Parent = {},
@@ -746,7 +752,6 @@ test(
 			InputBegan = Helpers.fakeSignal(),
 			InputEnded = Helpers.fakeSignal(),
 			IsA = function(_, cls: string)
-				table.insert(btnClasses, cls)
 				return cls == "GuiObject" or cls == "GuiButton" or cls == "TextButton"
 			end,
 		}
@@ -755,11 +760,6 @@ test(
 			nestedBtn.InputBegan:listeners(),
 			0,
 			"DescendantAdded leaves GuiButton without InputSink to activeCollection"
-		)
-		expect.eq(
-			btnClasses,
-			{ "GuiObject" },
-			"DescendantAdded skips GuiButton/TextBox probes when activeCollection is active"
 		)
 		mockCol.OnAdded:Fire(nestedBtn)
 		expect.eq(nestedBtn.InputBegan:listeners(), 1, "activeCollection.OnAdded binds nested GuiButton")
@@ -774,6 +774,9 @@ test(
 			InputEnded = Helpers.fakeSignal(),
 			IsA = function(_, cls: string)
 				return cls == "GuiObject" or cls == "Frame"
+			end,
+			IsDescendantOf = function(_, anc: any)
+				return anc == gui
 			end,
 		}
 		gui.ChildAdded:Fire(directFrame)
@@ -791,8 +794,8 @@ test(
 	end
 )
 
-test("input · focusedTextBoxNow, onUnobserved reset, and RovingFocus withTextBox without observers", function()
-	const RovingFocus = Helpers.FluxPrimitives.RovingFocus
+test("input · focusedTextBoxNow, onUnobserved reset, and Focus.roving withTextBox without observers", function()
+	const Focus = Helpers.FluxPrimitives.Focus
 	const textBoxFocused = Helpers.fakeSignal()
 	const textBoxReleased = Helpers.fakeSignal()
 	local liveBox: any = nil
@@ -820,27 +823,28 @@ test("input · focusedTextBoxNow, onUnobserved reset, and RovingFocus withTextBo
 		}
 	end
 
-	-- RovingFocus with withTextBox = true navigates while a TextBox is focused even with no focusedTextBox observer.
+	-- Focus.roving with withTextBox = true navigates while a TextBox is focused even with no focusedTextBox observer
+	-- and even when Roblox marks the event gameProcessedEvent = true.
 	const items: { any } = { { Name = "a" }, { Name = "b" }, { Name = "c" } }
 	const function getItems()
 		return items
 	end
-	const rovingAllow = RovingFocus.new(nil, {
+	const rovingAllow = Focus.roving(nil, {
 		items = getItems,
 		withTextBox = true,
 	})
 	Flux.flush()
 	rovingAllow.setActive(items[1])
-	InputSeam.dispatchBegan(downKey())
+	InputSeam.dispatchBegan(downKey(), true)
 	expect.eq(
 		rovingAllow.active:get(),
 		items[2],
-		"withTextBox = true moves focus even when focusedTextBox is unobserved"
+		"withTextBox = true moves focus even when focusedTextBox is unobserved and processed = true"
 	)
 	rovingAllow:Destroy()
 
-	-- RovingFocus with withTextBox = false still blocks navigation while a TextBox is focused.
-	const rovingBlock = RovingFocus.new(nil, {
+	-- Focus.roving with withTextBox = false still blocks navigation while a TextBox is focused.
+	const rovingBlock = Focus.roving(nil, {
 		items = getItems,
 		withTextBox = false,
 	})
@@ -853,7 +857,7 @@ test("input · focusedTextBoxNow, onUnobserved reset, and RovingFocus withTextBo
 	-- Chat focus (no TextBox focused, isTyping() == true) blocks navigation even with withTextBox = true.
 	liveBox = nil
 	InputSeam.setChatFocused(true)
-	const rovingChat = RovingFocus.new(nil, {
+	const rovingChat = Focus.roving(nil, {
 		items = getItems,
 		withTextBox = true,
 	})

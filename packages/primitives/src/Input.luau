@@ -401,7 +401,9 @@ const function shouldBindPluginDescendant(descendant: Instance, pluginGui: Plugi
 	return not okCls or cls == nil
 end
 
-const PLUGIN_INTERACTIVE_QUERY = "GuiButton, TextBox, GuiObject[Active = true]"
+const PLUGIN_INTERACTIVE_QUERY_BASE = "GuiButton, TextBox, GuiObject[Active = true]"
+const PLUGIN_INTERACTIVE_QUERY =
+	"GuiButton, TextBox, GuiObject[Active = true], GuiObject[InputSink = Activate], GuiObject[InputSink = All]"
 
 const function isInsidePluginGui(descendant: Instance, pluginGui: PluginGui): boolean
 	const okFn, isDescendantOf = readProp(descendant, "IsDescendantOf")
@@ -429,7 +431,11 @@ const function createPluginCollection(pluginGui: PluginGui): any
 		const okCreate, createFn = readProp(collectionSvc, "CreateCollection")
 		if okCreate and type(createFn) == "function" then
 			const okCol, col = pcall(createFn, collectionSvc, PLUGIN_INTERACTIVE_QUERY, pluginGui)
-			return if okCol then col else nil
+			if okCol and col ~= nil then
+				return col
+			end
+			const okBase, baseCol = pcall(createFn, collectionSvc, PLUGIN_INTERACTIVE_QUERY_BASE, pluginGui)
+			return if okBase then baseCol else nil
 		end
 	end
 	return nil
@@ -440,6 +446,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 	const childBound: { [Instance]: boolean } = {}
 	const childBegan: { [Instance]: any } = {}
 	const childEnded: { [Instance]: any } = {}
+	const childSinkConn: { [Instance]: any } = {}
 	local activeGui: PluginGui? = nil
 	local activeCollection: any = nil
 
@@ -458,9 +465,13 @@ const function watchPluginInstance(root: Instance): () -> ()
 				ec:Disconnect()
 			end
 		end
+		for _, sc in childSinkConn do
+			sc:Disconnect()
+		end
 		table.clear(childBound)
 		table.clear(childBegan)
 		table.clear(childEnded)
+		table.clear(childSinkConn)
 		if activeCollection ~= nil then
 			const col = activeCollection
 			activeCollection = nil
@@ -588,6 +599,54 @@ const function watchPluginInstance(root: Instance): () -> ()
 					end
 				end
 			end
+			const function unwatchInputSink(descendant: Instance)
+				const sc = childSinkConn[descendant]
+				if sc ~= nil then
+					childSinkConn[descendant] = nil
+					sc:Disconnect()
+				end
+			end
+			const function watchInputSink(descendant: Instance)
+				if SINK_NONE == nil or childSinkConn[descendant] ~= nil or not isGuiObject(descendant) then
+					return
+				end
+				const d: any = descendant
+				if game ~= nil and typeof(descendant) == "Instance" then
+					if descendant:IsA("GuiButton") or descendant:IsA("TextBox") then
+						return
+					end
+				else
+					const dIsA = d.IsA
+					if type(dIsA) == "function" then
+						const okBtn, isBtn = pcall(dIsA, d, "GuiButton")
+						if okBtn and isBtn == true then
+							return
+						end
+						const okBox, isBox = pcall(dIsA, d, "TextBox")
+						if okBox and isBox == true then
+							return
+						end
+					end
+				end
+				const okGetSig, getSig = readProp(d, "GetPropertyChangedSignal")
+				if not (okGetSig and type(getSig) == "function") then
+					return
+				end
+				const okSig, sig = pcall(getSig, d, "InputSink")
+				if not (okSig and sig ~= nil) then
+					return
+				end
+				childSinkConn[descendant] = sig:Connect(function()
+					if not isInsidePluginGui(descendant, pluginGui) then
+						unwatchInputSink(descendant)
+						detachDescendant(descendant)
+					elseif shouldBindPluginDescendant(descendant, pluginGui) then
+						attachDescendant(descendant)
+					else
+						detachDescendant(descendant)
+					end
+				end)
+			end
 			const getDesc: any = (pluginGui :: any).GetDescendants
 			const getChildren: any = (pluginGui :: any).GetChildren
 			const descendants: { Instance } = if type(getDesc) == "function"
@@ -595,13 +654,15 @@ const function watchPluginInstance(root: Instance): () -> ()
 				elseif type(getChildren) == "function" then (getChildren :: (any) -> { Instance })(pluginGui)
 				else {}
 			for i = 1, #descendants do
-				attachDescendant(descendants[i])
+				const descendant = descendants[i]
+				attachDescendant(descendant)
+				watchInputSink(descendant)
 			end
 			const function handleCollectionRemoved(descendant: Instance)
-				if
-					not isInsidePluginGui(descendant, pluginGui)
-					or not shouldBindPluginDescendant(descendant, pluginGui)
-				then
+				if not isInsidePluginGui(descendant, pluginGui) then
+					unwatchInputSink(descendant)
+					detachDescendant(descendant)
+				elseif not shouldBindPluginDescendant(descendant, pluginGui) then
 					detachDescendant(descendant)
 				end
 			end
@@ -610,11 +671,21 @@ const function watchPluginInstance(root: Instance): () -> ()
 				if not childBound[child] and isGuiObject(child) then
 					bindChild(child)
 				end
+				watchInputSink(child)
 			end
 			const function attachInputSinkDescendant(descendant: Instance)
 				if not childBound[descendant] and isGuiObject(descendant) and hasActiveInputSink(descendant) then
 					bindChild(descendant)
 				end
+				watchInputSink(descendant)
+			end
+			const function attachFallbackDescendant(descendant: Instance)
+				attachDescendant(descendant)
+				watchInputSink(descendant)
+			end
+			const function removeDescendant(descendant: Instance)
+				unwatchInputSink(descendant)
+				detachDescendant(descendant)
 			end
 			const hasDescendantAdded = (pluginGui :: any).DescendantAdded ~= nil
 			const hasDescendantRemoving = (pluginGui :: any).DescendantRemoving ~= nil
@@ -622,10 +693,10 @@ const function watchPluginInstance(root: Instance): () -> ()
 			const hasChildRemoved = (pluginGui :: any).ChildRemoved ~= nil
 			if hasDescendantAdded then
 				conns[#conns + 1] = pluginGui.DescendantAdded:Connect(
-					if activeCollection ~= nil then attachInputSinkDescendant else attachDescendant
+					if activeCollection ~= nil then attachInputSinkDescendant else attachFallbackDescendant
 				)
 				if hasDescendantRemoving then
-					conns[#conns + 1] = pluginGui.DescendantRemoving:Connect(detachDescendant)
+					conns[#conns + 1] = pluginGui.DescendantRemoving:Connect(removeDescendant)
 				end
 			end
 			if hasChildAdded and (activeCollection ~= nil or not hasDescendantAdded) then
@@ -634,18 +705,16 @@ const function watchPluginInstance(root: Instance): () -> ()
 			if hasChildRemoved then
 				if activeCollection ~= nil or hasDescendantRemoving then
 					conns[#conns + 1] = pluginGui.ChildRemoved:Connect(function(child: Instance)
-						if
-							childBound[child]
-							and (
-								not isInsidePluginGui(child, pluginGui)
-								or not shouldBindPluginDescendant(child, pluginGui)
-							)
-						then
+						const inside = isInsidePluginGui(child, pluginGui)
+						if not inside then
+							unwatchInputSink(child)
+						end
+						if childBound[child] and (not inside or not shouldBindPluginDescendant(child, pluginGui)) then
 							detachDescendant(child)
 						end
 					end)
 				else
-					conns[#conns + 1] = pluginGui.ChildRemoved:Connect(detachDescendant)
+					conns[#conns + 1] = pluginGui.ChildRemoved:Connect(removeDescendant)
 				end
 			end
 		else
@@ -694,17 +763,23 @@ const function syncListeners()
 		const uis = getUIS()
 		if uis ~= nil then
 			if #beganListeners.items > 0 and uisBeganConn == nil then
-				uisBeganConn = uis.InputBegan:Connect(function(input: InputObject, processed: boolean)
-					dispatchBegan(input, processed, nil)
-				end)
+				const sig = uis.InputBegan
+				if sig ~= nil then
+					uisBeganConn = sig:Connect(function(input: InputObject, processed: boolean)
+						dispatchBegan(input, processed, nil)
+					end)
+				end
 			elseif #beganListeners.items == 0 and uisBeganConn ~= nil then
 				uisBeganConn:Disconnect()
 				uisBeganConn = nil
 			end
 			if #endedListeners.items > 0 and uisEndedConn == nil then
-				uisEndedConn = uis.InputEnded:Connect(function(input: InputObject, processed: boolean)
-					dispatchEnded(input, processed, nil)
-				end)
+				const sig = uis.InputEnded
+				if sig ~= nil then
+					uisEndedConn = sig:Connect(function(input: InputObject, processed: boolean)
+						dispatchEnded(input, processed, nil)
+					end)
+				end
 			elseif #endedListeners.items == 0 and uisEndedConn ~= nil then
 				uisEndedConn:Disconnect()
 				uisEndedConn = nil

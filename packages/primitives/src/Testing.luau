@@ -12,6 +12,33 @@ Testing.seam("Drag").gesture(drag, from, to, true)               -- anything els
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
 
+const Flux = require("./Flux")
+
+--[[
+Edge inset distances in pixels (`left`, `top`, `right`, `bottom`) used by `DisplayOverride`.
+
+[Open Documentation](https://flux.kohl.gg/api/Testing#displayedges)
+]]
+export type DisplayEdges = { left: number, top: number, right: number, bottom: number }
+
+--[[
+Virtual screen and safe-area metrics supplied under custom roots in tests via `Testing.provideDisplay`.
+
+[Open Documentation](https://flux.kohl.gg/api/Testing#displayoverride)
+]]
+export type DisplayOverride = {
+	-- Virtual topbar free rect relative to the display surface.
+	topbar: Rect?,
+	-- Topbar height in pixels reserved when `CoreUISafeInsets` is active.
+	topbarHeight: number?,
+	-- Safe-area edge insets applied to non-modal hosts.
+	safe: DisplayEdges?,
+	-- Simulated mobile touch-control bounding edges.
+	touchAreas: { DisplayEdges }?,
+	-- Simulated on-screen keyboard bounding edges.
+	keyboard: DisplayEdges?,
+}
+
 --[[
 Table of test seams registered by a module. `reset` clears module-level caches; remaining fields are module-specific helpers.
 
@@ -25,9 +52,46 @@ export type Seams = {
 
 const order: { string } = {}
 const registry: { [string]: Seams } = {}
+const DisplayContext: Flux.Context<Flux.Reactive<DisplayOverride?>?> =
+	Flux.context(nil :: Flux.Reactive<DisplayOverride?>?)
 local trackingEnabled = false
 
 const Testing = {}
+
+--[[
+Provides virtual `display` metrics while calling `fn(...)`, then restores the previous display context. Test-only seam
+consumed by `LayerHost` and `TouchControls`.
+
+[Open Documentation](https://flux.kohl.gg/api/Testing#providedisplay)
+]]
+function Testing.provideDisplay<R..., A...>(display: Flux.Reactive<DisplayOverride?>, fn: (A...) -> R..., ...: A...): R...
+	if select("#", ...) == 0 then
+		return DisplayContext:provide(display, fn :: () -> R...)
+	end
+	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
+	return DisplayContext:provide(display, function(): R...
+		return (fn :: any)(table.unpack(args, 1, args.n))
+	end)
+end
+
+--[[
+Returns the reactive `DisplayOverride` source from the active test display context, or `nil` when unset.
+
+[Open Documentation](https://flux.kohl.gg/api/Testing#currentdisplaysource)
+]]
+function Testing.currentDisplaySource(): Flux.Reactive<DisplayOverride?>?
+	return DisplayContext:get()
+end
+
+--[[
+Reads and returns the current `DisplayOverride` value from the active test display context, or `nil` when unset.
+
+[Open Documentation](https://flux.kohl.gg/api/Testing#currentdisplay)
+]]
+function Testing.currentDisplay(): DisplayOverride?
+	const source = DisplayContext:get()
+	return if source ~= nil then Flux.read(source) else nil
+end
 
 --[[
 Enables or disables opt-in live-handle tracking across primitive modules (disabled by default in production).

@@ -152,3 +152,20 @@ test("instance handles · onDestroying isolates throwing callbacks so remaining 
 	obj:Destroy()
 	expect.eq(secondRan, 1, "remaining onDestroying callback still executes after another throws")
 end)
+
+test("handles · falls back cleanly to :Connect when Destroying.Once is nil", function()
+	const h = Handles.new()
+	local connectCb: (() -> ())? = nil
+	const connectObj: any = {
+		Destroying = {
+			Connect = function(_, fn)
+				connectCb = fn
+				return { Disconnect = function() end }
+			end,
+		},
+	}
+	h[connectObj] = "tag"
+	expect.eq(h[connectObj], "tag");
+	(connectCb :: () -> ())()
+	expect.eq(h[connectObj], nil, "Handles falls back cleanly to :Connect when .Once is nil")
+end)

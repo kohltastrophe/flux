@@ -1,6 +1,6 @@
 # FluxPrimitives
 
-Headless UI primitives, shared Roblox coordinators, and text formatters for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+) in `--!strict` Luau.
+Headless UI primitives and shared Roblox coordinators for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+) in `--!strict` Luau.
 
 Use it directly to build custom game HUDs and Studio plugins without design-system styling, or pair it with a higher-level UI library so dialogs, menus, windows, hotkeys, and touch-safe layers coordinate globally. All stateful handles unify on `:Destroy()` (`Flux.Cleanable`).
 
@@ -45,9 +45,9 @@ end, gui)
 
 ## Modules
 
-- **Core re-export and coordinators:** `Flux` (package resolution shim for Roblox `Core` child, pesde `roblox_packages`, Wally/Rojo sibling, and standalone Luau `@flux`, re-exporting core types), `LayerHost` portals (`base` through `drag` Z-order tiers), `WindowManager`, `DismissableLayer`, `Overlay` modal and float coordination, `FocusScope` (`FocusScope.new`), `CoreGui` (`hide({ resetButton = true })`), `TouchControls`, `Hotkeys`, `Secondary`, `Ticker`, and `UserLookup`.
-- **Interaction, pointer, and layout:** `Pressable` (with ambient `Pressable.provide` config), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `FocusWithin`, `RovingFocus` (`RovingFocus.new`), `Popper`, `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) rows, `rowSize` for variable heights), `Visible`, and `TextMeasure`.
-- **Headless state, handles, and formatters:** `Variants` (`Variants.new`), `Controllable`, `Draft`, `DateMath`, `Fuzzy`, `Handles`, `LookupCache`, `FrameBudget`, `ValueList`, and `Format` (`Duration`, `Number`, `Relative`, `Rich`, `TimeOfDay`).
+- **Core re-export and coordinators:** `Flux` (package resolution shim for Roblox `Core` child, pesde `roblox_packages`, Wally/Rojo sibling, and standalone Luau `@flux`, re-exporting core types), `LayerHost` portals (`base` through `drag` Z-order tiers), `WindowManager`, `DismissableLayer`, `Overlay` modal and float coordination, `Focus` (`scope`, `within`, `roving`, `blankSelectionImage`), `CoreGui` (`hide({ resetButton = true })`, `TextChatService` chat hiding), `TouchControls`, `Hotkeys` (with `InputBinding` bridge helpers), and `Ticker`.
+- **Interaction, pointer, and layout:** `Pressable` (with `Pressable.secondary`, lazy `hitArea`, and ambient `Pressable.provide` config), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `Popper` (with lazy `anchorVisible`), `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) rows, `rowSize` for variable heights, `maxPool`), `Visible` (`new`, `now`, `onScreen`, `clipRect`, `inClip`, `clipped`, `once`), and `TextMeasure` (`bounds`, `guess`, `peek`, `node`, `width`, `maxWidth`, `clear`).
+- **Headless state and handles:** `Controllable` (`value`, `field`, `open`, `draft`, `list`), `Handles`, and `LookupCache`.
 
 See the [`FluxPrimitives` API reference](https://flux.kohl.gg/api/FluxPrimitives) for full module exports, options, and types.
 

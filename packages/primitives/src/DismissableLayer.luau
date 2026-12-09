@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Dismisses a floating element on a press outside it, on Escape, or on gamepad B. Layers stack per surface
 (`PluginGui` vs main screen): only the topmost layer in that stack responds, so a menu inside a dialog closes before
@@ -15,8 +16,8 @@ DismissableLayer.new(drawer, { onDismiss = close, passThrough = false, focus = t
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
 
-const FocusScope = require("./FocusScope")
 const Flux = require("./Flux")
+const Focus = require("./Focus")
 const Input = require("./Input")
 const Interact = require("./Interact")
 const LayerHost = require("./LayerHost")
@@ -26,6 +27,7 @@ const Visible = require("./Visible")
 
 const Enum = Flux.Compat.Enum
 const UDim2 = Flux.Compat.UDim2
+const Vector2 = Flux.Compat.Vector2
 
 --[[
 Trigger reason passed to `options.onDismiss` (`"outside"` or `"escape"`).
@@ -35,11 +37,11 @@ Trigger reason passed to `options.onDismiss` (`"outside"` or `"escape"`).
 export type Reason = "outside" | "escape"
 
 --[[
-Extended `FocusScope.Options` accepted by `DismissableLayer.new` when managing gamepad selection.
+Extended `Focus.ScopeOptions` accepted by `DismissableLayer.new` when managing gamepad selection.
 
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#focus)
 ]]
-export type Focus = FocusScope.Options & {
+export type Focus = Focus.ScopeOptions & {
 	-- Selection enters only while `ready` is `true`, and re-enters if selection drifted out during a gap.
 	ready: Flux.Reactive<boolean>?,
 }
@@ -97,12 +99,14 @@ const function writeZIndex(gui: any, value: number)
 	gui.ZIndex = value
 end
 
-const PRESS_TYPES: { [any]: boolean } = {
-	[Enum.UserInputType.MouseButton1] = true,
-	[Enum.UserInputType.MouseButton2] = true,
-	[Enum.UserInputType.MouseButton3] = true,
-	[Enum.UserInputType.Touch] = true,
-}
+const PRESS_TYPES: { [any]: boolean } = if Enum ~= nil and Enum.UserInputType ~= nil
+	then {
+		[Enum.UserInputType.MouseButton1] = true,
+		[Enum.UserInputType.MouseButton2] = true,
+		[Enum.UserInputType.MouseButton3] = true,
+		[Enum.UserInputType.Touch] = true,
+	}
+	else {}
 
 const DismissableLayer = {}
 
@@ -110,6 +114,7 @@ const DismissableLayer = {}
 type Entry = {
 	element: GuiObject,
 	options: Options,
+	onDismiss: (reason: Reason) -> (),
 	active: Flux.State<boolean>,
 	stackKey: any,
 	destroy: () -> (),
@@ -120,6 +125,7 @@ local totalEntries = 0
 local inputStop: (() -> ())? = nil
 local focusLostStop: (() -> ())? = nil
 local casBound = false
+local lastDismissInput: InputObject? = nil
 
 const pluginGuiOf = PluginHost.of
 
@@ -141,23 +147,15 @@ const function refreshActive(list: { Entry }?)
 	end
 end
 
-const function pointInObject(x: number, y: number, object: GuiObject): boolean
-	if IS_ROBLOX and typeof(object) == "Instance" then
-		return Interact.pointIn(x, y, object)
-	end
-	const position = object.AbsolutePosition
-	const size = object.AbsoluteSize
-	return x >= position.X and x <= position.X + size.X and y >= position.Y and y <= position.Y + size.Y
-end
-
-const EMPTY_INSIDE: { GuiBase2d } = table.freeze({} :: { GuiBase2d })
+const EMPTY_INSIDE: { GuiObject } = table.freeze({} :: { GuiObject })
 
 const function isInside(entry: Entry, x: number, y: number): boolean
-	if pointInObject(x, y, entry.element) then
+	const point = Vector2.new(x, y)
+	if Visible.inClip(entry.element, point) then
 		return true
 	end
 	for _, object in entry.options.inside or EMPTY_INSIDE do
-		if Visible.now(object) and Interact.isViewport2D(object) and pointInObject(x, y, object) then
+		if Interact.isViewport2D(object) and Visible.inClip(object, point) then
 			return true
 		end
 	end
@@ -182,7 +180,11 @@ const function handleContextAction(
 	then
 		return Enum.ContextActionResult.Pass
 	end
-	entry.options.onDismiss("escape")
+	if input ~= nil and input == lastDismissInput then
+		return Enum.ContextActionResult.Sink
+	end
+	lastDismissInput = input
+	entry.onDismiss("escape")
 	return Enum.ContextActionResult.Sink
 end
 
@@ -206,11 +208,11 @@ const function syncGlobalListeners()
 						end
 						const position = input.Position
 						if not isInside(entry, position.X, position.Y) then
-							entry.options.onDismiss("outside")
+							entry.onDismiss("outside")
 						end
-					elseif source ~= nil then
+					else
 						const escape = entry.options.escape
-						if escape ~= false and Visible.now(entry.element) then
+						if escape ~= false and Visible.now(entry.element) and input ~= lastDismissInput then
 							const keyCode = input.KeyCode
 							const kind = input.UserInputType
 							const isEsc = kind == Enum.UserInputType.Keyboard and keyCode == Enum.KeyCode.Escape
@@ -219,7 +221,8 @@ const function syncGlobalListeners()
 								and string.sub(kind.Name, 1, 7) == "Gamepad"
 							const isButtonB = isGamepad and keyCode == Enum.KeyCode.ButtonB
 							if (isEsc and escape ~= "gamepad") or isButtonB then
-								entry.options.onDismiss("escape")
+								lastDismissInput = input
+								entry.onDismiss("escape")
 							end
 						end
 					end
@@ -234,12 +237,13 @@ const function syncGlobalListeners()
 					end
 					const entry = top(stacks[source])
 					if entry ~= nil and entry.options.outsidePress ~= false then
-						entry.options.onDismiss("outside")
+						entry.onDismiss("outside")
 					end
 				end)
 			end)
 		end
 	else
+		lastDismissInput = nil
 		if inputStop ~= nil then
 			const stop = inputStop
 			inputStop = nil
@@ -393,13 +397,13 @@ const function catch(branch: GuiObject, layer: Instance): (Frame, Flux.Scope)
 				end)
 			end
 			const hostParent: Instance = if hasLayout
-				then Flux.new "Folder" {
+				then Flux.new("Folder")({
 					Name = "FluxPrimitives.DismissCatcherHost",
 					Parent = layer,
-				}
+				})
 				else layer
 			const zIndex = Flux.property(branch, "ZIndex")
-			const catcherFrame = Flux.new "Frame" {
+			const catcherFrame = Flux.new("Frame")({
 				Name = "DismissCatcher",
 				Size = UDim2.fromScale(1, 1),
 				BackgroundTransparency = 1,
@@ -409,7 +413,7 @@ const function catch(branch: GuiObject, layer: Instance): (Frame, Flux.Scope)
 				ZIndex = function(): number
 					return zIndex:get() - 1
 				end,
-			} :: Frame
+			}) :: Frame
 			if SINK_ALL ~= nil then
 				pcall(writeInputSink, catcherFrame, SINK_ALL)
 			end
@@ -423,7 +427,7 @@ end
 -- The focus scope `focus` asks for, moving selection in once the element shows (and is `ready`); returns what ends it.
 const function hold(element: GuiObject, focus: boolean | Focus): () -> ()
 	const given: Focus = if type(focus) == "table" then focus else {}
-	const scope = FocusScope.new(element, {
+	const scope = Focus.scope(element, {
 		initial = given.initial,
 		autoFocus = false,
 		restore = given.restore,
@@ -481,11 +485,12 @@ end
 
 --[[
 Registers `element` onto its surface dismiss stack, managing outside-press, Escape/ButtonB dismissal, optional
-pointer-blocking catchers, and optional `FocusScope`.
+pointer-blocking catchers, and optional `Focus.scope`.
 
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#new)
 ]]
 function DismissableLayer.new(element: GuiObject, options: Options): Layer
+	const onDismiss = Flux.bindContext(options.onDismiss)
 	local destroyed = false
 	local catcher: Frame? = nil
 	local catcherScope: Flux.Scope? = nil
@@ -511,6 +516,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 	const entry: Entry = {
 		element = element,
 		options = options,
+		onDismiss = onDismiss,
 		active = Flux.signal(false),
 		stackKey = stackKeyOf(element),
 		destroy = function() end,
@@ -624,7 +630,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		active = entry.active,
 		dismiss = function()
 			if not destroyed then
-				options.onDismiss("escape")
+				onDismiss("escape")
 			end
 		end,
 		Destroy = destroy,
@@ -651,7 +657,7 @@ function DismissableLayer.dismissTop(pluginGui: PluginGui?): boolean
 	const list = stacks[pluginGui or MAIN_STACK]
 	const topmost = top(list)
 	if topmost ~= nil then
-		topmost.options.onDismiss("escape")
+		topmost.onDismiss("escape")
 		return true
 	end
 	return false
@@ -669,6 +675,7 @@ const function reset()
 	end
 	table.clear(stacks)
 	totalEntries = 0
+	lastDismissInput = nil
 	syncGlobalListeners()
 end
 

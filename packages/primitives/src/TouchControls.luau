@@ -1,8 +1,7 @@
 --!strict
 --[[
-Tracks Roblox's touch controls (`TouchGui`) and on-screen keyboard as screen-pixel rectangles so floating UI can
-avoid overlapping them. Under a custom `LayerHost.root`, scoped `LayerHost.provide(..., { display = ... })` overrides
-`touchAreas` and `keyboard` in the root's pixel space.
+Tracks Roblox's touch controls (`TouchGui` and Input Action System `InputBinding.UIButton` controls) and on-screen
+keyboard as screen-pixel rectangles so floating UI can avoid overlapping them.
 
 ```luau
 local areas = TouchControls.areas() -- caller-owned node of { Area }, in screen pixels
@@ -15,7 +14,9 @@ local keyboard = TouchControls.keyboard() -- caller-owned node of Area?, while t
 const Flux = require("./Flux")
 const LayerHost = require("./LayerHost")
 const Testing = require("./Testing")
+const Visible = require("./Visible")
 
+const Enum = Flux.Compat.Enum
 const Vector2 = Flux.Compat.Vector2
 
 --[[
@@ -56,13 +57,18 @@ const function sameAreas(a: { Area }, b: { Area }): boolean
 	return true
 end
 
-const version = Flux.signal(0)
+const version = Flux.withOwner(nil, function(): Flux.State<number>
+	return Flux.signal(0)
+end)
 local watching = false
 local waitingPlayer: Player? = nil
 local touchGui: ScreenGui? = nil
 const guiConns: { RBXScriptConnection } = {}
 const descendantConns: { [Instance]: { RBXScriptConnection } } = {}
 const playerGuiConns: { RBXScriptConnection } = {}
+const bindingConns: { [Instance]: { RBXScriptConnection } } = {}
+const bindingButtonConns: { [Instance]: { RBXScriptConnection } } = {}
+const trackedBindings: { [Instance]: true } = {}
 local waitConn: RBXScriptConnection? = nil
 
 const function bump()
@@ -92,6 +98,157 @@ const function clearTouchGuiConns()
 		end
 		descendantConns[instance] = nil
 	end
+end
+
+const function clearBindingButton(binding: Instance)
+	const list = bindingButtonConns[binding]
+	if list ~= nil then
+		bindingButtonConns[binding] = nil
+		for _, conn in list do
+			conn:Disconnect()
+		end
+	end
+end
+
+const function clearBinding(binding: Instance)
+	trackedBindings[binding] = nil
+	clearBindingButton(binding)
+	const list = bindingConns[binding]
+	if list ~= nil then
+		bindingConns[binding] = nil
+		for _, conn in list do
+			conn:Disconnect()
+		end
+	end
+end
+
+const function clearAllBindings()
+	for binding in table.clone(trackedBindings) do
+		clearBinding(binding)
+	end
+	table.clear(trackedBindings)
+end
+
+const function readBindingUIButton(binding: Instance): GuiButton?
+	const ok, button = pcall(function(): any
+		return (binding :: any).UIButton
+	end)
+	if ok and button ~= nil and typeof(button) == "Instance" and (button :: Instance):IsA("GuiButton") then
+		return button :: GuiButton
+	end
+	return nil
+end
+
+const function isBindingActive(binding: Instance): boolean
+	const parent = binding.Parent
+	if parent ~= nil and parent:IsA("InputAction") and not (parent :: any).Enabled then
+		return false
+	end
+	const context = binding:FindFirstAncestorOfClass("InputContext")
+	if context ~= nil and not (context :: any).Enabled then
+		return false
+	end
+	return true
+end
+
+const function watchBindingButton(binding: Instance)
+	clearBindingButton(binding)
+	const button = readBindingUIButton(binding)
+	if button == nil then
+		return
+	end
+	const list: { RBXScriptConnection } = {
+		button:GetPropertyChangedSignal("Visible"):Connect(bump),
+		button:GetPropertyChangedSignal("AbsolutePosition"):Connect(bump),
+		button:GetPropertyChangedSignal("AbsoluteSize"):Connect(bump),
+	}
+	const collector = button:FindFirstAncestorWhichIsA("LayerCollector")
+	if collector ~= nil then
+		table.insert(list, collector:GetPropertyChangedSignal("Enabled"):Connect(bump))
+	end
+	table.insert(
+		list,
+		button.AncestryChanged:Connect(function()
+			if trackedBindings[binding] ~= nil then
+				watchBindingButton(binding)
+				bump()
+			end
+		end)
+	)
+	bindingButtonConns[binding] = list
+end
+
+local followBinding: (instance: Instance) -> ()
+followBinding = function(instance: Instance)
+	if not instance:IsA("InputBinding") or trackedBindings[instance] ~= nil then
+		return
+	end
+	trackedBindings[instance] = true
+	const list: { RBXScriptConnection } = {}
+	const okSig, uiButtonSig = pcall(instance.GetPropertyChangedSignal, instance, "UIButton")
+	if okSig and uiButtonSig ~= nil then
+		table.insert(
+			list,
+			uiButtonSig:Connect(function()
+				watchBindingButton(instance)
+				bump()
+			end)
+		)
+	end
+	const parent = instance.Parent
+	if parent ~= nil and parent:IsA("InputAction") then
+		const okAct, actSig = pcall(parent.GetPropertyChangedSignal, parent, "Enabled")
+		if okAct and actSig ~= nil then
+			table.insert(list, actSig:Connect(bump))
+		end
+	end
+	const context = instance:FindFirstAncestorOfClass("InputContext")
+	if context ~= nil then
+		const okCtx, ctxSig = pcall(context.GetPropertyChangedSignal, context, "Enabled")
+		if okCtx and ctxSig ~= nil then
+			table.insert(list, ctxSig:Connect(bump))
+		end
+	end
+	table.insert(
+		list,
+		instance.AncestryChanged:Connect(function()
+			if trackedBindings[instance] ~= nil then
+				clearBinding(instance)
+				if instance.Parent ~= nil then
+					followBinding(instance)
+				end
+				bump()
+			end
+		end)
+	)
+	bindingConns[instance] = list
+	watchBindingButton(instance)
+end
+
+const function watchBindingRoot(container: Instance)
+	for _, descendant in container:GetDescendants() do
+		if descendant:IsA("InputBinding") then
+			followBinding(descendant)
+		end
+	end
+	table.insert(
+		playerGuiConns,
+		container.DescendantAdded:Connect(function(descendant: Instance)
+			if descendant:IsA("InputBinding") then
+				followBinding(descendant)
+				bump()
+			end
+		end)
+	)
+	table.insert(
+		playerGuiConns,
+		container.DescendantRemoving:Connect(function(descendant: Instance)
+			if trackedBindings[descendant] ~= nil then
+				clearBinding(descendant)
+				bump()
+			end
+		end)
+	)
 end
 
 const function isTrackedControl(name: string): boolean
@@ -164,6 +321,11 @@ const function watch()
 				end
 			end)
 		)
+		watchBindingRoot(playerGui)
+		const playerScripts = player:FindFirstChild("PlayerScripts")
+		if playerScripts ~= nil then
+			watchBindingRoot(playerScripts)
+		end
 	end
 	const playerGui = player:FindFirstChildOfClass("PlayerGui")
 	if playerGui ~= nil then
@@ -228,27 +390,56 @@ const function enabledPeek(): boolean
 	return game:GetService("GuiService").TouchControlsEnabled
 end
 
-const function readRealAreas(on: boolean): { Area }
-	const gui = touchGui
-	if not on or gui == nil or not gui.Enabled then
-		return {}
+const function screenOffsetFor(object: GuiObject, defaultCorner: Vector2): Vector2
+	const collector = object:FindFirstAncestorWhichIsA("LayerCollector")
+	if collector ~= nil and collector:IsA("ScreenGui") then
+		if collector.IgnoreGuiInset or (Enum ~= nil and collector.ScreenInsets == Enum.ScreenInsets.None) then
+			return Vector2.zero
+		end
 	end
-	const frame = visible(gui:FindFirstChild("TouchControlFrame"))
-	if frame == nil then
+	return defaultCorner
+end
+
+const function readRealAreas(on: boolean): { Area }
+	if not on or game == nil then
 		return {}
 	end
 	const corner = game:GetService("GuiService"):GetGuiInset()
 	const out: { Area } = {}
-	for _, name in STATIC_CONTROLS do
-		const control = visible(frame:FindFirstChild(name))
-		if control ~= nil and control.AbsoluteSize.X > 0 and control.AbsoluteSize.Y > 0 then
-			table.insert(out, areaOf(control, corner))
+	const seen: { [GuiObject]: true } = {}
+	const gui = touchGui
+	if gui ~= nil and gui.Enabled then
+		const frame = visible(gui:FindFirstChild("TouchControlFrame"))
+		if frame ~= nil then
+			for _, name in STATIC_CONTROLS do
+				const control = visible(frame:FindFirstChild(name))
+				if control ~= nil and control.AbsoluteSize.X > 0 and control.AbsoluteSize.Y > 0 then
+					seen[control] = true
+					table.insert(out, areaOf(control, corner))
+				end
+			end
+			const dynamic = visible(frame:FindFirstChild(DYNAMIC))
+			const ring = if dynamic then visible(dynamic:FindFirstChild(DYNAMIC_RING)) else nil
+			if ring ~= nil and ring.AbsoluteSize.X > 0 and ring.AbsoluteSize.Y > 0 then
+				seen[ring] = true
+				table.insert(out, areaOf(ring, corner))
+			end
 		end
 	end
-	const dynamic = visible(frame:FindFirstChild(DYNAMIC))
-	const ring = if dynamic then visible(dynamic:FindFirstChild(DYNAMIC_RING)) else nil
-	if ring ~= nil and ring.AbsoluteSize.X > 0 and ring.AbsoluteSize.Y > 0 then
-		table.insert(out, areaOf(ring, corner))
+	for binding in trackedBindings do
+		if isBindingActive(binding) then
+			const button = readBindingUIButton(binding)
+			if
+				button ~= nil
+				and seen[button] == nil
+				and Visible.now(button)
+				and button.AbsoluteSize.X > 0
+				and button.AbsoluteSize.Y > 0
+			then
+				seen[button] = true
+				table.insert(out, areaOf(button, screenOffsetFor(button, corner)))
+			end
+		end
 	end
 	return out
 end
@@ -294,7 +485,7 @@ Reads active touch control bounding rectangles without allocating Flux nodes.
 function TouchControls.areasNow(root: Instance?): { Area }
 	const on = enabledPeek()
 	const resolved = root or Flux.untrack(LayerHost.currentRoot)
-	const display = Flux.untrack(LayerHost.currentDisplay)
+	const display = Flux.untrack(Testing.currentDisplay)
 	if display ~= nil and display.touchAreas ~= nil then
 		return if on then display.touchAreas else {}
 	elseif resolved ~= nil then
@@ -311,7 +502,7 @@ Reads the active on-screen keyboard rectangle without allocating Flux nodes, or 
 ]]
 function TouchControls.keyboardNow(root: Instance?): Area?
 	const resolved = root or Flux.untrack(LayerHost.currentRoot)
-	const display = Flux.untrack(LayerHost.currentDisplay)
+	const display = Flux.untrack(Testing.currentDisplay)
 	if display ~= nil then
 		return display.keyboard
 	elseif resolved ~= nil then
@@ -321,18 +512,17 @@ function TouchControls.keyboardNow(root: Instance?): Area?
 end
 
 --[[
-Creates a caller-owned `Flux.Node<{ Area }>` tracking active touch control rectangles, respecting scoped `LayerHost`
-display overrides.
+Creates a caller-owned `Flux.Node<{ Area }>` tracking active touch control rectangles.
 
 [Open Documentation](https://flux.kohl.gg/api/TouchControls#areas)
 ]]
 function TouchControls.areas(): Flux.Node<{ Area }>
 	watch()
 	const scopedRoot = LayerHost.scopedRoot()
-	const scopedDisplay = LayerHost.currentDisplaySource()
+	const scopedDisplay = Testing.currentDisplaySource()
 	return Flux.computed(function(): { Area }
 		const on = enabled()
-		const display: LayerHost.DisplayOverride? = if scopedDisplay ~= nil then Flux.read(scopedDisplay) else nil
+		const display: Testing.DisplayOverride? = if scopedDisplay ~= nil then Flux.read(scopedDisplay) else nil
 		if display ~= nil and display.touchAreas ~= nil then
 			return if on then display.touchAreas else {}
 		elseif scopedRoot ~= nil or LayerHost.root:get() ~= nil then
@@ -366,17 +556,16 @@ const function getKeyboardKeys(): Keys?
 end
 
 --[[
-Creates a caller-owned `Flux.Node<Area?>` tracking the active on-screen keyboard rectangle (or `nil` when closed),
-respecting scoped `LayerHost` display overrides.
+Creates a caller-owned `Flux.Node<Area?>` tracking the active on-screen keyboard rectangle (or `nil` when closed).
 
 [Open Documentation](https://flux.kohl.gg/api/TouchControls#keyboard)
 ]]
 function TouchControls.keyboard(): Flux.Node<Area?>
 	const keys = getKeyboardKeys()
 	const scopedRoot = LayerHost.scopedRoot()
-	const scopedDisplay = LayerHost.currentDisplaySource()
+	const scopedDisplay = Testing.currentDisplaySource()
 	return Flux.computed(function(): Area?
-		const display: LayerHost.DisplayOverride? = if scopedDisplay ~= nil then Flux.read(scopedDisplay) else nil
+		const display: Testing.DisplayOverride? = if scopedDisplay ~= nil then Flux.read(scopedDisplay) else nil
 		if display ~= nil then
 			return display.keyboard
 		elseif scopedRoot ~= nil or LayerHost.root:get() ~= nil then
@@ -397,6 +586,7 @@ end
 Testing.register("TouchControls", {
 	reset = function()
 		clearTouchGuiConns()
+		clearAllBindings()
 		for _, conn in playerGuiConns do
 			conn:Disconnect()
 		end

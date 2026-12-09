@@ -179,6 +179,79 @@ Returns a caller-owned node tracking `object[property]`, refreshed synchronously
 ]]
 Geometry.track = (track :: any) :: typeof(Flux.property)
 
+const function watchScales(object: Instance, onScaleChange: () -> ()): () -> ()
+	if game == nil or object:IsA("LayerCollector") then
+		return function() end
+	end
+	const scaleConns: { RBXScriptConnection } = {}
+	local stopped = false
+	const function clearScaleConns()
+		for _, conn in scaleConns do
+			conn:Disconnect()
+		end
+		table.clear(scaleConns)
+	end
+	local rewatch: () -> ()
+	rewatch = function()
+		clearScaleConns()
+		if stopped then
+			return
+		end
+		local current: Instance? = object
+		while current ~= nil and not current:IsA("LayerCollector") do
+			const ancestor = current
+			table.insert(
+				scaleConns,
+				ancestor.ChildAdded:Connect(function(child: Instance)
+					if not stopped and child:IsA("UIScale") then
+						rewatch()
+						onScaleChange()
+					end
+				end)
+			)
+			table.insert(
+				scaleConns,
+				ancestor.ChildRemoved:Connect(function(child: Instance)
+					if not stopped and child:IsA("UIScale") then
+						rewatch()
+						onScaleChange()
+					end
+				end)
+			)
+			for _, child in ancestor:GetChildren() do
+				if child:IsA("UIScale") then
+					table.insert(scaleConns, child:GetPropertyChangedSignal("Scale"):Connect(onScaleChange))
+				end
+			end
+			current = ancestor.Parent
+		end
+	end
+	rewatch()
+	local ancestryConn: RBXScriptConnection? = nil
+	const ancestrySig = (object :: any).AncestryChanged
+	if ancestrySig ~= nil then
+		ancestryConn = (
+			ancestrySig:Connect(function()
+				if not stopped then
+					rewatch()
+					onScaleChange()
+				end
+			end) :: any
+		) :: RBXScriptConnection
+	end
+	return function()
+		if stopped then
+			return
+		end
+		stopped = true
+		if ancestryConn ~= nil then
+			ancestryConn:Disconnect()
+			ancestryConn = nil
+		end
+		clearScaleConns()
+	end
+end
+
 --[[
 Returns a caller-owned node tracking `object`'s `AbsoluteSize` (or `property`) divided by its active `UIScale`
 multiplier into inner offset units.
@@ -187,23 +260,18 @@ multiplier into inner offset units.
 ]]
 function Geometry.measure(object: Instance, property: string?): Flux.Node<Vector2>
 	const propName: string = property or "AbsoluteSize"
-	local absolute: Flux.Node<Vector2>, committedUnit: Flux.State<number>, ancestryConn: RBXScriptConnection? = Flux.withOwner(
+	const absolute: Flux.Node<Vector2>, committedUnit: Flux.State<number>, stopScaleWatch: () -> () = Flux.withOwner(
 		nil,
-		function(): (Flux.Node<Vector2>, Flux.State<number>, RBXScriptConnection?)
+		function(): (Flux.Node<Vector2>, Flux.State<number>, () -> ())
 			const abs = Flux.property(object, propName) :: Flux.Node<Vector2>
 			const unit = Flux.signal(Geometry.scaleOf(object))
-			local ancestry: RBXScriptConnection? = nil
+			local stopWatch: () -> () = function() end
 			if game ~= nil then
 				tracked[abs] = { object = object, property = propName }
 				tracked[unit] = { object = object }
-				const ancestrySig = (object :: any).AncestryChanged
-				if ancestrySig ~= nil then
-					ancestry = ancestrySig:Connect(function()
-						if object:IsDescendantOf(game) then
-							unit:set(Geometry.scaleOf(object))
-						end
-					end)
-				end
+				stopWatch = watchScales(object, function()
+					unit:set(Geometry.scaleOf(object))
+				end)
 			end
 			abs:onDestroy(function()
 				tracked[abs] = nil
@@ -211,7 +279,7 @@ function Geometry.measure(object: Instance, property: string?): Flux.Node<Vector
 			unit:onDestroy(function()
 				tracked[unit] = nil
 			end)
-			return abs, unit, ancestry
+			return abs, unit, stopWatch
 		end
 	)
 	const measured = Flux.computed(function(): Vector2
@@ -225,17 +293,14 @@ function Geometry.measure(object: Instance, property: string?): Flux.Node<Vector
 		return if scale == 1 then size else size / scale
 	end)
 	measured:onDestroy(function()
-		if ancestryConn ~= nil then
-			ancestryConn:Disconnect()
-			ancestryConn = nil
-		end
+		stopScaleWatch()
 		absolute:Destroy()
 		committedUnit:Destroy()
 	end)
 	return measured
 end
 
-const function guiBaseOf(target: Instance?): GuiBase2d?
+const function collectorOf(target: Instance?): LayerCollector?
 	if target == nil then
 		return nil
 	end
@@ -243,26 +308,26 @@ const function guiBaseOf(target: Instance?): GuiBase2d?
 	if type(isA) ~= "function" then
 		return nil
 	end
-	if target:IsA("GuiBase2d") then
-		return target :: GuiBase2d
+	if target:IsA("LayerCollector") then
+		return target :: LayerCollector
 	end
 	const findAncestor = (target :: any).FindFirstAncestorWhichIsA
 	if type(findAncestor) == "function" then
-		return target:FindFirstAncestorWhichIsA("GuiBase2d")
+		return target:FindFirstAncestorWhichIsA("LayerCollector")
 	end
 	return nil
 end
 
 --[[
-Returns a caller-owned node tracking the unscaled viewport size of `target` (or `Flux.Responsive.viewport` when `target`
-has no enclosing `GuiBase2d`).
+Returns a caller-owned node tracking the unscaled viewport size of `target`'s enclosing `LayerCollector` (or
+`Flux.Responsive.viewport` when `target` is `nil` or has no enclosing `LayerCollector`).
 
 [Open Documentation](https://flux.kohl.gg/api/Geometry#viewport)
 ]]
 function Geometry.viewport(target: Instance?): Flux.Node<Vector2>
-	const gui = guiBaseOf(target)
-	if gui ~= nil then
-		return Geometry.measure(gui)
+	const collector = collectorOf(target)
+	if collector ~= nil then
+		return Geometry.measure(collector)
 	end
 	return Flux.computed(function(): Vector2
 		return Flux.Responsive.viewport:get()
@@ -270,17 +335,17 @@ function Geometry.viewport(target: Instance?): Flux.Node<Vector2>
 end
 
 --[[
-Reads and returns the current unscaled viewport size of `target` (or `Flux.Responsive.viewport:peek()`) synchronously
-without allocating nodes.
+Reads and returns the current unscaled viewport size of `target`'s enclosing `LayerCollector` (or
+`Flux.Responsive.viewport:peek()`) synchronously without allocating nodes.
 
 [Open Documentation](https://flux.kohl.gg/api/Geometry#viewportnow)
 ]]
 function Geometry.viewportNow(target: Instance?): Vector2
-	const gui = guiBaseOf(target)
-	if gui ~= nil then
-		const size = (gui :: any).AbsoluteSize
+	const collector = collectorOf(target)
+	if collector ~= nil then
+		const size = (collector :: any).AbsoluteSize
 		if size ~= nil then
-			const rawScale = Geometry.scaleOf(gui)
+			const rawScale = Geometry.scaleOf(collector)
 			const scale = if rawScale > 0 then rawScale else 1
 			return if scale == 1 then size else size / scale
 		end

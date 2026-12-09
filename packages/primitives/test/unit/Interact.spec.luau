@@ -2414,3 +2414,45 @@ test("interact · ObjectMux snapshots bExtra and aExtra when 3+ listeners dispos
 	p5:Destroy()
 	Testing.reset()
 end)
+
+test("interact · hover ignores obscuring hit with Interactable == false on self or ancestor", function()
+	const world = hoverWorld()
+	const target = fakeGui()
+	function target:FindFirstAncestorWhichIsA(cls)
+		return if cls == "LayerCollector" or cls == "BasePlayerGui" then world.root else nil
+	end
+	const overlay = fakeGui()
+	overlay.Interactable = false
+	overlay.Active = true
+	overlay.InputSink = Enum.InputSink.Activate
+	world.at = function()
+		return { overlay, target }
+	end
+
+	const hovering = InteractSeam.hoverWith(target, world.env)
+	target.InputBegan:Fire(moveAt(10, 10))
+	expect.eq(hovering:get(), true, "overlay with Interactable == false does not block hover on target below")
+	hovering:Destroy()
+
+	-- Ancestor with Interactable == false also makes child non-claiming.
+	const disabledAncestor: any = {
+		Interactable = false,
+		Parent = nil,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject"
+		end,
+	}
+	const childOverlay = fakeGui()
+	childOverlay.Interactable = true
+	childOverlay.Active = true
+	childOverlay.Parent = disabledAncestor
+	world.at = function()
+		return { childOverlay, target }
+	end
+
+	const hovering2 = InteractSeam.hoverWith(target, world.env)
+	target.InputBegan:Fire(moveAt(10, 10))
+	expect.eq(hovering2:get(), true, "child under Interactable == false ancestor does not block hover")
+	hovering2:Destroy()
+	Testing.reset()
+end)

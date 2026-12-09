@@ -536,3 +536,64 @@ test(
 		)
 	end
 )
+
+test("swipe · descendantClaims ignores Interactable == false on self or ancestor", function()
+	local hitList: { any } = {}
+	const fakePlayerGui = {
+		GetGuiObjectsAtPosition = function()
+			return hitList
+		end,
+	}
+	const target: any = {
+		FindFirstAncestorWhichIsA = function(_, cls: string)
+			if cls == "LayerCollector" or cls == "BasePlayerGui" then
+				return fakePlayerGui
+			end
+			return nil
+		end,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject"
+		end,
+	}
+	const nonInteractableBtn: any = {
+		Interactable = false,
+		InputSink = Enum.InputSink.Activate,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject" or cls == "GuiButton"
+		end,
+		IsDescendantOf = function(_, anc: any)
+			return anc == target
+		end,
+	}
+	hitList = { nonInteractableBtn, target }
+	expect.eq(
+		swipeSeam.descendantClaims(target, { Position = Vector2.new(10, 10) }, "x"),
+		false,
+		"descendant with Interactable == false does not claim swipe"
+	)
+
+	const disabledGroup: any = {
+		Interactable = false,
+		Parent = target,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject"
+		end,
+	}
+	const childUnderDisabled: any = {
+		Interactable = true,
+		InputSink = Enum.InputSink.Activate,
+		Parent = disabledGroup,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject" or cls == "GuiButton"
+		end,
+		IsDescendantOf = function(_, anc: any)
+			return anc == target
+		end,
+	}
+	hitList = { childUnderDisabled, target }
+	expect.eq(
+		swipeSeam.descendantClaims(target, { Position = Vector2.new(11, 11) }, "x"),
+		false,
+		"descendant under Interactable == false ancestor does not claim swipe"
+	)
+end)

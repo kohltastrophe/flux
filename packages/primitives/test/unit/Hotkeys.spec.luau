@@ -812,3 +812,83 @@ test("hotkeys · matches bare modifier keys cleanly", function()
 	)
 	expect.eq(Hotkeys.matches("Ctrl+LeftShift", shiftInput), false, "Ctrl+LeftShift still requires Ctrl")
 end)
+
+test("hotkeys · InputBinding bridge (fromBinding, formatBinding, applyBinding)", function()
+	const binding: any = {
+		KeyCode = Enum.KeyCode.K,
+		PrimaryModifier = Enum.KeyCode.LeftControl,
+		SecondaryModifier = Enum.KeyCode.LeftShift,
+	}
+	const combo = Hotkeys.fromBinding(binding)
+	expect(combo ~= nil, "fromBinding parses KeyCode and two modifiers")
+	expect.eq(combo.key, "K")
+	expect.eq(combo.ctrl, true)
+	expect.eq(combo.shift, true)
+	expect.eq(combo.alt, false)
+	expect.eq(Hotkeys.formatBinding(binding), "Ctrl+Shift+K")
+
+	expect.eq(Hotkeys.fromBinding(nil), nil, "fromBinding returns nil for nil")
+	expect.eq(Hotkeys.formatBinding(nil), nil, "formatBinding returns nil for nil")
+	expect.eq(
+		Hotkeys.fromBinding({ KeyCode = Enum.KeyCode.Unknown }),
+		nil,
+		"fromBinding returns nil for Enum.KeyCode.Unknown"
+	)
+
+	-- applyBinding mutates KeyCode/PrimaryModifier/SecondaryModifier from string or Combo
+	const target: any = {
+		KeyCode = Enum.KeyCode.A,
+		PrimaryModifier = Enum.KeyCode.Unknown,
+		SecondaryModifier = Enum.KeyCode.Unknown,
+	}
+	expect.eq(Hotkeys.applyBinding(target, "Ctrl+Alt+S"), true)
+	expect.eq(target.KeyCode, Enum.KeyCode.S)
+	expect.eq(target.PrimaryModifier, Enum.KeyCode.LeftControl)
+	expect.eq(target.SecondaryModifier, Enum.KeyCode.LeftAlt)
+	expect.eq(Hotkeys.formatBinding(target), "Ctrl+Alt+S")
+
+	-- Rejects >2 modifiers or invalid combos without mutating target
+	expect.eq(Hotkeys.applyBinding(target, "Ctrl+Shift+Alt+S"), false, ">2 modifiers rejected cleanly")
+	expect.eq(target.KeyCode, Enum.KeyCode.S, "target unchanged on >2 modifiers")
+	expect.eq(Hotkeys.applyBinding(target, "NotAKeyCombo"), false, "malformed combo rejected cleanly")
+	expect.eq(target.KeyCode, Enum.KeyCode.S, "target unchanged on malformed combo")
+
+	-- Clearing with nil resets KeyCode and modifiers to Unknown
+	expect.eq(Hotkeys.applyBinding(target, nil), true)
+	expect.eq(target.KeyCode, Enum.KeyCode.Unknown)
+	expect.eq(target.PrimaryModifier, Enum.KeyCode.Unknown)
+	expect.eq(target.SecondaryModifier, Enum.KeyCode.Unknown)
+	expect.eq(Hotkeys.formatBinding(target), nil)
+end)
+
+test("hotkeys · fromBinding/applyBinding cover Right modifiers, Super/Meta, and Combo struct input", function()
+	const rightMod: any = {
+		KeyCode = Enum.KeyCode.S,
+		PrimaryModifier = Enum.KeyCode.RightControl,
+		SecondaryModifier = Enum.KeyCode.RightAlt,
+	}
+	const c1 = Hotkeys.fromBinding(rightMod)
+	expect(c1 ~= nil)
+	expect.eq(c1.ctrl, true)
+	expect.eq(c1.alt, true)
+	expect.eq(c1.key, "S")
+
+	const superMod: any = {
+		KeyCode = Enum.KeyCode.P,
+		PrimaryModifier = Enum.KeyCode.LeftMeta,
+		SecondaryModifier = Enum.KeyCode.RightShift,
+	}
+	const c2 = Hotkeys.fromBinding(superMod)
+	expect(c2 ~= nil)
+	expect.eq(c2.meta, true)
+	expect.eq(c2.shift, true)
+
+	const target: any = {
+		KeyCode = Enum.KeyCode.Unknown,
+		PrimaryModifier = Enum.KeyCode.Unknown,
+		SecondaryModifier = Enum.KeyCode.Unknown,
+	}
+	expect.eq(Hotkeys.applyBinding(target, { key = "F", shift = true, mod = true }), true)
+	expect.eq(target.KeyCode, Enum.KeyCode.F)
+	expect.eq(Hotkeys.applyBinding(nil, "Ctrl+K"), false)
+end)

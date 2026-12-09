@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Pointer drag tracking for floating elements inside a bounded layer, clamping position on screen and detecting edge
 snapping. Delegates low-level pointer following to `Pointer`.
@@ -149,10 +150,13 @@ Creates a bounded `Drag` controller from `options`, attaching automatic cleanup 
 ]]
 function Drag.new(options: Options): Drag
 	const snapping = if options.snap == false then nil else (options.snap or SNAP)
+	const onPositionChange = if options.onPositionChange then Flux.bindContext(options.onPositionChange) else nil
+	const onDragStart = if options.onDragStart then Flux.bindContext(options.onDragStart) else nil
+	const onDragEnd = if options.onDragEnd then Flux.bindContext(options.onDragEnd) else nil
 	const control = Controllable.value<<Vector2>>({
 		value = options.position,
 		defaultValue = options.defaultPosition,
-		onValueChange = options.onPositionChange,
+		onValueChange = onPositionChange,
 	}, Vector2.new(0, 0))
 	const position = control.value
 	const dragging = Flux.signal(false)
@@ -190,6 +194,9 @@ function Drag.new(options: Options): Drag
 	end
 
 	const function place(value: Vector2, size: Vector2, candidate: Edge?, commit: boolean?)
+		if destroyed then
+			return
+		end
 		const settled, parked = settle(value, size, options.area(), dragging:peek(), candidate, commit)
 		control.set(settled)
 		if snapping and not dragging:peek() then
@@ -225,8 +232,8 @@ function Drag.new(options: Options): Drag
 		pointerScale = if scale and scale > 0 then scale else 1
 		dragging:set(true)
 		candidateAt(pointer)
-		if options.onDragStart then
-			options.onDragStart()
+		if onDragStart then
+			onDragStart()
 		end
 		if destroyed then
 			return false
@@ -235,7 +242,7 @@ function Drag.new(options: Options): Drag
 	end
 
 	const function moveTo(pointer: Vector2)
-		if not dragging:peek() then
+		if destroyed or not dragging:peek() then
 			return
 		end
 		candidateAt(pointer)
@@ -249,7 +256,7 @@ function Drag.new(options: Options): Drag
 	end
 
 	const function finish()
-		if not dragging:peek() then
+		if destroyed or not dragging:peek() then
 			return
 		end
 		const candidate = snapCandidate:peek()
@@ -257,8 +264,8 @@ function Drag.new(options: Options): Drag
 		dragging:set(false)
 		place(position:peek(), options.size(), candidate, true)
 		snapCandidate:set(nil)
-		if options.onDragEnd then
-			options.onDragEnd(position:peek(), edge:peek())
+		if not destroyed and onDragEnd then
+			onDragEnd(position:peek(), edge:peek())
 		end
 	end
 
@@ -285,7 +292,7 @@ function Drag.new(options: Options): Drag
 					stopFollow = nil
 				end
 				stop()
-				if dragging:peek() then
+				if not destroyed and dragging:peek() then
 					finish()
 				end
 			end

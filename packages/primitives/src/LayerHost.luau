@@ -75,44 +75,6 @@ Edge inset distances in pixels (`left`, `top`, `right`, `bottom`).
 export type Edges = { left: number, top: number, right: number, bottom: number }
 
 --[[
-Virtual screen and safe-area metrics supplied under custom roots via `LayerHost.provideDisplay` or `LayerHost.provide`.
-
-[Open Documentation](https://flux.kohl.gg/api/LayerHost#displayoverride)
-]]
-export type DisplayOverride = {
-	--[[
-	Virtual topbar free rect relative to the display surface.
-
-	[Open Documentation](https://flux.kohl.gg/api/LayerHost#displayoverride)
-	]]
-	topbar: Rect?,
-	--[[
-	Topbar height in pixels reserved when `CoreUISafeInsets` is active.
-
-	[Open Documentation](https://flux.kohl.gg/api/LayerHost#displayoverride)
-	]]
-	topbarHeight: number?,
-	--[[
-	Safe-area edge insets applied to non-modal hosts.
-
-	[Open Documentation](https://flux.kohl.gg/api/LayerHost#displayoverride)
-	]]
-	safe: Edges?,
-	--[[
-	Simulated mobile touch-control bounding edges.
-
-	[Open Documentation](https://flux.kohl.gg/api/LayerHost#displayoverride)
-	]]
-	touchAreas: { Edges }?,
-	--[[
-	Simulated on-screen keyboard bounding edges.
-
-	[Open Documentation](https://flux.kohl.gg/api/LayerHost#displayoverride)
-	]]
-	keyboard: Edges?,
-}
-
---[[
 Scoped options passed to `LayerHost.provide`.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
@@ -124,12 +86,6 @@ export type ProvideOptions = {
 	[Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
 	]]
 	base: Flux.Reactive<number>?,
-	--[[
-	Scoped virtual display metrics active within the `provide` callback.
-
-	[Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
-	]]
-	display: Flux.Reactive<DisplayOverride?>?,
 }
 
 --[[
@@ -145,6 +101,19 @@ Full-bleed frame position, size, and inset margin emitted by `LayerHost.fill`.
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#fill)
 ]]
 export type Fill = { position: UDim2, size: UDim2, inset: number }
+
+--[[
+Topbar-aware fullscreen viewport bounds returned by `LayerHost.fullscreenBounds`.
+
+[Open Documentation](https://flux.kohl.gg/api/LayerHost#fullscreenbounds)
+]]
+export type FullscreenBounds = {
+	read position: Vector2,
+	read size: Vector2,
+	read topbarHeight: number,
+	read topbarLeft: number,
+	read topbarRight: number,
+}
 
 const LAYERS: { [LayerName]: number } = table.freeze({
 	base = 0,
@@ -174,7 +143,9 @@ Global root `Instance` where hosts are created (`nil` uses the local player's `P
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#root)
 ]]
-LayerHost.root = Flux.signal(nil :: Instance?)
+LayerHost.root = Flux.withOwner(nil, function(): Flux.State<Instance?>
+	return Flux.signal(nil :: Instance?)
+end)
 
 -- Scoped root override for embedded surfaces such as Studio `DockWidgetPluginGui`s or `SurfaceGui`s.
 const RootContext: Flux.Context<Instance?> = Flux.context(nil :: Instance?)
@@ -182,37 +153,37 @@ const RootContext: Flux.Context<Instance?> = Flux.context(nil :: Instance?)
 -- Scoped base order override (e.g. a design system's theme layerBase).
 const BaseContext: Flux.Context<Flux.Reactive<number>?> = Flux.context(nil :: Flux.Reactive<number>?)
 
--- Scoped virtual screen / device harness metrics (replacing global standIns).
-const DisplayContext: Flux.Context<Flux.Reactive<DisplayOverride?>?> =
-	Flux.context(nil :: Flux.Reactive<DisplayOverride?>?)
-
-const function provideWithOptions<R>(fn: () -> R, options: ProvideOptions?): R
-	if options == nil then
-		return fn()
+const function provideWithArgs<T, R..., A...>(ctx: Flux.Context<T>, value: T, fn: (A...) -> R..., ...: A...): R...
+	if select("#", ...) == 0 then
+		return ctx:provide(value, fn :: () -> R...)
 	end
-	const hasBase = options.base ~= nil
-	const hasDisplay = options.display ~= nil
-	if hasBase and hasDisplay then
-		return BaseContext:provide(options.base, function(): R
-			return DisplayContext:provide(options.display, fn)
-		end)
-	elseif hasBase then
-		return BaseContext:provide(options.base, fn)
-	elseif hasDisplay then
-		return DisplayContext:provide(options.display, fn)
-	end
-	return fn()
+	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
+	return ctx:provide(value, function(): R...
+		return (fn :: any)(table.unpack(args, 1, args.n))
+	end)
 end
 
 --[[
-Provides a scoped host `root` (and optional `base` order or `display` override) while running `fn`, then restores the
-previous context values.
+Provides a scoped host `root` (and optional `base` order) while calling `fn(...)`, then restores the previous context
+values.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#provide)
 ]]
-function LayerHost.provide<R>(root: Instance?, fn: () -> R, options: ProvideOptions?): R
-	return RootContext:provide(root, function(): R
-		return provideWithOptions(fn, options)
+function LayerHost.provide<R..., A...>(root: Instance?, fn: (A...) -> R..., options: ProvideOptions?, ...: A...): R...
+	const base = if options ~= nil then options.base else nil
+	if base == nil then
+		return provideWithArgs(RootContext, root, fn, ...)
+	end
+	if select("#", ...) == 0 then
+		return RootContext:provide(root, function(): R...
+			return BaseContext:provide(base, fn :: () -> R...)
+		end)
+	end
+	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
+	return RootContext:provide(root, function(): R...
+		return BaseContext:provide(base, function(): R...
+			return (fn :: any)(table.unpack(args, 1, args.n))
+		end)
 	end)
 end
 
@@ -234,16 +205,6 @@ function LayerHost.currentRoot(): Instance?
 	return RootContext:get() or LayerHost.root:get()
 end
 
-const function provideWithArgs<T, R..., A...>(ctx: Flux.Context<T>, value: T, fn: (A...) -> R..., ...: A...): R...
-	if select("#", ...) == 0 then
-		return ctx:provide(value, fn :: () -> R...)
-	end
-	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
-	return ctx:provide(value, function(): R...
-		return (fn :: any)(table.unpack(args, 1, args.n))
-	end)
-end
-
 --[[
 Provides a scoped base order offset `base` while calling `fn(...)`, then restores the previous base context.
 
@@ -262,34 +223,6 @@ function LayerHost.currentBase(): Flux.Reactive<number>?
 	return BaseContext:get()
 end
 
---[[
-Provides virtual `display` metrics while calling `fn(...)`, then restores the previous display context.
-
-[Open Documentation](https://flux.kohl.gg/api/LayerHost#providedisplay)
-]]
-function LayerHost.provideDisplay<R..., A...>(display: Flux.Reactive<DisplayOverride?>, fn: (A...) -> R..., ...: A...): R...
-	return provideWithArgs(DisplayContext, display, fn, ...)
-end
-
---[[
-Returns the reactive `DisplayOverride` source from the active display context, or `nil` when unset.
-
-[Open Documentation](https://flux.kohl.gg/api/LayerHost#currentdisplaysource)
-]]
-function LayerHost.currentDisplaySource(): Flux.Reactive<DisplayOverride?>?
-	return DisplayContext:get()
-end
-
---[[
-Reads and returns the current `DisplayOverride` value from the active display context, or `nil` when unset.
-
-[Open Documentation](https://flux.kohl.gg/api/LayerHost#currentdisplay)
-]]
-function LayerHost.currentDisplay(): DisplayOverride?
-	const source = DisplayContext:get()
-	return if source ~= nil then Flux.read(source) else nil
-end
-
 local topbarNode: Flux.Node<Rect>? = nil
 const function safeGuiInset(guiService: GuiService): Vector2
 	const ok, corner = pcall(guiService.GetGuiInset, guiService)
@@ -306,7 +239,7 @@ relative to the root's corner.
 function LayerHost.topbar(): (Rect?, Vector2)
 	const root = LayerHost.currentRoot()
 	if root ~= nil then
-		const display = LayerHost.currentDisplay()
+		const display = Testing.currentDisplay()
 		const inset = if display ~= nil then display.topbar else nil
 		const origin = if inset ~= nil and root:IsA("GuiBase2d")
 			then -(root :: GuiBase2d).AbsolutePosition
@@ -332,12 +265,45 @@ function LayerHost.topbar(): (Rect?, Vector2)
 end
 
 --[[
+Computes fullscreen overlay bounds that expand seamlessly into Roblox's topbar while reporting the left/right CoreGui
+button clearance (`topbarLeft`, `topbarRight`) and effective `topbarHeight` (clamped to at least `minTopbarHeight`,
+default `44`).
+
+[Open Documentation](https://flux.kohl.gg/api/LayerHost#fullscreenbounds)
+]]
+function LayerHost.fullscreenBounds(minTopbarHeight: number?): FullscreenBounds
+	const vp = Flux.Responsive.viewport:get()
+	const free, origin = LayerHost.topbar()
+	const minH = minTopbarHeight or 44
+	const topY = -origin.Y
+	const fullW = math.max(1, vp.X)
+	const fullH = math.max(1, vp.Y + origin.Y)
+	local topbarH = math.max(minH, origin.Y)
+	local topbarL = 0
+	local topbarR = 0
+	if free ~= nil then
+		topbarH = math.max(minH, free.Height)
+		topbarL = math.max(0, free.Min.X)
+		topbarR = math.max(0, fullW - free.Max.X)
+	end
+	return table.freeze({
+		position = Vector2.new(0, topY),
+		size = Vector2.new(fullW, fullH),
+		topbarHeight = topbarH,
+		topbarLeft = topbarL,
+		topbarRight = topbarR,
+	})
+end
+
+--[[
 Writable signal controlling the default `Enum.ScreenInsets` mode applied to non-modal host frames (defaults to
 `Enum.ScreenInsets.CoreUISafeInsets`).
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#insets)
 ]]
-LayerHost.insets = Flux.signal((if Enum ~= nil then Enum.ScreenInsets.CoreUISafeInsets else nil) :: any)
+LayerHost.insets = Flux.withOwner(nil, function(): Flux.State<Enum.ScreenInsets>
+	return Flux.signal((if Enum ~= nil then Enum.ScreenInsets.CoreUISafeInsets else nil) :: any)
+end)
 
 const NO_RESERVE: Reserve = table.freeze({ top = 0, bottom = 0, left = 0, right = 0 }) :: any
 --[[
@@ -346,8 +312,10 @@ non-topbar host frames.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#reserve-1)
 ]]
-LayerHost.reserve = Flux.signal(NO_RESERVE, function(a: Reserve, b: Reserve): boolean
-	return a.top == b.top and a.bottom == b.bottom and a.left == b.left and a.right == b.right
+LayerHost.reserve = Flux.withOwner(nil, function(): Flux.State<Reserve>
+	return Flux.signal(NO_RESERVE, function(a: Reserve, b: Reserve): boolean
+		return a.top == b.top and a.bottom == b.bottom and a.left == b.left and a.right == b.right
+	end)
 end)
 
 const TV_SAFE = 0.05
@@ -359,10 +327,16 @@ Read-only node returning the overscan safe-area fraction (`0.05` on `"console"` 
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#margin)
 ]]
-LayerHost.margin = Flux.computed(function(): number
-	const platform = Flux.Responsive.platform:get()
-	return if platform == "console" then TV_SAFE elseif platform == "vr" then VR_SAFE else 0
+LayerHost.margin = Flux.withOwner(nil, function(): Flux.Node<number>
+	return Flux.computed(function(): number
+		const platform = Flux.Responsive.platform:get()
+		return if platform == "console" then TV_SAFE elseif platform == "vr" then VR_SAFE else 0
+	end)
 end) :: Flux.Node<number>
+
+const scaleOverride = Flux.withOwner(nil, function(): Flux.State<number?>
+	return Flux.signal(nil :: number?)
+end)
 
 --[[
 Read-only node returning the `UIScale` factor applied to host frames (scales up from `1280x720` safe bounds on console;
@@ -370,13 +344,19 @@ Read-only node returning the `UIScale` factor applied to host frames (scales up 
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#scale)
 ]]
-LayerHost.scale = Flux.computed(function(): number
-	if Flux.Responsive.platform:get() ~= "console" then
-		return 1
-	end
-	const viewport = Flux.Responsive.viewport:get()
-	const safe = 1 - 2 * TV_SAFE
-	return math.max(1, math.min(viewport.X * safe / TV_LAYOUT_WIDTH, viewport.Y * safe / TV_LAYOUT_HEIGHT))
+LayerHost.scale = Flux.withOwner(nil, function(): Flux.Node<number>
+	return Flux.computed(function(): number
+		const ov = scaleOverride:get()
+		if ov ~= nil then
+			return ov
+		end
+		if Flux.Responsive.platform:get() ~= "console" then
+			return 1
+		end
+		const viewport = Flux.Responsive.viewport:get()
+		const safe = 1 - 2 * TV_SAFE
+		return math.max(1, math.min(viewport.X * safe / TV_LAYOUT_WIDTH, viewport.Y * safe / TV_LAYOUT_HEIGHT))
+	end)
 end) :: Flux.Node<number>
 
 Geometry.bindScale(LayerHost.scale)
@@ -388,7 +368,14 @@ Returns a caller-owned node tracking the unscaled viewport size of `target` (def
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#viewport)
 ]]
 function LayerHost.viewport(target: Instance?): Flux.Node<Vector2>
-	return Geometry.viewport(target or LayerHost.currentRoot())
+	if target ~= nil then
+		return Geometry.viewport(target)
+	end
+	const root = LayerHost.currentRoot()
+	if root ~= nil and root:IsA("GuiBase2d") then
+		return Geometry.measure(root)
+	end
+	return Geometry.viewport(root)
 end
 
 -- root → baseNum → layerKey → host
@@ -448,7 +435,17 @@ const function playerGui(): Instance
 	if not player then
 		error("LayerHost needs a LocalPlayer or a LayerHost.root", 3)
 	end
-	return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui")
+	const existing = player:FindFirstChildOfClass("PlayerGui")
+	if existing ~= nil then
+		return existing
+	end
+	if Flux.getOwner() ~= nil or Flux.isTracking() or not coroutine.isyieldable() then
+		error(
+			"LayerHost: PlayerGui is not ready yet; use LayerHost.portal or set LayerHost.root inside reactive scopes",
+			3
+		)
+	end
+	return player:WaitForChild("PlayerGui")
 end
 
 const function resolveBase(explicit: Flux.Reactive<number>?): Flux.Reactive<number>?
@@ -593,6 +590,7 @@ const function collector(root: Instance, layer: string, baseNum: number): Screen
 				elseif Flux.Responsive.platform:get() == "vr" then Enum.ScreenInsets.DeviceSafeInsets
 				else Enum.ScreenInsets.TopbarSafeInsets
 		end),
+		SafeAreaCompatibility = Enum.SafeAreaCompatibility.None,
 		ClipToDeviceSafeArea = false,
 		Parent = root,
 	} :: ScreenGui
@@ -633,7 +631,7 @@ type Canvas = {
 	scale: UIScale?,
 	backdrop: boolean?,
 	insets: Enum.ScreenInsets?,
-	display: Flux.Reactive<DisplayOverride?>?,
+	display: Flux.Reactive<Testing.DisplayOverride?>?,
 	displayWatch: Flux.Node<nil>?,
 	dead: boolean?,
 }
@@ -653,11 +651,11 @@ const function place(entry: Canvas)
 	const margin = if modal or native then 0 else LayerHost.margin:peek()
 	const reserve = if modal or native then NO_RESERVE else LayerHost.reserve:peek()
 	const insets = entry.insets or LayerHost.insets:peek()
-	const display: DisplayOverride? = if entry.custom
+	const display: Testing.DisplayOverride? = if entry.custom
 			and not modal
 			and entry.display ~= nil
-		then Flux.untrack(function(): DisplayOverride?
-			return Flux.read(entry.display :: Flux.Reactive<DisplayOverride?>)
+		then Flux.untrack(function(): Testing.DisplayOverride?
+			return Flux.read(entry.display :: Flux.Reactive<Testing.DisplayOverride?>)
 		end)
 		else nil
 	const safe: Edges = if display ~= nil and display.safe ~= nil then display.safe else NO_RESERVE
@@ -800,14 +798,15 @@ const function canvas(
 	insets: Enum.ScreenInsets?,
 	baseNum: number,
 	root: Instance,
-	key: string
+	key: string,
+	displayOverride: Flux.Reactive<Testing.DisplayOverride?>?
 ): Frame
 	const frame = Flux.new "Frame" {
 		{ BackgroundTransparency = 1, BorderSizePixel = 0 },
 		props,
 	} :: Frame
 	isHost[frame] = true
-	const displaySource = if custom then DisplayContext:get() else nil
+	const displaySource = if custom then (displayOverride or Testing.currentDisplaySource()) else nil
 	const entry: Canvas = {
 		frame = frame,
 		layer = layer,
@@ -845,17 +844,19 @@ console host.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#fill-1)
 ]]
-LayerHost.fill = Flux.computed(function(): Fill
-	const margin = if Flux.Responsive.platform:get() == "console" then LayerHost.margin:get() else 0
-	if margin <= 0 then
-		return { position = UDim2.new(), size = UDim2.fromScale(1, 1), inset = 0 }
-	end
-	const side = 1 - 2 * margin
-	return {
-		position = UDim2.fromScale(-margin / side, -margin / side),
-		size = UDim2.fromScale(1 / side, 1 / side),
-		inset = margin,
-	}
+LayerHost.fill = Flux.withOwner(nil, function(): Flux.Node<Fill>
+	return Flux.computed(function(): Fill
+		const margin = if Flux.Responsive.platform:get() == "console" then LayerHost.margin:get() else 0
+		if margin <= 0 then
+			return { position = UDim2.new(), size = UDim2.fromScale(1, 1), inset = 0 }
+		end
+		const side = 1 - 2 * margin
+		return {
+			position = UDim2.fromScale(-margin / side, -margin / side),
+			size = UDim2.fromScale(1 / side, 1 / side),
+			inset = margin,
+		}
+	end)
 end) :: Flux.Node<Fill>
 
 const function warnGlobal(root: Instance)
@@ -880,14 +881,16 @@ const function createHost(root: Instance, layer: LayerName, baseNum: number, ins
 	if layerOrder == nil then
 		error(`unknown layer "{layer}"`, 4)
 	end
-	if not root:IsA("BasePlayerGui") then
+	const isCustom = not root:IsA("BasePlayerGui")
+	const displaySource = if isCustom then Testing.currentDisplaySource() else nil
+	if isCustom then
 		warnGlobal(root)
 		watchCustomRoot(root)
 	end
 	return Flux.withOwner(nil, function(): Instance
 		const order = baseNum + layerOrder
 		const key = if insets then `{layer}.{insets.Name}` else layer
-		if root:IsA("BasePlayerGui") then
+		if not isCustom then
 			const gui = collector(root, layer, baseNum)
 			return canvas(
 				layer,
@@ -897,14 +900,15 @@ const function createHost(root: Instance, layer: LayerName, baseNum: number, ins
 				insets,
 				baseNum,
 				root,
-				key
+				key,
+				nil
 			)
 		end
 		return canvas(layer, {
 			Name = if insets then `FluxPrimitives.{layer}.{insets.Name}` else `FluxPrimitives.{layer}`,
 			ZIndex = order,
 			Parent = root,
-		}, true, nil, insets, baseNum, root, key)
+		}, true, nil, insets, baseNum, root, key, displaySource)
 	end)
 end
 
@@ -1084,7 +1088,7 @@ function LayerHost.portal(layer: LayerName, children: Flux.Child | Flux.Children
 	const opts: Options = options or {}
 	const scopedBase = resolveBase(opts.base)
 	const scopedRoot = RootContext:get()
-	const scopedDisplay = DisplayContext:get()
+	const scopedDisplay = Testing.currentDisplaySource()
 	const insets = opts.insets
 	local lastBase = 0
 
@@ -1098,9 +1102,7 @@ function LayerHost.portal(layer: LayerName, children: Flux.Child | Flux.Children
 		const getOpts: Options = { base = baseNum, insets = insets }
 		const function pick(): (Instance?, Instance?, number, string)
 			if scopedDisplay ~= nil then
-				return DisplayContext:provide(scopedDisplay, function(): (Instance?, Instance?, number, string)
-					return acquireHostNonYielding(layer, getOpts)
-				end)
+				return Testing.provideDisplay(scopedDisplay, acquireHostNonYielding, layer, getOpts)
 			end
 			return acquireHostNonYielding(layer, getOpts)
 		end
@@ -1206,8 +1208,14 @@ const function reset()
 	LayerHost.root:set(nil)
 	LayerHost.insets:set((if Enum ~= nil then Enum.ScreenInsets.CoreUISafeInsets else nil) :: any)
 	LayerHost.reserve:set(NO_RESERVE)
+	scaleOverride:set(nil)
 	Geometry.bindScale(LayerHost.scale)
 end
-Testing.register("LayerHost", { reset = reset })
+Testing.register("LayerHost", {
+	reset = reset,
+	setScale = function(s: number?)
+		scaleOverride:set(s)
+	end,
+})
 
 return table.freeze(LayerHost)

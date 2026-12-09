@@ -1,6 +1,6 @@
 --!strict
 --[[
-FluxPrimitives: headless UI primitives, shared Roblox coordinators, and formatters for Flux.
+FluxPrimitives: headless UI primitives and shared Roblox coordinators for Flux.
 
 ```luau
 local press = FluxPrimitives.Pressable.new(button, { onPress = save })
@@ -12,16 +12,10 @@ local press = FluxPrimitives.Pressable.new(button, { onPress = save })
 const Adjust = require("@self/Adjust")
 const Controllable = require("@self/Controllable")
 const CoreGui = require("@self/CoreGui")
-const DateMath = require("@self/DateMath")
 const DismissableLayer = require("@self/DismissableLayer")
-const Draft = require("@self/Draft")
 const Drag = require("@self/Drag")
 const Flux = require("@self/Flux")
-const FocusScope = require("@self/FocusScope")
-const FocusWithin = require("@self/FocusWithin")
-const Format = require("@self/Format")
-const FrameBudget = require("@self/FrameBudget")
-const Fuzzy = require("@self/Fuzzy")
+const Focus = require("@self/Focus")
 const Geometry = require("@self/Geometry")
 const Handles = require("@self/Handles")
 const Hotkeys = require("@self/Hotkeys")
@@ -34,15 +28,10 @@ const Overlay = require("@self/Overlay")
 const Pointer = require("@self/Pointer")
 const Popper = require("@self/Popper")
 const Pressable = require("@self/Pressable")
-const RovingFocus = require("@self/RovingFocus")
-const Secondary = require("@self/Secondary")
 const Swipe = require("@self/Swipe")
 const TextMeasure = require("@self/TextMeasure")
 const Ticker = require("@self/Ticker")
 const TouchControls = require("@self/TouchControls")
-const UserLookup = require("@self/UserLookup")
-const ValueList = require("@self/ValueList")
-const Variants = require("@self/Variants")
 const Virtualizer = require("@self/Virtualizer")
 const Visible = require("@self/Visible")
 const WindowManager = require("@self/WindowManager")
@@ -78,42 +67,6 @@ Portal handle returned by `Flux.portal`.
 ]]
 export type Portal = Flux.Portal
 --[[
-Highlight formatting options accepted by `Format.Rich.highlight`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#highlightoptions)
-]]
-export type HighlightOptions = Format.HighlightOptions
---[[
-Output style for `Format.Relative.format` (`"long"` or `"short"`).
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#relativestyle)
-]]
-export type RelativeStyle = Format.RelativeStyle
---[[
-Formatting options accepted by `Format.Duration.compact` and `Format.Duration.long`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#durationformatoptions)
-]]
-export type DurationFormatOptions = Format.DurationFormatOptions
---[[
-Named duration unit accepted by `Format.Duration.parse` and `Format.Duration.seconds`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#durationunit)
-]]
-export type DurationUnit = Format.DurationUnit
---[[
-Options accepted by `Format.Relative.format` and `Format.Relative.nextChange`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#relativeoptions)
-]]
-export type RelativeOptions = Format.RelativeOptions
---[[
-Clock formatting options accepted by `Format.TimeOfDay.format`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#timeofdayoptions)
-]]
-export type TimeOfDayOptions = Format.TimeOfDayOptions
---[[
 Pointer drag options accepted by `Adjust.drag`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustdragoptions)
@@ -138,6 +91,30 @@ Boolean open-state handle returned by `Controllable.open`.
 ]]
 export type ControllableOpen = Controllable.Open
 --[[
+Draft text controller handle returned by `Controllable.draft`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draft)
+]]
+export type Draft = Controllable.Draft
+--[[
+Options accepted by `Controllable.draft`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draftoptions)
+]]
+export type DraftOptions = Controllable.DraftOptions
+--[[
+Single or multi-selection value (`string | { string } | nil`) manipulated by `Controllable.list`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#listvalue)
+]]
+export type ListValue = Controllable.ListValue
+--[[
+Selection rules accepted by `Controllable.list` helpers.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#listoptions)
+]]
+export type ListOptions = Controllable.ListOptions
+--[[
 CoreGui hide request descriptor accepted by `CoreGui.hide`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#coreguirequest)
@@ -149,36 +126,6 @@ Immutable snapshot of hidden CoreGui elements exposed by `CoreGui.state`.
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#coreguisnapshot)
 ]]
 export type CoreGuiSnapshot = CoreGui.Snapshot
---[[
-Inclusive UTC day endpoints `{ from, to }` for `DateMath` range helpers.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#daterange)
-]]
-export type DateRange = DateMath.Range
---[[
-Calendar selection value (`number | DateRange`) accepted by `DateMath.stateOf`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#datevalue)
-]]
-export type DateValue = DateMath.Value
---[[
-Calendar selection mode (`"single" | "range"`) accepted by `DateMath.stateOf`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#datemode)
-]]
-export type DateMode = DateMath.Mode
---[[
-Day cell selection role returned by `DateMath.stateOf`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#datedaystate)
-]]
-export type DateDayState = DateMath.DayState
---[[
-Decomposed UTC calendar fields returned by `DateMath.parts`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dateparts)
-]]
-export type DateParts = DateMath.Parts
 --[[
 Layer handle returned by `DismissableLayer.new`.
 
@@ -204,18 +151,6 @@ Focus configuration accepted by `DismissableLayer.new`.
 ]]
 export type DismissableFocus = DismissableLayer.Focus
 --[[
-Draft text controller handle returned by `Draft.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draft)
-]]
-export type Draft = Draft.Draft
---[[
-Options accepted by `Draft.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draftoptions)
-]]
-export type DraftOptions = Draft.Options
---[[
 Drag controller handle returned by `Drag.new`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#drag)
@@ -240,67 +175,49 @@ Axis constraint type re-exported from `Drag.Axis`.
 ]]
 export type DragAxis = Drag.Axis
 --[[
-Focus scope handle returned by `FocusScope.new`.
+Focus scope handle returned by `Focus.scope`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focusscope)
 ]]
-export type FocusScope = FocusScope.Scope
+export type FocusScope = Focus.ScopeHandle
 --[[
-Options accepted by `FocusScope.new`.
+Options accepted by `Focus.scope`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focusscopeoptions)
 ]]
-export type FocusScopeOptions = FocusScope.Options
+export type FocusScopeOptions = Focus.ScopeOptions
 --[[
-Region focus handle returned by `FocusWithin.new`.
+Region focus handle returned by `Focus.within`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focuswithin)
 ]]
-export type FocusWithin = FocusWithin.FocusWithin
+export type FocusWithin = Focus.WithinHandle
 --[[
-Options accepted by `FocusWithin.new`.
+Options accepted by `Focus.within`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focuswithinoptions)
 ]]
-export type FocusWithinOptions = FocusWithin.Options
+export type FocusWithinOptions = Focus.WithinOptions
 --[[
-Yield checkpoint callback passed to `FrameBudget.run` worker functions.
+Roving-focus controller handle returned by `Focus.roving`.
 
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#framebudgetcheckpoint)
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingfocus)
 ]]
-export type FrameBudgetCheckpoint = FrameBudget.Checkpoint
+export type RovingFocus = Focus.RovingHandle
 --[[
-Running job handle returned by `FrameBudget.run`.
+Options accepted by `Focus.roving`.
 
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#framebudgetjob)
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingfocusoptions)
 ]]
-export type FrameBudgetJob = FrameBudget.Job
+export type RovingFocusOptions = Focus.RovingOptions
 --[[
-Options accepted by `FrameBudget.run`.
+Keyboard navigation orientation (`"vertical" | "horizontal" | "both"`) accepted by `Focus.roving`.
 
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#framebudgetoptions)
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingorientation)
 ]]
-export type FrameBudgetOptions = FrameBudget.Options
+export type RovingOrientation = Focus.RovingOrientation
 --[[
-Match quality tier returned by `Fuzzy.match` and `Fuzzy.rank`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#fuzzytier)
-]]
-export type FuzzyTier = Fuzzy.Tier
---[[
-Ranked match record returned by `Fuzzy.rank` and `Fuzzy.best`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#fuzzymatch)
-]]
-export type FuzzyMatch<T> = Fuzzy.Match<T>
---[[
-Options accepted by `Fuzzy.rank`, `Fuzzy.filter`, and `Fuzzy.best`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#fuzzyoptions)
-]]
-export type FuzzyOptions<T = unknown> = Fuzzy.Options<T>
---[[
-Instance-keyed weak handle registry returned by `Handles.new`.
+Instance-keyed handle registry returned by `Handles.new`, automatically dropping entries on `Destroying`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#handles)
 ]]
@@ -329,6 +246,12 @@ Registered shortcut entry exposed by `Hotkeys` introspection.
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#hotkeyentry)
 ]]
 export type HotkeyEntry = Hotkeys.Entry
+--[[
+Roblox `InputBinding` or structural binding table accepted by `Hotkeys.fromBinding`, `formatBinding`, and `applyBinding`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#inputbindinglike)
+]]
+export type InputBindingLike = Hotkeys.InputBindingLike
 --[[
 Callback signature accepted by `Input.onInputBegan` and related listeners.
 
@@ -378,12 +301,6 @@ Viewport edge inset record `{ left, top, right, bottom }` used by `LayerHost`.
 ]]
 export type LayerEdges = LayerHost.Edges
 --[[
-Display metric override table accepted by `LayerHost.provide`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#layerdisplayoverride)
-]]
-export type LayerDisplayOverride = LayerHost.DisplayOverride
---[[
 Provider options accepted by `LayerHost.provide`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#layerprovideoptions)
@@ -401,6 +318,12 @@ Full-layer fill frame geometry `{ position, size, inset }` computed by `LayerHos
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#layerfill)
 ]]
 export type LayerFill = LayerHost.Fill
+--[[
+Topbar-aware fullscreen viewport bounds returned by `LayerHost.fullscreenBounds`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#layerfullscreenbounds)
+]]
+export type LayerFullscreenBounds = LayerHost.FullscreenBounds
 --[[
 Options accepted by `LayoutReady.reveal`.
 
@@ -522,29 +445,11 @@ Hit-target padding mode (`"auto" | "compact" | boolean`) accepted by `Pressable`
 ]]
 export type HitTargetMode = Pressable.HitTargetMode
 --[[
-Roving-focus controller handle returned by `RovingFocus.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingfocus)
-]]
-export type RovingFocus = RovingFocus.RovingFocus
---[[
-Options accepted by `RovingFocus.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingfocusoptions)
-]]
-export type RovingFocusOptions = RovingFocus.Options
---[[
-Keyboard navigation orientation (`"vertical" | "horizontal" | "both"`) accepted by `RovingFocus.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingorientation)
-]]
-export type RovingOrientation = RovingFocus.Orientation
---[[
-Options accepted by `Secondary.attach`.
+Options accepted by `Pressable.secondary`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#secondaryoptions)
 ]]
-export type SecondaryOptions = Secondary.Options
+export type SecondaryOptions = Pressable.SecondaryOptions
 --[[
 Swipe recognizer handle returned by `Swipe.new`.
 
@@ -576,6 +481,12 @@ Text measurement options accepted by `TextMeasure`.
 ]]
 export type TextMeasureOptions = TextMeasure.Options
 --[[
+Per-item text and optional typography override accepted by `TextMeasure.maxWidth`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#textmeasureentry)
+]]
+export type TextMeasureEntry = TextMeasure.Entry
+--[[
 Disconnect callback returned by `Ticker.frame`, `Ticker.render`, and `Ticker.every`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#tickerstop)
@@ -587,67 +498,6 @@ Screen-pixel bounding rectangle `{ left, top, right, bottom }` exposed by `Touch
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#toucharea)
 ]]
 export type TouchArea = TouchControls.Area
---[[
-Cached Roblox player identity record `{ userId, name, displayName, verified }` returned by `UserLookup`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#userinfo)
-]]
-export type UserInfo = UserLookup.UserInfo
---[[
-Cache configuration `{ ttl, capacity }` accepted by `UserLookup.configure`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#userlookupconfig)
-]]
-export type UserLookupConfig = UserLookup.Config
---[[
-Custom player-lookup backend table accepted by `UserLookup.setBackend`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#userlookupbackend)
-]]
-export type UserLookupBackend = UserLookup.Backend
---[[
-Single or multi-selection value (`string | { string } | nil`) manipulated by `ValueList`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#valuelistvalue)
-]]
-export type ValueListValue = ValueList.Value
---[[
-Selection rules accepted by `ValueList` helpers.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#valuelistoptions)
-]]
-export type ValueListOptions = ValueList.Options
---[[
-Style map `{ [string]: any }` accepted by `Variants.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#variantstyle)
-]]
-export type VariantStyle = Variants.Style
---[[
-Compound variant rule entry accepted in `Variants.Definition.compound`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#variantcompound)
-]]
-export type VariantCompound = Variants.Compound
---[[
-Selection table type derived from a `Variants` axis map `A`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#variantselection)
-]]
-export type VariantSelection<A> = Variants.Selection<A>
---[[
-Callable variant table returned by `Variants.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#variants)
-]]
-export type Variants<S = Variants.Style, Sel = any> = Variants.Variants<S, Sel>
---[[
-Variant schema definition accepted by `Variants.new`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#variantsdefinition)
-]]
-export type VariantsDefinition<S = Variants.Style, A = { [string]: { [string]: Variants.Style } }> =
-	Variants.Definition<S, A>
 --[[
 Virtualized list/grid handle returned by `Virtualizer.mount`.
 
@@ -723,19 +573,13 @@ const FluxPrimitives = table.freeze({
 	]]
 	Flux = Flux,
 	--[[
-	Headless text formatting utilities (`Duration`, `Number`, `Relative`, `Rich`, `TimeOfDay`).
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#format)
-	]]
-	Format = Format,
-	--[[
 	Pointer drag and keyboard/gamepad step handlers for continuous value controls.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjust)
 	]]
 	Adjust = Adjust,
 	--[[
-	Controlled, uncontrolled, and two-way reactive state helper for component props.
+	Controlled, uncontrolled, open-state, draft-text, and selection-list state helpers for component props.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#controllable-1)
 	]]
@@ -747,23 +591,11 @@ const FluxPrimitives = table.freeze({
 	]]
 	CoreGui = CoreGui,
 	--[[
-	Pure UTC Gregorian calendar arithmetic and calendar grid helpers.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#datemath)
-	]]
-	DateMath = DateMath,
-	--[[
 	Per-surface dismissal stack for menus, popovers, drawers, and dialogs.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dismissablelayer-1)
 	]]
 	DismissableLayer = DismissableLayer,
-	--[[
-	Draft text state controller for formatted input fields.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draft-1)
-	]]
-	Draft = Draft,
 	--[[
 	Bounded pointer drag controller with screen-edge snapping.
 
@@ -771,29 +603,11 @@ const FluxPrimitives = table.freeze({
 	]]
 	Drag = Drag,
 	--[[
-	Gamepad selection scoping, navigation trapping, and selection restoration.
+	Gamepad focus scoping (`scope`), region focus tracking (`within`), and roving focus (`roving`).
 
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focusscope-1)
+	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focus)
 	]]
-	FocusScope = FocusScope,
-	--[[
-	Keyboard and gamepad region focus tracking.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focuswithin-1)
-	]]
-	FocusWithin = FocusWithin,
-	--[[
-	Time-sliced coroutine scheduler for spreading heavy work across frames.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#framebudget)
-	]]
-	FrameBudget = FrameBudget,
-	--[[
-	Case-insensitive fuzzy matching, ranking, and Levenshtein edit distance.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#fuzzy)
-	]]
-	Fuzzy = Fuzzy,
+	Focus = Focus,
 	--[[
 	Scaled UI geometry measurement and synchronous refresh coordinator.
 
@@ -807,7 +621,7 @@ const FluxPrimitives = table.freeze({
 	]]
 	Handles = Handles,
 	--[[
-	Scoped keyboard and gamepad shortcut registry with priority and typing guards.
+	Scoped keyboard and gamepad shortcut registry with priority, typing guards, and `InputBinding` bridge helpers.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#hotkeys)
 	]]
@@ -861,23 +675,11 @@ const FluxPrimitives = table.freeze({
 	]]
 	Popper = Popper,
 	--[[
-	Unified button press, hover, disabled, long-press, repeat, and feedback behavior.
+	Unified button press, hover, disabled, long-press, repeat, secondary action, and feedback behavior.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#pressable-1)
 	]]
 	Pressable = Pressable,
-	--[[
-	Keyboard and gamepad roving focus with wrapping and typeahead navigation.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#rovingfocus-1)
-	]]
-	RovingFocus = RovingFocus,
-	--[[
-	Secondary action handler for right-click, touch long-press, and gamepad X.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#secondary)
-	]]
-	Secondary = Secondary,
 	--[[
 	Directional touch and pointer swipe gesture recognizer.
 
@@ -903,31 +705,13 @@ const FluxPrimitives = table.freeze({
 	]]
 	TouchControls = TouchControls,
 	--[[
-	Cached Roblox user account lookup by `UserId` or username.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#userlookup)
-	]]
-	UserLookup = UserLookup,
-	--[[
-	Single- and multi-value selection state helpers.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#valuelist)
-	]]
-	ValueList = ValueList,
-	--[[
-	Composable style variant resolver with defaults and compound rules.
-
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#variants-1)
-	]]
-	Variants = Variants,
-	--[[
 	Virtualized scrolling list and grid range/offset calculator.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizer-1)
 	]]
 	Virtualizer = Virtualizer,
 	--[[
-	Reactive on-screen and ancestry visibility tracker for `GuiObject` hierarchies.
+	Reactive on-screen, clip-aware, and ancestry visibility tracker for `GuiObject` hierarchies.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#visible)
 	]]

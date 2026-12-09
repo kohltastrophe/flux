@@ -20,8 +20,10 @@ const Input = require("./Input")
 const Interact = require("./Interact")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
+const Visible = require("./Visible")
 
 const Enum = Flux.Compat.Enum
+const Vector2 = Flux.Compat.Vector2
 
 --[[
 Saved window bounds and maximized state persisted by `WindowManager.remember` and `WindowManager.geometry`.
@@ -100,7 +102,7 @@ export type Clear = {
 	]]
 	read size: Flux.Node<Vector2>,
 	--[[
-	Reactive `Visible` property node tracked for `object`.
+	Reactive visibility node tracked for `object` (including ancestor `Visible` and `LayerCollector.Enabled`).
 
 	[Open Documentation](https://flux.kohl.gg/api/WindowManager#clear)
 	]]
@@ -254,6 +256,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 	end
 
 	const function changed()
+		if destroyed then
+			return
+		end
 		local front: any = nil
 		for index = #order, 1, -1 do
 			const entry = order[index]
@@ -290,7 +295,10 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		if cachedPlugin ~= source then
 			return false
 		end
-		return Interact.pointIn(x, y, element)
+		if not Interact.pointIn(x, y, element) then
+			return false
+		end
+		return Visible.inClip(element, Vector2.new(x, y))
 	end
 
 	const function onPress(input: InputObject, _processed: boolean, source: PluginGui?)
@@ -394,22 +402,29 @@ const function createManager(owned: boolean): (Manager, () -> ())
 					object = object,
 					position = Geometry.track(object, "AbsolutePosition"),
 					size = Geometry.track(object, "AbsoluteSize"),
-					visible = Flux.property(object, "Visible"),
+					visible = Visible.new(object),
 				})
 			end)
 		end)
+		local destroyingConn: any = nil
 		local disposed = false
 		const function release()
 			if disposed then
 				return
 			end
 			disposed = true
+			if destroyingConn ~= nil then
+				destroyingConn:Disconnect()
+				destroyingConn = nil
+			end
 			clearDisposers[clear] = nil
-			const now = table.clone(clearingSignal:peek())
-			const index = table.find(now, clear)
-			if index then
-				table.remove(now, index)
-				clearingSignal:set(now)
+			if not destroyed then
+				const now = table.clone(clearingSignal:peek())
+				const index = table.find(now, clear)
+				if index then
+					table.remove(now, index)
+					clearingSignal:set(now)
+				end
 			end
 			clear.position:Destroy()
 			clear.size:Destroy()
@@ -419,7 +434,13 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		const list = table.clone(clearingSignal:peek())
 		table.insert(list, clear)
 		clearingSignal:set(list)
-		Flux.edit(object) { __CLEAN = { release } }
+		const destroySig = (object :: any).Destroying
+		if destroySig ~= nil then
+			const onceFn = destroySig.Once
+			destroyingConn = if type(onceFn) == "function"
+				then (onceFn :: (any, () -> ()) -> any)(destroySig, release)
+				else destroySig:Connect(release)
+		end
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(release)
 		end
@@ -614,7 +635,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		end
 		table.clear(entryPlugins)
 		table.clear(entryElements)
-		clearingSignal:set({})
+		if not destroyed then
+			clearingSignal:set({})
+		end
 		table.clear(order)
 		table.clear(entries)
 		table.clear(remembered)
@@ -626,7 +649,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			inputStop = nil
 			stop()
 		end
-		changed()
+		if not destroyed then
+			changed()
+		end
 	end
 
 	const function destroy(_self: any?)

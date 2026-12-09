@@ -108,9 +108,7 @@ const function is3DCollector(root: any): boolean
 	return isClass(root, "BillboardGui") or isClass(root, "SurfaceGuiBase")
 end
 
-const function isPluginGui(root: any): boolean
-	return isClass(root, "PluginGui")
-end
+const isPluginGui = PluginHost.isPluginGui
 
 const function isViewport2D(object: any): boolean
 	if object == nil then
@@ -190,13 +188,58 @@ const function hits(root: Instance, x: number, y: number, token: any?): { GuiObj
 	return list
 end
 
-const function claims(gui: GuiObject, object: GuiObject, within: boolean): boolean
-	local blocking = gui.Active == true
-	if not blocking and HAS_INPUT_SINK then
-		const okSink, sink = readProp(gui, "InputSink")
-		blocking = okSink and sink ~= nil and sink.Value ~= 0
+const function hasActiveInputSink(gui: any): boolean
+	if not HAS_INPUT_SINK then
+		return false
 	end
-	return blocking and not (within and gui:IsDescendantOf(object))
+	const okSink, sink = readProp(gui, "InputSink")
+	return okSink and sink ~= nil and sink.Value ~= 0
+end
+
+const function isInteractable(gui: any): boolean
+	if typeof(gui) == "Instance" then
+		local cur: Instance? = gui
+		while cur ~= nil do
+			if cur:IsA("LayerCollector") then
+				break
+			end
+			if cur:IsA("GuiObject") and cur.Interactable == false then
+				return false
+			end
+			cur = cur.Parent
+		end
+		return true
+	end
+	local cur: any = gui
+	while cur ~= nil do
+		if isClass(cur, "LayerCollector") then
+			break
+		end
+		const okInt, interactable = readProp(cur, "Interactable")
+		if okInt and interactable == false then
+			return false
+		end
+		const okParent, parent = readProp(cur, "Parent")
+		if not okParent then
+			break
+		end
+		cur = parent
+	end
+	return true
+end
+
+const function blocksInput(gui: GuiObject): boolean
+	if gui.Active ~= true and not hasActiveInputSink(gui) then
+		return false
+	end
+	return isInteractable(gui)
+end
+
+const function claims(gui: GuiObject, object: GuiObject, within: boolean): boolean
+	if within and gui:IsDescendantOf(object) then
+		return false
+	end
+	return blocksInput(gui)
 end
 
 const function scan(list: { GuiObject }, object: GuiObject, within: boolean): (boolean, boolean)
@@ -266,6 +309,9 @@ return table.freeze({
 	is3DVisible = is3DVisible,
 	hitRoot = hitRoot,
 	hits = hits,
+	hasActiveInputSink = hasActiveInputSink,
+	isInteractable = isInteractable,
+	blocksInput = blocksInput,
 	scan = scan,
 	isClaimedOnRoot = isClaimedOnRoot,
 	claimedAt = claimedAt,

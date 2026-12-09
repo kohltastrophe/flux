@@ -146,6 +146,8 @@ export type Options = {
 	anchorPrepend: boolean?,
 	-- Reactive pause flag used with `anchorPrepend` when the viewport offset is at `0`.
 	paused: Flux.Reactive<boolean>?,
+	-- Maximum number of hidden pooled item elements retained when the visible window shrinks (defaults to `math.max(16, visibleCount)`).
+	maxPool: number?,
 }
 
 --[[
@@ -202,6 +204,7 @@ const EMPTY_RANGE: Range = table.freeze({ first = 1, last = 0 }) :: any
 const IS_ROBLOX = game ~= nil
 const VIEW_EPSILON = 1e-3
 const MAX_ANCHOR_SCAN = 512
+const DEFAULT_MIN_POOL = 16
 
 --- @ignore
 type PrefixShared = {
@@ -390,6 +393,19 @@ function Virtualizer.layout(options: LayoutOptions): Layout
 					high = middle - 1
 				end
 			end
+			-- When multiple zero-height rows share this exact start, return the first so leading rows are not skipped.
+			if starts[low] == offset and low > 1 and starts[low - 1] == offset then
+				local lo, hi = 1, low
+				while lo < hi do
+					const middle = (lo + hi) // 2
+					if starts[middle] < offset then
+						lo = middle + 1
+					else
+						hi = middle
+					end
+				end
+				return lo
+			end
 			return low
 		end,
 	})
@@ -480,6 +496,7 @@ end
 
 --- @ignore
 type Slot = {
+	scope: Flux.Scope,
 	element: GuiObject,
 	index: Flux.State<number?>,
 	lastLength: number?,
@@ -658,7 +675,8 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 				seg.seenVersion = watch:get()
 				return seg
 			end
-			const function mergeSmallestSegments()
+			const function mergeSmallestSegments(prevRows: number, invalidated: boolean): boolean
+				local nextInvalidated = invalidated
 				while #segments >= 24 do
 					local bestIndex = 1
 					local bestSpan = math.huge
@@ -672,11 +690,30 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 					const leftSeg = segments[bestIndex]
 					const rightSeg = segments[bestIndex + 1]
 					const fromRow, toRow = leftSeg.fromRow, rightSeg.toRow
+					const checkEnd = math.min(toRow, prevRows)
+					local priorLengths: { number }? = nil
+					if not nextInvalidated and checkEnd >= fromRow then
+						const checkCount = checkEnd - fromRow + 1
+						const snapshot = table.create(checkCount) :: { number }
+						for offsetIndex = 1, checkCount do
+							snapshot[offsetIndex] = cachedLengths[fromRow + offsetIndex - 1]
+						end
+						priorLengths = snapshot
+					end
 					leftSeg.watch:Destroy()
 					rightSeg.watch:Destroy()
 					table.remove(segments, bestIndex + 1)
 					segments[bestIndex] = createSegment(fromRow, toRow)
+					if priorLengths ~= nil then
+						for offsetIndex = 1, #priorLengths do
+							if cachedLengths[fromRow + offsetIndex - 1] ~= priorLengths[offsetIndex] then
+								nextInvalidated = true
+								break
+							end
+						end
+					end
 				end
+				return nextInvalidated
 			end
 
 			const function shrinkSegments(rows: number, prevRows: number, invalidated: boolean): boolean
@@ -768,7 +805,7 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 					invalidated = shrinkSegments(rows, prevRows, invalidated)
 				elseif rows > prevRows then
 					table.insert(segments, createSegment(prevRows + 1, rows))
-					mergeSmallestSegments()
+					invalidated = mergeSmallestSegments(prevRows, invalidated)
 				end
 
 				return Virtualizer.layout({
@@ -811,6 +848,15 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 			const shown: { [number]: Slot } = {}
 			const pool: { Slot } = {}
 			const evicted: { Slot } = {}
+			const maxPoolOption: number? = if options.maxPool ~= nil
+				then math.max(0, math.floor(finiteOr(options.maxPool, 0)))
+				else nil
+
+			const function destroySlot(slot: Slot)
+				slot.scope:Destroy()
+				slot.index:Destroy()
+				slot.element:Destroy()
+			end
 
 			const function placeSlot(slot: Slot, index: number, current: Layout, gap: number)
 				const columns = current.columns
@@ -864,15 +910,25 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 					if slot ~= nil then
 						slot.index:set(index)
 					else
-						const indexNode = Flux.signal(index :: number?)
-						const element = Flux.untrack(function(): GuiObject
-							return Flux.withOwner(slotOwner, function(): GuiObject
-								const built = options.render(indexNode)
-								built.Parent = scroller
-								return built
-							end)
-						end)
+						const slotScope, element, indexNode = Flux.untrack(
+							function(): (Flux.Scope, GuiObject, Flux.State<number?>)
+								return Flux.withOwner(
+									slotOwner,
+									function(): (Flux.Scope, GuiObject, Flux.State<number?>)
+										local createdIndex: Flux.State<number?>
+										local createdElement: GuiObject
+										const childScope = Flux.scope(function()
+											createdIndex = Flux.signal(index :: number?)
+											createdElement = options.render(createdIndex)
+											createdElement.Parent = scroller
+										end)
+										return childScope, createdElement, createdIndex
+									end
+								)
+							end
+						)
 						slot = {
+							scope = slotScope,
 							element = element,
 							index = indexNode,
 							lastLength = nil,
@@ -991,15 +1047,24 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 						placeSlot(existing, index, current, gap)
 					end
 				end
+				const activeCount = if last >= first then (last - first + 1) else 0
+				const poolCap = if maxPoolOption ~= nil then maxPoolOption else math.max(DEFAULT_MIN_POOL, activeCount)
 				if evictedCount > 0 then
 					for i = 1, evictedCount do
 						const leftover = evicted[i]
 						evicted[i] = nil
-						leftover.visible = false
-						leftover.element.Visible = false
-						leftover.index:set(nil)
-						pool[#pool + 1] = leftover
+						if #pool < poolCap then
+							leftover.visible = false
+							leftover.element.Visible = false
+							leftover.index:set(nil)
+							pool[#pool + 1] = leftover
+						else
+							destroySlot(leftover)
+						end
 					end
+				end
+				while #pool > poolCap do
+					destroySlot(table.remove(pool) :: Slot)
 				end
 				recordAnchor(current)
 				-- The rows in view are in: the overscan follows on the next clock tick.
@@ -1030,18 +1095,19 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 			Flux.cleanup(function()
 				overscanSlot.cancel()
 				for _, slot in shown do
-					slot.index:Destroy()
-					slot.element:Destroy()
+					destroySlot(slot)
 				end
 				for _, slot in pool do
-					slot.index:Destroy()
-					slot.element:Destroy()
+					destroySlot(slot)
 				end
 				table.clear(shown)
 				table.clear(pool)
 			end)
 
 			const function scrollToIndex(index: number, align: Align?)
+				if destroyed then
+					return
+				end
 				const current = layout:peek()
 				if current.count <= 0 or math.isnan(index) then
 					return
@@ -1067,6 +1133,9 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 				length = length,
 				scrollToIndex = scrollToIndex,
 				elementOf = function(index: number): GuiObject?
+					if destroyed then
+						return nil
+					end
 					const slot = shown[index]
 					return if slot then slot.element else nil
 				end,

@@ -63,7 +63,7 @@ Ticker.active = Flux.context(nil :: Flux.Node<boolean>?)
 
 --- @ignore
 type Phase = {
-	signal: "Heartbeat" | "RenderStepped",
+	signal: "Heartbeat" | "PreRender",
 	subscribers: { [Subscriber]: true },
 	scratch: { Subscriber },
 	count: number,
@@ -72,14 +72,16 @@ type Phase = {
 	clock: number,
 }
 
-const function phase(signal: "Heartbeat" | "RenderStepped"): Phase
+const function phase(signal: "Heartbeat" | "PreRender"): Phase
 	return { signal = signal, subscribers = {}, scratch = {}, count = 0, disconnect = nil, clock = 0 }
 end
 const CAN_RENDER = not IS_ROBLOX or game:GetService("RunService"):IsClient()
 const heartbeat = phase("Heartbeat")
-const render = phase(if CAN_RENDER then "RenderStepped" else "Heartbeat")
+const render = phase(if CAN_RENDER then "PreRender" else "Heartbeat")
 const timerSubscribers: { [Subscriber]: true } = {}
 local timerCount = 0
+
+const function noop() end
 
 const function shows(anchor: Instance): boolean
 	if not IS_ROBLOX then
@@ -242,13 +244,67 @@ const function watchAnchorGeometry(subscriber: Subscriber, refresh: () -> ())
 			table.insert(list, current:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
 			table.insert(list, current:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(refresh))
 		elseif current:IsA("GuiObject") then
-			table.insert(list, current:GetPropertyChangedSignal("ClipsDescendants"):Connect(refresh))
+			table.insert(
+				list,
+				current:GetPropertyChangedSignal("ClipsDescendants"):Connect(function()
+					if not subscriber.stopped then
+						watchAnchorGeometry(subscriber, refresh)
+						refresh()
+					end
+				end)
+			)
 			if current.ClipsDescendants or current:IsA("CanvasGroup") then
 				table.insert(list, current:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
 				table.insert(list, current:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh))
 			end
 		end
 		current = current.Parent
+	end
+	if current ~= nil and current:IsA("LayerCollector") then
+		table.insert(list, current:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
+		table.insert(list, current:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh))
+	end
+end
+
+const function attachWatchers(subscriber: Subscriber, onActiveChange: () -> (), refreshShown: () -> (), stop: () -> ())
+	const activeNode = subscriber.active
+	if activeNode ~= nil then
+		subscriber.unlistenActive = Flux.withOwner(nil, function()
+			return Flux.listen(activeNode, function()
+				onActiveChange()
+			end)
+		end)
+	end
+	const anchor = subscriber.anchor
+	if anchor ~= nil then
+		if IS_ROBLOX then
+			const visNode = Flux.withOwner(nil, function()
+				return Visible.new(anchor)
+			end)
+			subscriber.visNode = visNode
+			subscriber.unlistenVis = Flux.withOwner(nil, function()
+				return Flux.listen(visNode, function()
+					refreshShown()
+				end)
+			end)
+			watchAnchorGeometry(subscriber, refreshShown)
+		end
+		if (anchor :: any).AncestryChanged ~= nil then
+			subscriber.ancestry = anchor.AncestryChanged:Connect(function()
+				watchAnchorGeometry(subscriber, refreshShown)
+				refreshShown()
+			end)
+		end
+		if (anchor :: any).Destroying ~= nil then
+			const destroySig = (anchor :: any).Destroying
+			const onceFn = destroySig.Once
+			subscriber.destroying = if type(onceFn) == "function"
+				then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
+				else destroySig:Connect(stop)
+		end
+	end
+	if Flux.getOwner() then
+		Flux.cleanup(stop)
 	end
 end
 
@@ -265,6 +321,9 @@ const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> (
 	}
 	on.subscribers[subscriber] = true
 	on.count += 1
+	const function onActiveChange()
+		syncPhase(on)
+	end
 	const function refreshShown()
 		if anchor ~= nil and on.subscribers[subscriber] ~= nil then
 			subscriber.shown = shows(anchor)
@@ -272,32 +331,6 @@ const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> (
 			syncPhase(on)
 		end
 	end
-	if activeNode ~= nil then
-		subscriber.unlistenActive = Flux.withOwner(nil, function()
-			return Flux.listen(activeNode, function()
-				syncPhase(on)
-			end)
-		end)
-	end
-	if anchor ~= nil then
-		if IS_ROBLOX then
-			const visNode = Flux.withOwner(nil, function()
-				return Visible.new(anchor)
-			end)
-			subscriber.visNode = visNode
-			subscriber.unlistenVis = Flux.withOwner(nil, function()
-				return Flux.listen(visNode, refreshShown)
-			end)
-			watchAnchorGeometry(subscriber, refreshShown)
-		end
-		if (anchor :: any).AncestryChanged ~= nil then
-			subscriber.ancestry = anchor.AncestryChanged:Connect(function()
-				watchAnchorGeometry(subscriber, refreshShown)
-				refreshShown()
-			end)
-		end
-	end
-	syncPhase(on)
 	const function stop()
 		-- Once, and not at all after a spec's reset forgot it.
 		if on.subscribers[subscriber] == nil then
@@ -308,16 +341,8 @@ const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> (
 		release(subscriber)
 		syncPhase(on)
 	end
-	if anchor ~= nil and (anchor :: any).Destroying ~= nil then
-		const destroySig = (anchor :: any).Destroying
-		const onceFn = destroySig.Once
-		subscriber.destroying = if type(onceFn) == "function"
-			then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
-			else destroySig:Connect(stop)
-	end
-	if Flux.getOwner() then
-		Flux.cleanup(stop)
-	end
+	attachWatchers(subscriber, onActiveChange, refreshShown, stop)
+	syncPhase(on)
 	return stop
 end
 
@@ -332,7 +357,7 @@ function Ticker.frame(anchor: Instance?, fn: (step: number, now: number) -> ()):
 end
 
 --[[
-Calls `fn(step, now)` on `RenderStepped` (falling back to `Heartbeat` on servers) each frame `anchor` is visible and
+Calls `fn(step, now)` on `PreRender` (falling back to `Heartbeat` on servers) each frame `anchor` is visible and
 `Ticker.active` permits. Intended for camera or pointer-following updates before the frame draws.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#render)
@@ -343,7 +368,7 @@ end
 
 const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: number) -> ()): Stop
 	const activeNode = Ticker.active:get()
-	const slot = if math.isfinite(period) then Flux.withOwner(nil, Flux.Clock.slot) else nil
+	const slot = Flux.withOwner(nil, Flux.Clock.slot)
 	const subscriber: Subscriber = {
 		fn = fn :: any,
 		anchor = anchor,
@@ -390,22 +415,21 @@ const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: 
 	end
 
 	syncTimer = function()
-		const activeSlot = slot
-		if subscriber.stopped or activeSlot == nil then
+		if subscriber.stopped then
 			return
 		end
 		if subscriberRunnable(subscriber) then
 			if subscriber.startedAt == nil then
 				subscriber.startedAt = Flux.Clock.now()
 				const delay = subscriber.remaining or period
-				activeSlot.delay(if delay > 0 then delay else period, onFire)
+				slot.delay(if delay > 0 then delay else period, onFire)
 			end
 		elseif subscriber.startedAt ~= nil then
 			const spent = math.max(0, Flux.Clock.now() - subscriber.startedAt)
 			subscriber.elapsed = (subscriber.elapsed or 0) + spent
 			subscriber.remaining = math.max(0, (subscriber.remaining or period) - spent)
 			subscriber.startedAt = nil
-			activeSlot.cancel()
+			slot.cancel()
 		end
 	end
 
@@ -415,33 +439,6 @@ const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: 
 			syncTimer()
 		end
 	end
-	if activeNode ~= nil then
-		subscriber.unlistenActive = Flux.withOwner(nil, function()
-			return Flux.listen(activeNode, function()
-				syncTimer()
-			end)
-		end)
-	end
-	if anchor ~= nil then
-		if IS_ROBLOX then
-			const visNode = Flux.withOwner(nil, function()
-				return Visible.new(anchor)
-			end)
-			subscriber.visNode = visNode
-			subscriber.unlistenVis = Flux.withOwner(nil, function()
-				return Flux.listen(visNode, refreshShown)
-			end)
-			watchAnchorGeometry(subscriber, refreshShown)
-		end
-		if (anchor :: any).AncestryChanged ~= nil then
-			subscriber.ancestry = anchor.AncestryChanged:Connect(function()
-				watchAnchorGeometry(subscriber, refreshShown)
-				refreshShown()
-			end)
-		end
-	end
-	syncTimer()
-
 	const function stop()
 		if timerSubscribers[subscriber] == nil then
 			return
@@ -450,29 +447,24 @@ const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: 
 		timerCount -= 1
 		release(subscriber)
 	end
-	if anchor ~= nil and (anchor :: any).Destroying ~= nil then
-		const destroySig = (anchor :: any).Destroying
-		const onceFn = destroySig.Once
-		subscriber.destroying = if type(onceFn) == "function"
-			then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
-			else destroySig:Connect(stop)
-	end
-	if Flux.getOwner() then
-		Flux.cleanup(stop)
-	end
+	attachWatchers(subscriber, syncTimer, refreshShown, stop)
+	syncTimer()
 	return stop
 end
 
 --[[
 Calls `fn(now)` every `seconds` while `anchor` is visible and `Ticker.active` permits, starting one period after
 subscription. Positive finite intervals run on a `Flux.Clock.slot()` timer (zero Heartbeat overhead while waiting) and
-pause/resume their remaining duration cleanly; non-positive or `NaN` intervals fall back to every `Heartbeat`.
+pause/resume their remaining duration cleanly; non-positive or `NaN` intervals fall back to every `Heartbeat`; infinite
+intervals return a no-op stop without registering a subscriber.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#every)
 ]]
 function Ticker.every(anchor: Instance?, seconds: number, fn: (now: number) -> ()): Stop
 	if math.isnan(seconds) or seconds <= 0 then
 		return subscribe(heartbeat, anchor, fn :: any, 0)
+	elseif not math.isfinite(seconds) then
+		return noop
 	end
 	return subscribeEveryTimer(anchor, seconds, fn)
 end

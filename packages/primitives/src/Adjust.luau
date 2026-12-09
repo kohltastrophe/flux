@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Pointer drag and keyboard/gamepad step input for value controls such as sliders, color boards, and dials.
 
@@ -98,6 +99,9 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 		return dragging, destroy
 	end
 
+	const onMove = Flux.bindContext(options.onMove)
+	const onEnd = if options.onEnd then Flux.bindContext(options.onEnd) else nil
+
 	const emitStart = Flux.bindContext(function()
 		if options.onStart then
 			options.onStart()
@@ -137,7 +141,7 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 			if destroyed then
 				return
 			end
-			options.onMove(position)
+			onMove(position)
 			if destroyed then
 				return
 			end
@@ -152,7 +156,7 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 					return
 				end
 			end
-			options.onMove(at)
+			onMove(at)
 		end, function(cancelled: boolean)
 			stopFollow = nil
 			if destroyed then
@@ -166,14 +170,14 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 				if destroyed then
 					return
 				end
-				options.onMove(position)
+				onMove(position)
 				if destroyed then
 					return
 				end
 			end
 			dragging:set(false)
-			if options.onEnd then
-				options.onEnd()
+			if onEnd then
+				onEnd()
 			end
 		end, { target = options.area, axis = options.axis })
 	end
@@ -207,24 +211,40 @@ Steps `onStep(x, y)` on arrow/D-pad keys and left-thumbstick tilt while `selecte
 
 [Open Documentation](https://flux.kohl.gg/api/Adjust#keys)
 ]]
-function Adjust.keys(selected: Flux.Node<boolean>, onStep: (x: number, y: number) -> (), options: KeyOptions?): () -> ()
+function Adjust.keys(
+	selected: Flux.Reactive<boolean>,
+	onStep: (x: number, y: number) -> (),
+	options: KeyOptions?
+): () -> ()
 	local destroyed = false
 	const disabled = if options then options.disabled else nil
+	const runStep = Flux.bindContext(onStep)
 	const stepSlot = Flux.Clock.slot()
 	const watch: Flux.Node<nil> = Flux.effect(function()
-		if destroyed or not selected:get() then
+		if destroyed or Flux.read(selected) ~= true then
 			return
 		end
 		local tiltX, tiltY = 0, 0
 		Flux.cleanup(stepSlot.cancel)
 		Flux.cleanup(Input.onInputBegan(function(input: InputObject, processed: boolean)
-			if destroyed or processed or Flux.read(disabled) == true or Input.isTyping() then
+			if destroyed or Flux.read(disabled) == true or Input.isTyping() then
 				return
 			end
 			const x, y = keyStep(input.KeyCode)
-			if x ~= 0 or y ~= 0 then
-				onStep(x, y)
+			if x == 0 and y == 0 then
+				return
 			end
+			if IS_ROBLOX then
+				const guiService = game:GetService("GuiService")
+				if guiService.MenuIsOpen then
+					return
+				end
+				-- Roblox marks D-pad and arrow keys `processed = true` whenever `GuiService.SelectedObject ~= nil`.
+				if processed and guiService.SelectedObject == nil then
+					return
+				end
+			end
+			runStep(x, y)
 		end))
 		if IS_ROBLOX then
 			Flux.cleanup(game:GetService("UserInputService").InputChanged:Connect(function(input: InputObject)
@@ -245,12 +265,12 @@ function Adjust.keys(selected: Flux.Node<boolean>, onStep: (x: number, y: number
 				if x == 0 and y == 0 then
 					return
 				end
-				onStep(x, y)
+				runStep(x, y)
 				const function tickRepeat()
 					if destroyed or tiltX ~= x or tiltY ~= y or Flux.read(disabled) == true then
 						return
 					end
-					onStep(x, y)
+					runStep(x, y)
 					stepSlot.delay(REPEAT_INTERVAL, tickRepeat)
 				end
 				stepSlot.delay(REPEAT_DELAY, tickRepeat)

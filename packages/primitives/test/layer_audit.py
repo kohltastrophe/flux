@@ -4,11 +4,11 @@
 Tiers, lowest first:
 
     Base (Flux, Testing)
-    < Pure (Fuzzy, LookupCache, ValueList, DateMath, Variants, Format/)
-    < Core (Handles, Visible, Controllable, Draft, FrameBudget, Ticker, FocusScope, CoreGui, TextMeasure,
-            Geometry, Input, PluginHost, UserLookup, Interact, LayoutReady, Pointer)
+    < Pure (LookupCache)
+    < Core (Handles, Visible, Controllable, Ticker, CoreGui, TextMeasure,
+            Geometry, Input, PluginHost, InteractHit, Interact, LayoutReady, Pointer)
     < Host (LayerHost)
-    < Input (Drag, Swipe, Pressable, Secondary, Adjust, FocusWithin, RovingFocus, Hotkeys, TouchControls,
+    < Input (Drag, Swipe, Pressable, Adjust, Focus, Hotkeys, TouchControls,
              Popper, Virtualizer)
     < Coordinators (DismissableLayer, Overlay, WindowManager)
     < Barrel (init.luau)
@@ -28,23 +28,19 @@ SRC = ROOT / "src"
 TIERS = [
     ("Barrel", ["init.luau"]),
     ("Base", ["Flux.luau", "Testing.luau"]),
-    ("Pure", ["Fuzzy.luau", "LookupCache.luau", "ValueList.luau", "DateMath.luau", "Variants.luau", "Format/"]),
+    ("Pure", ["LookupCache.luau"]),
     (
         "Core",
         [
             "Handles.luau",
             "Visible.luau",
             "Controllable.luau",
-            "Draft.luau",
-            "FrameBudget.luau",
             "Ticker.luau",
-            "FocusScope.luau",
             "CoreGui.luau",
             "TextMeasure.luau",
             "Geometry.luau",
             "Input.luau",
             "PluginHost.luau",
-            "UserLookup.luau",
             "InteractHit.luau",
             "Interact.luau",
             "LayoutReady.luau",
@@ -58,10 +54,8 @@ TIERS = [
             "Drag.luau",
             "Swipe.luau",
             "Pressable.luau",
-            "Secondary.luau",
             "Adjust.luau",
-            "FocusWithin.luau",
-            "RovingFocus.luau",
+            "Focus.luau",
             "Hotkeys.luau",
             "TouchControls.luau",
             "Popper.luau",

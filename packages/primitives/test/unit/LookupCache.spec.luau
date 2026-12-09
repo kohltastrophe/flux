@@ -7,6 +7,7 @@ else
 	Helpers = require("./Helpers")
 end
 
+const Flux = Helpers.Flux
 const LookupCache = Helpers.FluxPrimitives.LookupCache
 
 const test = Helpers.test
@@ -222,4 +223,28 @@ test("lookup cache · LRU ordering, watch refcounting, trim before notify, and g
 	end
 	expect.eq(staleResult, nil, "cleared generation discards stale in-flight result")
 	expect.eq(cache.get("slotGen"), nil)
+end)
+
+test("lookup cache · watch auto-registers Flux.cleanup inside active scope while remaining idempotent", function()
+	const cache = LookupCache.new(4)
+	local hits = 0
+	local manualStop: (() -> ())? = nil
+	const scope = Flux.scope(function()
+		manualStop = cache.watch("auto", function()
+			hits += 1
+		end)
+	end)
+	cache.set("auto", 1)
+	expect.eq(hits, 1)
+
+	scope:Destroy()
+	cache.set("auto", 2)
+	expect.eq(hits, 1, "scope teardown automatically disconnects cache.watch")
+
+	-- Manual stop after scope teardown is a safe idempotent no-op.
+	if manualStop ~= nil then
+		manualStop()
+	end
+	cache.set("auto", 3)
+	expect.eq(hits, 1)
 end)

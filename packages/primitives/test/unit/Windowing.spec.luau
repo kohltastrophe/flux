@@ -955,3 +955,125 @@ test("window manager · depth() tracks versionSignal reactively", function()
 	u2()
 	mgr:Destroy()
 end)
+
+test(
+	"window manager · destroy skips reactive broadcasts, keepClear disconnects on Destroying, and hit respects clipRect",
+	function()
+		Testing.reset()
+		const mgr = WindowManager.new()
+		const Vector2 = Helpers.Compat.Vector2
+		const winElem = Helpers.fakeElement(0, 0, 100, 100)
+		winElem.Visible = true
+		winElem.IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end
+
+		mgr.register({
+			handle = "w1",
+			element = function()
+				return winElem
+			end,
+			visible = function()
+				return true
+			end,
+			close = function() end,
+		})
+
+		-- keepClear uses Visible.new and disconnects directly on Destroying.
+		const simEnv = Helpers.sert.env.new({
+			isClient = true,
+			signalBehavior = "Immediate",
+			datatypes = Helpers.Compat,
+		})
+		const okClear, errClear = pcall(function()
+			const clearObj = simEnv.Instance.new("Frame")
+			clearObj.Visible = true
+			clearObj.Position = Helpers.Compat.UDim2.fromOffset(10, 10)
+			clearObj.Size = Helpers.Compat.UDim2.fromOffset(40, 40)
+			const stopClear = mgr.keepClear(clearObj :: any, "top")
+			expect.eq(#mgr.clearing:get(), 1)
+			clearObj:Destroy()
+			expect.eq(#mgr.clearing:get(), 0, "keepClear removes entry when object Destroying fires")
+			stopClear()
+		end)
+		simEnv:shutdown()
+		if not okClear then
+			error(errClear, 0)
+		end
+
+		-- hit() respects Visible.inClip: a window clipped by a parent with ClipsDescendants does not receive click focus outside clip.
+		const InputSeam = Testing.seam("Input")
+		const w2Elem = Helpers.fakeElement(300, 300, 100, 100)
+		w2Elem.Visible = true
+		w2Elem.IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end
+		mgr.register({
+			handle = "w2",
+			element = function()
+				return w2Elem
+			end,
+			visible = function()
+				return true
+			end,
+			close = function() end,
+		})
+		expect.eq(mgr.focused:get(), "w2")
+
+		const clipParent: any = {
+			Visible = true,
+			ClipsDescendants = true,
+			AbsolutePosition = Vector2.new(0, 0),
+			AbsoluteSize = Vector2.new(50, 50),
+			Parent = nil,
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject"
+			end,
+		}
+		winElem.AbsolutePosition = Vector2.new(0, 0)
+		winElem.AbsoluteSize = Vector2.new(100, 100)
+		winElem.Parent = clipParent
+		InputSeam.dispatchBegan({
+			UserInputType = Helpers.Compat.Enum.UserInputType.MouseButton1,
+			Position = Vector2.new(75, 75),
+		} :: any)
+		expect.eq(mgr.focused:get(), "w2", "click outside ancestor clipRect does not hit or focus clipped window")
+		InputSeam.dispatchBegan({
+			UserInputType = Helpers.Compat.Enum.UserInputType.MouseButton1,
+			Position = Vector2.new(25, 25),
+		} :: any)
+		expect.eq(mgr.focused:get(), "w1", "click inside clipped window rect hits and focuses w1")
+
+		-- destroy() skips reactive broadcasts (effects observing focused/version/clearing do not re-run during Destroy).
+		local focusRuns = 0
+		local versionRuns = 0
+		local clearingRuns = 0
+		const scope = Flux.scope(function()
+			Flux.effect(function()
+				mgr.focused:get()
+				focusRuns += 1
+			end)
+			Flux.effect(function()
+				mgr.version:get()
+				versionRuns += 1
+			end)
+			Flux.effect(function()
+				mgr.clearing:get()
+				clearingRuns += 1
+			end)
+		end)
+		Flux.flush()
+		expect.eq(focusRuns, 1)
+		expect.eq(versionRuns, 1)
+		expect.eq(clearingRuns, 1)
+
+		mgr:Destroy()
+		Flux.flush()
+		expect.eq(focusRuns, 1, "Destroy skips focused reactive broadcast")
+		expect.eq(versionRuns, 1, "Destroy skips version reactive broadcast")
+		expect.eq(clearingRuns, 1, "Destroy skips clearing reactive broadcast")
+
+		scope:Destroy()
+		Testing.reset()
+	end
+)

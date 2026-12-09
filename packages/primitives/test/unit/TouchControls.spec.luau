@@ -19,6 +19,7 @@ const CoreGui = FluxPrimitives.CoreGui
 const Input = FluxPrimitives.Input
 const LayerHost = FluxPrimitives.LayerHost
 const Overlay = FluxPrimitives.Overlay
+const Testing = Helpers.Testing
 const TouchControls = FluxPrimitives.TouchControls
 
 const function guiService()
@@ -43,19 +44,21 @@ test("touch controls · scoped display override, caller ownership, and synchrono
 	} :: any)
 
 	local scopedAreas, scopedAreasOther, scopedKeyboard, scopedKeyboardOther
-	LayerHost.provide(root, function()
-		scopedAreas = TouchControls.areas()
-		scopedAreasOther = TouchControls.areas()
-		scopedKeyboard = TouchControls.keyboard()
-		scopedKeyboardOther = TouchControls.keyboard()
-		expect.eq(TouchControls.origin(), Vector2.new(-10, -20))
-		expect.eq(#scopedAreas:get(), 1)
-		expect.eq(scopedAreas:get()[1].left, 700)
-		expect.eq(scopedKeyboard:get(), { left = 0, top = 200, right = 844, bottom = 390 })
-		expect.eq(#TouchControls.areasNow(), 1)
-		expect.eq(TouchControls.areasNow()[1].left, 700)
-		expect.eq(TouchControls.keyboardNow(), { left = 0, top = 200, right = 844, bottom = 390 })
-	end, { display = displaySignal })
+	Testing.provideDisplay(displaySignal, function()
+		LayerHost.provide(root, function()
+			scopedAreas = TouchControls.areas()
+			scopedAreasOther = TouchControls.areas()
+			scopedKeyboard = TouchControls.keyboard()
+			scopedKeyboardOther = TouchControls.keyboard()
+			expect.eq(TouchControls.origin(), Vector2.new(-10, -20))
+			expect.eq(#scopedAreas:get(), 1)
+			expect.eq(scopedAreas:get()[1].left, 700)
+			expect.eq(scopedKeyboard:get(), { left = 0, top = 200, right = 844, bottom = 390 })
+			expect.eq(#TouchControls.areasNow(), 1)
+			expect.eq(TouchControls.areasNow()[1].left, 700)
+			expect.eq(TouchControls.keyboardNow(), { left = 0, top = 200, right = 844, bottom = 390 })
+		end)
+	end)
 
 	-- Scoped nodes retain their captured root and display source, while caller ownership isolates destroys.
 	expect.eq(#scopedAreas:get(), 1, "scoped areas remain bound to provide display after return")
@@ -132,17 +135,79 @@ ctest("touch controls · areas report empty when TouchControlsEnabled is false",
 	const m = Helpers.mount(function(target)
 		return Flux.new("Frame")({ Size = UDim2.fromOffset(800, 400), BackgroundTransparency = 1, Parent = target })
 	end, { area = Vector2.new(844, 390) })
-	LayerHost.provide(m.target, function()
-		const areas = TouchControls.areas()
-		expect.eq(#areas:get(), 1)
-		GuiService.TouchControlsEnabled = false
-		settle()
-		expect.eq(areas:get(), {})
-		areas:Destroy()
-	end, {
-		display = {
-			touchAreas = { { left = 700, top = 300, right = 770, bottom = 370 } },
-		},
-	})
+	Testing.provideDisplay({
+		touchAreas = { { left = 700, top = 300, right = 770, bottom = 370 } },
+	}, function()
+		LayerHost.provide(m.target, function()
+			const areas = TouchControls.areas()
+			expect.eq(#areas:get(), 1)
+			GuiService.TouchControlsEnabled = false
+			settle()
+			expect.eq(areas:get(), {})
+			areas:Destroy()
+		end)
+	end)
 	GuiService.TouchControlsEnabled = true
+end)
+
+ctest("touch controls · reparented InputBinding reacts to newly attached InputContext.Enabled toggles", function()
+	const okCtx, inputCtx = pcall(Instance.new, "InputContext" :: any)
+	const okAct, inputAct = pcall(Instance.new, "InputAction" :: any)
+	const okBind, binding = pcall(Instance.new, "InputBinding" :: any)
+	if not (okCtx and okAct and okBind) then
+		if okCtx and inputCtx then
+			inputCtx:Destroy()
+		end
+		if okAct and inputAct then
+			inputAct:Destroy()
+		end
+		if okBind and binding then
+			binding:Destroy()
+		end
+		return
+	end
+
+	const stage = Helpers.stage()
+	const gui = Helpers.screen("FluxPrimitives.TouchIASReparentSpec")
+	const btn = Instance.new("TextButton")
+	btn.Position = UDim2.fromOffset(40, 40)
+	btn.Size = UDim2.fromOffset(60, 60)
+	btn.Parent = gui
+
+	const okAssign = pcall(function()
+		(binding :: any).UIButton = btn
+	end)
+	if not okAssign then
+		binding:Destroy()
+		inputAct:Destroy()
+		inputCtx:Destroy()
+		gui:Destroy()
+		return
+	end
+
+	-- Mount InputAction -> InputBinding under stage first, then reparent under InputContext after initial followBinding.
+	(inputAct :: any).Enabled = true
+	(inputCtx :: any).Enabled = true
+	binding.Parent = inputAct
+	inputAct.Parent = stage
+	const areas = TouchControls.areas()
+	settle()
+	expect(#areas:get() >= 1, "initial mounted InputBinding UIButton is discovered")
+
+	inputCtx.Parent = stage
+	inputAct.Parent = inputCtx
+	settle()
+	expect(#areas:get() >= 1, "reparented InputBinding stays discovered while InputContext.Enabled = true");
+	(inputCtx :: any).Enabled = false
+	settle()
+	expect.eq(#areas:get(), 0, "toggling newly attached InputContext.Enabled = false hides UIButton area");
+	(inputCtx :: any).Enabled = true
+	settle()
+	expect(#areas:get() >= 1, "re-enabling InputContext restores UIButton area")
+
+	areas:Destroy()
+	binding:Destroy()
+	inputAct:Destroy()
+	inputCtx:Destroy()
+	gui:Destroy()
 end)
