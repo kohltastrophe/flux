@@ -24,6 +24,8 @@ const SignalMT: any = gi.SignalMT
 const get, setValue, destroyNode = SignalMT.get, SignalMT.set, SignalMT.Destroy
 const isObserved, isLiveTracking, isObservedOrTracking, pruneWhenUnobserved, register =
 	gi.isObserved, gi.isLiveTracking, gi.isObservedOrTracking, gi.pruneWhenUnobserved, gi.register
+const rawSignal, rawSignalGet, wrapSignal, disposeRawSignal =
+	gi.rawSignal, gi.rawSignalGet, gi.wrapSignal, gi.disposeRawSignal
 
 type Meta = { [string]: any }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
@@ -174,7 +176,7 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?)
 	table.clear(meta.nodes)
 	if meta.absent ~= nil then
 		for _, n in meta.absent do
-			destroyNode(n)
+			disposeRawSignal(n)
 		end
 		table.clear(meta.absent)
 		meta.absent = nil
@@ -270,7 +272,8 @@ const function setKeyValue(meta: Meta, key: any, value: any)
 		if absent == nil or value == nil or absent[key] == nil then
 			return
 		end
-		node, absent[key], nodes[key] = absent[key], nil, absent[key]
+		node, absent[key] = wrapSignal(absent[key]), nil
+		nodes[key] = node
 	end
 	setValue(node, value)
 	if value ~= nil or not isObservedOrTracking(node) then
@@ -308,12 +311,12 @@ function index(proxy: any, key: any): any
 			const absent = meta.absent
 			if value == nil and not isLiveTracking() then
 				const map: { [any]: any } = absent or setmetatable({}, WEAK_V) :: any
-				meta.absent, node = map, map[key] or newValue(nil)
-				map[key] = node
-				get(node)
+				const raw = map[key] or rawSignal(nil)
+				meta.absent, map[key] = map, raw
+				rawSignalGet(raw)
 				return nil
 			end
-			node = if absent ~= nil and absent[key] ~= nil then absent[key] else newValue(value)
+			node = if absent ~= nil and absent[key] ~= nil then wrapSignal(absent[key]) else newValue(value)
 			if absent ~= nil then
 				absent[key] = nil
 			end

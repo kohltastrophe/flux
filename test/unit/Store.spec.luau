@@ -2567,3 +2567,118 @@ test("store · NaN SameValueZero suppresses spurious iteration wakes on direct w
 	eff:Destroy()
 	Store.Destroy(s)
 end)
+
+test("store · absent-key reads survive GC while referenced and collect once dropped", function()
+	if not fullCollect() then
+		return
+	end
+
+	const s = Flux.store({ other = 0 } :: { [string]: any })
+	const meta = getmetatable(s) :: any
+
+	-- 1. Dormant computed survives GC and reacts to both direct writes and Store.reconcile
+	const directComp = Flux.computed(function()
+		return s.direct
+	end)
+	const reconcileComp = Flux.computed(function()
+		return s.reconciled
+	end)
+	expect.eq(directComp:get(), nil, "directComp starts nil")
+	expect.eq(reconcileComp:get(), nil, "reconcileComp starts nil")
+	expect(
+		meta.absent ~= nil and meta.absent.direct ~= nil and meta.absent.reconciled ~= nil,
+		"dormant absent-key reads register weak raw signals"
+	)
+	fullCollect()
+	expect(
+		meta.absent.direct ~= nil and meta.absent.reconciled ~= nil,
+		"absent raw signals survive GC while dormant computeds depend on them"
+	)
+	s.direct = "written"
+	expect(meta.nodes.direct ~= nil, "first write promotes absent key into meta.nodes")
+	expect.eq(directComp:get(), "written", "direct write wakes dormant computed after GC")
+	s.direct = "written2"
+	expect.eq(directComp:get(), "written2", "subsequent write uses promoted meta.nodes entry")
+	Store.reconcile(s, { other = 0, direct = "written2", reconciled = "synced" })
+	expect.eq(reconcileComp:get(), "synced", "Store.reconcile wakes dormant computed after GC")
+	directComp:Destroy()
+	reconcileComp:Destroy()
+
+	-- 2. Dormant absent-key computed promoted to live via effect (or direct live read) survives GC
+	const promotedComp = Flux.computed(function()
+		return s.promoted or "empty"
+	end)
+	expect.eq(promotedComp:peek(), "empty", "promotedComp initial peek")
+	fullCollect()
+	local promotedSeen = ""
+	const promotedEff = Flux.effect(function()
+		promotedSeen = promotedComp()
+	end)
+	flush()
+	expect.eq(promotedSeen, "empty", "effect sees initial empty value")
+	fullCollect()
+	s.promoted = "arrived"
+	flush()
+	expect.eq(
+		promotedSeen,
+		"arrived",
+		"populating key updates live effect through previously dormant computed after GC"
+	)
+	promotedEff:Destroy()
+	promotedComp:Destroy()
+
+	const sharedComp = Flux.computed(function()
+		return s.shared
+	end)
+	expect.eq(sharedComp:get(), nil, "sharedComp starts nil")
+	fullCollect()
+	local sharedSeen: any = "init"
+	const sharedEff = Flux.effect(function()
+		sharedSeen = s.shared
+	end)
+	flush()
+	expect(
+		sharedSeen == nil and meta.nodes.shared ~= nil and meta.absent.shared == nil,
+		"live read promotes absent key"
+	)
+	s.shared = "both"
+	flush()
+	expect.eq(sharedSeen, "both", "live effect sees promoted write")
+	expect.eq(sharedComp:get(), "both", "dormant computed shares promoted signal and sees write")
+	sharedEff:Destroy()
+	sharedComp:Destroy()
+
+	-- 3. Dropped/destroyed dormant computed allows meta.absent entry to collect (no leak)
+	do
+		local dropped: any = Flux.computed(function()
+			return s.ephemeral
+		end)
+		expect.eq(dropped:get(), nil, "dropped computed reads absent key")
+		expect(meta.absent.ephemeral ~= nil, "ephemeral key tracked while computed is alive")
+		dropped:Destroy()
+		dropped = nil
+	end
+	fullCollect()
+	expect(meta.absent.ephemeral == nil, "absent raw signal collects once dormant computed is dropped")
+
+	-- 4. Store.Destroy cleanly disposes surviving meta.absent entries
+	const tornComp = Flux.computed(function()
+		return s.torn
+	end)
+	expect.eq(tornComp:get(), nil, "tornComp reads absent key")
+	const tornRaw = meta.absent.torn
+	expect(tornRaw ~= nil, "torn key present in meta.absent before Store.Destroy")
+	local tornSeen: any = "init"
+	const tornEff = Flux.effect(function()
+		tornSeen = tornComp()
+	end)
+	flush()
+	expect.eq(tornSeen, nil, "tornEff observes tornComp")
+	const tornWrap = Graph._internal.wrapSignal(tornRaw)
+	expect(Graph._internal.isObserved(tornWrap), "tornRaw is observed before Store.Destroy")
+	Store.Destroy(s)
+	expect(meta.absent == nil, "Store.Destroy clears meta.absent")
+	expect(not Graph._internal.isObserved(tornWrap), "Store.Destroy disposes surviving meta.absent raw signal")
+	tornEff:Destroy()
+	tornComp:Destroy()
+end)

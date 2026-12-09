@@ -4025,6 +4025,14 @@ const Graph = {
 		end,
 		signalGet = SignalMT.get,
 		signalSet = SignalMT.set,
+		rawSignal = function(init: any): any
+			return { init, nil, 0, 0, 0 }
+		end,
+		rawSignalGet = getSignal,
+		wrapSignal = function(inner: any): any
+			return setmetatable({ inner }, SignalMT)
+		end,
+		disposeRawSignal = disposeOne,
 		computedGet = ComputedMT.get,
 		syncEffect = syncEffect,
 		disposeRaw = function(inner: any)
