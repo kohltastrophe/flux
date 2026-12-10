@@ -150,7 +150,7 @@ ctest("touch controls · areas report empty when TouchControlsEnabled is false",
 	GuiService.TouchControlsEnabled = true
 end)
 
-ctest("touch controls · reparented InputBinding reacts to newly attached InputContext.Enabled toggles", function()
+ptest("touch controls · reparented InputBinding reacts to newly attached InputContext.Enabled toggles", function()
 	const okCtx, inputCtx = pcall(Instance.new, "InputContext" :: any)
 	const okAct, inputAct = pcall(Instance.new, "InputAction" :: any)
 	const okBind, binding = pcall(Instance.new, "InputBinding" :: any)

@@ -362,13 +362,17 @@ ctest("ticker · ClipsDescendants toggle on ancestor pauses and resumes anchored
 
 	parent.ClipsDescendants = true
 	Helpers.frames(1)
+	expect.eq(Testing.seam("Ticker").connected(), false, "enabling ClipsDescendants disconnects clipped anchor")
+	const pausedHits = hits
 	tick(1 / 60)
-	expect.eq(hits, 1, "enabling ClipsDescendants on ancestor pauses clipped anchor")
+	expect.eq(hits, pausedHits, "enabling ClipsDescendants on ancestor pauses clipped anchor")
 
 	parent.ClipsDescendants = false
 	Helpers.frames(1)
+	expect.eq(Testing.seam("Ticker").connected(), true, "disabling ClipsDescendants reconnects anchor")
+	const beforeResume = hits
 	tick(1 / 60)
-	expect.eq(hits, 2, "disabling ClipsDescendants resumes anchor")
+	expect.eq(hits, beforeResume + 1, "disabling ClipsDescendants resumes anchor")
 
 	stopAnchor()
 	gui:Destroy()
