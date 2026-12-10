@@ -303,6 +303,48 @@ const Color = table.freeze({
 			then d
 			else l
 	end,
+	--[[
+	Adjusts the Oklab lightness of `color` while preserving its hue and proportional chroma until its WCAG contrast
+	ratio against `background` reaches `minContrast` (default `4.5`). Returns `color` unchanged when already readable.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
+	]]
+	ensureContrast = function(color: Color3, background: Color3, minContrast: number?): Color3
+		const c3 = requireColor3(3)
+		const target = if minContrast ~= nil and minContrast > 1 then minContrast else 4.5
+		const bgLum = luminanceAt(background)
+		if contrastLum(luminanceAt(color), bgLum) >= target then
+			return color
+		end
+		const baseL, baseA, baseB = rgbToOklab(color, 3)
+		const bgIsLight = bgLum > 0.1791287847 -- WCAG midpoint where black & white have equal contrast
+		local lo = if bgIsLight then 0 else baseL
+		local hi = if bgIsLight then baseL else 1
+		local best = if bgIsLight then c3(0, 0, 0) else c3(1, 1, 1)
+		for _ = 1, 14 do
+			const mid = (lo + hi) * 0.5
+			local scale = if baseL > 0.01 then math.min(1, mid / baseL) else 1
+			if not bgIsLight then
+				scale = if baseL < 0.99 then math.min(1, (1 - mid) / (1 - baseL)) else 1
+			end
+			const candidate = oklabToSRGB(mid, baseA * scale, baseB * scale)
+			if contrastLum(luminanceAt(candidate), bgLum) >= target then
+				best = candidate
+				if bgIsLight then
+					lo = mid
+				else
+					hi = mid
+				end
+			else
+				if bgIsLight then
+					hi = mid
+				else
+					lo = mid
+				end
+			end
+		end
+		return best
+	end,
 })
 return table.freeze({
 	Color = Color,

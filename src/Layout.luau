@@ -745,7 +745,7 @@ function Layout.shadow(config: ShadowConfig?): UIShadow
 		Spread = mapProp(c.spread, ZERO_UDIM2, toUDim2),
 		Mode = enumProp(E.shadowMode, c.mode, "shadowMode", E.shadowMode.shape),
 		Inset = c.inset,
-		ShowBehindParent = c.showBehindParent,
+		ShowBehindParent = if c.showBehindParent ~= nil then c.showBehindParent else false,
 		ZIndex = c.zIndex,
 		Enabled = c.enabled,
 	})

@@ -1094,6 +1094,15 @@ prop(
 		near(Color.contrast(c1, c1), 1, 1e-6, "contrast(c, c) == 1")
 		const rd = Color.readable(c1)
 		checkColor3(rd, "Color.readable")
+		const ensured = Color.ensureContrast(c1, c2, 4.5)
+		checkColor3(ensured, "Color.ensureContrast")
+		expect(
+			Color.contrast(ensured, c2) >= 4.45,
+			`ensureContrast reaches target ratio: {Color.contrast(ensured, c2)}`
+		)
+		if Color.contrast(c1, c2) >= 4.5 then
+			near(ensured, c1, 1e-6, "ensureContrast preserves already-readable color")
+		end
 
 		-- Hue rotation round-trip for chromatic colors
 		near(Oklab.rotateHue(Oklab.rotateHue(lab1, deg), -deg), lab1, 1e-4, "Oklab.rotateHue round-trip")
