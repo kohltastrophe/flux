@@ -70,7 +70,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Async<T> = Async.Async<T>`](src/init.luau): Async resource returned by `Flux.async`.
 - [`type AsyncState = Async.AsyncState`](src/init.luau): Lifecycle state of an `Async<T>` resource (`"unresolved"`, `"pending"`, `"ready"`, `"refreshing"`, or `"errored"`).
 - [`type Context<T> = Graph.Context<T>`](src/init.luau): Dynamic-scoped context handle returned by `Flux.context`.
-- [`type Selector<K> = Conditional.Selector<K>`](src/init.luau): Keyed O(1) reactive selector returned by `Flux.selector`.
+- [`type Selector<K> = Conditional.Selector<K>`](src/init.luau): Keyed reactive selector returned by `Flux.selector`.
 - [`type Spring<T> = MotionModule.Spring<T>`](src/init.luau): Reactive spring animation node returned by `Flux.spring`.
 - [`type Tween<T> = MotionModule.Tween<T>`](src/init.luau): Reactive tween animation node returned by `Flux.tween`.
 - [`type TweenConfig = MotionModule.TweenConfig`](src/init.luau): Table configuration accepted by `Flux.tween` in place of `TweenInfo`.
@@ -281,7 +281,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 - [Conditional](src/Conditional.luau): Control flow, list mapping, and keyed selection helpers (`show`, `showKeyed`, `switch`, `presence`, `pick`, `fallback`, `forValue`, `forKey`, `forIndex`, `selector`).
 - [`type Otherwise = { read __fluxOtherwise: true }`](src/Conditional.luau): Unique sentinel key type of `Flux.otherwise` used for catch-all branches in `Flux.switch`.
-- [`type Selector<K>`](src/Conditional.luau): Keyed O(1) reactive selector returned by `Flux.selector`.
+- [`type Selector<K>`](src/Conditional.luau): Keyed reactive selector returned by `Flux.selector`.
 - [`Conditional.otherwise: Otherwise`](src/Conditional.luau): [Read Only] Catch-all branch key for [`Flux.switch`](https://flux.kohl.gg/guide/concepts/conditionals#a-catch-all-branch) maps when `source` matches no explicit key.
 - [`Conditional.show<S, T>(condition: S, component: (value: () -> Type.Truthy<Graph.Unwrap<S>>) -> T): Node<T?>`](src/Conditional.luau): Mounts `component` while `condition` is truthy, or `fallback` when falsy, in its own child [scope](https://flux.kohl.gg/guide/concepts/scopes).
 - [`Conditional.show<S, T, F>(condition: S, component: (value: () -> Type.Truthy<Graph.Unwrap<S>>) -> T, fallback: (value: () -> Graph.Unwrap<S>) -> F): Node<T | F>`](src/Conditional.luau): Mounts `component` while `condition` is truthy, or `fallback` when falsy, in its own child [scope](https://flux.kohl.gg/guide/concepts/scopes).
@@ -295,9 +295,9 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Conditional.forIndex<L, U, F>(list: L, mapFn: (index: ListKey<L>, item: Node<ListItem<L>>) -> U, fallback: (() -> F)?): Node<{ [ListKey<L>]: U | NonUnknown<F> }>`](src/Conditional.luau): Maps `list` by key or numeric index, running `mapFn(index, item)` once per slot and updating `item` in place when the value changes.
 - [`Conditional.forValue<L, U, F>(list: L, mapFn: (index: Node<ListKey<L>>, value: ListItem<L>) -> U, fallback: (() -> F)?): Node<{ [ListKey<L>]: U | NonUnknown<F> }>`](src/Conditional.luau): Maps `list` by item identity, running `mapFn(index, value)` once per unique value and updating `index` when an item moves.
 - [`Conditional.forKey<L, U, F>(list: L, keyOf: (item: ListItem<L>) -> unknown, mapFn: (index: Node<ListKey<L>>, item: Node<ListItem<L>>) -> U, fallback: (() -> F)?): Node<{ [ListKey<L>]: U | NonUnknown<F> }>`](src/Conditional.luau): Maps `list` by `keyOf(item)`, running `mapFn(index, item)` once per unique key and updating both `index` and `item` in place when entries move or rebuild.
-- [`Conditional.selector<S>(source: S): Selector<Graph.Unwrap<S>>`](src/Conditional.luau): Creates a keyed selector that tracks which key matches `source` in O(1) time (or O(observed keys) with a custom `equals` comparator).
-- [`Conditional.selector<S, K>(source: S, equals: (sourceValue: Graph.Unwrap<S>, key: K) -> boolean): Selector<K>`](src/Conditional.luau): Creates a keyed selector that tracks which key matches `source` in O(1) time (or O(observed keys) with a custom `equals` comparator).
-- [`Selector`](src/Conditional.luau): Keyed O(1) reactive selection handle returned by `Flux.selector`. Constructors: `Conditional.selector`.
+- [`Conditional.selector<S>(source: S): Selector<Graph.Unwrap<S>>`](src/Conditional.luau): Creates a keyed selector with O(1) updates for plain keys and O(observed keys) when equality can match multiple keys.
+- [`Conditional.selector<S, K>(source: S, equals: (sourceValue: Graph.Unwrap<S>, key: K) -> boolean): Selector<K>`](src/Conditional.luau): Creates a keyed selector with O(1) updates for plain keys and O(observed keys) when equality can match multiple keys.
+- [`Selector`](src/Conditional.luau): Keyed reactive selection handle returned by `Flux.selector`. Constructors: `Conditional.selector`.
 - [`Selector:get(key: any): boolean`](src/Conditional.luau): Reactively reads whether `key` matches the selector's source.
 - [`Selector:Destroy()`](src/Conditional.luau): Destroys the selector and disposes its internal watcher and per-key nodes.
 

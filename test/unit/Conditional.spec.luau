@@ -3757,6 +3757,41 @@ test("presence · lastValid lifecycle, stale done() isolation, mid-build Destroy
 	pBad:Destroy()
 end)
 
+test("selector · tracked table keys follow their equality metamethod", function()
+	const mt = {
+		__metatable = false,
+		__eq = function(a, b)
+			return a.id == b.id
+		end,
+	}
+	const first = setmetatable({ id = 1 }, mt)
+	const equivalent = setmetatable({ id = 1 }, mt)
+	const different = setmetatable({ id = 2 }, mt)
+	const source = Flux.signal(first)
+	const selected = Flux.selector(source)
+	const observed = Flux.computed(function()
+		return selected(equivalent)
+	end)
+
+	flush()
+	expect(observed() and selected(equivalent), "both reads select an equivalent table initially")
+
+	source:set(different)
+	flush()
+	expect(not observed() and not selected(equivalent), "both reads deselect an equivalent table")
+
+	source:set("plain key")
+	flush()
+	expect(not observed() and not selected(equivalent), "switching to a plain key leaves the table deselected")
+
+	source:set(first)
+	flush()
+	expect(observed() and selected(equivalent), "both reads select the equivalent table again")
+
+	observed:Destroy()
+	selected:Destroy()
+end)
+
 test(
 	"selector · NaN transitions, force-write short-circuit, destroyed message, and sweep threshold scaling",
 	function()

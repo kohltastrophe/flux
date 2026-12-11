@@ -89,7 +89,7 @@ end)
 
 ## $O(1)$ List Selection (`Flux.selector`)
 
-Reading `selectedId() == row.id` inside $N$ rows wakes all $N$ rows on every change. **`Flux.selector<S, K>(source: S, equals?: (sourceVal: Unwrap<S>, key: K) -> boolean): Selector<K>`** allocates lazy per-key boolean nodes so updating `source` wakes at most 2 rows ($O(1)$ with default `==`; supplying a custom `equals` falls back to scanning all live keys in $O(K)$). `nil` keys match normally; `NaN` keys never crash table indexing and avoid `NaN -> NaN` churn, while default `==` evaluates `selector(0/0)` to `false` unless custom `equals` is supplied.
+Reading `selectedId() == row.id` inside $N$ rows wakes all $N$ rows on every change. **`Flux.selector<S, K>(source: S, equals?: (sourceVal: Unwrap<S>, key: K) -> boolean): Selector<K>`** allocates lazy per-key boolean nodes so updating `source` wakes at most 2 rows for plain keys ($O(1)$); overloaded equality or a custom `equals` scans the live keys in $O(K)$. `nil` keys match normally; `NaN` keys never crash table indexing and avoid `NaN -> NaN` churn, while default `==` evaluates `selector(0/0)` to `false` unless custom `equals` is supplied.
 
 ```luau
 --!strict
