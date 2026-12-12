@@ -419,16 +419,16 @@ Errors after 10,000 calls if deferred work never settles.
 function Clock.drain()
 	local count = 0
 	while qHead <= qTail do
-		count += 1
-		if count > DRAIN_LIMIT then
-			table.clear(q)
-			table.clear(deferredOf)
-			qHead, qTail = 1, 0
-			error(`Clock.drain: deferred work did not settle after {DRAIN_LIMIT} calls`, 2)
-		end
 		const s, th, args = q[qHead], q[qHead + 1], q[qHead + 2]
 		q[qHead + 1], q[qHead + 2], qHead = nil, nil, qHead + 3
 		if deferredOf[th] == s then
+			count += 1
+			if count > DRAIN_LIMIT then
+				table.clear(q)
+				table.clear(deferredOf)
+				qHead, qTail = 1, 0
+				error(`Clock.drain: deferred work did not settle after {DRAIN_LIMIT} calls`, 2)
+			end
 			deferredOf[th] = nil
 			resumeArgs(th, args)
 		end

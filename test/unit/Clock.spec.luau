@@ -190,6 +190,21 @@ test("clock · defer queues until drain, in order, including work deferred while
 	end)
 end)
 
+test("clock · canceled slot replacements do not use the drain call limit", function()
+	manual(function()
+		const slot = Clock.slot()
+		local calls, result = 0, 0
+		const function record(value: number)
+			calls, result = calls + 1, value
+		end
+		for i = 1, 10001 do
+			slot.defer(record, i)
+		end
+		Clock.drain()
+		eq({ calls, result }, { 1, 10001 }, "drain only runs the latest callback")
+	end)
+end)
+
 test("clock · a frame runs render subscribers, then Flux's step and flush, then heartbeat", function()
 	manual(function()
 		const order = {}
