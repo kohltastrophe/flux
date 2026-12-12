@@ -484,9 +484,9 @@ function Virtualizer.scrollOffset(layout: Layout, index: number, offset: number,
 	local target: number
 	if align == "center" then
 		target = start - (safeLength - (finish - start)) / 2
-	elseif align == "end" or (align ~= "start" and start >= safeOffset and finish > safeOffset + safeLength) then
+	elseif align == "end" or (align ~= "start" and start > safeOffset and finish > safeOffset + safeLength) then
 		target = finish - safeLength
-	elseif align == "start" or start < safeOffset then
+	elseif align == "start" or (start < safeOffset and finish < safeOffset + safeLength) then
 		target = start
 	else
 		target = safeOffset

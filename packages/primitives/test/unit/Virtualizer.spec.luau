@@ -101,6 +101,17 @@ test("virtualizer · lays out fixed rows, varying rows and grids, and finds the 
 	expect.eq(Virtualizer.scrollOffset(fixed, 2, 500, 200), fixed.offsetOf(2))
 end)
 
+test("virtualizer · nearest keeps an oversized row that already covers the viewport in place", function()
+	const layout = Virtualizer.layout({ count = 5, size = 200 })
+	for _, offset in { 200, 240, 350 } do
+		expect.eq(Virtualizer.scrollOffset(layout, 2, offset, 50, "nearest"), offset)
+	end
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50), 240, "nearest is the default")
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50, "start"), 200)
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50, "center"), 275)
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50, "end"), 350)
+end)
+
 ctest("virtualizer · builds only the rows in view, reuses them, and holds the view as rows arrive", function()
 	const rows = Flux.signal({})
 	const list = {}
