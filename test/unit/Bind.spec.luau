@@ -2798,6 +2798,11 @@ test("bind.children & portal · multi-child diff, primitive values, portal reuse
 	expect.eq(p1Mounts, 1, "retained portal spec is reused without remounting")
 	expect(pChild1.Parent == target and pChild2.Parent == target, "both portals mounted")
 
+	portalList:set({ portal2, portal1 })
+	flush()
+	expect.eq(p1Mounts, 1, "reordered portal spec is reused without remounting")
+	expect(pChild1.Parent == target and pChild2.Parent == target, "both portals remain mounted after reorder")
+
 	portalList:set({ portal2 })
 	flush()
 	expect(pChild1.Parent == nil and pChild2.Parent == target, "removed portal unmounts while retained portal stays")

@@ -408,12 +408,12 @@ const function syncPortals(data: any, portals: { any }, count: number)
 	end
 	const mounted, nOld = data.nextPortals or {}, if old ~= nil then #old else 0
 	data.nextPortals = nil
-	table.clear(mounted)
+	local firstOld = 1
 	for i = 1, count do
 		local matched: any = nil
-		for j = 1, nOld do
+		for j = firstOld, nOld do
 			if old[j] and old[j].spec == portals[i] then
-				matched, old[j] = old[j], false
+				matched, old[j], firstOld = old[j], false, if j == firstOld then j + 1 else firstOld
 				break
 			end
 		end
