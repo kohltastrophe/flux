@@ -570,10 +570,10 @@ const function teardownUnmatched(
 	matched: { [any]: boolean },
 	retained: { [any]: boolean }
 )
-	local hasRetained = false
+	local hasRetained, plain = false, getmetatable(target) == nil
 	for i = splitAt, span do
 		const el = oldElems[i]
-		if type(el) ~= "table" or matched[el] then
+		if type(el) ~= "table" or matched[el] or (not hasRetained and plain and proxyCache[el] == nil) then
 			continue
 		end
 		if proxy == nil then
