@@ -1302,22 +1302,10 @@ const function runEdit(
 		table.clear(state)
 		stateInUse = false
 	end
-	if refs then
-		for _, r in refs do
-			if type(r) == "function" then
-				const rc = untrack(r :: (Instance) -> any, inst)
-				if rc ~= nil then
-					clean[#clean + 1] = rc
-				end
-			elseif isNode(r) then
-				r:set(inst)
-			end
-		end
-	end
 	const parentIsFn, hasActions = type(parent) == "function", actions ~= nil and #actions > 0
 	const parentIsDyn = parentIsFn or isNode(parent)
 	local cleaned = false
-	if parentIsDyn or clean[1] ~= nil or hasActions then
+	if parentIsDyn or clean[1] ~= nil or hasActions or refs ~= nil then
 		const function cleanAll()
 			if not cleaned then
 				cleaned = true
@@ -1329,16 +1317,28 @@ const function runEdit(
 			cleanup(cleanAll)
 		end
 	end
-	if parent ~= nil then
+	const function retain(resource: any)
+		if cleaned then
+			dispose(resource)
+		else
+			clean[#clean + 1] = resource
+		end
+	end
+	if refs then
+		for _, r in refs do
+			if type(r) == "function" then
+				retain(untrack(r :: (Instance) -> any, inst))
+			elseif isNode(r) then
+				r:set(inst)
+			end
+		end
+	end
+	if parent ~= nil and not cleaned then
 		if parentIsDyn then
 			const unbind = if parentIsFn
 				then bindToFn(parent, inst, "Parent", false, isNew)
 				else bindTo(parent, inst, "Parent", false, isNew)
-			if cleaned then
-				unbind()
-			else
-				clean[#clean + 1] = unbind
-			end
+			retain(unbind)
 		else
 			if not isNew then
 				releaseBinding(inst, "Parent", false)
