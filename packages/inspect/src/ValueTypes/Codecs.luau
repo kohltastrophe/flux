@@ -775,15 +775,12 @@ registerCodec("number", {
 		end
 		return true, value
 	end,
-	default = function(valueType: ValueType): number
-		local value = 0
-		if valueType.min ~= nil and value < valueType.min then
-			value = valueType.min
+	default = function(valueType: ValueType): number?
+		local min, max = valueType.min or -math.huge, valueType.max or math.huge
+		if valueType.integer then
+			min, max = math.ceil(min), math.floor(max)
 		end
-		if valueType.max ~= nil and value > valueType.max then
-			value = valueType.max
-		end
-		return value
+		return if min <= max then math.clamp(0, min, max) else nil
 	end,
 	equal = sameNumber,
 })
