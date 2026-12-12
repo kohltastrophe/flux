@@ -339,7 +339,9 @@ def main() -> int:
 			)
 			hover_contents = (hover_resp.get("result") or {}).get("contents")
 			hover_txt = hover_contents["value"] if isinstance(hover_contents, dict) else str(hover_contents)
-			if "ValidateClassName" in hover_txt or '"Frame"' in hover_txt:
+			if not hover_contents or not hover_txt.strip():
+				failures.append(f"{hover_label} hover did not return documentation")
+			elif "ValidateClassName" in hover_txt or '"Frame"' in hover_txt:
 				failures.append(f"{hover_label} hover still contains legacy hack: {hover_txt[:200]}")
 
 		# 6. Check diagnostics on the valid probe lines (lines 1..21) — zero complexity errors or type errors!
