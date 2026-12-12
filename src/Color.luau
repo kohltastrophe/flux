@@ -297,11 +297,10 @@ const Color = table.freeze({
 	]]
 	readable = function(bg: Color3, dark: Color3?, light: Color3?): Color3
 		const c3, lBg = requireColor3(3), luminanceAt(bg)
-		const d, l = dark or c3(0, 0, 0), light or c3(1, 1, 1)
-		return if contrastLum(lBg, if dark ~= nil then luminanceAt(d) else 0)
-				>= contrastLum(lBg, if light ~= nil then luminanceAt(l) else 1)
-			then d
-			else l
+		return if contrastLum(lBg, if dark then luminanceAt(dark) else 0)
+				>= contrastLum(lBg, if light then luminanceAt(light) else 1)
+			then dark or c3(0, 0, 0)
+			else light or c3(1, 1, 1)
 	end,
 	--[[
 	Adjusts the Oklab lightness of `color` while preserving its hue and proportional chroma until its WCAG contrast

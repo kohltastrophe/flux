@@ -823,6 +823,12 @@ test("color · readable picks the more legible text colour", function()
 	expect(Color.readable(black) == white, "white text on black")
 	const navy = Color3.new(0.05, 0.05, 0.3)
 	expect(Color.readable(Color3.new(0.95, 0.95, 0.8), navy, white) == navy, "picks the higher-contrast candidate")
+	expect(Color.readable(white, navy) == navy, "uses the supplied dark candidate without light")
+	expect(Color.readable(black, nil, white) == white, "uses the supplied light candidate without dark")
+	expect(
+		rawequal(Color.readable(white, navy, Color3.new(navy.R, navy.G, navy.B)), navy),
+		"ties prefer the original dark candidate"
+	)
 end)
 
 prop("color · gamut clip lands in range, keeps hue, and leaves in-gamut colours alone", function(g)
