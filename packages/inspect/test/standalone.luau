@@ -51,6 +51,21 @@ const okNum, parsedNum = ValueTypes.parse(" 12.5 ", ValueTypes.typeFor("float"))
 assert(okNum == true and parsedNum == 12.5)
 const okInt, parsedInt = ValueTypes.parse("-7", ValueTypes.typeFor("int"))
 assert(okInt == true and parsedInt == -7)
+for _, bounds in
+	{
+		{ min = 1.1, max = 2, expected = 2 },
+		{ min = -2, max = -1.1, expected = -2 },
+		{ min = -0.9, max = 0.9, expected = 0 },
+	}
+do
+	const intType: FluxInspect.ValueType = { kind = "number", integer = true, min = bounds.min, max = bounds.max }
+	const start = ValueTypes.default(intType)
+	assert(start == bounds.expected, "integer default must be within bounds")
+	const accepts, parsed = ValueTypes.parse(tostring(start), intType)
+	assert(accepts and parsed == start, "the codec must accept its own default")
+end
+assert(ValueTypes.default({ kind = "number", integer = true, min = 1.1, max = 1.9 }) == nil)
+assert(ValueTypes.default({ kind = "number", min = 1.1, max = 1.9 }) == 1.1)
 const okBool, parsedBool = ValueTypes.parse("yes", ValueTypes.typeFor("bool"))
 assert(okBool == true and parsedBool == true)
 const okStr, parsedStr = ValueTypes.parse("hello", { kind = "string", maxLength = 10 })
