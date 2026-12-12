@@ -622,7 +622,7 @@ function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFl
 				elseif isCfgTable(v) then
 					const mode = read(v.mode)
 					const r = if mode ~= nil then resolveEnum(fm, mode, "flexMode") else nil
-					return r or (if read(v.grow) ~= nil or read(v.shrink) ~= nil then fm.custom else fm.fill)
+					return r or (if v.grow ~= nil or v.shrink ~= nil then fm.custom else fm.fill)
 				end
 				return if v == nil then fm.fill else resolveEnum(fm, v, "flexMode") or fm.none
 			end,
