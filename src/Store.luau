@@ -515,10 +515,10 @@ const function reconcilePrefixInPlace(
 ): number
 	for i = 1, span do
 		const oldEl, rawNew = rawget(target, i), toRaw(rawget(newData, i))
-		const sameRef = oldEl == rawNew
-		const canInPlace = not sameRef and isPlainMutable(oldEl) and isPlainMutable(rawNew)
+		const sameValue = oldEl == rawNew or (oldEl ~= oldEl and rawNew ~= rawNew)
+		const canInPlace = not sameValue and isPlainMutable(oldEl) and isPlainMutable(rawNew)
 		const ko = if type(oldEl) == "table" then rawget(oldEl, rk) else nil
-		if not sameRef and not (canInPlace and ko ~= nil and ko == rawget(rawNew, rk)) then
+		if not sameValue and not (canInPlace and ko ~= nil and ko == rawget(rawNew, rk)) then
 			return i
 		end
 		if ko ~= nil then
@@ -617,7 +617,7 @@ const function reconcileArrayKeyed(
 	end
 	indexOldElements(target, rk, splitAt, span, oldElems, oldByKey, matched)
 	for i = splitAt, span do
-		const rawNew = toRaw(rawget(newData, i))
+		const old, rawNew = rawget(target, i), toRaw(rawget(newData, i))
 		local placed = rawNew
 		if isPlainMutable(rawNew) then
 			const k = rawget(rawNew, rk)
@@ -642,7 +642,7 @@ const function reconcileArrayKeyed(
 				end
 			end
 		end
-		if rawget(target, i) ~= placed then
+		if old ~= placed and (old == old or placed == placed) then
 			structural = true
 			rawset(target, i, placed)
 			if proxy ~= nil then
