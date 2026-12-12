@@ -3655,3 +3655,17 @@ test("edit · Flux.ref callback runs untracked and nested Defaults are not doubl
 	expect.eq(label.BorderSizePixel, 0, "unoverridden Flux.Defaults still apply")
 	label:Destroy()
 end)
+
+test("edit · ref cleanup runs when the ref destroys its instance synchronously", function()
+	local cleaned = 0
+	Flux.new "Frame" {
+		Flux.ref(function(frame)
+			frame:Destroy()
+			return function()
+				cleaned += 1
+			end
+		end),
+	}
+	settle()
+	expect.eq(cleaned, 1, "destroyed refs run their returned cleanup once")
+end)
