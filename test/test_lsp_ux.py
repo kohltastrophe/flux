@@ -184,9 +184,10 @@ def run_bench(runs: int) -> int:
 			items, cold_ms = complete_timed(client, uri, idx_btn, 3)
 			fields = {it["label"] for it in items if it.get("kind") in (5, 10)}
 			_, warm_ms = complete_timed(client, uri, idx_btn, 3)
-			prefixes = ["T", "Te", "Tex", "Text", "TextC", "TextCo", "TextCol"][: max(1, runs)]
+			prefixes = ["T", "Te", "Tex", "Text", "TextC", "TextCo", "TextCol"]
 			keystroke_ms: list[float] = []
-			for ver, prefix in enumerate(prefixes, start=2):
+			for ver in range(2, runs + 2):
+				prefix = prefixes[(ver - 2) % len(prefixes)]
 				mut = list(lines)
 				mut[idx_btn] = "\t\t\t" + prefix
 				client.send(
@@ -218,6 +219,8 @@ def main() -> int:
 	parser.add_argument("--runs", type=int, default=5, help="Keystroke samples per benchmark tier (default: 5)")
 	args = parser.parse_args()
 	if args.bench:
+		if args.runs < 1:
+			parser.error("--runs must be at least 1")
 		return run_bench(args.runs)
 
 	if not DEFS.exists():
