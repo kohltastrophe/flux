@@ -554,6 +554,9 @@ cloning before mutating nested tables.
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#merge)
 ]]
 function ExplorerTypes.merge(lists: { { PropertyInfo } }): { PropertyInfo }
+	if getmetatable(lists) == nil and next(lists) == 1 and next(lists, 1) == nil then
+		return lists[1]
+	end
 	const unique: { { PropertyInfo } } = {}
 	const seen: { [{ PropertyInfo }]: boolean } = {}
 	for _, list in lists do
@@ -562,13 +565,10 @@ function ExplorerTypes.merge(lists: { { PropertyInfo } }): { PropertyInfo }
 			table.insert(unique, list)
 		end
 	end
+	if #unique <= 1 then
+		return if #unique == 0 then {} else unique[1]
+	end
 	const first = unique[1]
-	if first == nil then
-		return {}
-	end
-	if #unique == 1 then
-		return first
-	end
 	const others: { { [string]: PropertyInfo } } = {}
 	for index = 2, #unique do
 		const byName: { [string]: PropertyInfo } = {}
