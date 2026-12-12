@@ -73,10 +73,9 @@ const function rotateAB(a: number, b: number, deg: number): (number, number)
 end
 const function luminanceAt(c: Color3): number
 	requireColor3(4)
-	return math_max(
-		0.2126 * toLinear(math_max(c.R, 0)) + 0.7152 * toLinear(math_max(c.G, 0)) + 0.0722 * toLinear(math_max(c.B, 0)),
-		0
-	)
+	return 0.2126 * toLinear(math_clamp(c.R, 0, 1))
+		+ 0.7152 * toLinear(math_clamp(c.G, 0, 1))
+		+ 0.0722 * toLinear(math_clamp(c.B, 0, 1))
 end
 const function contrastLum(la: number, lb: number): number
 	const a, b = math_max(la, 0), math_max(lb, 0)
