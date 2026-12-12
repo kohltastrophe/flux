@@ -125,6 +125,15 @@ const merged = ExplorerTypes.merge({
 	},
 })
 assert(#merged == 2 and merged[2].type.min == 2 and merged[2].type.max == 8)
+const whole: FluxInspect.PropertyInfo =
+	{ name = "Whole", category = "Data", type = { kind = "number", min = 0, max = 10, integer = true } }
+const fractional: FluxInspect.PropertyInfo =
+	{ name = "Whole", category = "Data", type = { kind = "number", min = 1.1, max = 1.9 } }
+const boundary: FluxInspect.PropertyInfo =
+	{ name = "Whole", category = "Data", type = { kind = "number", min = 1.1, max = 2 } }
+assert(#ExplorerTypes.merge({ { whole }, { fractional } }) == 0, "shared range has no valid integer")
+assert(#ExplorerTypes.merge({ { fractional }, { whole } }) == 0, "integer intersection is order-independent")
+assert(#ExplorerTypes.merge({ { whole }, { boundary } }) == 1, "shared endpoint 2 is a valid integer")
 const grouped = ExplorerTypes.group(merged)
 assert(#grouped == 2 and grouped[1].category == "Appearance" and grouped[2].category == "Data")
 assert(ExplorerTypes.validateAttributeName("Speed_1") == nil)
