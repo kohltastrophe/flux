@@ -3335,6 +3335,23 @@ test("motion · abandoned resting springs and tweens collect without ephemeron l
 	expect.eq(retained, 0, "abandoned resting springs and tweens must be garbage collected")
 end)
 
+test("motion · changes to a store-backed TweenConfig retime the same table", function()
+	const config = Flux.store({ Time = 1, EasingStyle = "Linear" })
+	const tween = Flux.tween(0, function()
+		return config
+	end)
+	flush()
+	tween:set(100)
+	advance(0.25)
+	near(tween:peek(), 25, 1e-6, "one quarter through the original duration")
+
+	config.Time = 0.5
+	flush()
+	advance(0.25)
+	near(tween:peek(), 62.5, 1e-6, "halfway through the retimed tween from 25")
+	tween:Destroy()
+end)
+
 test("motion · reactive config getter touching another motion does not clobber tempArray", function()
 	const otherVec = Flux.spring(vector.create(1, 2, 3), 4)
 	const s = Flux.spring(100, function()
