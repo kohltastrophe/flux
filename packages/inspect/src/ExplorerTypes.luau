@@ -499,7 +499,7 @@ const function mergeNumericConstraints(
 		then "float"
 		elseif aType.name == bType.name then aType.name
 		else nil
-	if nextMin ~= nil and nextMax ~= nil and nextMin > nextMax then
+	if nextMin and nextMax and (if nextInt then math.ceil(nextMin) > math.floor(nextMax) else nextMin > nextMax) then
 		return false
 	end
 	if nextMin ~= aType.min or nextMax ~= aType.max or nextInt ~= aType.integer or nextName ~= aType.name then
