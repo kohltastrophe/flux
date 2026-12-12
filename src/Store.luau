@@ -905,6 +905,10 @@ const function teardownUnmatched(
 		if proxy == nil then
 			destroyOrphan(el)
 			continue
+		elseif proxyCache[el] == nil then
+			-- Nothing read this row, so there is nothing to tear down.
+			dropPlacement(el)
+			continue
 		elseif deferRemoval(proxy, el, seen) then
 			continue
 		end
