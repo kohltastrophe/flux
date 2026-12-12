@@ -224,8 +224,9 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 	return table.freeze({
 		get = function(key: K): V?
 			const value = answers[key]
-			if value ~= nil then
-				syncNode(key, true)
+			const node = if value ~= nil and capacity ~= nil then lruNodes[key] else nil
+			if node ~= nil and node.linked then
+				appendTail(node)
 			end
 			return value
 		end,
@@ -245,8 +246,7 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 			table.clear(answers)
 			table.clear(waiting)
 			table.clear(lruNodes)
-			head = nil
-			tail = nil
+			head, tail = nil, nil
 			count = 0
 			for key in table.clone(watchers) do
 				notify(key)
