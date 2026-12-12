@@ -2549,7 +2549,7 @@ test("store · tracked and untracked reads of nil and NaN keys return nil withou
 end)
 
 test("store · NaN SameValueZero suppresses spurious iteration wakes on direct write and reconcile", function()
-	const s = Flux.store({ x = 0 / 0 })
+	const s = Flux.store({ x = 0 / 0, [1] = 0 / 0 })
 	local runs = 0
 	const eff = Flux.effect(function()
 		runs += 1
@@ -2561,9 +2561,15 @@ test("store · NaN SameValueZero suppresses spurious iteration wakes on direct w
 	s.x = 0 / 0
 	flush()
 	expect.eq(runs, 1, "writing NaN over NaN does not re-run iteration effect")
-	Store.reconcile(s, { x = 0 / 0 })
+	Store.reconcile(s, { x = 0 / 0, [1] = 0 / 0 })
 	flush()
 	expect.eq(runs, 1, "reconciling NaN over NaN does not re-run iteration effect")
+	Store.reconcile(s, { x = 0 / 0, [1] = 0 / 0 }, "id")
+	flush()
+	expect.eq(runs, 1, "keyed reconciliation of unchanged NaN elements does not wake iteration")
+	Store.reconcile(s, { x = 0 / 0, [1] = 1 }, "id")
+	flush()
+	expect.eq(runs, 2, "a changed value still wakes iteration")
 	eff:Destroy()
 	Store.Destroy(s)
 end)
