@@ -75,6 +75,14 @@ test("explorer types · merge intersects shared properties, enum forms, classNam
 
 	const single = { info("Name", "string") }
 	expect.eq(ExplorerTypes.merge({ single, single }), single, "duplicate lists deduplicate")
+	expect(rawequal(ExplorerTypes.merge({ single }), single), "returns the original singleton")
+	const other = { info("Other", "string") }
+	const metatableLists = setmetatable({ single }, {
+		__iter = function()
+			return next, { other }, nil
+		end,
+	})
+	expect(rawequal(ExplorerTypes.merge(metatableLists), other), "respects generalized iteration")
 
 	const firstRange = { kind = "number", min = 0, max = 10 }
 	const firstOpacity = info("Opacity", "number", { type = firstRange })
