@@ -76,7 +76,7 @@ const inRange = Flux.selector(range, function(value, key: number)
 end)
 ```
 
-The default `==` path updates at most **two** per-key nodes per change (`O(1)`). Because a custom comparator can match any subset of keys, it re-tests every currently observed key on each source change (`O(observed keys)`).
+Plain keys use the default `==` fast path and update at most **two** per-key nodes per change (`O(1)`). When a source value can overload equality or a custom comparator is supplied, the selector re-tests its observed keys (`O(observed keys)`).
 
 ## Cleaning Up
 

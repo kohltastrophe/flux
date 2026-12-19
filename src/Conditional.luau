@@ -796,7 +796,7 @@ const function forKey(list: any, keyOf: any, mapFn: any, fallbackFn: any?): Node
 end
 
 --[[
-Keyed O(1) reactive selector returned by `Flux.selector`. Call `selector(key)` or `selector:get(key)` to track whether
+Keyed reactive selector returned by `Flux.selector`. Call `selector(key)` or `selector:get(key)` to track whether
 `key` matches the source value.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors)
@@ -817,7 +817,7 @@ export type Selector<K> = setmetatable<{
 }, { __call: (self: unknown, key: K) -> boolean }>
 
 --[[
-Keyed O(1) reactive selection handle returned by `Flux.selector`. Notifies only keys whose selected status changes.
+Keyed reactive selection handle returned by `Flux.selector`. Notifies only keys whose selected status changes.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors)
 
@@ -874,8 +874,7 @@ function SelectorMT.Destroy(self: SelectorData)
 end
 
 --[[
-Creates a keyed selector that tracks which key matches `source` in O(1) time (or O(observed keys) with a custom
-`equals` comparator).
+Creates a keyed selector with O(1) updates for plain keys and O(observed keys) when equality can match multiple keys.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#creating-a-selector)
 ]]
@@ -890,10 +889,10 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 		_isSignal = sourceIsSignal,
 		_sweepSignal = sweepSignal,
 	}, SelectorMT)
-	local pendingPrev: any, pendingVal: any = nil, nil
-	const function notifyKeys()
-		const prev, value = pendingPrev, pendingVal
-		if equals == nil then
+	const function notifyKeys(prev: any, value: any)
+		const pm = (type(prev) == "table" or type(prev) == "userdata") and getmetatable(prev) ~= nil
+		const vm = (type(value) == "table" or type(value) == "userdata") and getmetatable(value) ~= nil
+		if equals == nil and not pm and not vm then
 			const pn = if prev ~= UNSET and prev == prev then nodes[keyToSlot(prev)] else nil
 			if pn ~= nil then
 				signalSet(pn, false)
@@ -904,7 +903,8 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 			end
 		else
 			for k, node in nodes do
-				signalSet(node, equals(value, if k == NIL_KEY then nil elseif k == NAN_KEY then 0 / 0 else k))
+				const key = if k == NIL_KEY then nil elseif k == NAN_KEY then 0 / 0 else k
+				signalSet(node, if equals == nil then value == key else equals(value, key))
 			end
 		end
 	end
@@ -915,8 +915,7 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 		end
 		self._active = value
 		if self._count > 0 then
-			pendingPrev, pendingVal = prev, value
-			untrack(notifyKeys)
+			untrack(notifyKeys, prev, value)
 		end
 	end)
 	self._watcher, self._watcherInner = watcher, rawget(watcher :: any, 1)

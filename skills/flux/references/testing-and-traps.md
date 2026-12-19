@@ -67,7 +67,7 @@ Wrap every test in a `Flux.scope` (or `Flux.mount`), check `Flux.getOwner() == n
 | Mutating `Flux.merge(...)` result | `Flux.merge` returns a frozen table; mutating throws at runtime | Clone via `Flux.split(merged)` or pass into `Flux.new`/`Flux.edit` |
 | `Flux.forValue` on snapshot tables or duplicate primitives | Rebuilds rows on snapshot swap / collides on duplicates | Use `Flux.forKey(list, keyOf, fn)` for records and `Flux.forIndex` for primitives |
 | `row().id` inside `Flux.forKey` selection / click handlers | Subscribes selection to every row payload update | Capture invariant `const id = row:peek().id` once in the mapper (annotate `row: Flux.Node<Row>`) |
-| `selectedId() == row.id` across $N$ rows | Re-runs all $N$ rows on every change ($O(N)$) | Use `const isSelected = Flux.selector(selectedId)` ($O(1)$ default `==`; custom `equals` is $O(K)$) |
+| `selectedId() == row.id` across $N$ rows | Re-runs all $N$ rows on every change ($O(N)$) | Use `const isSelected = Flux.selector(selectedId)` ($O(1)$ for plain keys; overloaded equality or custom `equals` is $O(K)$) |
 | `Prop = function() return node() end` | Creates a redundant closure + `Bind.toFn` effect per instance | Pass `Prop = node` directly (`Bind.to` shares 1 fanout effect across all N instances) |
 | `Flux.own({...})` inside a component function | Allocates, freezes, and busts the `schemasWithDefaults` cache per render | Hoist `const OWN = Flux.own({...})` to module scope |
 | `node:update(function(n) ... end)` unannotated in `--!strict` | Fails New Solver inference (`Consider placing annotations on n`) | Annotate parameter or return type: `node:update(function(n: number) return n + 1 end)` |

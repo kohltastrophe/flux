@@ -85,7 +85,7 @@ Prefer named boolean `Flux.tag("Active", isActive)` (or `Flux.tag { Active = isA
   	}
   end)
   ```
-- **Default `Flux.selector(source)` is `O(1)`; custom `equals` is `O(K)`:** Without `equals`, `selector` updates at most 2 keys per change. Passing a custom `equals` scans every live key on every change; use it only when `==` cannot match.
+- **`Flux.selector(source)` is `O(1)` for plain keys:** Changes update at most two keys. Overloaded equality and custom `equals` scan the live keys in `O(K)`.
 - **Virtualize large scrollable lists:** Beyond ~50–100 rows in a `ScrollingFrame`, switch from `forKey` to `FluxPrimitives.Virtualizer.mount(scroller, { size = 36, ... })`. Uniform `size` is `O(1)` vs `O(N)` `rowSize`.
 
 ## 6. Stores, Motion, Sync, and Compiler Flags

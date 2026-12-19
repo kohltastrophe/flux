@@ -204,7 +204,7 @@ Dynamic-scoped context handle returned by `Flux.context`.
 ]]
 export type Context<T> = Graph.Context<T>
 --[[
-Keyed O(1) reactive selector returned by `Flux.selector`.
+Keyed reactive selector returned by `Flux.selector`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors)
 ]]
