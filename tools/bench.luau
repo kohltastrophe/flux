@@ -13,7 +13,7 @@ const Enum = env.Enum
 const bench = sert.bench
 const flush = Flux.flush
 
--- 1. signal · read+write (hot loop)
+-- signal · read+write (hot loop)
 bench("signal · read+write (hot loop)", function(b: any)
 	const sig = Flux.signal(0)
 	const comp = Flux.computed(function()
@@ -31,13 +31,13 @@ bench("signal · read+write (hot loop)", function(b: any)
 	local sink = 0
 	b:iter(function()
 		v += 1
-		sig(v)
+		sig:set(v)
 		sink = sig() + comp()
 	end)
 	assert(sink >= 0, "expected non-negative sink")
 end)
 
--- 2. computed · diamond fanout
+-- computed · diamond fanout
 bench("computed · diamond fanout", function(b: any)
 	local root: any
 	local sink: any
@@ -78,7 +78,57 @@ bench("computed · diamond fanout", function(b: any)
 	assert(observed > 0, "expected diamond sink to propagate")
 end)
 
--- 3. graph · dormant goLive+goDead churn
+bench("graph · two active effects after a large mount", function(b: any)
+	const tick = Flux.signal(0)
+	local sum = 0
+	const scope = Flux.scope(function()
+		for _ = 1, 4096 do
+			Flux.createEffect(function() end)
+		end
+		for _ = 1, 2 do
+			Flux.createEffect(function()
+				sum += tick()
+			end)
+		end
+	end)
+	flush()
+	sert.defer(function()
+		scope:Destroy()
+		tick:Destroy()
+	end)
+	local v = 0
+	b:iter(function()
+		v += 1
+		tick:set(v)
+		flush()
+	end)
+	assert(sum == v * (v + 1), "both effects must run once per update")
+end)
+
+bench("graph · dormant sum after unrelated writes", function(b: any)
+	const left, right, unrelated = Flux.signal(1), Flux.signal(2), Flux.signal(0)
+	local runs = 0
+	const sum = Flux.computed(function()
+		runs += 1
+		return left() + right()
+	end)
+	assert(sum() == 3)
+	sert.defer(function()
+		sum:Destroy()
+		left:Destroy()
+		right:Destroy()
+		unrelated:Destroy()
+	end)
+	local v, sink = 0, 0
+	b:iter(function()
+		v += 1
+		unrelated:set(v)
+		sink = sum()
+	end)
+	assert(sink == 3 and runs == 1, "the dormant sum must stay cached")
+end)
+
+-- graph · dormant goLive+goDead churn
 bench("graph · dormant goLive+goDead churn", function(b: any)
 	const CHAIN_DEPTH = 6
 	const root = Flux.signal(0)
@@ -117,7 +167,7 @@ bench("graph · dormant goLive+goDead churn", function(b: any)
 	assert(observed > 0, "expected dormant chain activation")
 end)
 
--- 4. edit · Flux.new Frame static+reactive props
+-- edit · Flux.new Frame static+reactive props
 bench("edit · Flux.new Frame static+reactive props", function(b: any)
 	const sizeSignal = Flux.signal(UDim2.fromOffset(120, 40))
 	const textSignal = Flux.signal("Title")
@@ -176,7 +226,7 @@ bench("edit · Flux.new Frame static+reactive props", function(b: any)
 	end)
 end)
 
--- 5. bind · single-target write+flush
+-- bind · single-target write+flush
 bench("bind · single-target write+flush", function(b: any)
 	const sizeA = UDim2.fromOffset(100, 40)
 	const sizeB = UDim2.fromOffset(160, 64)
@@ -212,7 +262,33 @@ bench("bind · single-target write+flush", function(b: any)
 	end)
 end)
 
--- 6. conditional · forKey 200 items (noop + update + reorder)
+bench("bind · reverse 256 mounted portals", function(b: any)
+	const Bind = require("../src/Bind")
+	const host, overlay = env.Instance.new("Frame"), env.Instance.new("Frame")
+	const forward, reverse = table.create(256), table.create(256)
+	for i = 1, 256 do
+		const portal = Flux.portal(overlay, nil)
+		forward[i], reverse[257 - i] = portal, portal
+	end
+	const children = Flux.signal(forward)
+	const stop = Bind.children(children, host)
+	flush()
+	sert.defer(function()
+		stop()
+		children:Destroy()
+		host:Destroy()
+		overlay:Destroy()
+	end)
+
+	local flipped = false
+	b:iter(function()
+		flipped = not flipped
+		children:set(if flipped then reverse else forward)
+		flush()
+	end)
+end)
+
+-- conditional · forKey 200 items (noop + update + reorder)
 bench("conditional · forKey 200 items (noop + update + reorder)", function(b: any)
 	const ITEM_COUNT = 200
 	type RowItem = { id: number, label: string }
@@ -301,7 +377,7 @@ const function checkStoreLenWakeups(iterations: number): (number, number)
 	return wakeups, lenSeen
 end
 
--- 7. store · scalar overwrite with #proxy observer
+-- store · scalar overwrite with #proxy observer
 bench("store · scalar overwrite with #proxy observer", function(b: any)
 	const wakeups, diagLen = checkStoreLenWakeups(8)
 	assert(diagLen == 8, `expected #store.list == 8, got {diagLen}`)
@@ -336,7 +412,40 @@ bench("store · scalar overwrite with #proxy observer", function(b: any)
 	assert(observedLen == 8, `expected #store.list == 8, got {observedLen}`)
 end)
 
--- 8. selector · read while unrelated computed dirty
+bench("store · reconcile 200 keyed rows", function(b: any)
+	const initial, snapshot = {}, {}
+	for id = 1, 200 do
+		initial[id] = { id = id, x = 0 }
+		snapshot[id] = { id = id, x = 0 }
+	end
+	const rows = Flux.store(initial)
+	const row = rows[100]
+	sert.defer(function()
+		Flux.Store.Destroy(rows)
+	end)
+	b:iter(function()
+		snapshot[100].x += 1
+		Flux.Store.reconcile(rows, snapshot, "id")
+	end)
+	assert(rows[100] == row and row.x == snapshot[100].x)
+end)
+
+bench("store · move a live row between keyed lists", function(b: any)
+	const lists = Flux.store({ { id = 1, rows = { { id = 3 } } }, { id = 2, rows = {} } })
+	const row = lists[1].rows[1]
+	const left = { { id = 1, rows = { row } }, { id = 2, rows = {} } }
+	const right = { { id = 1, rows = {} }, { id = 2, rows = { row } } }
+	sert.defer(function()
+		Flux.Store.Destroy(lists)
+	end)
+	b:iter(function()
+		Flux.Store.reconcile(lists, right, "id")
+		Flux.Store.reconcile(lists, left, "id")
+	end)
+	assert(lists[1].rows[1] == row and row.id == 3)
+end)
+
+-- selector · read while unrelated computed dirty
 bench("selector · read while unrelated computed dirty", function(b: any)
 	const unrelatedSig = Flux.signal(0)
 	const unrelatedComp = Flux.computed(function()
@@ -382,7 +491,7 @@ bench("selector · read while unrelated computed dirty", function(b: any)
 	assert(hits > 0, "expected selector hits on 'k'")
 end)
 
--- 9. motion · spring step (50 active springs)
+-- motion · spring step (50 active springs)
 bench("motion · spring step (50 active springs)", function(b: any)
 	const SPRING_COUNT = 50
 	const springs: { any } = table.create(SPRING_COUNT)
