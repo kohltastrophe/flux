@@ -29,3 +29,9 @@ const _wrongIndex: number = byIndex()[1] -- expect-error: fallback preserves its
 const _wrongValue: number = byValue()[1] -- expect-error: fallback preserves its value type
 const noFallback = Flux.forKey(dict, key, render)
 const _missing: string = noFallback()[1] -- expect-error: dictionary keys stay strings without a fallback
+const function emptyStr(): string
+	return ""
+end
+const _badForKeyScalar = Flux.forKey(Flux.signal(1), key, emptyStr) -- expect-error: forKey requires a table-valued reactive source
+const _badForIndexScalar = Flux.forIndex(Flux.signal("nope"), emptyStr) -- expect-error: forIndex requires a table-valued reactive source
+const _badForValueScalar = Flux.forValue(123, emptyStr) -- expect-error: forValue requires a table-valued reactive source

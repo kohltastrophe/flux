@@ -48,7 +48,7 @@ Viewport display size category reported by `Flux.Responsive.displaySize`: `"Smal
 export type DisplaySize = "Small" | "Medium" | "Large"
 
 --[[
-Most recent input modality reported by `Flux.Responsive.input`: `"keyboard"`, `"touch"`, or `"gamepad"`.
+Active player input method reported by `Flux.Responsive.input`: `"keyboard"`, `"touch"`, or `"gamepad"`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
 ]]
@@ -81,12 +81,12 @@ Per-call override configuration accepted by `Flux.Responsive.scaleOf` and `Flux.
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
 ]]
 export type PartialConfig = {
-	reference: Vector2?,
-	mode: ScaleMode?,
-	min: number?,
-	max: number?,
-	breakpoints: { phone: number?, tablet: number? }?,
-	viewport: Graph.Reactive<Vector2>?,
+	read reference: Vector2?,
+	read mode: ScaleMode?,
+	read min: number?,
+	read max: number?,
+	read breakpoints: { read phone: number?, read tablet: number? }?,
+	read viewport: Graph.Reactive<Vector2>?,
 }
 
 const DEFAULT_SIZE: Vector2 = if Compat.Vector2
@@ -121,7 +121,7 @@ const bpProxy: Breakpoints = setmetatable({}, {
 		if key == "phone" or key == "tablet" then
 			v = if val == nil then (DEFAULT_BP :: any)[key] else val
 			if not isFinite(v) then
-				error(`Responsive.config.breakpoints.{key} must be a finite number`, 2)
+				error(`Flux.Responsive.config.breakpoints.{key} must be a finite number`, 2)
 			end
 		end
 		if (rawBp :: any)[key] ~= v then
@@ -140,45 +140,47 @@ Default responsive configuration shared by derived nodes. Mutating fields trigge
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
 ]]
-const config: Config = setmetatable({}, {
-	__index = rawCfg,
-	__newindex = function(_: any, key: string, value: any)
-		if key == "breakpoints" then
-			if value == bpProxy then
+const config: Config = (
+	setmetatable({}, {
+		__index = rawCfg,
+		__newindex = function(_: any, key: string, value: any)
+			if key == "breakpoints" then
+				if value == bpProxy then
+					return
+				elseif value ~= nil and type(value) ~= "table" then
+					error("Flux.Responsive.config.breakpoints must be a table or nil", 2)
+				end
+				const p = if value ~= nil and value.phone ~= nil then value.phone else DEFAULT_BP.phone
+				const t = if value ~= nil and value.tablet ~= nil then value.tablet else DEFAULT_BP.tablet
+				if not isFinite(p) or not isFinite(t) then
+					error("Flux.Responsive.config.breakpoints thresholds must be finite numbers", 2)
+				elseif rawBp.phone ~= p or rawBp.tablet ~= t or rawCfg.breakpoints ~= bpProxy then
+					rawBp.phone, rawBp.tablet, rawCfg.breakpoints = p, t, bpProxy
+					bumpConfig()
+				end
 				return
-			elseif value ~= nil and type(value) ~= "table" then
-				error("Responsive.config.breakpoints must be a table or nil", 2)
+			elseif (key == "min" or key == "max") and value ~= nil and not isFinite(value) then
+				error(`Flux.Responsive.config.{key} must be a finite number or nil`, 2)
+			elseif key == "reference" then
+				if value == nil then
+					value = DEFAULT_SIZE
+				elseif not isVec2(value) then
+					error("Flux.Responsive.config.reference must be a finite Vector2 or nil", 2)
+				end
 			end
-			const p = if value ~= nil and value.phone ~= nil then value.phone else DEFAULT_BP.phone
-			const t = if value ~= nil and value.tablet ~= nil then value.tablet else DEFAULT_BP.tablet
-			if not isFinite(p) or not isFinite(t) then
-				error("Responsive.config.breakpoints thresholds must be finite numbers", 2)
-			elseif rawBp.phone ~= p or rawBp.tablet ~= t or rawCfg.breakpoints ~= bpProxy then
-				rawBp.phone, rawBp.tablet, rawCfg.breakpoints = p, t, bpProxy
+			if rawCfg[key] ~= value then
+				rawCfg[key] = value
 				bumpConfig()
 			end
-			return
-		elseif (key == "min" or key == "max") and value ~= nil and not isFinite(value) then
-			error(`Responsive.config.{key} must be a finite number or nil`, 2)
-		elseif key == "reference" then
-			if value == nil then
-				value = DEFAULT_SIZE
-			elseif not isVec2(value) then
-				error("Responsive.config.reference must be a finite Vector2 or nil", 2)
-			end
-		end
-		if rawCfg[key] ~= value then
-			rawCfg[key] = value
-			bumpConfig()
-		end
-	end,
-	__iter = function()
-		return next, rawCfg, nil
-	end,
-}) :: any
+		end,
+		__iter = function()
+			return next, rawCfg, nil
+		end,
+	}) :: any
+) :: Config
 
 --[[
-Active camera `ViewportSize` as a reactive node, updated live on the client.
+Active camera `ViewportSize` as a writable `State<Vector2>`, updated live on the client and overridable in tests.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#viewport)
 ]]
@@ -212,19 +214,19 @@ const function derivedOf<T>(partial: PartialConfig?, caller: string, fn: (Vector
 	if partial ~= nil then
 		const bp: any = if type(partial) == "table" then partial.breakpoints else nil
 		if type(partial) ~= "table" then
-			error(`Responsive.{caller} expects a config table or nil, got {Compat.typeof(partial)}`, 3)
+			error(`Flux.Responsive.{caller} expects a config table or nil, got {Compat.typeof(partial)}`, 3)
 		elseif partial.reference ~= nil and not isVec2(partial.reference) then
-			error(`Responsive.{caller}: reference must be a finite Vector2 or nil`, 3)
+			error(`Flux.Responsive.{caller}: reference must be a finite Vector2 or nil`, 3)
 		elseif partial.min ~= nil and not isFinite(partial.min) then
-			error(`Responsive.{caller}: min must be a finite number or nil`, 3)
+			error(`Flux.Responsive.{caller}: min must be a finite number or nil`, 3)
 		elseif partial.max ~= nil and not isFinite(partial.max) then
-			error(`Responsive.{caller}: max must be a finite number or nil`, 3)
+			error(`Flux.Responsive.{caller}: max must be a finite number or nil`, 3)
 		elseif bp ~= nil and type(bp) ~= "table" then
-			error(`Responsive.{caller}: breakpoints must be a table or nil`, 3)
+			error(`Flux.Responsive.{caller}: breakpoints must be a table or nil`, 3)
 		elseif bp ~= nil and bp.phone ~= nil and not isFinite(bp.phone) then
-			error(`Responsive.{caller}: breakpoints.phone must be a finite number`, 3)
+			error(`Flux.Responsive.{caller}: breakpoints.phone must be a finite number`, 3)
 		elseif bp ~= nil and bp.tablet ~= nil and not isFinite(bp.tablet) then
-			error(`Responsive.{caller}: breakpoints.tablet must be a finite number`, 3)
+			error(`Flux.Responsive.{caller}: breakpoints.tablet must be a finite number`, 3)
 		end
 	end
 	const cfg = partial or EMPTY
@@ -372,13 +374,19 @@ Tracks `GuiService.PreferredTransparency` from `0` (opaque backgrounds) to `1` (
 const preferredTransparency: Graph.State<number> = signal(1)
 
 if isClient then
-	const Workspace, refreshers: { [any]: () -> () }, lastEngine: { [any]: any } = getService("Workspace"), {}, {}
+	const Workspace, refreshers: { [any]: () -> () }, hooksPending: { [any]: () -> () }, lastEngine: { [any]: any } =
+		getService("Workspace"), {}, {}, {}
 	for _, node in { platform, displaySize, input, viewport, textSize, reducedMotion, preferredTransparency } :: { any } do
 		lastEngine[node] = node:peek()
 	end
 	const NodeMT: { [string]: any } = table.clone(SignalMT)
 	@native
 	const function refreshUnobserved(self: any)
+		const wire = hooksPending[self]
+		if wire ~= nil then
+			hooksPending[self] = nil
+			wire()
+		end
 		if not isObserved(self) and refreshers[self] ~= nil then
 			isolate(refreshers[self])
 		end
@@ -391,12 +399,11 @@ if isClient then
 		refreshUnobserved(self)
 		return SignalMT.peek(self)
 	end
-	NodeMT.__call = @native function(self: any, v: any?, f: boolean?): any
-		if v == nil and not f then
+	NodeMT.__call = @native function(self: any, ...: any): any
+		if select("#", ...) == 0 then
 			refreshUnobserved(self)
-			return SignalMT.get(self)
 		end
-		return SignalMT.set(self, v, f)
+		return SignalMT.__call(self, ...)
 	end
 	NodeMT.__refresh, NodeMT.__index = refreshUnobserved, NodeMT
 	Graph._internal.register(NodeMT, Graph._internal.Node.Destroy)
@@ -443,20 +450,22 @@ if isClient then
 	const function attachLazy(node: Graph.State<any>, refresh: () -> (), onFirst: () -> (), onLast: () -> ())
 		refreshers[node] = refresh
 		setmetatable(node :: any, NodeMT)
-		const target: any = node
-		local refs = 0
-		target:onObserved(function()
-			refs += 1
-			if refs == 1 then
-				onFirst()
-			end
-		end)
-		target:onUnobserved(function()
-			refs -= 1
-			if refs == 0 then
-				onLast()
-			end
-		end)
+		hooksPending[node] = function()
+			const target: any = node
+			local refs = 0
+			target:onObserved(function()
+				refs += 1
+				if refs == 1 then
+					onFirst()
+				end
+			end)
+			target:onUnobserved(function()
+				refs -= 1
+				if refs == 0 then
+					onLast()
+				end
+			end)
+		end
 	end
 	const function dropConn(c: RBXScriptConnection?): nil
 		if c ~= nil then

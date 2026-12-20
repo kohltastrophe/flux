@@ -37,6 +37,38 @@ test("property, attr, tag · follow a property, attribute, and tag, and stop whe
 	box:Destroy()
 end)
 
+test("bind · reentrant binding during init preserves newer ownership without leaking", function()
+	const newer = Flux.signal("new")
+	const host: any = {}
+	const outer = Flux.computed(function()
+		Bind.to(newer, host, "Text")
+		return "old"
+	end)
+	Bind.to(outer, host, "Text")
+	flush()
+	expect(host.Text == "new", "reentrant inner binding wins over outer init value")
+	Bind.release(host, "Text")
+	newer:set("new2")
+	flush()
+	expect(host.Text == "new", "releasing host disconnects reentrant binding cleanly")
+	outer:Destroy()
+	newer:Destroy()
+
+	const newerFn = Flux.signal("fnNew")
+	const host2: any = {}
+	Bind.toFn(function()
+		Bind.to(newerFn, host2, "Text")
+		return "fnOld"
+	end, host2, "Text")
+	flush()
+	expect(host2.Text == "fnNew", "reentrant Bind.to inside Bind.toFn is not overwritten")
+	Bind.release(host2, "Text")
+	newerFn:set("fnNew2")
+	flush()
+	expect(host2.Text == "fnNew", "releasing host2 disconnects inner binding cleanly")
+	newerFn:Destroy()
+end)
+
 test("tag · follows an instance tag reactively via Flux.tag(instance, tag)", function()
 	const frame = Instance.new("Frame")
 	const other = Instance.new("Frame")
@@ -292,6 +324,19 @@ test("model · isModel and modelNode recognise a model; Flux.model rejects a non
 	expectError(function()
 		Flux.model("not a node")
 	end, "expects a reactive node")
+end)
+
+test("bind · destroying a child source only detaches children still under its parent", function()
+	const moved, retained = Instance.new("Frame"), Instance.new("Frame")
+	const children = Flux.signal({ moved, retained })
+	const host, other = Flux.new("Frame")({ children }), Instance.new("Frame")
+	expect(moved.Parent == host and retained.Parent == host, "both children mounted")
+	moved.Parent = other
+	children:Destroy()
+	expect(moved.Parent == other and retained.Parent == nil, "the new parent keeps its child")
+	host:Destroy()
+	other:Destroy()
+	retained:Destroy()
 end)
 
 test("bind · late Bind.children attachment, model destroy pruning, and untracked initial Bind.to write", function()
@@ -1162,6 +1207,35 @@ test("bind · applyChildren keeps unchanged portals mounted and stops removed po
 	sharedChild:Destroy()
 	extra:Destroy()
 	kids:Destroy()
+end)
+
+test("bind · reordering duplicate portals reuses mounts in insertion order", function()
+	const host, overlay = Instance.new("Frame"), Instance.new("Frame")
+	const created = {}
+	const shared = Flux.portal(overlay, function()
+		const child = Instance.new("Frame")
+		table.insert(created, child)
+		return child
+	end)
+	const other = Flux.portal(overlay, nil)
+	const kids = Flux.signal({ shared, other, shared })
+	const stop = Bind.children(kids, host)
+	flush()
+	expect(#created == 2, "each occurrence has its own mount")
+	kids:set({ other, shared, shared })
+	flush()
+	expect(#created == 2 and created[1].Parent == overlay and created[2].Parent == overlay, "no remount")
+	kids:set({ shared, other })
+	flush()
+	expect(created[1].Parent == overlay and created[2].Parent == nil, "the first matching mount survives")
+	stop()
+	expect(created[1].Parent == nil, "the remaining mount stops with its host")
+	for _, child in created do
+		child:Destroy()
+	end
+	kids:Destroy()
+	overlay:Destroy()
+	host:Destroy()
 end)
 
 test("bind · mountPortal cleans up already-mounted children when a nested item errors", function()
@@ -3984,3 +4058,679 @@ test("bind · abandoned listeners, property claims, and watched parents collect 
 	end
 	expect.eq(retained, 0, "abandoned listen/to/toFn/watchedParent entries must be garbage collected")
 end)
+
+test("bind · O(1) listener and property-binding teardown preserves FIFO order and handles high fanout", function()
+	const sig = Flux.signal("v0")
+	const order: { number } = {}
+	local unsub2: (() -> ())? = nil
+	const unsub1 = Flux.listen(sig, function()
+		table.insert(order, 1)
+		if unsub2 then
+			unsub2()
+			unsub2 = nil
+		end
+	end)
+	unsub2 = Flux.listen(sig, function()
+		table.insert(order, 2)
+	end)
+	const unsub3 = Flux.listen(sig, function()
+		table.insert(order, 3)
+	end)
+	sig:set("v1")
+	flush()
+	expect.eq(#order, 2, "mid-dispatch disconnect skips unsubscribed listener")
+	expect.eq(order[1], 1, "first listener runs first")
+	expect.eq(order[2], 3, "third listener runs after first in FIFO order")
+	unsub1()
+	unsub3()
+
+	-- High-fanout listener & Bind.to teardown (exercises linked-list unlink and swap-remove)
+	const shared = Flux.signal("a")
+	const n = 2000
+	const unsubs = table.create(n) :: { () -> () }
+	const frames = table.create(n) :: { Instance }
+	const scope = Flux.scope(function()
+		for i = 1, n do
+			unsubs[i] = Flux.listen(shared, function() end)
+			frames[i] = Flux.new("Frame")({ Name = shared })
+		end
+	end)
+	shared:set("b")
+	flush()
+	expect.eq(frames[1].Name, "b", "first bound frame received fanout update")
+	expect.eq(frames[n].Name, "b", "last bound frame received fanout update")
+	-- Disconnect listeners in forward order (worst case for O(N^2) table.remove)
+	for i = 1, n do
+		unsubs[i]()
+	end
+	-- Re-calling disconnect must be idempotent
+	unsubs[1]()
+	unsubs[n]()
+	scope:Destroy()
+	shared:set("c")
+	flush()
+	expect.eq(frames[1].Name, "b", "torn-down bindings ignore subsequent updates")
+	shared:Destroy()
+	sig:Destroy()
+end)
+
+test("bind · Flux.collection stops and disconnects listeners when a non-game root is destroyed", function()
+	if env.IS_ROBLOX then
+		return
+	end
+	const services = (env.Compat :: any).services
+	const prevCS = services.CollectionService
+
+	-- 1. CreateCollection path: destroying non-game root destroys underlying Collection handle
+	local createdDestroyed = 0
+	local createdHandle: any = nil
+	services.CollectionService = {
+		CreateCollection = function(_self: any, _query: string, _root: Instance?)
+			const handle: any = {
+				ForEach = function() end,
+				Destroy = function()
+					createdDestroyed += 1
+				end,
+			}
+			createdHandle = handle
+			return handle
+		end,
+	}
+	const rootA = Instance.new("Folder")
+	const colA = Flux.collection("Frame.RootDestroy", rootA)
+	const probeA = Instance.new("Frame")
+	createdHandle.OnAdded(probeA)
+	expect.eq(#colA(), 1, "collection receives updates while root is alive")
+	rootA:Destroy()
+	expect.eq(createdDestroyed, 1, "destroying non-game root destroys CreateCollection handle")
+	const probeA2 = Instance.new("Frame")
+	createdHandle.OnAdded(probeA2)
+	expect.eq(#colA(), 1, "post-root-destroy callbacks are ignored")
+	colA:Destroy()
+	probeA:Destroy()
+	probeA2:Destroy()
+
+	-- 2. Single-tag fallback path: destroying non-game root disconnects global CollectionService signals
+	local addedConns, removedConns = 0, 0
+	const function makeSignal(counter: string)
+		return {
+			Connect = function(_self: any, _cb: (...any) -> ())
+				if counter == "add" then
+					addedConns += 1
+				else
+					removedConns += 1
+				end
+				local alive = true
+				return {
+					Disconnect = function()
+						if alive then
+							alive = false
+							if counter == "add" then
+								addedConns -= 1
+							else
+								removedConns -= 1
+							end
+						end
+					end,
+				}
+			end,
+		}
+	end
+	services.CollectionService = {
+		CreateCollection = function()
+			error("CreateCollection unsupported", 0)
+		end,
+		GetTagged = function()
+			return {}
+		end,
+		GetInstanceAddedSignal = function()
+			return makeSignal("add")
+		end,
+		GetInstanceRemovedSignal = function()
+			return makeSignal("rem")
+		end,
+	}
+	const rootB = Instance.new("Folder")
+	const colB = Flux.collection(".GlobalTag", rootB)
+	expect.eq(addedConns, 1, "fallback connects global GetInstanceAddedSignal")
+	expect.eq(removedConns, 1, "fallback connects global GetInstanceRemovedSignal")
+	rootB:Destroy()
+	expect.eq(addedConns, 0, "destroying non-game root disconnects GetInstanceAddedSignal")
+	expect.eq(removedConns, 0, "destroying non-game root disconnects GetInstanceRemovedSignal")
+	colB:Destroy()
+
+	services.CollectionService = prevCS
+end)
+
+test("bind · GC'd weak-ref instances prune Bind.to, Bind.toFn, and Bind.children effects cleanly", function()
+	const collect = if env.IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if type(collect) ~= "function" then
+		return
+	end
+
+	-- 1. Bind.to: GC'd instance removes zombie BindEntry and releases signal's bind effect
+	const src = Flux.signal(1)
+	local compEvals = 0
+	const comp = Flux.computed(function()
+		compEvals += 1
+		return `v{src()}`
+	end)
+	const weak: { any } = setmetatable({}, { __mode = "v" })
+	do
+		const iso = env.sert.env.new({ isClient = true })
+		const frame = iso.Instance.new("Frame")
+		weak[1] = frame
+		Flux.edit(frame)({ Name = comp })
+		flush()
+		expect.eq(frame.Name, "v1", "initial Bind.to write succeeds")
+	end
+	collect("collect")
+	collect("collect")
+	expect(weak[1] == nil, "abandoned bound Frame is garbage collected")
+	-- First update triggers writeBinds, prunes dead entry, and releases idle bind effect
+	src:set(2)
+	flush()
+	const evalsAfterPrune = compEvals
+	-- Second update must NOT re-evaluate comp because bind effect was released
+	src:set(3)
+	flush()
+	expect.eq(compEvals, evalsAfterPrune, "Bind.to releases idle bind effect after pruning GC'd entry")
+	comp:Destroy()
+	src:Destroy()
+
+	-- 2. Bind.toFn: GC'd instance self-disposes its sync effect
+	const fnSrc = Flux.signal(10)
+	local fnRuns = 0
+	const weakFn: { any } = setmetatable({}, { __mode = "v" })
+	do
+		const iso = env.sert.env.new({ isClient = true })
+		const frame = iso.Instance.new("Frame")
+		weakFn[1] = frame
+		Flux.edit(frame)({
+			Name = function()
+				fnRuns += 1
+				return `fn{fnSrc()}`
+			end,
+		})
+		flush()
+		expect.eq(frame.Name, "fn10", "initial Bind.toFn write succeeds")
+	end
+	collect("collect")
+	collect("collect")
+	expect(weakFn[1] == nil, "abandoned Bind.toFn Frame is garbage collected")
+	const runsBefore = fnRuns
+	fnSrc:set(20)
+	flush()
+	fnSrc:set(30)
+	flush()
+	expect.eq(fnRuns, runsBefore, "Bind.toFn self-disposes effect once weak instance ref is nil")
+	fnSrc:Destroy()
+
+	-- 3. Bind.children: GC'd parent self-disposes children effect
+	const chSrc = Flux.signal(0)
+	local chEvals = 0
+	const chComp = Flux.computed(function()
+		chEvals += 1
+		const _ = chSrc()
+		return {}
+	end)
+	const weakCh: { any } = setmetatable({}, { __mode = "v" })
+	do
+		const iso = env.sert.env.new({ isClient = true })
+		const host = iso.Instance.new("Frame")
+		weakCh[1] = host
+		Flux.edit(host)({ chComp })
+		flush()
+	end
+	collect("collect")
+	collect("collect")
+	expect(weakCh[1] == nil, "abandoned Bind.children parent is garbage collected")
+	-- First update triggers childEff to observe nil weak parent ref and self-dispose
+	chSrc:set(1)
+	flush()
+	const chAfterDispose = chEvals
+	-- Second update must NOT re-evaluate chComp because childEff self-disposed
+	chSrc:set(2)
+	flush()
+	expect.eq(chEvals, chAfterDispose, "Bind.children self-disposes effect once weak parent ref is nil")
+	chComp:Destroy()
+	chSrc:Destroy()
+end)
+
+test("bind · forKey flat metadata validates consumer prevId across multi-consumer and skipped generations", function()
+	const function childNames(parent: Instance): { string }
+		const out = {}
+		for _, c in parent:GetChildren() do
+			table.insert(out, c.Name)
+		end
+		table.sort(out)
+		return out
+	end
+
+	-- 1. Multi-consumer forKey: two computed views sharing one forKey output (pureReorder, append, shrink)
+	do
+		const items = Flux.signal({ { id = "a" }, { id = "b" }, { id = "c" } })
+		const rows = Flux.forKey(items, function(r)
+			return r.id
+		end, function(idx, item)
+			return Flux.new("Frame")({
+				Name = Flux.raw(item).id,
+				LayoutOrder = idx,
+			})
+		end)
+		const showA = Flux.signal(true)
+		const showB = Flux.signal(false)
+		const altB = {
+			Flux.new("Frame")({ Name = "x", LayoutOrder = 1 }),
+			Flux.new("Frame")({ Name = "y", LayoutOrder = 2 }),
+			Flux.new("Frame")({ Name = "z", LayoutOrder = 3 }),
+		}
+		const viewA = Flux.computed(function()
+			return if showA() then rows() else nil
+		end)
+		const viewB = Flux.computed(function()
+			return if showB() then rows() else altB
+		end)
+		const parentA = Flux.new("Frame")({ viewA })
+		const parentB = Flux.new("Frame")({ viewB })
+		flush()
+
+		expect.eq(table.concat(childNames(parentA), ","), "a,b,c", "parentA initially mounts forKey rows")
+		expect.eq(table.concat(childNames(parentB), ","), "x,y,z", "parentB initially mounts same-length pinned altB")
+
+		-- Reorder rows (pureReorder = true) while simultaneously moving rows to parentB (whose data.list is altB!)
+		items:set({ { id = "c" }, { id = "b" }, { id = "a" } })
+		showA:set(false)
+		showB:set(true)
+		flush()
+
+		expect.eq(#parentA:GetChildren(), 0, "parentA unparents rows when switched off")
+		expect.eq(
+			table.concat(childNames(parentB), ","),
+			"a,b,c",
+			"parentB unparents altB and mounts reordered rows instead of taking bogus pureReorder fast path"
+		)
+		for _, alt in altB do
+			expect(alt.Parent == nil, `altB child {alt.Name} unparented on switch to pureReorder output`)
+		end
+
+		-- Consecutive pure reorders, append, and shrink on parentB
+		items:set({ { id = "b" }, { id = "a" }, { id = "c" } })
+		flush()
+		items:set({ { id = "a" }, { id = "c" }, { id = "b" } })
+		flush()
+		expect.eq(table.concat(childNames(parentB), ","), "a,b,c", "consecutive pure reorders keep all rows parented")
+
+		items:set({ { id = "a" }, { id = "c" }, { id = "b" }, { id = "d" } })
+		flush()
+		expect.eq(table.concat(childNames(parentB), ","), "a,b,c,d", "append after pure reorder mounts new row")
+
+		items:set({ { id = "a" }, { id = "c" } })
+		flush()
+		expect.eq(table.concat(childNames(parentB), ","), "a,c", "shrink unparents trailing rows")
+
+		parentA:Destroy()
+		parentB:Destroy()
+		viewA:Destroy()
+		viewB:Destroy()
+		rows:Destroy()
+		items:Destroy()
+		showA:Destroy()
+		showB:Destroy()
+		for _, alt in altB do
+			alt:Destroy()
+		end
+	end
+
+	-- 2. Skipped-generation pureReorder: consumer holds generation 1 while forKey advances 1 -> 2 (replace) -> 3 (pureReorder)
+	do
+		const items = Flux.signal({ { id = "a" }, { id = "b" }, { id = "c" } })
+		const rows = Flux.forKey(items, function(r)
+			return r.id
+		end, function(idx, item)
+			return Flux.new("Frame")({
+				Name = Flux.raw(item).id,
+				LayoutOrder = idx,
+			})
+		end)
+		const gate = Flux.signal(true)
+		local held: any = nil
+		const view = Flux.computed(function()
+			if gate() then
+				held = rows()
+			end
+			return held
+		end)
+		const host = Flux.new("Frame")({ view })
+		flush()
+		expect.eq(table.concat(childNames(host), ","), "a,b,c", "initial mount commits generation 1")
+
+		-- Pause consumer while forKey advances through a replacement (gen 2) and then a pure reorder (gen 3)
+		gate:set(false)
+		flush()
+		items:set({ { id = "a" }, { id = "d" }, { id = "c" } })
+		rows:peek()
+		items:set({ { id = "c" }, { id = "d" }, { id = "a" } })
+		rows:peek()
+
+		-- Re-open consumer: data.list still has [a, b, c] (gen 1) while flatMeta has pureReorder=true from gen 2!
+		gate:set(true)
+		flush()
+		expect.eq(
+			table.concat(childNames(host), ","),
+			"a,c,d",
+			"skipped-generation pureReorder does not skip unparenting stale b or parenting new d"
+		)
+
+		-- 3. Skipped-generation matchedPrefix: consumer holds [c, d, a] while forKey replaces index 1 then appends (matchedPrefix=3)
+		gate:set(false)
+		flush()
+		items:set({ { id = "e" }, { id = "d" }, { id = "a" } })
+		rows:peek()
+		items:set({ { id = "e" }, { id = "d" }, { id = "a" }, { id = "f" } })
+		rows:peek()
+
+		gate:set(true)
+		flush()
+		expect.eq(
+			table.concat(childNames(host), ","),
+			"a,d,e,f",
+			"skipped-generation matchedPrefix does not skip unparenting stale c or parenting e"
+		)
+
+		host:Destroy()
+		view:Destroy()
+		rows:Destroy()
+		items:Destroy()
+		gate:Destroy()
+	end
+end)
+
+test("edit · releases adopted fast property binding after reparenting to another parent or nil", function()
+	-- 1. Single-level adoption: child adopted by parent1, reparented to parent2 (with its own clean list), then edited
+	const sig1 = Flux.signal("Initial1")
+	const parent2Name = Flux.signal("Parent2")
+	local child1: TextLabel
+	local parent2: Frame
+	const s1 = Flux.scope(function()
+		child1 = Flux.new("TextLabel")({ Text = sig1 })
+		local _parent1 = Flux.new("Frame")({ Name = "Parent1", child1 })
+		parent2 = Flux.new("Frame")({ Name = parent2Name })
+	end)
+	flush()
+	expect.eq(child1.Text, "Initial1", "initial bound text applied")
+
+	child1.Parent = parent2
+	Flux.edit(child1)({ Text = "Static1" })
+	sig1:set("Clobber1")
+	flush()
+	expect.eq(child1.Text, "Static1", "reparented-to-parent2 child releases original adopted binding")
+
+	-- 2. Reparented to nil before Flux.edit
+	const sig2 = Flux.signal("Initial2")
+	local child2: TextLabel
+	const s2 = Flux.scope(function()
+		child2 = Flux.new("TextLabel")({ Text = sig2 })
+		local _parent1 = Flux.new("Frame")({ Name = "ParentNil", child2 })
+	end)
+	flush()
+	child2.Parent = nil
+	Flux.edit(child2)({ Text = "Static2" })
+	sig2:set("Clobber2")
+	flush()
+	expect.eq(child2.Text, "Static2", "reparented-to-nil child releases original adopted binding")
+
+	-- 3. Multi-level adoption (child -> parent -> grandparent): reparented to nil before Flux.edit
+	const sig3 = Flux.signal("Initial3")
+	local child3: TextLabel
+	const s3 = Flux.scope(function()
+		child3 = Flux.new("TextLabel")({ Text = sig3 })
+		const mid = Flux.new("Frame")({ Name = "Mid", child3 })
+		local _grand = Flux.new("Frame")({ Name = "Grand", mid })
+	end)
+	flush()
+	child3.Parent = nil
+	Flux.edit(child3)({ Text = "Static3" })
+	sig3:set("Clobber3")
+	flush()
+	expect.eq(child3.Text, "Static3", "grandparent-adopted child releases binding after reparenting to nil")
+
+	s1:Destroy()
+	s2:Destroy()
+	s3:Destroy()
+	sig1:Destroy()
+	sig2:Destroy()
+	sig3:Destroy()
+	parent2Name:Destroy()
+end)
+
+test("bind · P1-13 read-only producers reject writes and Flux.model rejects read-only/computed nodes", function()
+	const box = Flux.new("TextBox")({ Text = "Hello", Parent = workspace })
+	box:SetAttribute("Score", 10)
+	box:AddTag("Hero")
+
+	local fireCb: ((any) -> ())? = nil
+	const customSig = {
+		Connect = function(_, cb)
+			fireCb = cb
+			return {
+				Disconnect = function()
+					fireCb = nil
+				end,
+			}
+		end,
+	}
+
+	const propNode = Flux.property(box, "Text")
+	const shorthandNode = Flux(box, "Text")
+	const attrNode = Flux.attr(box, "Score")
+	const tagNode = Flux.tag(box, "Hero")
+	const bridgedNode = Flux.fromSignal(customSig, "init")
+	const collNode = Flux.collection(".Hero")
+	const compNode = Flux.computed(function()
+		return propNode()
+	end)
+
+	const readOnlyNodes = {
+		property = propNode,
+		shorthand = shorthandNode,
+		attr = attrNode,
+		tag = tagNode,
+		fromSignal = bridgedNode,
+		collection = collNode,
+	}
+
+	for label, node in readOnlyNodes do
+		expect(Flux.isNode(node), `{label} is a Flux node`)
+		expect.throws(function()
+			(node :: any):set("hack")
+		end, "read%-only", `{label}:set throws read-only`)
+		expect.throws(function()
+			(node :: any):update(function()
+				return "hack"
+			end)
+		end, "read%-only", `{label}:update throws read-only`)
+		expect.throws(function()
+			(node :: any)("hack")
+		end, "read%-only", `{label}(val) throws read-only`)
+		expect.throws(function()
+			Flux.model(node :: any)
+		end, "read%-only", `Flux.model rejects read-only {label} node immediately`)
+	end
+	expect.throws(function()
+		Flux.model(compNode :: any)
+	end, "read%-only", "Flux.model rejects computed node immediately")
+
+	-- Producers still track live changes internally
+	box.Text = "Updated"
+	box:SetAttribute("Score", 42)
+	box:RemoveTag("Hero")
+	if fireCb then
+		fireCb("fired")
+	end
+	expect.eq(propNode(), "Updated", "Flux.property still updates from Instance")
+	expect.eq(shorthandNode(), "Updated", "Flux(inst, prop) still updates from Instance")
+	expect.eq(attrNode(), 42, "Flux.attr still updates from Instance")
+	expect.eq(tagNode(), false, "Flux.tag still updates from Instance")
+	expect.eq(bridgedNode(), "fired", "Flux.fromSignal still updates from signal")
+
+	compNode:Destroy()
+	collNode:Destroy()
+	bridgedNode:Destroy()
+	tagNode:Destroy()
+	attrNode:Destroy()
+	shorthandNode:Destroy()
+	propNode:Destroy()
+	box:Destroy()
+end)
+
+test(
+	"bind · releaseInstClean clears deferred/adopted fast-binds across prop/attr/fn1/fnMulti and Bind.toFn lifecycle",
+	function()
+		const s1 = Flux.signal("V1")
+		const s2 = Flux.signal("W1")
+
+		-- 1. Overwrite bindings on a deferred (not yet flushed) child AND an adopted child via Flux.edit
+		const scope = Flux.scope(function()
+			const deferredChild = Flux.new("TextLabel")({
+				Text = s1,
+				Name = function()
+					return s1()
+				end,
+				Flux.attr("A1", s1),
+				Flux.attr("FA1", function()
+					return s1()
+				end),
+				Flux.attr("FAM", function()
+					return `{s1()}:{s2()}`
+				end),
+			})
+			-- Overwrite BEFORE flushing so releaseInstClean uses recentCleanLookup
+			Flux.edit(deferredChild)({
+				Text = "StaticText",
+				Name = "StaticName",
+				Flux.attr("A1", "StaticA1"),
+				Flux.attr("FA1", "StaticFA1"),
+				Flux.attr("FAM", "StaticFAM"),
+			})
+
+			-- Adopted child inside parent Frame (clean list moved to parent -> adoptedClean lookup!)
+			const adoptedChild = Flux.new("TextLabel")({
+				Text = s1,
+				Name = function()
+					return `{s1()}-{s2()}`
+				end,
+				Flux.attr("AA", s2),
+				Flux.attr("FAA", function()
+					return s2()
+				end),
+			})
+			const _parent = Flux.new("Frame")({ adoptedChild })
+			Flux.edit(adoptedChild)({
+				Text = "AdoptedStatic",
+				Name = "AdoptedName",
+				Flux.attr("AA", "AdoptedAA"),
+				Flux.attr("FAA", "AdoptedFAA"),
+			})
+
+			s1:set("V2")
+			s2:set("W2")
+			flush()
+			expect.eq(deferredChild.Text, "StaticText", "deferred prop fast-bind released")
+			expect.eq(deferredChild.Name, "StaticName", "deferred fn1 prop fast-bind released")
+			expect.eq(deferredChild:GetAttribute("A1"), "StaticA1", "deferred attr fast-bind released")
+			expect.eq(deferredChild:GetAttribute("FA1"), "StaticFA1", "deferred fn1 attr fast-bind released")
+			expect.eq(deferredChild:GetAttribute("FAM"), "StaticFAM", "deferred fnMulti attr fast-bind released")
+
+			expect.eq(adoptedChild.Text, "AdoptedStatic", "adopted prop fast-bind released")
+			expect.eq(adoptedChild.Name, "AdoptedName", "adopted fnMulti prop fast-bind released")
+			expect.eq(adoptedChild:GetAttribute("AA"), "AdoptedAA", "adopted attr fast-bind released")
+			expect.eq(adoptedChild:GetAttribute("FAA"), "AdoptedFAA", "adopted fn1 attr fast-bind released")
+		end)
+		scope:Destroy()
+
+		-- 2. Bind.toFn direct lifecycle: static fn returns callable NOOP, throwing fn clears claim, unbind stops updates, replacement wins
+		const lbl = Instance.new("TextLabel")
+		const noopUnbind = Bind.toFn(function()
+			return "StaticFn"
+		end, lbl, "Text", false)
+		expect.eq(lbl.Text, "StaticFn", "Bind.toFn static fn applies initial value")
+		expect(type(noopUnbind) == "function", "Bind.toFn static fn returns callable NOOP")
+		noopUnbind()
+
+		expectError(function()
+			Bind.toFn(function()
+				error("toFn boom")
+			end, lbl, "Text", false)
+		end, "toFn boom", "Bind.toFn propagates error and clears pending claim")
+
+		const unbind1 = Bind.toFn(function()
+			return s1()
+		end, lbl, "Text", false)
+		expect.eq(lbl.Text, "V2", "Bind.toFn reactive fn applies initial value")
+		s1:set("V3")
+		flush()
+		expect.eq(lbl.Text, "V3", "Bind.toFn reactive fn updates")
+		unbind1()
+		s1:set("V4")
+		flush()
+		expect.eq(lbl.Text, "V3", "Bind.toFn unbind stops further updates")
+
+		-- Re-entrant claim replacement during Bind.toFn initial eval
+		local innerUnbind: (() -> ())? = nil
+		const outerUnbind = Bind.toFn(function()
+			if innerUnbind == nil then
+				innerUnbind = Bind.toFn(function()
+					return "InnerWins"
+				end, lbl, "Name", false)
+			end
+			return s1()
+		end, lbl, "Name", false)
+		expect.eq(lbl.Name, "InnerWins", "re-entrant Bind.toFn replacement wins claim")
+		outerUnbind()
+		if innerUnbind ~= nil then
+			innerUnbind()
+		end
+
+		-- 3. Bind.to promotion of existing fast-binds on a signal (exercises takeFastBinds!)
+		const promoSig = Flux.signal("P1")
+		const promoLbl1 = Flux.new("TextLabel")({ Text = promoSig, Flux.attr("PA", promoSig) })
+		const promoLbl2 = Instance.new("TextLabel")
+		const normalEff = Flux.effect(function()
+			const _ = promoSig()
+		end)
+		-- Adding a Bind.to on promoSig promotes existing fast-binds cleanly
+		const unbindPromo = Bind.to(promoSig, promoLbl2, "Text", false)
+		promoSig:set("P2")
+		flush()
+		expect.eq(promoLbl1.Text, "P2", "promoted fast-bind prop still updates")
+		expect.eq(promoLbl1:GetAttribute("PA"), "P2", "promoted fast-bind attr still updates")
+		expect.eq(promoLbl2.Text, "P2", "Bind.to target updates")
+		unbindPromo()
+		normalEff:Destroy()
+		promoLbl1:Destroy()
+		promoLbl2:Destroy()
+		promoSig:Destroy()
+
+		-- 4. applyChildren with mixed table (non-flat: extra non-numeric key or nested table)
+		const host = Instance.new("Frame")
+		const k1 = Instance.new("Frame")
+		const k2 = Instance.new("Frame")
+		const kidsSig = Flux.signal({ k1, extra = k2 } :: any)
+		const unbindKids = Bind.children(kidsSig, host)
+		flush()
+		expect(k1.Parent == host and k2.Parent == host, "applyChildren mounts mixed array+dict table")
+		kidsSig:set({ k2 })
+		flush()
+		expect(k1.Parent == nil and k2.Parent == host, "applyChildren unmounts removed child on switch to flat")
+		unbindKids()
+		k1:Destroy()
+		k2:Destroy()
+		host:Destroy()
+		kidsSig:Destroy()
+
+		lbl:Destroy()
+		s1:Destroy()
+		s2:Destroy()
+	end
+)

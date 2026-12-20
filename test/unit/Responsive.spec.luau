@@ -70,6 +70,23 @@ test("responsive · scale & breakpoint nodes start at the reference and react to
 	expect(Responsive.breakpoint:get() == "phone", "500 wide → phone")
 end)
 
+test("responsive · client signals only accept explicit writes", function()
+	const viewport = Responsive.viewport
+	const before = viewport()
+	expect(not pcall(function()
+		viewport(Vector2.new(2, 3))
+	end), "calling a client signal with a value must fail")
+	expect(not pcall(function()
+		viewport(nil, true)
+	end), "a forced call is not a read")
+	expect(viewport() == before, "rejected writes leave the viewport alone")
+	if env.engine then
+		const size = Vector2.new(831, 567)
+		env.engine:setViewport(size)
+		expect(viewport() == size, "calling an unobserved viewport refreshes the current camera size")
+	end
+end)
+
 test("responsive · scaleOf / breakpointOf escape hatches use merged config", function()
 	Flux.Responsive.viewport:set(Vector2.new(1280, 720))
 	const s = Responsive.scaleOf({ mode = "width" })

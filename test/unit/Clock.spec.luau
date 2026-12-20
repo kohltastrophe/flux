@@ -46,6 +46,14 @@ test("clock · delays fire in deadline order, ties in the order they were schedu
 		eq(order, {}, "nothing is due yet")
 		Clock.step(0.25)
 		eq(order, { "first", "second", "late" }, "earliest deadline first, then scheduling order")
+
+		table.clear(order)
+		const start, later = Clock.now(), 0.1 + 5e-10
+		Clock.delay(later, table.insert, order, "later")
+		Clock.delay(0.1, table.insert, order, "earlier")
+		Clock.step(0.2, 0.2)
+		const expected = if start + later == start + 0.1 then { "later", "earlier" } else { "earlier", "later" }
+		eq(order, expected, "distinct sub-nanosecond deadlines retain their numerical order")
 	end)
 end)
 
@@ -79,9 +87,10 @@ test("clock · step splits into frames of at most `frame` seconds and lands exac
 		near(dts[3], 0.01, 1e-12)
 		eq(Clock.now(), start + 0.05, "now lands on start + seconds")
 		table.clear(dts)
+		const secondStart = Clock.now()
 		Clock.step(1)
 		eq(#dts, 60, "the default frame is 1/60 s")
-		eq(Clock.now(), start + 1.05)
+		eq(Clock.now(), secondStart + 1)
 
 		local fired = false
 		Clock.delay(0.3, function()
@@ -173,7 +182,7 @@ test("clock · canceled defers do not consume the drain budget", function()
 			last = i
 		end
 		for i = 1, 10001 do
-			slot.defer(tick, i)
+			slot:defer(tick, i)
 		end
 		Clock.drain()
 		eq(last, 10001, "the last replacement runs")
@@ -181,7 +190,8 @@ test("clock · canceled defers do not consume the drain budget", function()
 end)
 
 test("clock · cancellation releases packed arguments before drain or deadline", function()
-	if IS_ROBLOX or not pcall(collectgarbage, "collect") then
+	const collect = if IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if collect == nil or not pcall(collect, "collect") then
 		return
 	end
 	manual(function()
@@ -193,7 +203,7 @@ test("clock · cancellation releases packed arguments before drain or deadline",
 			Clock.cancel(Clock.delay(3600, function() end, payload))
 		end
 		cancelBoth()
-		collectgarbage("collect")
+		collect("collect")
 		expect(weak[1] == nil, "no queue or timer retains the canceled payload")
 	end)
 end)
@@ -422,6 +432,13 @@ end)
 
 test("clock · a tween built from Compat.TweenInfo moves only with step", function()
 	manual(function()
+		-- Sample live time with the virtual clock ahead, then start a new manual session.
+		Clock.manual(false)
+		Clock.manual(true)
+		Clock.step(1, 1)
+		Clock.manual(false)
+		Flux.Motion.step(0)
+		Clock.manual(true)
 		const goal = Flux.signal(0)
 		const info = Compat.TweenInfo.new(1, Compat.Enum.EasingStyle.Linear, Compat.Enum.EasingDirection.In)
 		const tween = Flux.tween(goal, info)
@@ -430,6 +447,10 @@ test("clock · a tween built from Compat.TweenInfo moves only with step", functi
 		Flux.flush()
 		Flux.Motion.step() -- a real frame: no manual time has passed
 		near(tween:get(), 0, 1e-9, "a frame without a step adds nothing")
+		Clock.connect("PreRender", Clock.reset)
+		Clock.step(0.25, 0.25)
+		Flux.Motion.step()
+		near(tween:get(), 0, 1e-9, "a reset before the motion phase discards the old time sample")
 		Clock.step(0.5)
 		near(tween:get(), 5, 1e-6, "halfway after half the time")
 		Clock.step(0.5)
@@ -572,8 +593,8 @@ const clockModelSpec = {
 					entry.fired = true
 					const prev = state.firedTimers[#state.firedTimers]
 					if prev ~= nil then
-						const inOrder = prev.due < entry.due - 1e-9
-							or (math.abs(prev.due - entry.due) <= 1e-9 and prev.seq < entry.seq)
+						-- Tolerance controls when a timer is due. Only identical deadlines are FIFO ties.
+						const inOrder = prev.due < entry.due or (prev.due == entry.due and prev.seq < entry.seq)
 						if not inOrder then
 							state.outOfOrderFired = true
 						end
@@ -1048,44 +1069,45 @@ test("clock · slot supersedes active defer/delay, reports active(), and cancels
 		const s = Flux.scope(function()
 			const slot = Clock.slot()
 			slotRef = slot
-			expect(not slot.active(), "fresh slot is inactive")
+			expect(table.isfrozen(slot), "slot handle is frozen")
+			expect(not slot:active(), "fresh slot is inactive")
 
-			slot.defer(function()
+			slot:defer(function()
 				table.insert(log, "defer1")
 			end)
-			expect(slot.active(), "slot is active after defer")
-			slot.defer(function()
+			expect(slot:active(), "slot is active after defer")
+			slot:defer(function()
 				table.insert(log, "defer2")
 			end)
 		end)
 		Clock.drain()
 		eq(log, { "defer2" }, "second defer supersedes first defer")
-		expect(not slotRef.active(), "slot becomes inactive after defer fires")
+		expect(not slotRef:active(), "slot becomes inactive after defer fires")
 
-		slotRef.delay(0.5, function()
+		slotRef:delay(0.5, function()
 			table.insert(log, "delay1")
 		end)
-		slotRef.delay(0.1, function()
+		slotRef:delay(0.1, function()
 			table.insert(log, "delay2")
 		end)
-		expect(slotRef.active(), "slot is active after delay")
+		expect(slotRef:active(), "slot is active after delay")
 		Clock.step(0.15)
 		eq(log, { "defer2", "delay2" }, "later delay supersedes earlier delay")
-		expect(not slotRef.active(), "slot becomes inactive after delay fires")
+		expect(not slotRef:active(), "slot becomes inactive after delay fires")
 
-		slotRef.delay(0.5, function()
+		slotRef:delay(0.5, function()
 			table.insert(log, "canceled")
 		end)
-		slotRef.cancel()
-		expect(not slotRef.active(), "cancel clears active state")
+		slotRef:cancel()
+		expect(not slotRef:active(), "cancel clears active state")
 		Clock.step(1)
 		eq(log, { "defer2", "delay2" }, "canceled delay never fires")
 
-		slotRef.delay(0.5, function()
+		slotRef:delay(0.5, function()
 			table.insert(log, "disposed")
 		end)
 		s:Destroy()
-		expect(not slotRef.active(), "scope Destroy cancels pending slot work")
+		expect(not slotRef:active(), "scope Destroy cancels pending slot work")
 		Clock.step(1)
 		eq(log, { "defer2", "delay2" }, "disposed owner prevents pending slot timer from firing")
 	end)
@@ -1098,22 +1120,22 @@ if not IS_ROBLOX then
 		const ok, err = pcall(function()
 			const slot = Clock.slot()
 			const log: { string } = {}
-			slot.defer(function()
+			slot:defer(function()
 				table.insert(log, "sync")
 			end)
-			expect(not slot.active(), "synchronous bare-Luau defer leaves slot inactive")
+			expect(not slot:active(), "synchronous bare-Luau defer leaves slot inactive")
 			eq(log, { "sync" }, "synchronous bare-Luau defer executed")
 
-			slot.defer(function()
+			slot:defer(function()
 				table.insert(log, "outer")
 				Clock.manual(true)
-				slot.delay(0.1, function()
+				slot:delay(0.1, function()
 					table.insert(log, "delayed")
 				end)
 			end)
-			expect(slot.active(), "outer sync defer does not overwrite inner delay handle")
-			slot.cancel()
-			expect(not slot.active(), "cancel clears inner delay scheduled by sync defer")
+			expect(slot:active(), "outer sync defer does not overwrite inner delay handle")
+			slot:cancel()
+			expect(not slot:active(), "cancel clears inner delay scheduled by sync defer")
 			eq(log, { "sync", "outer" }, "outer ran once")
 		end)
 		Clock.reset()
@@ -1145,33 +1167,33 @@ test(
 		Clock.step(0.01, 0.01)
 		expect(not resurrected, "Clock.reset() drops deferredNext timers scheduled earlier in the same frame")
 
-		-- 2. Clock.slot().active() clears after Clock.reset(), and slot:Destroy() is Cleanable
+		-- 2. Clock.slot():active() clears after Clock.reset(), and slot:Destroy() is Cleanable
 		const slot = Clock.slot()
 		local slotFired = false
-		slot.delay(1, function()
+		slot:delay(1, function()
 			slotFired = true
 		end)
-		expect(slot.active(), "slot active after delay")
+		expect(slot:active(), "slot active after delay")
 		Clock.reset()
-		expect(not slot.active(), "slot.active() is false after Clock.reset()")
+		expect(not slot:active(), "slot:active() is false after Clock.reset()")
 		Clock.step(5)
 		expect(not slotFired, "reset slot never fires")
 
 		const slot2 = Clock.slot()
-		slot2.delay(1, function()
+		slot2:delay(1, function()
 			slotFired = true
 		end)
 		slot2:Destroy()
-		expect(not slot2.active(), "slot:Destroy() cancels pending work")
+		expect(not slot2:active(), "slot:Destroy() cancels pending work")
 
 		local cleanedActive = true
 		const sc = Flux.scope(function()
 			const s3 = Clock.slot()
-			s3.delay(1, function()
+			s3:delay(1, function()
 				slotFired = true
 			end)
 			Flux.cleanup(s3)
-			cleanedActive = s3.active()
+			cleanedActive = s3:active()
 		end)
 		expect(cleanedActive, "slot is Cleanable with Flux.cleanup")
 		sc:Destroy()
@@ -1367,28 +1389,28 @@ test("clock · rescheduling args, self-cancel cleanup, map teardown, sibling dis
 		const slot = Clock.slot()
 		local gotA: string? = nil
 		local gotB: number? = nil
-		slot.defer(function(a: string, b: number)
+		slot:defer(function(a: string, b: number)
 			gotA, gotB = a, b
 		end, "x", 42)
 		Clock.drain()
-		expect(gotA == "x" and gotB == 42, "slot.defer forwards variadic arguments")
+		expect(gotA == "x" and gotB == 42, "slot:defer forwards variadic arguments")
 
-		slot.delay(0.05, function(a: string, b: number)
+		slot:delay(0.05, function(a: string, b: number)
 			gotA, gotB = a, b
 		end, "y", 99)
 		Clock.step(0.1)
-		expect(gotA == "y" and gotB == 99, "slot.delay forwards variadic arguments")
+		expect(gotA == "y" and gotB == 99, "slot:delay forwards variadic arguments")
 
 		local waitFinished = false
-		slot.defer(function()
+		slot:defer(function()
 			Clock.wait(0.1)
 			waitFinished = true
 		end)
 		Clock.drain()
-		expect(not slot.active(), "0-arg slot callback clears active handle before yielding")
-		slot.cancel()
+		expect(not slot:active(), "0-arg slot callback clears active handle before yielding")
+		slot:cancel()
 		Clock.step(0.2)
-		expect(waitFinished, "slot.cancel after callback start does not cancel the already-running coroutine")
+		expect(waitFinished, "slot:cancel after callback start does not cancel the already-running coroutine")
 	end)
 end)
 
@@ -1664,8 +1686,15 @@ if not IS_ROBLOX then
 			expect(Frame._internal.isConnected() and #sig1.listeners == 1, "re-armed Graph wake connects Frame")
 			sig1.listeners[1](1 / 60)
 			expect(
+				seen == 1 and Frame._internal.isConnected(),
+				"Frame flushes Graph and stays connected during idle grace"
+			)
+			for _ = 1, 4 do
+				sig1.listeners[1](1 / 60)
+			end
+			expect(
 				seen == 1 and not Frame._internal.isConnected() and #sig1.listeners == 0,
-				"Frame flushes Graph and disconnects when idle"
+				"Frame disconnects after idle grace frames"
 			)
 
 			-- 3. Motion wake connects Frame, stays connected while animating, then disconnects once settled
@@ -1679,7 +1708,9 @@ if not IS_ROBLOX then
 				"Frame stays connected while Motion is active"
 			)
 			sp:snap(10)
-			sig1.listeners[1](1 / 60)
+			for _ = 1, 4 do
+				sig1.listeners[1](1 / 60)
+			end
 			expect(not Frame._internal.isConnected() and #sig1.listeners == 0, "Frame disconnects after Motion settles")
 
 			-- 4. Sync wake connects Frame independently of Graph, then disconnects after flush
@@ -1700,6 +1731,9 @@ if not IS_ROBLOX then
 			syncSig:set(1)
 			expect(Frame._internal.isConnected() and #sig1.listeners == 1, "Sync wake connects Frame")
 			sig1.listeners[1](1 / 60)
+			for _ = 1, 4 do
+				sig1.listeners[1](1 / 60)
+			end
 			expect(not Frame._internal.isConnected() and #sig1.listeners == 0, "Frame disconnects after Sync flush")
 			syncSig:set(2)
 			expect(Frame._internal.isConnected() and #sig1.listeners == 1, "subsequent Sync write re-wakes Frame")
@@ -1739,3 +1773,47 @@ if not IS_ROBLOX then
 		end
 	end)
 end
+
+test("clock · Clock.step clears frameScratch on subscriber error and Clock.reset", function()
+	const collect = if IS_ROBLOX then nil else (_G :: any).collectgarbage
+	manual(function()
+		const weak: { any } = setmetatable({}, { __mode = "v" })
+		local ranAfterError = 0
+		local unsubThrow: (() -> ())? = nil
+		do
+			const sentinel = { tag = "scratch-subscriber-payload" }
+			weak[1] = sentinel
+			unsubThrow = Clock.connect("Heartbeat", function()
+				error("boom-in-heartbeat", 0)
+			end)
+			const unsubSecond = Clock.connect("Heartbeat", function()
+				ranAfterError += 1
+				const _ = sentinel.tag
+			end)
+			const ok, err = pcall(Clock.step, 1 / 60)
+			expect(
+				not ok and string.find(tostring(err), "boom-in-heartbeat", 1, true) ~= nil,
+				"Clock.step propagates subscriber error"
+			)
+			expect.eq(ranAfterError, 0, "second subscriber did not run after first threw")
+			unsubSecond()
+			if unsubThrow then
+				unsubThrow()
+			end
+		end
+		if type(collect) == "function" then
+			collect("collect")
+			collect("collect")
+			expect(weak[1] == nil, "frameScratch releases remaining subscribers on Clock.step error")
+		end
+		-- Subsequent steps work normally after error recovery
+		local recovered = 0
+		const unsubOk = Clock.connect("Heartbeat", function()
+			recovered += 1
+		end)
+		Clock.step(1 / 60)
+		expect.eq(recovered, 1, "Clock.step recovers cleanly after subscriber error")
+		unsubOk()
+		Clock.reset()
+	end)
+end)

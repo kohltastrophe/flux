@@ -201,24 +201,24 @@ test("prop(clock): slot supersedes active timers, preserves variadics, and clean
 				for _, op in case.ops do
 					if op.kind == "delay" then
 						pendingVal = op.val
-						slot.delay(0.1, function(a: number, b: string)
+						slot:delay(0.1, function(a: number, b: string)
 							fires += 1
 							lastA, lastB = a, b
 							pendingVal = nil
 						end, op.val, `v{op.val}`)
-						assertEq(slot.active(), true, "slot.active() true after delay")
+						assertEq(slot:active(), true, "slot:active() true after delay")
 					elseif op.kind == "defer" then
 						pendingVal = op.val
-						slot.defer(function(a: number, b: string)
+						slot:defer(function(a: number, b: string)
 							fires += 1
 							lastA, lastB = a, b
 							pendingVal = nil
 						end, op.val, `v{op.val}`)
-						assertEq(slot.active(), true, "slot.active() true after defer")
+						assertEq(slot:active(), true, "slot:active() true after defer")
 					elseif op.kind == "cancel" then
-						slot.cancel()
+						slot:cancel()
 						pendingVal = nil
-						assertEq(slot.active(), false, "slot.active() false after cancel")
+						assertEq(slot:active(), false, "slot:active() false after cancel")
 					elseif op.kind == "step" then
 						const expected = pendingVal
 						Clock.step(0.15)
@@ -226,12 +226,12 @@ test("prop(clock): slot supersedes active timers, preserves variadics, and clean
 							assertEq(lastA, expected, "slot delivered latest variadic arg 1")
 							assertEq(lastB, `v{expected}`, "slot delivered latest variadic arg 2")
 						end
-						assertEq(slot.active(), false, "slot inactive after firing")
+						assertEq(slot:active(), false, "slot inactive after firing")
 					end
 				end
 
 				slot:Destroy()
-				assertEq(slot.active(), false, "slot inactive after Destroy")
+				assertEq(slot:active(), false, "slot inactive after Destroy")
 				assert(fires >= 0, "fires valid")
 			end)
 		end)

@@ -23,6 +23,283 @@ const new = Flux
 const flush = Flux.flush
 const untrack = Flux.untrack
 
+test("scope · disposeChildList fast path (clean & flagged) and detachChild compaction", function()
+	-- 1. Clean-flags disposeChildList fast path (hasHooks=false, hasDestroys=false, no holes/ctx/heap/prunes)
+	const ext1 = Flux.signal(1)
+	const ext2 = Flux.signal(10)
+	const extShared = Flux.signal(100)
+	local extSharedSeen = 0
+	const extKeep = Flux.effect(function()
+		extSharedSeen = extShared()
+	end)
+	local extCompRuns = 0
+	const extComp = Flux.computed(function()
+		extCompRuns += 1
+		return ext1() * 3
+	end)
+	local sRuns = { 0, 0, 0, 0, 0, 0, 0, 0 }
+	local cleanupRan = false
+	local cObs: any = nil
+	local cChainRef: any = nil
+	local cDead1: any = nil
+	local cDead2: any = nil
+	const sClean = Flux.scope(function()
+		Flux.effect(function()
+			const _ = ext1()
+			sRuns[1] += 1
+		end)
+		Flux.effect(function()
+			const _ = extShared()
+			sRuns[2] += 1
+		end)
+		const cChain = Flux.computed(function()
+			return ext2() + 1
+		end)
+		cChainRef = cChain
+		Flux.effect(function()
+			const _ = cChain()
+			sRuns[3] += 1
+		end)
+		Flux.effect(function()
+			const _ = extComp()
+			sRuns[4] += 1
+		end)
+		const cShared = Flux.computed(function()
+			return extShared() + 2
+		end)
+		Flux.effect(function()
+			const _ = cShared()
+			sRuns[5] += 1
+		end)
+		const cMulti = Flux.computed(function()
+			return ext1() + ext2()
+		end)
+		Flux.effect(function()
+			const _ = cMulti()
+			sRuns[6] += 1
+		end)
+		const cDeep = Flux.computed(function()
+			return cChain() * 2
+		end)
+		Flux.effect(function()
+			const _ = cDeep()
+			sRuns[7] += 1
+		end)
+		Flux.effect(function()
+			const _ = ext1() + extShared()
+			sRuns[8] += 1
+		end)
+		cDead1 = Flux.computed(function()
+			return ext1() + 5
+		end)
+		cDead2 = Flux.computed(function()
+			return ext1() + ext2() + 6
+		end)
+		cObs = Flux.computed(function()
+			return ext2() * 5
+		end)
+		Flux.cleanup(function()
+			cleanupRan = true
+		end)
+	end)
+	local obsVal = 0
+	const extObsEff = Flux.effect(function()
+		obsVal = cObs()
+	end)
+	flush()
+	expect.eq(cDead1(), 6, "unobserved 1-src computed evaluated before scope destroy")
+	expect.eq(cDead2(), 17, "unobserved 2-src computed evaluated before scope destroy")
+	for i = 1, 8 do
+		expect.eq(sRuns[i], 1, `clean fast-path effect {i} ran once`)
+	end
+	expect.eq(obsVal, 50, "external observer saw scoped computed")
+	const extCompBefore = extCompRuns
+	-- Queue effects and dirty computeds right before destroy so disposal must clear E_FN/STAMP/VALUE
+	ext1:set(2)
+	ext2:set(20)
+	extShared:set(200)
+	sClean:Destroy()
+	expect(cleanupRan, "clean fast-path ran scope cleanup")
+	flush()
+	for i = 1, 8 do
+		expect.eq(sRuns[i], 1, `clean fast-path effect {i} did not run after queued destroy`)
+	end
+	ext1:set(3)
+	ext2:set(30)
+	extShared:set(300)
+	flush()
+	for i = 1, 8 do
+		expect.eq(sRuns[i], 1, `clean fast-path effect {i} stopped after scope destroy`)
+	end
+	expect.eq(extSharedSeen, 300, "external observer on shared signal still fires")
+	expect.eq(extCompRuns, extCompBefore, "external computed went dead after scoped effect disposed")
+	expect(cChainRef() == nil and cDead1() == nil and cDead2() == nil, "scoped computeds disposed and cleared value")
+	extObsEff:Destroy()
+
+	-- 2. Flagged disposeChildList fast path (hasHoles + hasCtx + hasHeap, keeping hasDestroys=false!)
+	const ctx = Flux.context("default")
+	const fRuns = { 0, 0, 0, 0, 0 }
+	local holeEff: any = nil
+	local heapComp: any = nil
+	local cFlagRef: any = nil
+	local flaggedClean = false
+	const sFlag = Flux.scope(function()
+		ctx:provide("scoped", function()
+			Flux.effect(function()
+				const _ = ext1()
+				fRuns[1] += 1
+			end)
+			const cFlag = Flux.computed(function()
+				return ext1() + 10
+			end)
+			cFlagRef = cFlag
+			Flux.effect(function()
+				const _ = cFlag()
+				fRuns[2] += 1
+			end)
+			holeEff = Flux.effect(function()
+				const _ = ext2()
+				fRuns[3] += 1
+			end)
+			heapComp = Flux.computed(function()
+				return ext2() * 7
+			end)
+			Flux.effect(function()
+				const _ = heapComp()
+				fRuns[4] += 1
+			end)
+			Flux.effect(function()
+				const _ = ext1() + ext2() + extShared()
+				fRuns[5] += 1
+			end)
+			const _unused1 = Flux.computed(function()
+				return ext1()
+			end)
+			const _unused2 = Flux.computed(function()
+				return ext1() + ext2()
+			end)
+			Flux.cleanup(function()
+				flaggedClean = true
+			end)
+		end)
+	end)
+	flush()
+	expect.eq(fRuns[3], 1, "hole effect ran once")
+	-- Create a hole in child list + dirty heapComp & queue effects without flushing so hasHoles=true, hasHeap=true
+	holeEff:Destroy()
+	ext1:set(4)
+	ext2:set(40)
+	sFlag:Destroy()
+	expect(flaggedClean, "flagged fast-path ran scope cleanup")
+	const fSnap = table.clone(fRuns)
+	flush()
+	for i = 1, 5 do
+		expect.eq(fRuns[i], fSnap[i], `flagged fast-path effect {i} did not run after queued destroy`)
+	end
+	ext1:set(5)
+	ext2:set(50)
+	extShared:set(400)
+	flush()
+	for i = 1, 5 do
+		expect.eq(fRuns[i], fSnap[i], `flagged fast-path effect {i} stopped after scope destroy`)
+	end
+	expect(cFlagRef() == nil and heapComp() == nil, "flagged computeds disposed and cleared value")
+
+	-- 3. detachChild >16 children: indexed lookup, tail-pop when indexed, half-hole compaction, post-compact detach
+	const detSrc = Flux.signal(0)
+	const detEffs: { any } = {}
+	const detCounts: { number } = {}
+	const sDet = Flux.scope(function()
+		for i = 1, 24 do
+			detCounts[i] = 0
+			detEffs[i] = Flux.effect(function()
+				const _ = detSrc()
+				detCounts[i] += 1
+			end)
+		end
+	end)
+	flush()
+	-- Tail pop before indexing (24), middle pop triggers last > 16 indexing (3), tail pop while indexed (23)
+	detEffs[24]:Destroy()
+	detEffs[3]:Destroy()
+	detEffs[23]:Destroy()
+	-- Destroy 11 more middle items to cross holes * 2 >= last - 1 compaction threshold
+	for _, idx in { 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 } do
+		detEffs[idx]:Destroy()
+	end
+	-- Destroy 2 more after compaction (exercises updated list[item] = write indices)
+	detEffs[15]:Destroy()
+	detEffs[20]:Destroy()
+	detSrc:set(1)
+	flush()
+	const alive =
+		{ [1] = true, [14] = true, [16] = true, [17] = true, [18] = true, [19] = true, [21] = true, [22] = true }
+	for i = 1, 24 do
+		expect.eq(detCounts[i], if alive[i] then 2 else 1, `detachChild effect {i} state after compaction`)
+	end
+	sDet:Destroy()
+	detSrc:set(2)
+	flush()
+	for i = 1, 24 do
+		expect.eq(detCounts[i], if alive[i] then 2 else 1, `detachChild effect {i} stopped after scope destroy`)
+	end
+
+	extKeep:Destroy()
+	extComp:Destroy()
+	ext1:Destroy()
+	ext2:Destroy()
+	extShared:Destroy()
+	detSrc:Destroy()
+end)
+
+test("equality · only numeric NaNs suppress repeat notifications", function()
+	const source = Flux.signal(0)
+	local calls = 0
+	const scope = Flux.scope(function()
+		const value = Flux.createMemo(function()
+			return source()
+		end)
+		Flux.createEffect(function()
+			value()
+			calls += 1
+		end)
+	end)
+	flush()
+	const nan = 0 / 0
+	source:set(nan)
+	flush()
+	source:set(nan, true)
+	flush()
+	expect(calls == 2, "forced invalidation leaves an unchanged numeric NaN cached")
+	for i = 1, 2 do
+		source:set(vector.create(nan, i, 0))
+		flush()
+	end
+	expect(calls == 4, "vectors with different components propagate even when one component is NaN")
+	scope:Destroy()
+	source:Destroy()
+end)
+
+test("pull · repeated memo reads observe a write in the same effect", function()
+	const get, set = Flux.createSignal(2)
+	local before, after
+	const scope = Flux.scope(function()
+		const doubled = Flux.createMemo(function()
+			return get() * 2
+		end)
+		Flux.createEffect(function()
+			if doubled() == 4 then
+				before = doubled()
+				set(3)
+				after = doubled()
+			end
+		end)
+	end)
+	flush()
+	expect(before == 4 and after == 6, "duplicate tracking cannot bypass validation after a write")
+	scope:Destroy()
+end)
+
 test("context · suspended handlers keep their own provider across resumes", function()
 	const theme = Flux.context("default")
 	const function handler(value)
@@ -65,6 +342,10 @@ test("scope · reject suspended setup and preserve all return values from here",
 		return 123
 	end)
 	scope:Destroy()
+	const skipped = table.pack(run(function()
+		error("a disposed runner cannot invoke its callback")
+	end))
+	expect(skipped.n == 1 and skipped[1] == nil, "a disposed runner returns one nil")
 	expect(unrelated() == 123 and Flux.getOwner() == nil, "failed setup cannot own later work")
 	unrelated:Destroy()
 end)
@@ -90,6 +371,1671 @@ test("scope · removing children preserves reverse teardown order", function()
 	for i, value in order do
 		expect(value == 32 - i * 2, "cleanup order survives compaction")
 	end
+end)
+
+test("scope · compaction keeps closure reactions and independently disposable handles in order", function()
+	const get, set = Flux.createSignal(0)
+	local calls, last = 0, -1
+	local read
+	const scope = Flux.scope(function()
+		const children = {}
+		for i = 1, 6 do
+			children[i] = Flux.scope(function() end)
+		end
+		read = Flux.createMemo(function()
+			return get() * 2
+		end)
+		const handle = Flux.effect(function()
+			last = read()
+		end)
+		Flux.createEffect(function()
+			read()
+			calls += 1
+		end)
+		flush()
+		for _, child in children do
+			child:Destroy()
+		end
+		handle:Destroy()
+	end)
+	set(1)
+	flush()
+	expect(calls == 2 and last == 0 and read() == 2, "only the closure effect remains subscribed")
+	scope:Destroy()
+	set(2)
+	flush()
+	expect(calls == 2 and read() == nil, "parent disposal releases closure reactions")
+end)
+
+test("closure reads · switching branches drops repeated sources and tracks the replacement once", function()
+	const left, setLeft = Flux.createSignal(1)
+	const right, setRight = Flux.createSignal(2)
+	const chooseLeft, selectLeft = Flux.createSignal(true)
+	local runs, last = 0, 0
+	const scope = Flux.scope(function()
+		const total = Flux.createMemo(function()
+			runs += 1
+			const read = if chooseLeft() then left else right
+			return read() + read() + (if chooseLeft() then 10 else 0) + read()
+		end)
+		Flux.createEffect(function()
+			last = total() + total()
+		end)
+	end)
+	flush()
+	expect(runs == 1 and last == 26, "initial reads")
+	selectLeft(false)
+	flush()
+	setLeft(4)
+	flush()
+	expect(runs == 2 and last == 12, "former source is detached")
+	setRight(5)
+	flush()
+	expect(runs == 3 and last == 30, "replacement propagates once")
+	scope:Destroy()
+end)
+
+test("reconcile · switching leaves preserves deferred reads and live stamps", function()
+	for _, deferred in { false, true } do
+		const source, gate = Flux.signal(1), Flux.signal(false)
+		local last, left, right = 0, nil, nil
+		local leftRuns = 0
+		const scope = Flux.scope(function()
+			left = Flux.computed(function()
+				leftRuns += 1
+				return source() * 2
+			end)
+			right = Flux.computed(function()
+				return -source()
+			end)
+			const pick = Flux.computed(function()
+				const useRight = if deferred then source() % 2 == 0 else gate()
+				return if useRight then right() else left()
+			end)
+			Flux.createEffect(function()
+				last = pick()
+			end)
+		end)
+		flush()
+		expect(last == 2)
+		if deferred then
+			source:set(2)
+		else
+			gate:set(true)
+		end
+		flush()
+		expect(last == (if deferred then -2 else -1))
+		expect(not Graph._internal.isObserved(left) and Graph._internal.isObserved(right))
+		expect(rawget(right, 1)[3] < 0, "the replacement must have a live height stamp")
+		expect(left() == (if deferred then 4 else 2), "a deferred leaf must settle when read")
+		source:set(4)
+		flush()
+		expect(last == -4)
+		source:set(5)
+		gate:set(false)
+		flush()
+		expect(last == 10)
+		if deferred then
+			-- On its second detachment the old leaf can defer to its dirty parent.
+			const before = leftRuns
+			source:set(6)
+			flush()
+			expect(last == -6 and leftRuns == before, "skip the inactive branch")
+			expect(left() == 12 and leftRuns == before + 1, "a deferred value is stale until pulled")
+		end
+		scope:Destroy()
+		expect(not Graph._internal.isObserved(source))
+	end
+end)
+
+test("tracking · both new and ordered reads leave a fresh sibling's stamp untouched", function()
+	const pending, write = Flux.createSignal(0)
+	const stable = Flux.createSignal(7)
+	local rewrites = 0
+	const scope = Flux.scope(function()
+		const changed = Flux.createMemo(function()
+			return pending()
+		end)
+		const sibling = Flux.computed(function()
+			return stable()
+		end)
+		Flux.createEffect(function()
+			changed()
+			sibling()
+		end)
+		flush()
+		-- Intercept even a redundant write of the same stamp. Reading a settled
+		-- sibling at the pending height should never revalidate it.
+		const raw, stampSlot = rawget(sibling, 1), 3
+		const stamp = raw[stampSlot]
+		raw[stampSlot] = nil
+		setmetatable(raw, {
+			__index = { [stampSlot] = stamp },
+			__newindex = function(t, k, v)
+				if k == stampSlot then
+					rewrites += 1
+				end
+				rawset(t, k, v)
+			end,
+		})
+		const read = Flux.createMemo(function()
+			return sibling() + pending()
+		end)
+		write(1)
+		expect(read() == 8)
+		write(2)
+		expect(read() == 9)
+		setmetatable(raw, nil)
+		raw[stampSlot] = stamp
+		flush()
+	end)
+	scope:Destroy()
+	expect(rewrites == 0, "a fresh read must not write to the sibling")
+end)
+
+test("reconcile · a write inside a branch switch cannot make the outgoing leaf fresh", function()
+	const source, gate = Flux.signal(1), Flux.signal(false)
+	local last, first = 0, true
+	const scope = Flux.scope(function()
+		const left = Flux.computed(function()
+			return source() * 2
+		end)
+		const right = Flux.computed(function()
+			return -source()
+		end)
+		const pick = Flux.computed(function()
+			if gate() then
+				if first then
+					first = false
+					source:set(3)
+				end
+				return right()
+			end
+			return left()
+		end)
+		Flux.createEffect(function()
+			last = pick()
+		end)
+		flush()
+		gate:set(true)
+		flush()
+		expect(last == -3 and left() == 6, "the old branch still needs the inline write")
+		expect(
+			not Graph._internal.isObserved(left) and Graph._internal.isObserved(right),
+			"only the new leaf stays live"
+		)
+		source:set(4)
+		flush()
+		expect(last == -4, "the new branch must be subscribed after the inline write")
+	end)
+	scope:Destroy()
+end)
+
+test("reconcile · a switch after disposal never recreates an edge on the dead signal", function()
+	const source, gate = Flux.signal(1), Flux.signal(false)
+	local runs = 0
+	const scope = Flux.scope(function()
+		const left = Flux.computed(function()
+			return source()
+		end)
+		const right = Flux.computed(function()
+			return source()
+		end)
+		Flux.createEffect(function()
+			runs += 1
+			if gate() then
+				right()
+			else
+				gate:set(true)
+				-- Cache both leaves before activating either subscription.
+				untrack(function()
+					left()
+					right()
+				end)
+				source:Destroy()
+				left()
+			end
+		end)
+		flush()
+		expect(runs == 2)
+		expect(next(rawget(source, 1)) == nil, "a detached back-reference cannot be reused")
+		expect(not Graph._internal.isObserved(left) and Graph._internal.isObserved(right))
+	end)
+	scope:Destroy()
+end)
+
+test("reconcile · a formerly deep leaf raises its new parent before propagation", function()
+	const source, gate = Flux.signal(1), Flux.signal(false)
+	local deep, last = true, 0
+	const scope = Flux.scope(function()
+		const base = Flux.computed(function()
+			return source()
+		end)
+		const right = Flux.computed(function()
+			return if deep then base() else -source()
+		end)
+		const warm = Flux.effect(function()
+			right()
+		end)
+		flush()
+		warm:Destroy()
+		deep = false
+		source:set(2)
+		const left = Flux.computed(function()
+			return source() * 2
+		end)
+		const pick = Flux.computed(function()
+			return if gate() then right() else left()
+		end)
+		Flux.createEffect(function()
+			last = pick()
+		end)
+		flush()
+		gate:set(true)
+		flush()
+		expect(last == -2)
+		-- Height is monotonic even when a computed now reads only a signal.
+		expect(rawget(pick, 1)[2] > rawget(right, 1)[2], "a parent must settle after its source")
+		source:set(3)
+		flush()
+		expect(last == -3)
+	end)
+	scope:Destroy()
+end)
+
+test("reconcile · shared, multi-source and hooked leaves keep independent edges", function()
+	for _, kind in { "shared", "multi", "hook" } do
+		local last, other, drops = 0, 0, 0
+		const source, gate, extra = Flux.signal(1), Flux.signal(false), Flux.signal(10)
+		const scope = Flux.scope(function()
+			const left = Flux.computed(function()
+				return source() * 2
+			end)
+			const right = Flux.computed(function()
+				return source() + (if kind == "multi" then extra() else 1)
+			end)
+			if kind == "shared" then
+				Flux.createEffect(function()
+					other = left()
+				end)
+			elseif kind == "hook" then
+				left:onUnobserved(function()
+					drops += 1
+				end)
+			end
+			const pick = Flux.computed(function()
+				return if gate() then right() else left()
+			end)
+			Flux.createEffect(function()
+				last = pick()
+			end)
+		end)
+		flush()
+		gate:set(true)
+		flush()
+		expect(drops == (if kind == "hook" then 1 else 0))
+		source:set(2)
+		flush()
+		expect(kind ~= "shared" or other == 4, "the second reader must stay subscribed")
+		extra:set(20)
+		flush()
+		expect(last == (if kind == "multi" then 22 else 3))
+		gate:set(false)
+		flush()
+		expect(last == 4 and not Graph._internal.isObserved(extra))
+		scope:Destroy()
+		expect(not Graph._internal.isObserved(source))
+	end
+end)
+
+test("stabilize · a direct handoff advances the settled height before calling the reader", function()
+	const source = Flux.signal(0)
+	local effect, stale = nil, nil
+	const scope = Flux.scope(function()
+		const first = Flux.computed(function()
+			return source() + 1
+		end)
+		const second = Flux.computed(function()
+			if effect then
+				stale = Graph._internal.isStale(effect)
+			end
+			return first() + 1
+		end)
+		effect = Flux.effect(function()
+			second()
+		end)
+	end)
+	flush()
+	source:set(1)
+	flush()
+	expect(stale == false, "the current height must be settled before the next notification")
+	scope:Destroy()
+end)
+
+test("pull · dirty dormant readers validate directly without walking the general pull graph", function()
+	const function depth()
+		local n = 1
+		while debug.info(n, "f") do
+			n += 1
+		end
+		return n
+	end
+	const read, write = Flux.createSignal(0)
+	const other = Flux.createSignal(0)
+	local leafDepth, pairDepth, chainDepth = 0, 0, 0
+	const leaf = Flux.createMemo(function()
+		leafDepth = depth()
+		return read()
+	end)
+	const pair = Flux.createMemo(function()
+		pairDepth = depth()
+		return read() + other()
+	end)
+	const mid = Flux.createMemo(function()
+		return read() + 1
+	end)
+	const chain = Flux.createMemo(function()
+		chainDepth = depth()
+		return mid() * 2
+	end)
+	const scope = Flux.scope(function()
+		Flux.createEffect(function()
+			read()
+		end)
+	end)
+	flush()
+	expect(leaf() == 0 and pair() == 0 and chain() == 2)
+	write(1)
+	flush()
+	expect(leaf() == 1 and pair() == 1 and chain() == 4)
+	expect(leafDepth == pairDepth, "single- and multi-source dormant readers should share the direct pull path")
+	expect(leafDepth < chainDepth, "direct dormant readers should skip the guarded pullGraph walk")
+	scope:Destroy()
+end)
+
+test("reconcile · a wide permutation retains subscriptions and drops obsolete sources", function()
+	const mode = Flux.signal(false)
+	const inputs = {}
+	for i = 1, 66 do
+		inputs[i] = Flux.signal(i)
+	end
+	local runs, last = 0, 0
+	const scope = Flux.scope(function()
+		const total = Flux.computed(function()
+			runs += 1
+			local sum = 0
+			if mode() then
+				for i = 66, 3, -1 do
+					sum += inputs[i]()
+				end
+			else
+				for i = 1, 64 do
+					sum += inputs[i]()
+				end
+			end
+			return sum
+		end)
+		Flux.effect(function()
+			last = total()
+		end)
+	end)
+	flush()
+	expect(runs == 1 and last == 2080, "initial window")
+	mode:set(true)
+	flush()
+	inputs[1]:set(10)
+	flush()
+	expect(runs == 2 and last == 2208, "old source detached")
+	inputs[32]:set(33)
+	flush()
+	inputs[66]:set(68)
+	flush()
+	expect(runs == 4 and last == 2211, "retained and newly added sources both propagate")
+	mode:set(false)
+	flush()
+	inputs[66]:set(70)
+	flush()
+	expect(runs == 5 and last == 2090, "restoring the original order detaches the new source")
+	scope:Destroy()
+	for _, source in inputs do
+		expect(not Graph._internal.isObserved(source), "all observer links released")
+	end
+end)
+
+test("pull · dormant validation follows late changes, stale branches and destroyed sources", function()
+	const first, last, unrelated = Flux.signal(2), Flux.signal(3), Flux.signal(0)
+	local runs = 0
+	const sum = Flux.computed(function()
+		runs += 1
+		return first() + (last() or 0)
+	end)
+	const even = Flux.computed(function()
+		return sum() % 2 == 0
+	end)
+	expect(not even() and runs == 1, "initial pull")
+	unrelated:set(1)
+	expect(sum:peek() == 5 and runs == 1, "unrelated writes leave the dormant value cached")
+	last:set(4)
+	expect(even() and runs == 2, "a stale computed input settles before its reader")
+	last:Destroy()
+	unrelated:set(2)
+	expect(sum() == 2 and runs == 3, "a cleared source is no longer current")
+	first:set(5)
+	expect(not even() and runs == 4, "remaining input still invalidates the reader")
+	even:Destroy()
+	sum:Destroy()
+	first:Destroy()
+	unrelated:Destroy()
+end)
+
+test("pull · dormant readers settle a live chain before the queued flush", function()
+	const input, offset = Flux.signal(2), Flux.signal(1)
+	local observed = 0
+	const scope, read = Flux.scope(function()
+		const first = Flux.createMemo(function()
+			return input() * 2
+		end)
+		const second = Flux.createMemo(function()
+			return first() + 1
+		end)
+		Flux.createEffect(function()
+			observed = second()
+		end)
+		return Flux.createMemo(function()
+			return offset() + second()
+		end)
+	end)
+	flush()
+	expect(read() == 6 and observed == 5, "initial live and dormant values")
+	input:set(4)
+	expect(read() == 10 and observed == 5, "the dormant read settles pending ancestors without running effects")
+	flush()
+	expect(observed == 9 and read() == 10, "the queued effect sees the settled chain")
+	scope:Destroy()
+	input:Destroy()
+	offset:Destroy()
+end)
+
+test("flush · sparse queues after a burst isolate providers across callbacks", function()
+	const theme = Flux.context("root")
+	const tick = Flux.signal(0)
+	local observed, runs = {}, 0
+	const scope = Flux.scope(function()
+		for _ = 1, 128 do
+			Flux.createEffect(function()
+				runs += 1
+			end)
+		end
+		theme:provide("child", function()
+			Flux.createEffect(function()
+				observed[tick() * 2 + 1] = theme:get()
+			end)
+		end)
+		Flux.createEffect(function()
+			observed[tick() * 2 + 2] = theme:get()
+		end)
+	end)
+	theme:provide("caller", function()
+		for i = 0, 3 do
+			tick:set(i)
+			flush()
+			expect(observed[i * 2 + 1] == "child" and observed[i * 2 + 2] == "root", "distinct contexts")
+			expect(theme:get() == "caller", "flush restores the caller")
+		end
+	end)
+	expect(runs == 128 and theme:get() == "root", "burst effects ran once")
+	scope:Destroy()
+	tick:Destroy()
+end)
+
+test("equality · NaN guards never repeat a user comparison", function()
+	local comparisons = 0
+	const mt = {
+		__eq = function()
+			comparisons += 1
+			return false
+		end,
+	}
+	const input = Flux.signal(setmetatable({}, mt))
+	local keep = true
+	const custom = Flux.computed(function()
+		return input()
+	end, function()
+		return keep
+	end)
+	const initial = custom()
+	const derived = Flux.computed(function()
+		return input()
+	end)
+	const scope = Flux.scope(function()
+		Flux.createEffect(function()
+			derived()
+		end)
+	end)
+	flush()
+	comparisons = 0
+	input:set(setmetatable({}, mt))
+	flush()
+	expect(comparisons == 2, "one comparison each for signal and live computed")
+	scope:Destroy()
+	input:set(setmetatable({}, mt))
+	derived()
+	expect(comparisons == 4, "one comparison each for signal and dormant computed")
+	expect(rawequal(custom(), initial) and comparisons == 4, "a custom comparator fully replaces __eq")
+	keep = false
+	input:set(setmetatable({}, mt))
+	expect(rawequal(custom(), input()) and comparisons == 5, "a rejected match also skips __eq")
+	custom:Destroy()
+	derived:Destroy()
+	input:Destroy()
+end)
+
+test("ordered reads · duplicate pairs keep reciprocal slots when an effect appends sources", function()
+	const a, b, c = Flux.signal(0), Flux.signal(2), Flux.signal(3)
+	local seen = 0
+	const function read()
+		const n = a() + a()
+		if n > 0 then
+			seen = n + b() + b() + c() + a() + c()
+		end
+	end
+	const left = Flux.effect(read)
+	flush()
+	a:set(1)
+	flush()
+	expect(seen == 13, "append two sources after a repeated prefix")
+	const right = Flux.effect(read)
+	flush()
+	const reader = rawget(right :: any, 1)
+	expect(reader[4] == 12, "each distinct source occupies exactly one pair")
+	left:Destroy()
+	for i, source in { a, b, c } do
+		const inner = rawget(source :: any, 1)
+		const slot = 6 + (i - 1) * 2
+		expect(inner[4] == 1 and inner[6] == reader, "the other subscriber must survive removal")
+		expect(reader[slot] == inner and reader[slot + 1] == 1, "the moved edge must point back to the first slot")
+	end
+	b:set(5)
+	flush()
+	expect(seen == 19, "the moved subscriber is still live")
+	right:Destroy()
+	for _, source in { a, b, c } do
+		const inner = rawget(source :: any, 1)
+		expect(inner[4] == 0 and inner[6] == nil, "the last subscriber must detach from every source")
+		source:Destroy()
+	end
+end)
+
+test("ordered reads · repeated createSignal reads share one edge per reader", function()
+	const read, write = Flux.createSignal(1)
+	const twice = Flux.createMemo(function()
+		return read() + read()
+	end)
+	local total = 0
+	const effect = Flux.effect(function()
+		total = read() + read() + twice()
+	end)
+	flush()
+	const reader = rawget(effect :: any, 1)
+	const signal = reader[6]
+	expect(reader[4] == 10 and reader[8][8] == 13, "two effect sources and one memo source")
+	expect(signal[4] == 2, "only the effect and memo subscribe")
+	write(2)
+	flush()
+	expect(total == 8 and signal[4] == 2, "ordered rereads keep both subscriptions unique")
+	effect:Destroy()
+	expect(signal[4] == 0, "both subscribers detach")
+end)
+
+test("ordered reads · a failed manual pull invalidates queued downstream readers", function()
+	const read, write = Flux.createSignal(1)
+	local failures, seen = 0, 0
+	const scope, memo = Flux.scope(function()
+		const source = Flux.createMemo(function()
+			const n = read()
+			if n == 2 then
+				error("manual failure")
+			end
+			return n
+		end)
+		const result = Flux.createMemo(function()
+			-- Queue the reader independently before the manual pull fails.
+			read()
+			const ok, value = pcall(source)
+			if ok then
+				return value
+			end
+			failures += 1
+			return -1
+		end)
+		Flux.createEffect(function()
+			seen = result()
+		end)
+		return source
+	end)
+	flush()
+	write(2)
+	expect(not pcall(memo), "the pending pull must throw")
+	flush()
+	expect(failures == 1 and seen == -1, "the pending reader must observe the failure too")
+	write(3)
+	flush()
+	expect(seen == 3, "the failed source stays subscribed")
+	scope:Destroy()
+end)
+
+test("ordered reads · only stable callbacks skip live source validation", function()
+	-- A failed unowned memo can leave the graph through GC instead of Destroy.
+	const collect = if IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if collect then
+		const function abandon()
+			const broken = Flux.computed(function()
+				error("abandoned memo")
+			end)
+			expect(not pcall(function()
+				broken()
+			end), "the abandoned memo failed")
+		end
+		abandon()
+		collect("collect")
+		collect("collect")
+		const input, write = Flux.createSignal(1)
+		local cached
+		const owner = Flux.scope(function()
+			const first = Flux.createMemo(input, function()
+				return true
+			end)
+			Flux.createEffect(function()
+				cached = first()
+			end)
+		end)
+		flush()
+		write(2)
+		flush()
+		write(3)
+		flush()
+		expect(cached == 1, "clearing collected failures keeps live custom comparators active")
+		owner:Destroy()
+	end
+	for _, mode in { "effect", "memo", "queued" } do
+		const effect = mode == "effect"
+		const kick, trigger = Flux.createSignal(false)
+		local outer
+		const tick, advance = Flux.createSignal(0)
+		const idle, bump = Flux.createSignal(0)
+		local seen = 0
+		const scope, source = Flux.scope(function()
+			const extra = Flux.createMemo(function()
+				return idle() * 2
+			end)
+			const gate = Flux.createMemo(function()
+				const n = idle()
+				return if n % 2 == 0 then n else n + extra()
+			end)
+			Flux.createEffect(function()
+				gate()
+			end)
+			outer = Flux.effect(function()
+				if kick() then
+					if mode == "queued" then
+						advance(3)
+					else
+						flush()
+					end
+				end
+			end)
+			const input = Flux.createSignal(5)
+			const leaf = Flux.computed(function()
+				return input()
+			end)
+			const function update()
+				const n = tick()
+				const value = leaf()
+				if n == 0 then
+					-- Advance the epoch before the leaf becomes observed.
+					bump(1)
+				end
+				return value + n
+			end
+			const read = if effect then update else Flux.createMemo(update)
+			if effect then
+				Flux.createEffect(function()
+					if tick() == 3 then
+						error("failed peer")
+					end
+				end)
+			end
+			Flux.createEffect(function()
+				seen = read()
+			end)
+			return leaf
+		end)
+		flush()
+		-- Detach, reactivate, then defer the unused branch.
+		bump(2)
+		flush()
+		bump(3)
+		flush()
+		bump(4)
+		flush()
+		const inner = rawget(source :: any, 1)
+		const stamp = inner[3]
+		advance(1)
+		flush()
+		expect(seen == 6 and inner[3] == stamp, "settled sources keep their stamp after an unrelated branch detaches")
+		advance(2)
+		flush()
+		expect(seen == 7 and inner[3] == stamp, "consecutive clean runs can reuse the same source")
+		if mode ~= "queued" then
+			advance(3)
+		end
+		if effect then
+			const warnings = env.warnings(flush)
+			expect(#warnings > 0, "the failed peer entered recovery")
+		else
+			trigger(true)
+			outer:get()
+			flush()
+		end
+		expect(seen == 8 and inner[3] ~= stamp, "nested, queued and recovering callbacks must revalidate")
+		scope:Destroy()
+	end
+end)
+
+test("ordered reads · a write from cleanup invalidates the next effect read", function()
+	const read, write = Flux.createSignal(1)
+	const tick, advance = Flux.createSignal(0)
+	local seen = 0
+	local order = ""
+	const scope = Flux.scope(function()
+		const memo = Flux.createMemo(function()
+			return read() * 10
+		end)
+		Flux.createEffect(function()
+			const t = tick()
+			seen = memo()
+			order ..= tostring(seen)
+			if t == 0 then
+				Flux.cleanup(function()
+					write(2)
+				end)
+			end
+		end)
+	end)
+	flush()
+	advance(1)
+	flush()
+	expect(seen == 20 and order == "1020", "cleanup writes settle before the effect reads its previous source")
+	scope:Destroy()
+end)
+
+test("ordered reads · a memo can dirty a later source in the same callback", function()
+	const read, write = Flux.createSignal(1)
+	const tick, advance = Flux.createSignal(0)
+	local seen = 0
+	local order = ""
+	const scope = Flux.scope(function()
+		const memo = Flux.createMemo(function()
+			return read() * 10
+		end)
+		const join = Flux.createMemo(function()
+			if tick() == 1 then
+				write(2)
+			end
+			const value = memo()
+			order ..= tostring(value)
+			return value
+		end)
+		Flux.createEffect(function()
+			seen = join()
+		end)
+	end)
+	flush()
+	advance(1)
+	flush()
+	expect(seen == 20 and order == "1020", "the ordered read observes the write immediately")
+	scope:Destroy()
+end)
+
+test("ordered reads · a failed memo keeps throwing on later effect runs", function()
+	const read, write = Flux.createSignal(1)
+	const tick, advance = Flux.createSignal(0)
+	local failures, seen = 0, 0
+	const scope = Flux.scope(function()
+		const memo = Flux.createMemo(function()
+			const n = read()
+			if n == 2 then
+				error("pending read")
+			end
+			return n
+		end)
+		Flux.createEffect(function()
+			tick()
+			const ok, value = pcall(memo)
+			if ok then
+				seen = value
+			else
+				failures += 1
+			end
+		end)
+	end)
+	flush()
+	write(2)
+	flush()
+	advance(1)
+	flush()
+	expect(failures == 2 and seen == 1, "a later tick cannot reuse the last successful value")
+	write(3)
+	flush()
+	expect(failures == 2 and seen == 3, "the same subscription recovers")
+	scope:Destroy()
+end)
+
+test("ordered reads · multiple deferred observers settle the same leaf once", function()
+	const read, write = Flux.createSignal(1)
+	const active, enable = Flux.createSignal(true)
+	local runs, seen = 0, 0
+	const scope = Flux.scope(function()
+		const leaf = Flux.createMemo(function()
+			runs += 1
+			return read() * 10
+		end)
+		const function branch()
+			const n = read()
+			return if active() then n + leaf() else n
+		end
+		const left = Flux.createMemo(branch)
+		const right = Flux.createMemo(branch)
+		Flux.createEffect(function()
+			seen = left() + right()
+		end)
+	end)
+	flush()
+	enable(false)
+	flush()
+	enable(true)
+	flush()
+	write(2)
+	flush()
+	expect(seen == 44 and runs == 2, "both observers share the leaf after reactivation")
+	scope:Destroy()
+end)
+
+test("propagation · a deferred self-write settles before its new queue entry drains", function()
+	const read, write = Flux.createSignal(1)
+	const enabled, setEnabled = Flux.createSignal(true)
+	local runs, seen = 0, 0
+	const scope = Flux.scope(function()
+		const leaf = Flux.createMemo(function()
+			local n = read()
+			runs += 1
+			if n == 2 then
+				Flux.untrack(function()
+					write(3)
+				end)
+			end
+			return n
+		end)
+		const join = Flux.createMemo(function()
+			const n = read()
+			return if enabled() then n + leaf() else n
+		end)
+		Flux.createEffect(function()
+			seen = join()
+		end)
+	end)
+	flush()
+	setEnabled(false)
+	flush()
+	setEnabled(true)
+	flush()
+	write(2)
+	flush()
+	expect(runs == 3 and seen == 6, "the settled leaf does not run again on pop")
+	scope:Destroy()
+end)
+
+test("propagation · teardown can flush and refill a pending bucket", function()
+	const read, write = Flux.createSignal(1)
+	local runs, seen = 0, 0
+	const scope, memo = Flux.scope(function()
+		const derived = Flux.computed(function()
+			runs += 1
+			Flux.cleanup(function()
+				flush()
+				write(3)
+			end)
+			return read()
+		end)
+		Flux.createEffect(function()
+			derived()
+		end)
+		Flux.createEffect(function()
+			seen = read()
+		end)
+		return derived
+	end)
+	flush()
+	write(2)
+	memo:Destroy()
+	flush()
+	expect(runs == 1 and seen == 3, "the second flush skips the disposed memo and updates its peer")
+	scope:Destroy()
+end)
+
+test("propagation · a queued join waits for its promoted height", function()
+	const toggle, flip = Flux.createSignal(false)
+	const read, write = Flux.createSignal(1)
+	local order = ""
+	local seen = 0
+	const scope = Flux.scope(function()
+		const a = Flux.createMemo(function()
+			return read()
+		end)
+		const b = Flux.createMemo(function()
+			return a()
+		end)
+		const middle = Flux.createMemo(function()
+			return 10
+		end)
+		const tall = Flux.createMemo(function()
+			return middle()
+		end)
+		const c = Flux.createMemo(function()
+			order ..= "C"
+			return b()
+		end)
+		const branch = Flux.createMemo(function()
+			return if toggle() then tall() else 0
+		end)
+		const join = Flux.createMemo(function()
+			order ..= "J"
+			return read() + branch()
+		end)
+		Flux.createEffect(function()
+			seen = join() + c() + tall()
+		end)
+	end)
+	flush()
+	order = ""
+	write(2)
+	flip(true)
+	flush()
+	expect(order == "CJ" and seen == 24, "the height-three peer runs before the promoted join")
+	scope:Destroy()
+end)
+
+test("propagation · a deep join keeps queued readers when its observer list grows and shrinks", function()
+	const read, write = Flux.createSignal(1)
+	const offset, shift = Flux.createSignal(0)
+	local last = read
+	for _ = 1, 80 do
+		const source = last
+		last = Flux.createMemo(function()
+			return source() + 1
+		end)
+	end
+	const join = Flux.createMemo(function()
+		return last() + offset()
+	end)
+	const seen: { number } = {}
+	const function watch(i: number)
+		return Flux.effect(function()
+			seen[i] = join()
+		end)
+	end
+	const a, b, c, d = watch(1), watch(2), watch(3), watch(4)
+	flush()
+	shift(10)
+	write(2)
+	b:Destroy()
+	flush()
+	expect(table.concat(seen, ",") == "92,81,92,92", "the moved reader sees the settled join")
+	d:Destroy()
+	shift(20)
+	flush()
+	expect(table.concat(seen, ",") == "102,81,102,92", "the moved reader detaches from its new slot")
+	a:Destroy()
+	c:Destroy()
+end)
+
+test("propagation · detaching a chain cancels pending work at its base", function()
+	for _, depth in { 0, 80 } do
+		const read, write = Flux.createSignal(0)
+		local runs = 0
+		local last = Flux.createMemo(function()
+			runs += 1
+			return read()
+		end)
+		for _ = 1, depth do
+			const source = last
+			last = Flux.createMemo(function()
+				return source() + 1
+			end)
+		end
+		const scope = Flux.scope(function()
+			Flux.createEffect(function()
+				last()
+			end)
+		end)
+		flush()
+		write(1)
+		scope:Destroy()
+		flush()
+		expect(runs == 1, "the detached chain stays dormant when its old bucket drains")
+		expect(last() == depth + 1 and runs == 2, "a later read settles the detached chain")
+	end
+end)
+
+test("propagation · disposing a queued memo and its effect leaves peers ready", function()
+	const read, write = Flux.createSignal(1)
+	local runs, seen = 0, 0
+	const keep = Flux.scope(function()
+		const peer = Flux.createMemo(function()
+			return read() * 2
+		end)
+		Flux.createEffect(function()
+			seen = peer()
+		end)
+	end)
+	const drop = Flux.scope(function()
+		const memo = Flux.createMemo(function()
+			runs += 1
+			return read()
+		end)
+		Flux.createEffect(function()
+			memo()
+		end)
+	end)
+	flush()
+	write(2)
+	drop:Destroy()
+	flush()
+	expect(runs == 1 and seen == 4, "disposing the bucket head preserves its pending peer")
+	write(3)
+	flush()
+	expect(runs == 1 and seen == 6, "the next batch can reuse the bucket")
+	keep:Destroy()
+end)
+
+test("propagation · pulling a pending peer before flush does not rerun it", function()
+	const read, write = Flux.createSignal(1)
+	local runs, seen = 0, 0
+	const scope, memo = Flux.scope(function()
+		const memo = Flux.createMemo(function()
+			runs += 1
+			return read()
+		end)
+		Flux.createEffect(function()
+			seen = memo()
+		end)
+		return memo
+	end)
+	flush()
+	write(2)
+	expect(memo() == 2 and seen == 1, "only the memo runs during a pull")
+	flush()
+	expect(runs == 2 and seen == 2, "the pending effect runs without a second evaluation")
+	scope:Destroy()
+end)
+
+test("propagation · either side of a fork can already be queued", function()
+	for _, reverse in { true, false } do
+		const source, extra = Flux.signal(1), Flux.signal(0)
+		local runs, output = 0, 0
+		const scope = Flux.scope(function()
+			const shared = Flux.computed(function()
+				return source() * 2
+			end)
+			const a = Flux.computed(function()
+				return shared() + extra()
+			end)
+			const b = Flux.computed(function()
+				return shared() + 1
+			end)
+			Flux.effect(function()
+				runs += 1
+				output = if reverse then b() + a() else a() + b()
+			end)
+		end)
+		flush()
+		extra:set(5)
+		source:set(2)
+		flush()
+		expect(runs == 2 and output == 14, "both branches stabilize before the effect runs once")
+		source:set(3)
+		flush()
+		expect(runs == 3 and output == 18, "both branches still receive updates")
+		scope:Destroy()
+	end
+end)
+
+test("propagation · mixed fanout settles once with a branch already queued", function()
+	const read, write = Flux.createSignal(1)
+	const extra = Flux.signal(0)
+	local leftRuns, rightRuns = 0, 0
+	const seen = {}
+	const scope = Flux.scope(function()
+		const shared = Flux.createMemo(function()
+			return read() + read()
+		end)
+		const direct = Flux.createMemo(function()
+			return read() * 10
+		end)
+		const left = Flux.createMemo(function()
+			leftRuns += 1
+			return shared() + extra()
+		end)
+		const right = Flux.createMemo(function()
+			rightRuns += 1
+			return shared() + 1
+		end)
+		Flux.createEffect(function()
+			table.insert(seen, shared())
+		end)
+		Flux.createEffect(function()
+			table.insert(seen, direct() + left() + right())
+		end)
+	end)
+	flush()
+	extra:set(5)
+	write(2)
+	write(3)
+	flush()
+	expect(leftRuns == 2 and rightRuns == 2, "each branch ran once per flush")
+	-- The direct branch queues the combined effect first on update.
+	expect(table.concat(seen, ",") == "2,15,48,6", "effects kept queue order and saw settled values")
+	scope:Destroy()
+	write(4)
+	flush()
+	expect(leftRuns == 2 and rightRuns == 2 and #seen == 4, "all branches detached")
+end)
+
+test("propagation · mixed signal observers coalesce across disposal and failed effects", function()
+	const read, write = Flux.createSignal(0)
+	const seen = {}
+	const scope = Flux.scope(function()
+		Flux.createEffect(function()
+			const value = read()
+			if value == 2 then
+				error("mixed observer probe")
+			end
+			table.insert(seen, value)
+		end)
+		const scaled = Flux.createMemo(function()
+			return read() * 10
+		end)
+		Flux.createEffect(function()
+			table.insert(seen, scaled())
+		end)
+		Flux.createEffect(function()
+			table.insert(seen, read() + scaled())
+		end)
+	end)
+	const extra = Flux.scope(function()
+		Flux.createEffect(function()
+			table.insert(seen, -read())
+		end)
+	end)
+	flush()
+	table.clear(seen)
+	write(1)
+	extra:Destroy()
+	write(2)
+	const warnings = env.warnings(flush)
+	expect(#warnings > 0, "the direct effect reported its error")
+	expect(table.concat(seen, ",") == "22,20", "each surviving sibling saw settled inputs exactly once")
+	write(3)
+	flush()
+	expect(table.concat(seen, ",") == "22,20,3,33,30", "the failed effect stayed subscribed in queue order")
+	scope:Destroy()
+end)
+
+test("propagation · a callback stored in a memo stays a value beside a contextual effect", function()
+	const count = Flux.signal(0)
+	const label = Flux.context("root")
+	local calls, runs = 0, 0
+	local observed = ""
+	const scope = Flux.scope(function()
+		const callback = Flux.createMemo(function()
+			const current = count()
+			return function()
+				calls += 1
+				return current
+			end
+		end)
+		label:provide("child", function()
+			Flux.createEffect(function()
+				observed = `{label:get()}:{count()}:{callback()()}`
+				runs += 1
+			end)
+		end)
+	end)
+	flush()
+	count:set(1)
+	count:update()
+	flush()
+	expect(observed == "child:1:1" and label:get() == "root", "the effect read a fresh callback in its own context")
+	expect(calls == 2 and runs == 2, "only the effect invoked the callback")
+	scope:Destroy()
+end)
+
+test("propagation · an effect at the end of a fork cannot strand higher branches", function()
+	const read, write = Flux.createSignal(2)
+	local result, observed = 0, 0
+	const scope = Flux.scope(function()
+		const shared = Flux.createMemo(function()
+			return read() * 2
+		end)
+		const branch = Flux.createMemo(function()
+			return shared() + 1
+		end)
+		Flux.createEffect(function()
+			result = branch()
+		end)
+		Flux.createEffect(function()
+			observed = shared()
+		end)
+	end)
+	flush()
+	for _, value in { 4, 7, 0 } do
+		write(value)
+		flush()
+		expect(observed == value * 2 and result == observed + 1, "both heights settled")
+	end
+	scope:Destroy()
+end)
+
+test("pull · a dormant memo validates its existing dependency before flush", function()
+	const read, write = Flux.createSignal(1)
+	const inner = Flux.createMemo(function()
+		return read() * 2
+	end)
+	const outer = Flux.createMemo(function()
+		return inner() + 1
+	end)
+	expect(outer() == 3, "initial value")
+	write(2)
+	expect(outer() == 5, "dormant chain reads the new value")
+	const scope = Flux.scope(function()
+		Flux.createEffect(function()
+			inner()
+		end)
+	end)
+	flush()
+	write(3)
+	expect(outer() == 7, "pending live input is pulled before the queued effect")
+	flush()
+	scope:Destroy()
+end)
+
+test("tracking · changing the first closure read replaces the previous subscription", function()
+	const a, writeA = Flux.createSignal(1)
+	const b, writeB = Flux.createSignal(2)
+	local read = a
+	const seen = {}
+	const scope = Flux.scope(function()
+		Flux.createEffect(function()
+			table.insert(seen, read() + read())
+		end)
+	end)
+	flush()
+	read = b
+	writeA(3)
+	flush()
+	writeA(4)
+	flush()
+	writeB(5)
+	flush()
+	expect(table.concat(seen, ",") == "2,4,10", "only the new dependency can wake the effect")
+	scope:Destroy()
+end)
+
+test("pull · a tracked memo sees a write earlier in the same effect", function()
+	const trigger = Flux.signal(false)
+	const read, write = Flux.createSignal(1)
+	const seen = {}
+	const scope = Flux.scope(function()
+		const doubled = Flux.createMemo(function()
+			return read() * 2
+		end)
+		Flux.createEffect(function()
+			if trigger() then
+				write(3)
+			end
+			table.insert(seen, doubled())
+		end)
+	end)
+	flush()
+	trigger:set(true)
+	flush()
+	expect(seen[1] == 2 and seen[2] == 6, "the first read after the write must be fresh")
+	scope:Destroy()
+end)
+
+test("flush · a nested drain defers its active effect and still notifies siblings", function()
+	for _, shared in { false, true } do
+		const source, kick = Flux.signal(1), Flux.signal(false)
+		local active, reentered, other = false, false, 0
+		local outer
+		const seen = {}
+		const scope = Flux.scope(function()
+			const value = Flux.computed(function()
+				return source() * 2
+			end)
+			outer = Flux.effect(function()
+				if active then
+					reentered = true
+					return
+				end
+				const current = value()
+				table.insert(seen, current)
+				if kick() and current == 2 then
+					active = true
+					source:set(2)
+					flush()
+					active = false
+				end
+			end)
+			const sibling = if shared
+				then value
+				else Flux.computed(function()
+					return source() * 3
+				end)
+			Flux.effect(function()
+				other = sibling()
+			end)
+		end)
+		flush()
+		kick:set(true)
+		outer:get()
+		expect(not reentered and #seen == 2, "an active effect must finish before it can rerun")
+		expect(other == (if shared then 4 else 6), "the nested flush settled the inactive sibling")
+		flush()
+		expect(table.concat(seen, ",") == "2,2,4", "the deferred rerun saw the new value")
+		scope:Destroy()
+	end
+end)
+
+test("propagation · a chained computed releases its previous children before rerunning", function()
+	const source = Flux.signal(1)
+	local disposed, before = 0, 0
+	const scope = Flux.scope(function()
+		const first = Flux.computed(function()
+			return source() * 2
+		end)
+		const second = Flux.computed(function()
+			before = disposed
+			Flux.cleanup(function()
+				disposed += 1
+			end)
+			return first() + 1
+		end)
+		Flux.effect(function()
+			second()
+		end)
+	end)
+	flush()
+	source:set(2)
+	flush()
+	expect(before == 1, "previous child released before evaluation")
+	scope:Destroy()
+	expect(disposed == 2, "each child released once")
+end)
+
+test("tracking · switching between leaves keeps the shared signal subscribed once", function()
+	const read, write = Flux.createSignal(1)
+	local aRuns, bRuns = 0, 0
+	const seen = {}
+	const scope = Flux.scope(function()
+		const a = Flux.createMemo(function()
+			aRuns += 1
+			return read() * 2
+		end)
+		const b = Flux.createMemo(function()
+			bRuns += 1
+			return -read()
+		end)
+		const selected = Flux.createMemo(function()
+			return if read() % 2 == 1 then a() else b()
+		end)
+		Flux.createEffect(function()
+			table.insert(seen, selected())
+		end)
+	end)
+	flush()
+	for _, value in { 2, 4, 3, 5, 6, 8 } do
+		write(value)
+		flush()
+	end
+	expect(table.concat(seen, ",") == "2,-2,-4,6,10,-6,-8", "every switch and stable update settled")
+	scope:Destroy()
+	const runs = aRuns + bRuns
+	write(10)
+	flush()
+	expect(aRuns + bRuns == runs and #seen == 7, "the final leaf detached on disposal")
+end)
+
+test("tracking · switching leaves honors observation hooks", function()
+	const chooseA, input = Flux.signal(true), Flux.signal(1)
+	local detached, attached, result = 0, 0, 0
+	const scope = Flux.scope(function()
+		const a = Flux.computed(function()
+			return input()
+		end)
+		const b = Flux.computed(function()
+			return -input()
+		end)
+		a:onUnobserved(function()
+			detached += 1
+		end)
+		b:onObserved(function()
+			attached += 1
+		end)
+		const selected = Flux.computed(function()
+			return if chooseA() then a() else b()
+		end)
+		Flux.effect(function()
+			result = selected()
+		end)
+	end)
+	flush()
+	chooseA:set(false)
+	flush()
+	expect(detached == 1 and attached == 1 and result == -1, "both lifecycle transitions ran once")
+	scope:Destroy()
+end)
+
+test("tracking · switching a shared branch preserves other observers and secondary inputs", function()
+	const chooseA, input, extra = Flux.signal(true), Flux.signal(1), Flux.signal(5)
+	local selected, other = 0, 0
+	const scope = Flux.scope(function()
+		const a = Flux.computed(function()
+			return input() * 2
+		end)
+		const b = Flux.computed(function()
+			return input() + extra()
+		end)
+		const choice = Flux.computed(function()
+			return if chooseA() then a() else b()
+		end)
+		Flux.effect(function()
+			selected = choice()
+		end)
+		Flux.effect(function()
+			other = a()
+		end)
+	end)
+	flush()
+	chooseA:set(false)
+	flush()
+	extra:set(7)
+	flush()
+	expect(selected == 8, "the new branch observes its second dependency")
+	input:set(3)
+	flush()
+	expect(selected == 10 and other == 6, "both branches still receive shared writes")
+	chooseA:set(true)
+	flush()
+	input:set(4)
+	flush()
+	expect(selected == 8 and other == 8, "both observers receive updates after switching back")
+	scope:Destroy()
+end)
+
+test("tracking · switching between independent leaves detaches only the old source", function()
+	const left, right, side = Flux.signal(1), Flux.signal(2), Flux.signal(true)
+	local runs, result = 0, 0
+	const scope = Flux.scope(function()
+		const a = Flux.computed(function()
+			runs += 1
+			return left()
+		end)
+		const b = Flux.computed(function()
+			return right()
+		end)
+		Flux.effect(function()
+			result = if side() then a() else b()
+		end)
+	end)
+	flush()
+	side:set(false)
+	flush()
+	left:set(3)
+	flush()
+	expect(runs == 1 and result == 2, "the old source no longer schedules its leaf")
+	right:set(4)
+	flush()
+	expect(result == 4, "the replacement leaf follows its own source")
+	scope:Destroy()
+end)
+
+test("propagation · independent writes drain all occupied heights", function()
+	const a, b, c = Flux.signal(1), Flux.signal(2), Flux.signal(3)
+	local low, high = 0, 0
+	const scope = Flux.scope(function()
+		const first = Flux.createMemo(function()
+			return a()
+		end)
+		const base = Flux.createMemo(function()
+			return b()
+		end)
+		const second = Flux.createMemo(function()
+			return base() + c()
+		end)
+		Flux.createEffect(function()
+			low = first()
+		end)
+		Flux.createEffect(function()
+			high = second()
+		end)
+	end)
+	flush()
+	a:set(10)
+	c:set(20)
+	flush()
+	expect(low == 10 and high == 22, "a lower pending bucket cannot hide the higher one")
+	scope:Destroy()
+end)
+
+test("propagation · a failing effect leaves the root queue usable", function()
+	const read, write = Flux.createSignal(0)
+	local value = 0
+	const scope = Flux.scope(function()
+		Flux.createEffect(function()
+			if read() == 1 then
+				error("root drain probe")
+			end
+		end)
+		Flux.createEffect(function()
+			value = read()
+		end)
+	end)
+	flush()
+	write(1)
+	const warnings = env.warnings(flush)
+	expect(#warnings > 0 and value == 1, "the error was reported and the sibling ran")
+	write(2)
+	flush()
+	expect(value == 2, "later writes still drain")
+	scope:Destroy()
+end)
+
+test("tracking · a cached sibling read does not run pending prunes inside a batch", function()
+	const pending, write = Flux.createSignal(0)
+	const stable = Flux.createSignal(1)
+	const target = Flux.signal(0)
+	local pruned = 0
+	const scope = Flux.scope(function()
+		const changed = Flux.createMemo(function()
+			return pending()
+		end)
+		const sibling = Flux.createMemo(function()
+			return stable()
+		end)
+		Flux.createEffect(function()
+			changed()
+			sibling()
+		end)
+		flush()
+		write(1)
+		Graph._internal.pruneWhenUnobserved(target, function()
+			pruned += 1
+		end)
+		expect(sibling() == 1 and pruned == 0, "a fresh sibling must not enter pull")
+		flush()
+		expect(pruned == 1)
+	end)
+	scope:Destroy()
+end)
+
+test("tracking · a dormant leaf finishes pending prunes before returning", function()
+	const source, target = Flux.signal(0), Flux.signal(0)
+	local pruned = 0
+	const leaf = Flux.createMemo(function()
+		const value = source()
+		if value == 1 then
+			Graph._internal.pruneWhenUnobserved(target, function()
+				pruned += 1
+			end)
+		end
+		return value
+	end)
+	expect(leaf() == 0, "the first pull registers one signal")
+	source:set(1)
+	expect(leaf() == 1 and pruned == 1, "the second pull completes its deferred work")
+end)
+
+test("value · a closure setter returns the value even without observers", function()
+	const read, write = Flux.createSignal(0)
+	expect(write(3) == 3 and read() == 3, "unobserved writes return the committed value")
+end)
+
+test("propagation · the first self-write in an inlined branch counts toward the rerun limit", function()
+	const start, counter = Flux.signal(false), Flux.signal(0)
+	const scope = Flux.scope(function()
+		const enabled = Flux.computed(function()
+			return start()
+		end)
+		const nextValue = Flux.computed(function()
+			const on, n = enabled(), counter()
+			if on and n < 101 then
+				counter:set(n + 1)
+			end
+			return n
+		end)
+		Flux.effect(function()
+			nextValue()
+		end)
+	end)
+	flush()
+	start:set(true)
+	const warnings = env.warnings(flush)
+	expect(
+		#warnings > 0 and string.find(warnings[1], "cyclic or unstable computed", 1, true) ~= nil,
+		"101 reruns trip the guard"
+	)
+	scope:Destroy()
 end)
 
 test("value · calls read, :set writes", function()
@@ -164,7 +2110,7 @@ test("computed · direct write via :set, :update, and call shorthand is rejected
 	expect(comp.set == nil and comp.update == nil, "computed does not expose :set or :update")
 	expectError(function()
 		comp(77)
-	end, "read-only computed")
+	end, "read-only Flux node")
 	expect(seen == 10 and comp:peek() == 10, "computed remains unmodified after rejected writes")
 
 	base:set(3)
@@ -219,6 +2165,142 @@ test("createSignal, createMemo & createEffect · lightweight tuple and function 
 		effectSeen == 20 and doubled() == nil and memoRuns == 3,
 		"scope teardown stopped createEffect and createMemo"
 	)
+end)
+
+test("equals = false · always propagates on write and recompute across signal, computed, and tuples", function()
+	const bag = { n = 0 }
+	const sig = Flux.signal(bag, false)
+	local sigRuns = 0
+	const eff1 = Flux.effect(function()
+		const _ = sig()
+		sigRuns += 1
+	end)
+	flush()
+	expect(sigRuns == 1, "initial signal effect")
+	bag.n = 1
+	sig:set(bag)
+	flush()
+	expect(sigRuns == 2, "signal(v, false) propagates even when reference is unchanged")
+	eff1:Destroy()
+	sig:Destroy()
+
+	const base = Flux.signal(0)
+	local compRuns, downstreamRuns = 0, 0
+	const comp = Flux.computed(function()
+		const _ = base()
+		compRuns += 1
+		return bag
+	end, false)
+	const eff2 = Flux.effect(function()
+		const _ = comp()
+		downstreamRuns += 1
+	end)
+	flush()
+	expect(compRuns == 1 and downstreamRuns == 1, "initial computed(fn, false)")
+	base:set(1)
+	flush()
+	expect(compRuns == 2 and downstreamRuns == 2, "computed(fn, false) propagates identical reference")
+	eff2:Destroy()
+	comp:Destroy()
+	base:Destroy()
+
+	const getT, setT = Flux.createSignal(bag, false)
+	local memoRuns, effRuns = 0, 0
+	const sc = Flux.scope(function()
+		const m = Flux.createMemo(function()
+			const _ = getT()
+			memoRuns += 1
+			return bag
+		end, false)
+		Flux.createEffect(function()
+			const _ = m()
+			effRuns += 1
+		end)
+	end)
+	flush()
+	expect(memoRuns == 1 and effRuns == 1, "initial createSignal/createMemo equals=false")
+	setT(bag)
+	flush()
+	expect(memoRuns == 2 and effRuns == 2, "createSignal/createMemo equals=false propagates identical reference")
+	sc:Destroy()
+end)
+
+test("safe · catches descendant effect errors, recovers via reset, and bubbles nested fallback throws", function()
+	const boom = Flux.signal(false)
+	local caughtErr: unknown = nil
+	local resetHandle: (() -> ())? = nil
+	local observed: any = nil
+	const warnings = env.warnings(function()
+		const boundary = Flux.safe(function()
+			Flux.effect(function()
+				if boom() then
+					error("async effect failure")
+				end
+			end)
+			return "healthy"
+		end, function(err, reset)
+			caughtErr = err
+			resetHandle = reset
+			return "recovered"
+		end)
+		const viewer = Flux.effect(function()
+			observed = boundary()
+		end)
+		flush()
+		expect(observed == "healthy" and caughtErr == nil, "boundary starts healthy")
+		boom:set(true)
+		flush()
+		expect(observed == "recovered", "descendant effect error transitions Flux.safe to fallback")
+		expect(
+			string.find(tostring(caughtErr), "async effect failure", 1, true) ~= nil,
+			"fallback receives effect error"
+		)
+		expect(resetHandle ~= nil, "fallback receives reset handle")
+		boom:set(false)
+		if resetHandle then
+			resetHandle()
+		end
+		flush()
+		expect(observed == "healthy", "reset() recovers Flux.safe back to healthy")
+		viewer:Destroy()
+		boundary:Destroy()
+	end)
+	expect(#warnings == 0, `handled descendant effect error should not warn, got {#warnings}`)
+	boom:Destroy()
+
+	-- Nested Flux.safe: if inner fallback throws after a descendant effect fails, outer catches it
+	const trigger = Flux.signal(false)
+	local outerSeen: any = nil
+	const inner = Flux.safe(function()
+		Flux.createEffect(function()
+			if trigger() then
+				error("inner createEffect boom")
+			end
+		end)
+		return "ok"
+	end, function()
+		error("inner fallback boom")
+	end)
+	const outer = Flux.safe(function()
+		return inner()
+	end, function(err)
+		return `outer:{tostring(err)}`
+	end)
+	const v2 = Flux.effect(function()
+		outerSeen = outer()
+	end)
+	flush()
+	expect(outerSeen == "ok", "nested boundaries start healthy")
+	trigger:set(true)
+	flush()
+	expect(
+		type(outerSeen) == "string" and string.find(outerSeen, "inner fallback boom", 1, true) ~= nil,
+		`outer boundary caught inner fallback error, got {tostring(outerSeen)}`
+	)
+	v2:Destroy()
+	outer:Destroy()
+	inner:Destroy()
+	trigger:Destroy()
 end)
 
 test("computed · self-referential computed does not overflow stack on upstream write", function()
@@ -340,10 +2422,10 @@ test("effect · cleanup rejects uncleanable objects, naming the type", function(
 	const scope = Flux.scope(function()
 		expectError(function()
 			Flux.cleanup({ label = "not an array" } :: any)
-		end, "cannot cleanup given object: table")
+		end, "Flux.cleanup cannot dispose a table value")
 		expectError(function()
 			Flux.cleanup(5 :: any)
-		end, "cannot cleanup given object: number")
+		end, "Flux.cleanup cannot dispose a number value")
 	end)
 	scope:Destroy()
 end)
@@ -465,9 +2547,6 @@ test("value · only :set can write nil", function()
 			return s()
 		end) }
 	do
-		expect(not pcall(function()
-			n(nil)
-		end), "an explicit nil is not a read")
 		expect(not pcall(function()
 			n(nil, true)
 		end), "a forced call cannot write nil")
@@ -1045,6 +3124,24 @@ test("regression · the loop guard also stops effects that keep waking each othe
 	a:Destroy()
 	b:Destroy()
 	e:Destroy()
+end)
+
+test("regression · a contextual owner stays stable through nested disposal", function()
+	const ctx = Flux.context("default")
+	local captured
+	ctx:provide("local", function()
+		Flux.scope(function(scope)
+			captured = Flux.getOwner()
+			Flux.withOwner(nil, function()
+				scope:Destroy()
+			end)
+			expect(Flux.getOwner() == captured, "teardown cannot change the enclosing owner handle")
+		end)
+	end)
+	Flux.withOwner(captured, function()
+		expect(ctx:get() == "local", "a captured owner retains its creation context after disposal")
+	end)
+	expect(ctx:get() == "default" and Flux.getOwner() == nil, "the outer context was restored")
 end)
 
 test("regression · withOwner on a destroyed owner disposes what fn registered when it returns or throws", function()
@@ -2507,7 +4604,7 @@ test("signal / computed · functional update computes untracked and returns self
 
 	sert.throws(function()
 		count:update(123 :: any)
-	end, "expected a function or nil")
+	end, "expects a function or nil")
 
 	e:Destroy()
 	outer:Destroy()
@@ -3284,7 +5381,7 @@ test(
 		uSig:set(1)
 		const warnsStab = env.warnings(flush)
 		expect(
-			#warnsStab >= 1 and string.find(warnsStab[1], "stabilize", 1, true) ~= nil,
+			#warnsStab >= 1 and string.find(warnsStab[1], "cyclic or unstable computed", 1, true) ~= nil,
 			"stabilize rerun guard warns and recovers from unstable loop"
 		)
 		-- Also test nested flush() inside an effect hitting L2072-2073 cleanup
@@ -7908,32 +10005,32 @@ test(
 		okEff:Destroy()
 
 		-- Deep cycle (>128 depth hitting raiseIter)
-		local deepCycleOn = Flux.signal(false)
-		local deepHead: any = nil
-		local deepTail: any = nil
-		deepHead = Flux.computed(function()
-			if deepCycleOn() and deepTail ~= nil then
-				return deepTail() + 1
-			end
-			return ladderBase()
-		end)
-		local curDeep: any = deepHead
-		for _ = 1, 140 do
-			const prev = curDeep
-			curDeep = Flux.computed(function()
-				return prev() + 1
+		const deepScope = Flux.scope(function()
+			const deepCycleOn = Flux.signal(false)
+			local deepTail: any = nil
+			local curDeep: any = Flux.computed(function()
+				if deepCycleOn() and deepTail ~= nil then
+					return deepTail() + 1
+				end
+				return ladderBase()
 			end)
-		end
-		deepTail = curDeep
-		const deepEff = Flux.effect(function()
-			const _ = deepTail()
+			for _ = 1, 140 do
+				const prev = curDeep
+				curDeep = Flux.computed(function()
+					return prev() + 1
+				end)
+			end
+			deepTail = curDeep
+			Flux.effect(function()
+				const _ = deepTail()
+			end)
+			flush()
+			expect(deepTail:peek() == 141, "deep chain >128 stabilizes cleanly")
+			deepCycleOn:set(true)
+			const deepWarns = env.warnings(flush)
+			expect(#deepWarns > 0, "deep cycle (>128) detected via raiseIter target-pointer check")
 		end)
-		flush()
-		expect(deepTail:peek() == 141, "deep chain >128 stabilizes cleanly")
-		deepCycleOn:set(true)
-		const deepWarns = env.warnings(flush)
-		expect(#deepWarns > 0, "deep cycle (>128) detected via raiseIter target-pointer check")
-		deepEff:Destroy()
+		deepScope:Destroy()
 
 		-- 3. stabilize() chain continuation with children vs false vs observer disposal + sparse height gap
 		const gapSrc = Flux.signal(1)
@@ -8306,7 +10403,7 @@ test(
 		do
 			expectError(function()
 				Flux.here()
-			end, "must be called inside a reactive scope or effect")
+			end, "must be called inside a reactive scope, computed, or effect")
 			const Ctx: any = Flux.context("frozen-default")
 			expectError(function()
 				Ctx.default = "hacked"
@@ -8352,7 +10449,11 @@ test(
 			end)
 			expect(Frame._internal.isConnected(), "pending effect wakes Frame connection")
 			listeners[1](1 / 60)
-			expect(seen == 0 and not Frame._internal.isConnected(), "Frame disconnects once idle after flush")
+			expect(seen == 0 and Frame._internal.isConnected(), "Frame flushes and stays connected during idle grace")
+			for _ = 1, 4 do
+				listeners[1](1 / 60)
+			end
+			expect(seen == 0 and not Frame._internal.isConnected(), "Frame disconnects once idle grace expires")
 
 			-- Manual-mode switch inside stepFrame must NOT re-arm wake hooks
 			s:set(2)
@@ -8370,7 +10471,13 @@ test(
 			Clock.manual(false)
 			expect(Frame._internal.isConnected(), "leaving manual mode with pending work connects Frame")
 			listeners[1](1 / 60)
-			expect(seen == 3 and not Frame._internal.isConnected(), "drains pending work and disconnects")
+			for _ = 1, 4 do
+				listeners[1](1 / 60)
+			end
+			expect(
+				seen == 3 and not Frame._internal.isConnected(),
+				"drains pending work and disconnects after idle grace"
+			)
 			Clock.manual(true)
 			Clock.manual(false)
 			expect(not Frame._internal.isConnected(), "leaving manual mode while idle arms wake without connecting")
@@ -8382,7 +10489,13 @@ test(
 			Frame._internal.setSignal(fakeSignal)
 			expect(Frame._internal.isConnected(), "setSignal connects immediately when pending work exists")
 			listeners[1](1 / 60)
-			expect(seen == 4 and not Frame._internal.isConnected(), "flushes pending work and disconnects")
+			for _ = 1, 4 do
+				listeners[1](1 / 60)
+			end
+			expect(
+				seen == 4 and not Frame._internal.isConnected(),
+				"flushes pending work and disconnects after idle grace"
+			)
 
 			e:Destroy()
 			s:Destroy()
@@ -8719,7 +10832,7 @@ test(
 			s:Destroy()
 		end
 
-		-- 6. Flux.getter and Node metamethods invoke mt.__refresh on custom Node subclasses
+		-- 6. Node metamethods invoke mt.__refresh on custom Node subclasses
 		do
 			const sig = Flux.signal(0)
 			local refreshes = 0
@@ -10257,7 +12370,12 @@ test(
 				return v1 + v2
 			end)
 			expect(c() == 11, "computed survives suspend-site flush() calls")
-			expect(sideRuns == 5, `all four suspend-site flushes drained sideEff: sideRuns={sideRuns}`)
+			expect(
+				sideRuns == 3,
+				`isolate and onObserved drained sideEff while dispose/equals inside computed deferred flush: sideRuns={sideRuns}`
+			)
+			flush()
+			expect(sideRuns == 3, "sideEff already caught up to latest side write")
 			s1:set(2)
 			expect(c() == 12, "enclosing computed retained s1 after suspend-site flushes")
 			s2:set(20)
@@ -10467,7 +12585,1933 @@ test("graph · unowned createEffect warns and untrack forwards args", function()
 		Flux.createEffect(function() end)
 	end)
 	expect(
-		#warnings == 1 and string.find(warnings[1], "Flux.createEffect called outside an owning scope", 1, true) ~= nil,
+		#warnings == 1
+			and string.find(warnings[1], "[Flux] createEffect: called outside an owning scope", 1, true) ~= nil,
 		`expected unowned createEffect warning, got {warnings[1]}`
 	)
+end)
+
+test("propagation · untracked signal write inside dormant or first-read computed never leaves stale value", function()
+	-- 1. Dormant computed writes a signal it read inside Flux.untrack()
+	const s1 = Flux.signal(1)
+	local runs1 = 0
+	const c1 = Flux.computed(function()
+		runs1 += 1
+		const v = s1()
+		if v == 1 then
+			Flux.untrack(function()
+				s1:set(2)
+			end)
+		end
+		return v
+	end)
+	const first1, second1 = c1(), c1()
+	expect(first1 == 2 and second1 == 2 and runs1 == 2, "dormant computed settles after untracked self-write")
+	c1:Destroy()
+	s1:Destroy()
+
+	-- 2. Dormant computed reads an indirect dormant computed and writes its upstream signal inside untrack()
+	const s2 = Flux.signal(1)
+	const mid = Flux.computed(function()
+		return s2() * 10
+	end)
+	const outer = Flux.computed(function()
+		const v = mid()
+		if v == 10 then
+			Flux.untrack(function()
+				s2:set(2)
+			end)
+		end
+		return v
+	end)
+	expect(outer() == 10, "first read returns current snapshot while leaving stamp at pre-write epoch")
+	expect(outer() == 20 and mid() == 20, "subsequent read sees updated upstream signal instead of stale cache")
+	outer:Destroy()
+	mid:Destroy()
+	s2:Destroy()
+
+	-- 3. Live computed switches to a newly-read signal and writes it inside Flux.untrack()
+	const gate, s3 = Flux.signal(false), Flux.signal(1)
+	local seen3 = 0
+	const scope = Flux.scope(function()
+		const live = Flux.computed(function()
+			if not gate() then
+				return 0
+			end
+			const v = s3()
+			if v == 1 then
+				Flux.untrack(function()
+					s3:set(2)
+				end)
+			end
+			return v
+		end)
+		Flux.effect(function()
+			seen3 = live()
+		end)
+	end)
+	flush()
+	gate:set(true)
+	flush()
+	expect(seen3 == 2, "live first-read computed settles after untracked self-write")
+	scope:Destroy()
+	gate:Destroy()
+	s3:Destroy()
+end)
+
+test("equality · throwing __eq metamethod never stamps a computed clean with a stale value", function()
+	local shouldThrow = false
+	const mt = {
+		__eq = function(a: any, b: any)
+			if shouldThrow then
+				error("eq boom", 0)
+			end
+			return a.v == b.v
+		end,
+	}
+	const function box(v: number)
+		return setmetatable({ v = v }, mt)
+	end
+
+	-- 1. Dormant fast single-source computed (runDormantFast)
+	const s1 = Flux.signal(1)
+	const c1 = Flux.computed(function()
+		return box(s1())
+	end)
+	expect(c1().v == 1, "initial dormant read succeeds")
+	shouldThrow = true
+	s1:set(2)
+	const ok1, err1 = pcall(function()
+		return c1()
+	end)
+	expect(not ok1 and string.find(tostring(err1), "eq boom", 1, true) ~= nil, "dormant __eq error propagates")
+	const ok1b = pcall(function()
+		return c1()
+	end)
+	expect(not ok1b, "re-reading errored dormant computed does not return stale value")
+	shouldThrow = false
+	expect(c1().v == 2, "dormant computed recovers once __eq stops throwing")
+	c1:Destroy()
+	s1:Destroy()
+
+	-- 2. Multi-source dormant computed (runComputed via pullGraph)
+	const a, b = Flux.signal(1), Flux.signal(10)
+	const c2 = Flux.computed(function()
+		return box(a() + b())
+	end)
+	expect(c2().v == 11, "initial multi-source read succeeds")
+	shouldThrow = true
+	a:set(2)
+	const ok2 = pcall(function()
+		return c2()
+	end)
+	expect(not ok2, "runComputed __eq error propagates")
+	const ok2b = pcall(function()
+		return c2()
+	end)
+	expect(not ok2b, "re-reading errored runComputed does not return stale value")
+	shouldThrow = false
+	expect(c2().v == 12, "runComputed recovers once __eq stops throwing")
+	c2:Destroy()
+	a:Destroy()
+	b:Destroy()
+
+	-- 3. Live computed during stabilize()
+	const s3 = Flux.signal(1)
+	local observed = 0
+	const c3 = Flux.computed(function()
+		return box(s3())
+	end)
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			observed = c3().v
+		end)
+	end)
+	flush()
+	expect(observed == 1, "live baseline observed")
+	shouldThrow = true
+	s3:set(2)
+	const _w = env.warnings(flush)
+	const ok3 = pcall(function()
+		return c3()
+	end)
+	expect(not ok3, "live computed whose __eq threw in stabilize() must not return stale value")
+	shouldThrow = false
+	s3:set(3)
+	flush()
+	expect(observed == 3 and c3().v == 3, "live computed recovers on subsequent update")
+	scope:Destroy()
+	c3:Destroy()
+	s3:Destroy()
+end)
+
+test("propagation · runDormantFast clears orderedReader when appended by a live memo", function()
+	const s1, setS1 = Flux.createSignal(1)
+	const s2, setS2 = Flux.createSignal(false)
+	local seen = 0
+	const scope = Flux.scope(function()
+		const m = Flux.createMemo(function()
+			return s1() * 10
+		end)
+		const b = Flux.createMemo(function()
+			return m() + 1
+		end)
+		const a = Flux.createMemo(function()
+			return if s2() then m() + b() else m()
+		end)
+		Flux.createEffect(function()
+			seen = a()
+		end)
+	end)
+	flush()
+	expect(seen == 10, "baseline before branch append")
+	setS2(true)
+	flush()
+	expect(seen == 21, "appending dormant memo B that reads M must not corrupt B's source slots")
+	setS1(2)
+	flush()
+	expect(seen == 41, "subsequent update propagates cleanly without cycle error or stale value")
+	scope:Destroy()
+end)
+
+test("propagation · untracked write + peek of dormant dependency invalidates evaluating computed", function()
+	const s = Flux.signal(1)
+	const b = Flux.computed(function()
+		return s:get() * 10
+	end)
+	const a = Flux.computed(function()
+		const v = b:get()
+		if v == 10 then
+			Flux.untrack(function()
+				s:set(2)
+				b:peek()
+			end)
+		end
+		return v
+	end)
+	expect(a:get() == 20 and b:get() == 20, "evaluating computed settles after untracked write + peek of dormant dep")
+	expect(a:get() == 20, "subsequent read stays fresh")
+	a:Destroy()
+	b:Destroy()
+	s:Destroy()
+end)
+
+test("safe · effect-error fallback retains tryFn dependencies for auto-recovery", function()
+	const dep = Flux.signal(1)
+	const bad = Flux.signal(false)
+	const boundary = Flux.safe(function()
+		const d = dep:get()
+		Flux.effect(function()
+			if bad:get() then
+				error("effect boom", 0)
+			end
+		end)
+		return `val={d}`
+	end, "STATIC_FALLBACK")
+	local observed = ""
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			observed = boundary()
+		end)
+	end)
+	flush()
+	expect(observed == "val=1", "initial safe value")
+	bad:set(true)
+	flush()
+	expect(observed == "STATIC_FALLBACK", "descendant effect error triggers static fallback")
+	bad:set(false)
+	dep:set(2)
+	flush()
+	expect(observed == "val=2", "tracked dependency change auto-recovers static fallback after effect error")
+	scope:Destroy()
+	boundary:Destroy()
+	dep:Destroy()
+	bad:Destroy()
+end)
+
+test("nodes · sig(nil)/comp(nil) reject arguments and detached set/update dispatch safely", function()
+	const sig = Flux.signal(1 :: number?)
+	const comp = Flux.computed(function()
+		return sig()
+	end)
+	expect(not pcall(function()
+		(sig :: any)(nil)
+	end), "sig(nil) must error instead of reading")
+	expect(not pcall(function()
+		(comp :: any)(nil)
+	end), "comp(nil) must error instead of reading")
+
+	-- Detached .set / .update on derived writable nodes and effect nodes
+	const spring = Flux.spring(0)
+	const plain = Flux.signal(0)
+	const detachedSet: any = plain.set
+	const detachedUpdate: any = plain.update
+	detachedSet(spring, 10)
+	expect(
+		spring:peek() == 0,
+		"detached signalSet dispatches to Spring.set (target changes, not instant current overwrite)"
+	)
+	const eff = Flux.effect(function() end)
+	const okEff = pcall(function()
+		detachedSet(eff, 42)
+		detachedUpdate(eff)
+	end)
+	expect(okEff, "detached signalSet/nodeUpdate on effect node does not corrupt or crash")
+	flush()
+	eff:Destroy()
+	spring:Destroy()
+	plain:Destroy()
+	comp:Destroy()
+	sig:Destroy()
+end)
+
+test("equality · computed destroyed inside __eq never resurrects value or stamp", function()
+	local target: any = nil
+	const mt = {
+		__eq = function()
+			if target then
+				const victim = target
+				target = nil
+				victim:Destroy()
+			end
+			return false
+		end,
+	}
+	const function box(v: number)
+		return setmetatable({ v = v }, mt)
+	end
+
+	-- 1. Dormant single-source (direct dormant pull)
+	const s1 = Flux.signal(1)
+	const c1 = Flux.computed(function()
+		return box(s1())
+	end)
+	expect(c1().v == 1, "initial c1")
+	target = c1
+	s1:set(2)
+	expect(c1() == nil and c1:peek() == nil, "destroyed dormant computed does not resurrect new value")
+	s1:Destroy()
+
+	-- 2. Live computed in stabilize()
+	const s2 = Flux.signal(1)
+	const c2 = Flux.computed(function()
+		return box(s2())
+	end)
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			c2()
+		end)
+	end)
+	flush()
+	target = c2
+	s2:set(2)
+	flush()
+	expect(c2:peek() == nil, "destroyed live computed in stabilize() does not resurrect new value")
+	scope:Destroy()
+	s2:Destroy()
+end)
+
+test("equality · live computed __eq runs untracked and never leaks signals into deps", function()
+	const s = Flux.signal(1)
+	local eqReads = 0
+	local extra: any = Flux.signal(10)
+	const weak = setmetatable({ extra }, { __mode = "v" })
+	const mt = {
+		__eq = function(a: any, b: any)
+			eqReads += 1
+			if extra then
+				extra()
+			end
+			return a.v == b.v
+		end,
+	}
+	const function box(v: number)
+		return setmetatable({ v = v }, mt)
+	end
+	local runs = 0
+	const c = Flux.computed(function()
+		runs += 1
+		return box(s())
+	end)
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			c()
+		end)
+	end)
+	flush()
+	expect(runs == 1 and eqReads == 0)
+	s:set(2)
+	flush()
+	expect(runs == 2 and eqReads == 1)
+	expect(not Graph._internal.isObserved(extra), "__eq must not subscribe extra to the computed")
+	extra:set(20)
+	flush()
+	expect(runs == 2, "writing signal read inside __eq must not re-run the computed")
+	extra = nil
+	collectgarbage("collect")
+	collectgarbage("collect")
+	expect(weak[1] == nil, "signal read only inside __eq must not be retained by the computed")
+	scope:Destroy()
+	c:Destroy()
+	s:Destroy()
+
+	-- Throwing __eq inside stabilize() still marks the computed errored and recovers cleanly
+	local shouldThrow = false
+	const throwMT = {
+		__eq = function(a: any, b: any)
+			if shouldThrow then
+				error("boom_eq", 0)
+			end
+			return a.v == b.v
+		end,
+	}
+	const src = Flux.signal(1)
+	const throwing = Flux.computed(function()
+		return setmetatable({ v = src() }, throwMT)
+	end)
+	local saw = 0
+	const scope2 = Flux.scope(function()
+		Flux.effect(function()
+			saw = throwing().v
+		end)
+	end)
+	flush()
+	expect(saw == 1)
+	shouldThrow = true
+	src:set(2)
+	const warns = env.warnings(flush)
+	expect(#warns >= 1, "throwing __eq inside stabilize must warn via effect recovery")
+	const ok, err = pcall(function()
+		return throwing()
+	end)
+	expect(not ok and string.find(tostring(err), "boom_eq", 1, true) ~= nil, "throwing __eq marks computed errored")
+	shouldThrow = false
+	src:set(3)
+	flush()
+	expect(saw == 3 and throwing().v == 3, "computed recovers after throwing __eq clears")
+	scope2:Destroy()
+	throwing:Destroy()
+	src:Destroy()
+end)
+
+test("equality · setSignal default __eq runs untracked and restores tracking on throw", function()
+	const extra = Flux.signal(0)
+	local eqCalls = 0
+	local shouldThrow = false
+	const mt = {
+		__eq = function(a: any, b: any)
+			eqCalls += 1
+			extra()
+			if shouldThrow then
+				error("set_eq_boom", 0)
+			end
+			return a.v == b.v
+		end,
+	}
+	const function box(v: number)
+		return setmetatable({ v = v }, mt)
+	end
+	const target = Flux.signal(box(1))
+	const trigger = Flux.signal(0)
+	const keep = Flux.signal(10)
+	local effRuns, lastKeep = 0, 0
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			effRuns += 1
+			const t = trigger()
+			if t == 1 then
+				target:set(box(1))
+			elseif t == 2 then
+				shouldThrow = true
+				const ok = pcall(function()
+					target:set(box(2))
+				end)
+				expect(not ok, "throwing setSignal __eq propagates")
+				shouldThrow = false
+			end
+			lastKeep = keep()
+		end)
+	end)
+	flush()
+	expect(effRuns == 1 and lastKeep == 10)
+	trigger:set(1)
+	flush()
+	expect(effRuns == 2 and eqCalls == 1)
+	expect(not Graph._internal.isObserved(extra), "setSignal default __eq must not track extra")
+	extra:set(1)
+	flush()
+	expect(effRuns == 2, "writing extra must not re-run the effect")
+	trigger:set(2)
+	flush()
+	expect(effRuns == 3 and lastKeep == 10)
+	keep:set(20)
+	flush()
+	expect(effRuns == 4 and lastKeep == 20, "tracking must be restored after throwing setSignal __eq")
+	scope:Destroy()
+	target:Destroy()
+	trigger:Destroy()
+	keep:Destroy()
+	extra:Destroy()
+end)
+
+test("height · alternating dynamic dependencies stay strictly bounded", function()
+	-- 1. 3-memo alternating (a <-> b)
+	const flip1 = Flux.signal(true)
+	const base1 = Flux.signal(0)
+	local a1: any, b1: any
+	a1 = Flux.computed(function()
+		return if flip1() then base1() else b1() + 1
+	end)
+	b1 = Flux.computed(function()
+		return if flip1() then a1() + 1 else base1()
+	end)
+	const sink1 = Flux.computed(function()
+		return if flip1() then b1() else a1()
+	end)
+	local last1 = -1
+	const scope1 = Flux.scope(function()
+		Flux.effect(function()
+			last1 = sink1()
+		end)
+	end)
+	flush()
+	for i = 1, 200 do
+		flip1:set(i % 2 == 0)
+		base1:set(i)
+		flush()
+		expect(last1 == i + 1)
+	end
+	expect(rawget(a1, 1)[2] <= 2 and rawget(b1, 1)[2] <= 2 and rawget(sink1, 1)[2] <= 3, "3-memo heights stay bounded")
+	scope1:Destroy()
+	expect(rawget(a1, 1)[2] == 1 and rawget(b1, 1)[2] == 1 and rawget(sink1, 1)[2] == 1, "goDead resets height to 1")
+
+	-- 2. 4-memo 2-bridge (a -> c -> b vs b -> d -> a)
+	const flip2 = Flux.signal(true)
+	const base2 = Flux.signal(0)
+	local a2: any, b2: any, c2: any, d2: any
+	a2 = Flux.computed(function()
+		return if flip2() then base2() else d2() + 1
+	end)
+	c2 = Flux.computed(function()
+		return a2() + 1
+	end)
+	b2 = Flux.computed(function()
+		return if flip2() then c2() + 1 else base2()
+	end)
+	d2 = Flux.computed(function()
+		return b2() + 1
+	end)
+	const sink2 = Flux.computed(function()
+		return if flip2() then b2() else a2()
+	end)
+	local last2 = -1
+	const scope2 = Flux.scope(function()
+		Flux.effect(function()
+			last2 = sink2()
+		end)
+	end)
+	flush()
+	for i = 1, 200 do
+		flip2:set(i % 2 == 0)
+		base2:set(i)
+		flush()
+		expect(last2 == i + 2)
+	end
+	expect(
+		rawget(a2, 1)[2] <= 3 and rawget(b2, 1)[2] <= 3 and rawget(c2, 1)[2] <= 3 and rawget(d2, 1)[2] <= 3,
+		"4-memo 2-bridge heights stay bounded"
+	)
+	scope2:Destroy()
+	a1:Destroy()
+	b1:Destroy()
+	sink1:Destroy()
+	flip1:Destroy()
+	base1:Destroy()
+	a2:Destroy()
+	b2:Destroy()
+	c2:Destroy()
+	d2:Destroy()
+	sink2:Destroy()
+	flip2:Destroy()
+	base2:Destroy()
+end)
+
+test("scope · creation-order-independent teardown unlinks external edges and handles disposed reads", function()
+	for _, order in { "interleaved", "computeds-first", "effects-first" } do
+		const extSig = Flux.signal(1)
+		const extComp = Flux.computed(function()
+			return extSig() * 10
+		end)
+		local ownedComps: { any } = {}
+		local extSinkVal = 0
+		const innerScope = Flux.scope(function()
+			if order == "interleaved" then
+				for i = 1, 8 do
+					const c = Flux.computed(function()
+						return extSig() + extComp() + i
+					end)
+					ownedComps[i] = c
+					Flux.effect(function()
+						c()
+					end)
+				end
+			elseif order == "computeds-first" then
+				for i = 1, 8 do
+					ownedComps[i] = Flux.computed(function()
+						return extSig() + extComp() + i
+					end)
+				end
+				for i = 1, 8 do
+					const c = ownedComps[i]
+					Flux.effect(function()
+						c()
+					end)
+				end
+			else
+				const pending: { any } = {}
+				for i = 1, 8 do
+					Flux.effect(function()
+						if pending[i] then
+							pending[i]()
+						end
+					end)
+				end
+				for i = 1, 8 do
+					const c = Flux.computed(function()
+						return extSig() + extComp() + i
+					end)
+					ownedComps[i] = c
+					pending[i] = c
+				end
+				-- Re-run effects via extSig so effects subscribe to computeds created after them
+				Flux.effect(function()
+					extSig()
+					for i = 1, 8 do
+						ownedComps[i]()
+					end
+				end)
+			end
+		end)
+		const extObserver = Flux.scope(function()
+			Flux.effect(function()
+				extSinkVal = ownedComps[1]() or -1
+			end)
+		end)
+		flush()
+		expect(extSinkVal == 12, `baseline for {order}`)
+		innerScope:Destroy()
+		expect(not Graph._internal.isObserved(extSig), `extSig unobserved after {order} teardown`)
+		expect(not Graph._internal.isObserved(extComp), `extComp unobserved after {order} teardown`)
+		expect(ownedComps[1]() == nil and ownedComps[8]() == nil, `disposed memos return nil idle ({order})`)
+		-- Reading a disposed memo during an active drain also stays safe
+		const drainSig = Flux.signal(0)
+		local duringDrain: any = "unset"
+		const drainScope = Flux.scope(function()
+			const probe = Flux.computed(function()
+				return drainSig() + 1
+			end)
+			Flux.effect(function()
+				probe()
+				duringDrain = ownedComps[1]()
+			end)
+		end)
+		flush()
+		drainSig:set(1)
+		flush()
+		expect(duringDrain == nil, `disposed memo returns nil during drain ({order})`)
+		drainScope:Destroy()
+		drainSig:Destroy()
+		extObserver:Destroy()
+		extComp:Destroy()
+		extSig:Destroy()
+	end
+end)
+
+test(
+	"orderedReader · Flux.computed matches createMemo ordered reads and Graph._internal.sameValue untracks __eq",
+	function()
+		const a = Flux.signal(1)
+		const b = Flux.signal(2)
+		const m1 = Flux.computed(function()
+			return a() + 10
+		end)
+		const m2 = Flux.computed(function()
+			return b() + 20
+		end)
+		const sum = Flux.computed(function()
+			return m1() + m2()
+		end)
+		local out = 0
+		const scope = Flux.scope(function()
+			Flux.effect(function()
+				out = sum()
+			end)
+		end)
+		flush()
+		expect(out == 33)
+		a:set(5)
+		flush()
+		expect(out == 37)
+		b:set(6)
+		flush()
+		expect(out == 41)
+
+		-- Graph._internal.sameValue untracks __eq when called inside an active reaction
+		const probe = Flux.signal(0)
+		const mt = {
+			__eq = function(x: any, y: any)
+				probe()
+				return x.v == y.v
+			end,
+		}
+		const leftBox = setmetatable({ v = 1 }, mt)
+		const rightBox = setmetatable({ v = 1 }, mt)
+		local eqRes = false
+		const sameScope = Flux.scope(function()
+			Flux.effect(function()
+				eqRes = Graph._internal.sameValue(leftBox, rightBox)
+			end)
+		end)
+		flush()
+		expect(eqRes == true and not Graph._internal.isObserved(probe), "sameValue must untrack __eq")
+		sameScope:Destroy()
+		probe:Destroy()
+		scope:Destroy()
+		sum:Destroy()
+		m1:Destroy()
+		m2:Destroy()
+		a:Destroy()
+		b:Destroy()
+	end
+)
+
+test("graph · isStale handles signals, scopes, and disposed nodes safely while heap is non-empty", function()
+	const s = Flux.signal(0)
+	s:set(1)
+	const dirtySrc = Flux.signal(1)
+	const liveComp = Flux.computed(function()
+		return dirtySrc() * 2
+	end)
+	const eff = Flux.effect(function()
+		liveComp()
+	end)
+	flush()
+	-- Dirty an unrelated live computed so heapMin ~= INF.
+	dirtySrc:set(2)
+
+	expect(Graph._internal.isStale(s) == false, "isStale(writtenSignal) must return false without crashing")
+	const sc = Flux.scope(function() end)
+	expect(Graph._internal.isStale(sc) == false, "isStale(scope) must return false without crashing")
+	const deadComp = Flux.computed(function()
+		return s() + 1
+	end)
+	expect(deadComp() == 2)
+	deadComp:Destroy()
+	expect(Graph._internal.isStale(deadComp) == false, "isStale(disposedComputed) must return false without crashing")
+
+	flush()
+	sc:Destroy()
+	eff:Destroy()
+	liveComp:Destroy()
+	dirtySrc:Destroy()
+	s:Destroy()
+end)
+
+test("graph · recover clears selfWritten and flush/computed do not leak caller curOwner", function()
+	-- 1. Effect self-writes then throws: next clean run must not spuriously re-run.
+	const sig = Flux.signal(0)
+	local failOnce = true
+	local runs = 0
+	const eff = Flux.effect(function()
+		runs += 1
+		const v = sig()
+		if failOnce and v == 1 then
+			failOnce = false
+			sig:set(2)
+			error("boom after self-write", 0)
+		end
+	end)
+	flush()
+	expect(runs == 1, "initial run")
+	env.warnings(function()
+		sig:set(1)
+		flush()
+	end)
+	const runsAfterErr = runs
+	sig:set(3)
+	flush()
+	expect(runs == runsAfterErr + 1, "next clean run must execute exactly once without leaked selfWritten")
+	eff:Destroy()
+	sig:Destroy()
+
+	-- 2. Flux.flush() inside Flux.scope does not leak caller curOwner into unrelated reactions.
+	const trigger = Flux.signal(0)
+	local capturedInEq: any = "unset"
+	local eqCalls = 0
+	const eqMT = {
+		__eq = function(a: any, b: any)
+			eqCalls += 1
+			capturedInEq = Flux.getOwner()
+			return a.v == b.v
+		end,
+	}
+	const function eqBox(v: number)
+		return setmetatable({ v = v }, eqMT)
+	end
+	const comp = Flux.computed(function()
+		return eqBox(trigger())
+	end)
+	const watchEff = Flux.effect(function()
+		comp()
+	end)
+	flush()
+	const callerScope = Flux.scope(function()
+		trigger:set(1)
+		flush()
+	end)
+	expect(eqCalls > 0 and capturedInEq == nil, "flush inside Flux.scope must not leak caller curOwner into __eq")
+	callerScope:Destroy()
+	watchEff:Destroy()
+	comp:Destroy()
+	trigger:Destroy()
+end)
+
+test("graph · fast bindings preserve Context on updates and route errors to Flux.safe", function()
+	const theme = Flux.context("default")
+	const count = Flux.signal(1)
+	const extra = Flux.signal("a")
+	local label: any = nil
+
+	const sc = Flux.scope(function()
+		theme:provide("dark", function()
+			label = Flux.new("TextLabel")({
+				Text = function()
+					return `{theme:get()}:{count()}`
+				end,
+				Flux.attr("Multi", function()
+					return `{theme:get()}:{count()}:{extra()}`
+				end),
+			})
+		end)
+	end)
+	flush()
+	expect.eq(label.Text, "dark:1", "fn1PropTag reads Context on initial run")
+	expect.eq(label:GetAttribute("Multi"), "dark:1:a", "fnAttrTag reads Context on initial run")
+
+	count:set(2)
+	flush()
+	expect.eq(label.Text, "dark:2", "fn1PropTag preserves Context on reactive update")
+	expect.eq(label:GetAttribute("Multi"), "dark:2:a", "fnAttrTag preserves Context on reactive update")
+
+	extra:set("b")
+	flush()
+	expect.eq(label:GetAttribute("Multi"), "dark:2:b", "fnAttrTag preserves Context on second dep update")
+
+	sc:Destroy()
+
+	-- Fast-bind errors inside Flux.safe are caught without suppressing warnings
+	const boom1 = Flux.signal(false)
+	const boom2 = Flux.signal(false)
+	const boomCompSrc = Flux.signal(false)
+	const boomComp = Flux.computed(function()
+		if boomCompSrc() then
+			error("propTag-comp-boom")
+		end
+		return "ok"
+	end)
+
+	for _, caseKind in { "fn1", "fnMulti", "propTag" } do
+		local caughtErr: unknown = nil
+		local observed: any = nil
+		const warnings = env.warnings(function()
+			const boundary = Flux.safe(function()
+				if caseKind == "fn1" then
+					Flux.new("TextLabel")({
+						Text = function()
+							if boom1() then
+								error("fn1-boom")
+							end
+							return "ok"
+						end,
+					})
+				elseif caseKind == "fnMulti" then
+					Flux.new("TextLabel")({
+						Text = function()
+							const _ = boom1()
+							if boom2() then
+								error("fnMulti-boom")
+							end
+							return "ok"
+						end,
+					})
+				else
+					Flux.new("TextLabel")({ Text = boomComp })
+				end
+				return "healthy"
+			end, function(err)
+				caughtErr = err
+				return "recovered"
+			end)
+			const viewer = Flux.effect(function()
+				observed = boundary()
+			end)
+			flush()
+			expect.eq(observed, "healthy", `{caseKind}: starts healthy`)
+			if caseKind == "fn1" then
+				boom1:set(true)
+			elseif caseKind == "fnMulti" then
+				boom2:set(true)
+			else
+				boomCompSrc:set(true)
+			end
+			flush()
+			expect.eq(observed, "recovered", `{caseKind}: Flux.safe catches fast-bind update error`)
+			expect(caughtErr ~= nil, `{caseKind}: fallback receives error`)
+			viewer:Destroy()
+			boundary:Destroy()
+		end)
+		expect.eq(#warnings, 0, `{caseKind}: Flux.safe suppresses warning`)
+		boom1:set(false)
+		boom2:set(false)
+		boomCompSrc:set(false)
+		flush()
+	end
+
+	boomComp:Destroy()
+	boomCompSrc:Destroy()
+	boom1:Destroy()
+	boom2:Destroy()
+	count:Destroy()
+	extra:Destroy()
+end)
+
+test("graph · disposeChildList fast path resets external live-clean computed stamp", function()
+	-- Both idle (not hasHeap) and dirty-queued (hasHeap) fast paths (2+ children enters disposeChildList)
+	for _, dirtyBeforeDestroy in { false, true } do
+		const src = Flux.signal(1)
+		const aux = Flux.signal(0)
+		local evals = 0
+		const ext = Flux.computed(function()
+			evals += 1
+			return src() * 10
+		end)
+		const sc = Flux.scope(function()
+			Flux.effect(function()
+				_ = aux()
+			end)
+			Flux.effect(function()
+				_ = ext()
+			end)
+		end)
+		flush()
+		expect.eq(ext(), 10, "external computed starts live-clean at 10")
+		const evalsAfterLive = evals
+
+		if dirtyBeforeDestroy then
+			src:set(2)
+			sc:Destroy()
+		else
+			sc:Destroy()
+			src:set(2)
+		end
+		expect.eq(
+			ext(),
+			20,
+			`external computed recomputes after observing scope destroy (dirtyBefore={dirtyBeforeDestroy})`
+		)
+		expect(evals > evalsAfterLive, "recomputed rather than returning stale live-clean cache")
+
+		src:set(3)
+		expect.eq(ext(), 30, "external computed continues recomputing on subsequent dormant writes")
+
+		ext:Destroy()
+		aux:Destroy()
+		src:Destroy()
+	end
+end)
+
+test("graph · fn1PropTag and fn1AttrTag recover cleanly when reading a 2nd dep before throwing", function()
+	const s1 = Flux.signal(1)
+	const s2 = Flux.signal(10)
+	const shouldThrow = Flux.signal(false)
+	local lbl: any = nil
+
+	const sc = Flux.scope(function()
+		lbl = Flux.new("TextLabel")({
+			Text = function()
+				const a = s1()
+				if a > 1 then
+					const b = s2()
+					if shouldThrow:peek() then
+						error("fn1-prop-2nd-dep-boom")
+					end
+					return `{a}+{b}`
+				end
+				return `{a}`
+			end,
+			Flux.attr("Sum", function()
+				const a = s1()
+				if a > 1 then
+					const b = s2()
+					if shouldThrow:peek() then
+						error("fn1-attr-2nd-dep-boom")
+					end
+					return `{a}:{b}`
+				end
+				return `{a}`
+			end),
+		})
+	end)
+	flush()
+	expect.eq(lbl.Text, "1", "fn1PropTag initialized with 1 dep")
+	expect.eq(lbl:GetAttribute("Sum"), "1", "fn1AttrTag initialized with 1 dep")
+
+	-- Trigger 2nd dep read followed by error; fn1* must promote before reconcile so e[8..9] are not overwritten
+	shouldThrow:set(true)
+	const warnings = env.warnings(function()
+		s1:set(2)
+		flush()
+	end)
+	expect.eq(#warnings, 2, "both fn1PropTag and fn1AttrTag reported their error cleanly")
+
+	-- Now clear error condition and update ONLY the 2nd dep (proving 2nd dep is subscribed and fn/ref survived!)
+	shouldThrow:set(false)
+	s2:set(20)
+	flush()
+	expect.eq(lbl.Text, "2+20", "promoted fnPropTag recovered and responds to 2nd dep")
+	expect.eq(lbl:GetAttribute("Sum"), "2:20", "promoted fnAttrTag recovered and responds to 2nd dep")
+
+	sc:Destroy()
+	s1:Destroy()
+	s2:Destroy()
+	shouldThrow:Destroy()
+end)
+
+test("graph · fast function bindings run Flux.cleanup on re-runs and teardown", function()
+	-- Case 1: cleanup registered on initial run (starts as fnPropTag/fnAttrTag)
+	const sInit = Flux.signal(1)
+	local initCleanups = 0
+	local lbl1: any = nil
+	const sc1 = Flux.scope(function()
+		lbl1 = Flux.new("TextLabel")({
+			Text = function()
+				const v = sInit()
+				Flux.cleanup(function()
+					initCleanups += 1
+				end)
+				return `v={v}`
+			end,
+		})
+	end)
+	flush()
+	expect.eq(lbl1.Text, "v=1", "initial value applied")
+	expect.eq(initCleanups, 0, "cleanup has not run yet")
+
+	sInit:set(2)
+	flush()
+	expect.eq(lbl1.Text, "v=2", "updated value applied")
+	expect.eq(initCleanups, 1, "cleanup ran before re-run")
+
+	sc1:Destroy()
+	expect.eq(initCleanups, 2, "cleanup ran on teardown")
+	sInit:Destroy()
+
+	-- Case 2: starts as fn1PropTag/fn1AttrTag (no initial cleanup), registers cleanup on a later update
+	const sLate = Flux.signal(0)
+	local latePropCleanups = 0
+	local lateAttrCleanups = 0
+	local lbl2: any = nil
+	const sc2 = Flux.scope(function()
+		lbl2 = Flux.new("TextLabel")({
+			Text = function()
+				const v = sLate()
+				if v > 0 then
+					Flux.cleanup(function()
+						latePropCleanups += 1
+					end)
+				end
+				return `p={v}`
+			end,
+			Flux.attr("Late", function()
+				const v = sLate()
+				if v > 0 then
+					Flux.cleanup(function()
+						lateAttrCleanups += 1
+					end)
+				end
+				return `a={v}`
+			end),
+		})
+	end)
+	flush()
+	expect.eq(lbl2.Text, "p=0", "fn1PropTag starts with no children")
+	expect.eq(lbl2:GetAttribute("Late"), "a=0", "fn1AttrTag starts with no children")
+
+	sLate:set(1)
+	flush()
+	expect.eq(lbl2.Text, "p=1", "fn1PropTag promoted when cleanup registered")
+	expect.eq(latePropCleanups, 0, "new prop cleanup registered")
+	expect.eq(lateAttrCleanups, 0, "new attr cleanup registered")
+
+	sLate:set(2)
+	flush()
+	expect.eq(latePropCleanups, 1, "promoted fn1PropTag ran cleanup before next re-run")
+	expect.eq(lateAttrCleanups, 1, "promoted fn1AttrTag ran cleanup before next re-run")
+
+	sc2:Destroy()
+	expect.eq(latePropCleanups, 2, "promoted fn1PropTag ran cleanup on scope destroy")
+	expect.eq(lateAttrCleanups, 2, "promoted fn1AttrTag ran cleanup on scope destroy")
+	sLate:Destroy()
+end)
+
+test("graph · 0.7.0 P0 regressions: disposed computed/memo read, NaN __eq, re-entrant flush, pendingPrunes", function()
+	-- P0-2: reading/peeking disposed computed & createMemo after scope:Destroy() returns nil without crashing
+	do
+		const src = Flux.signal(1)
+		local compPaired: any, compDormant: any, memoPaired: any, memoDormant: any
+		const sc = Flux.scope(function()
+			compDormant = Flux.computed(function()
+				return src() * 2
+			end)
+			compPaired = Flux.computed(function()
+				return src() * 3
+			end)
+			Flux.effect(function()
+				const _ = compPaired()
+			end)
+			memoDormant = Flux.createMemo(function()
+				return src() * 4
+			end)
+			memoPaired = Flux.createMemo(function()
+				return src() * 5
+			end)
+			Flux.createEffect(function()
+				const _ = memoPaired()
+			end)
+		end)
+		flush()
+		expect.eq(compDormant(), 2, "dormant computed evaluated before destroy")
+		expect.eq(memoDormant(), 4, "dormant memo evaluated before destroy")
+		sc:Destroy()
+
+		expect(compPaired() == nil and compPaired:peek() == nil, "disposed paired computed returns nil without crash")
+		expect(
+			compDormant() == nil and compDormant:peek() == nil,
+			"disposed dormant computed returns nil without crash"
+		)
+		expect(memoPaired() == nil, "disposed paired createMemo returns nil without crash")
+		expect(memoDormant() == nil, "disposed dormant createMemo returns nil without crash")
+
+		-- Same check on the general fast path (with context active so hasCtx = true)
+		const Ctx = Flux.context("v")
+		local ctxComp: any, ctxDormant: any
+		const scCtx = Ctx:provide("override", function()
+			return Flux.scope(function()
+				ctxDormant = Flux.computed(function()
+					return src() + 10
+				end)
+				ctxComp = Flux.computed(function()
+					return src() + 20
+				end)
+				Flux.effect(function()
+					const _ = ctxComp()
+				end)
+			end)
+		end)
+		flush()
+		scCtx:Destroy()
+		expect(ctxComp() == nil and ctxComp:peek() == nil, "disposed ctx paired computed returns nil")
+		expect(ctxDormant() == nil and ctxDormant:peek() == nil, "disposed ctx dormant computed returns nil")
+		src:Destroy()
+	end
+
+	-- P0-3: pendingPrunes with nil pruneArg preserves 3-stride alignment across multiple prunes
+	do
+		const gi = Graph._internal
+		const log: { string } = {}
+		const s1 = gi.rawSignal(1)
+		const s2 = gi.rawSignal(2)
+		const w1 = gi.wrapSignal(s1)
+		const w2 = gi.wrapSignal(s2)
+		const eff = Flux.effect(function()
+			const _ = w1() + w2()
+		end)
+		flush()
+		gi.pruneRawSignal(s1, function()
+			table.insert(log, "p1")
+		end, nil)
+		gi.pruneRawSignal(s2, function(arg: any)
+			table.insert(log, `p2:{tostring(arg)}`)
+		end, "tag")
+		-- Re-entrant prune queued while destroying inside a scope
+		const sc = Flux.scope(function()
+			Flux.cleanup(function()
+				eff:Destroy()
+			end)
+		end)
+		sc:Destroy()
+		expect.eq(#log, 2, "both prunes fired cleanly despite nil pruneArg on first")
+		expect(log[1] == "p1" or log[2] == "p1", "nil-arg prune ran")
+		expect(log[1] == "p2:tag" or log[2] == "p2:tag", "subsequent tagged prune kept its argument")
+		w1:Destroy()
+		w2:Destroy()
+	end
+
+	-- P0-4: setSignal and stabilize do not treat custom __eq(x,x)==false table as NaN
+	do
+		const weird = setmetatable({}, {
+			__eq = function()
+				return false
+			end,
+		})
+		const sig: any = Flux.signal(weird)
+		local effRuns = 0
+		const eff = Flux.effect(function()
+			const _ = sig()
+			effRuns += 1
+		end)
+		flush()
+		expect.eq(effRuns, 1, "initial effect run")
+		sig:set(0 / 0)
+		flush()
+		expect.eq(effRuns, 2, "setSignal propagates weird table -> NaN transition")
+		sig:set(0 / 0)
+		flush()
+		expect.eq(effRuns, 2, "setSignal still deduplicates NaN -> NaN")
+
+		-- Same check in stabilize() for a live computed
+		const toggle = Flux.signal(false)
+		const comp = Flux.computed(function(): any
+			return if toggle() then 0 / 0 else weird
+		end)
+		local compEffRuns = 0
+		const compEff = Flux.effect(function()
+			const _ = comp()
+			compEffRuns += 1
+		end)
+		flush()
+		expect.eq(compEffRuns, 1, "initial computed effect run")
+		toggle:set(true)
+		flush()
+		expect.eq(compEffRuns, 2, "stabilize propagates weird table -> NaN transition")
+
+		compEff:Destroy()
+		comp:Destroy()
+		toggle:Destroy()
+		eff:Destroy()
+		sig:Destroy()
+	end
+
+	-- P0-5: re-entrant Flux.flush() inside directly pulled computed and Flux.safe does not re-enter
+	do
+		const src = Flux.signal(1)
+		local compCalls = 0
+		local innerEffRuns = 0
+		const comp = Flux.computed(function()
+			compCalls += 1
+			const v = src()
+			Flux.effect(function()
+				innerEffRuns += 1
+			end)
+			flush()
+			return v * 10
+		end)
+		expect.eq(comp(), 10, "directly pulled computed completes cleanly when calling flush()")
+		expect.eq(compCalls, 1, "computed was not re-entered during flush()")
+		expect.eq(innerEffRuns, 0, "inner effect was deferred until after computed returned")
+		flush()
+		expect.eq(innerEffRuns, 1, "inner effect drains on subsequent top-level flush()")
+		comp:Destroy()
+		src:Destroy()
+
+		-- Flux.safe repro: tryFn creates a throwing effect and calls flush() inside safe
+		local safeTryRuns = 0
+		const safeNode = Flux.safe(function()
+			safeTryRuns += 1
+			Flux.effect(function()
+				error("inner-effect-boom")
+			end)
+			flush()
+			return "ok"
+		end, function(err: unknown)
+			return `caught:{tostring(err)}`
+		end)
+		expect.eq(safeNode(), "ok", "Flux.safe initial pull returns tryFn value without re-entering")
+		expect.eq(safeTryRuns, 1, "Flux.safe tryFn ran once during initial pull")
+		flush()
+		expect(
+			string.find(tostring(safeNode()), "inner-effect-boom", 1, true) ~= nil,
+			"Flux.safe catches inner effect error cleanly on subsequent flush()"
+		)
+		safeNode:Destroy()
+	end
+end)
+
+test(
+	"graph · 0.7.0 P1/A2/P3: tracebacks, dormant isStale, weak hooks, LIFO cleanup, scope multi-return, ReadOnlySignalMT, arg validation",
+	function()
+		-- P1-2: scope and withOwner preserve inner stack tracebacks for string errors and keep non-string errors intact
+		do
+			const function innerBoom()
+				error("deep-scope-error")
+			end
+			const okScope, errScope = pcall(function()
+				Flux.scope(function()
+					innerBoom()
+				end)
+			end)
+			expect(not okScope and type(errScope) == "string", "scope string error thrown")
+			expect(
+				string.find(errScope :: string, "innerBoom", 1, true) ~= nil,
+				"scope preserves inner function traceback"
+			)
+
+			const sentinel = { code = 500 }
+			const okObj, errObj = pcall(function()
+				Flux.scope(function()
+					error(sentinel)
+				end)
+			end)
+			expect(not okObj and errObj == sentinel, "scope preserves non-string error object identity")
+
+			const sc = Flux.scope(function() end)
+			const okOwn, errOwn = pcall(function()
+				Flux.withOwner(sc, function()
+					innerBoom()
+				end)
+			end)
+			expect(not okOwn and type(errOwn) == "string", "withOwner string error thrown")
+			expect(
+				string.find(errOwn :: string, "innerBoom", 1, true) ~= nil,
+				"withOwner preserves inner function traceback"
+			)
+			const okOwnObj, errOwnObj = pcall(function()
+				Flux.withOwner(sc, function()
+					error(sentinel)
+				end)
+			end)
+			expect(not okOwnObj and errOwnObj == sentinel, "withOwner preserves non-string error object identity")
+			sc:Destroy()
+		end
+
+		-- P1-3: Graph._internal.isStale detects stale dormant computeds (direct and chained) without false positives
+		do
+			const gi = Graph._internal
+			const a = Flux.signal(1)
+			const b = Flux.signal(10)
+			const c1 = Flux.computed(function()
+				return a() * 2
+			end)
+			const c2 = Flux.computed(function()
+				return c1() + 1
+			end)
+			expect.eq(c2(), 3, "initial dormant read")
+			expect(not gi.isStale(c1) and not gi.isStale(c2), "fresh dormant computeds are not stale")
+
+			b:set(20)
+			expect(
+				not gi.isStale(c1) and not gi.isStale(c2),
+				"unrelated signal write does not mark dormant computeds stale"
+			)
+
+			a:set(2)
+			expect(gi.isStale(c1), "direct dormant computed is stale after source write")
+			expect(gi.isStale(c2), "chained dormant computed is stale after upstream source write")
+			expect.eq(c2(), 5, "re-reading dormant chain refreshes values")
+			expect(not gi.isStale(c1) and not gi.isStale(c2), "dormant chain is fresh again after read")
+
+			c2:Destroy()
+			c1:Destroy()
+			b:Destroy()
+			a:Destroy()
+		end
+
+		-- P1-6: Node.Destroy inside computed does not track reads in cleanup/onDestroy callbacks
+		do
+			const tracked = Flux.signal(1)
+			const target = Flux.signal(10)
+			local destroyReads = 0
+			target:onDestroy(function()
+				destroyReads = tracked()
+			end)
+			local compRuns = 0
+			const comp = Flux.computed(function()
+				compRuns += 1
+				if compRuns == 1 then
+					target:Destroy()
+				end
+				return compRuns
+			end)
+			expect.eq(comp(), 1, "computed runs once")
+			expect.eq(destroyReads, 1, "onDestroy ran and read signal")
+			tracked:set(2)
+			expect.eq(comp(), 1, "computed did not subscribe to signal read inside Node.Destroy onDestroy")
+			comp:Destroy()
+			tracked:Destroy()
+		end
+
+		-- P1-7: Flux.here() captures scope and context without coroutine setup
+		do
+			const Theme = Flux.context("dark")
+			local runHere: any = nil
+			const sc = Theme:provide("light", function()
+				return Flux.scope(function()
+					runHere = Flux.here()
+				end)
+			end)
+			local cleaned = false
+			const gotTheme, extra = runHere(function()
+				Flux.cleanup(function()
+					cleaned = true
+				end)
+				return Theme:get(), 42
+			end)
+			expect(gotTheme == "light" and extra == 42, "Flux.here() preserves context and multi-return values")
+			expect(not cleaned, "cleanup waits for scope Destroy")
+			sc:Destroy()
+			expect(cleaned, "scope Destroy tears down work registered via Flux.here()")
+			expect(runHere(function()
+				return "dead"
+			end) == nil, "disposed Flux.here() returns nil without running fn")
+		end
+
+		-- P1-13: ReadOnlySignalMT and wrapReadOnlySignal
+		do
+			const gi = Graph._internal
+			const raw = gi.rawSignal(10)
+			const ro = gi.wrapReadOnlySignal(raw)
+			expect(Flux.isNode(ro), "wrapped read-only signal isNode")
+			expect(gi.isSignal(ro), "wrapped read-only signal isSignal")
+			expect.eq(ro(), 10, "read-only signal reads via call")
+			expect.eq(ro:get(), 10, "read-only signal reads via :get()")
+			expect.eq(ro:peek(), 10, "read-only signal reads via :peek()")
+			expect(
+				getmetatable(ro) == gi.ReadOnlySignalMT and gi.ReadOnlySignalMT.__readOnly == true,
+				"ReadOnlySignalMT frozen and branded"
+			)
+
+			local observed = 0
+			const eff = Flux.effect(function()
+				observed = ro()
+			end)
+			flush()
+			expect.eq(observed, 10, "effect tracks read-only signal")
+			gi.rawSet(ro, 25)
+			flush()
+			expect.eq(observed, 25, "rawSet updates read-only signal and notifies observers")
+
+			expectError(function()
+				ro:set(99)
+			end, "read-only", ":set throws read-only error")
+			expectError(function()
+				ro:update(function(n: number)
+					return n + 1
+				end)
+			end, "read-only", ":update throws read-only error")
+			expectError(function()
+				ro(99)
+			end, "read-only", "call-write throws read-only error")
+			expectError(function()
+				gi.SignalMT.set(ro, 99)
+			end, "read-only", "borrowed SignalMT.set throws read-only error")
+			expectError(function()
+				gi.Node.set(ro, 99)
+			end, "read-only", "borrowed Node.set throws read-only error")
+
+			eff:Destroy()
+			ro:Destroy()
+		end
+
+		-- A2: Flux.cleanup runs in LIFO order, continuing to earlier cleanups even when a later cleanup throws
+		do
+			const order: { string } = {}
+			const sc = Flux.scope(function()
+				Flux.cleanup(function()
+					table.insert(order, "first")
+				end)
+				Flux.cleanup(function()
+					table.insert(order, "second")
+					error("middle-cleanup-boom")
+				end)
+				Flux.cleanup(function()
+					table.insert(order, "third")
+				end)
+			end)
+			const prevWarn = env.Compat.setWarnHook(function() end)
+			sc:Destroy()
+			env.Compat.setWarnHook(prevWarn)
+			expect.eq(
+				order,
+				{ "third", "second", "first" },
+				"Flux.cleanup executes in strict LIFO order despite errors"
+			)
+		end
+
+		-- Section 4: Flux.scope multi-return forwarding
+		do
+			const sc, a, b, c = Flux.scope(function()
+				return 1, "two", true
+			end)
+			expect(a == 1 and b == "two" and c == true, "Flux.scope forwards all return values")
+			sc:Destroy()
+		end
+
+		-- Section 4: eager argument validation
+		do
+			expectError(function()
+				Flux.computed(123 :: any)
+			end, "expects a function", "computed rejects non-function eagerly")
+			expectError(function()
+				Flux.createMemo("bad" :: any)
+			end, "expects a function", "createMemo rejects non-function eagerly")
+			expectError(function()
+				Flux.effect(false :: any)
+			end, "expects a function", "effect rejects non-function eagerly")
+			expectError(function()
+				Flux.createEffect({} :: any)
+			end, "expects a function", "createEffect rejects non-function eagerly")
+			expectError(function()
+				Flux.signal(1, true :: any)
+			end, "equals", "signal rejects invalid equals eagerly")
+			expectError(function()
+				Flux.createSignal(1, 42 :: any)
+			end, "equals", "createSignal rejects invalid equals eagerly")
+			expectError(function()
+				Flux.computed(function()
+					return 1
+				end, "nope" :: any)
+			end, "equals", "computed rejects invalid equals eagerly")
+			expectError(function()
+				Flux.createMemo(function()
+					return 1
+				end, {} :: any)
+			end, "equals", "createMemo rejects invalid equals eagerly")
+		end
+
+		-- P3: selector destroyed error message matches Conditional.luau
+		do
+			const src = Flux.signal(1)
+			const sel = Flux.selector(src)
+			sel:Destroy()
+			expectError(
+				function()
+					sel(1)
+				end,
+				"Flux.selector: cannot read a destroyed selector",
+				"fast selector destroyed error has Flux.selector prefix"
+			)
+			src:Destroy()
+		end
+
+		-- P1-4: weak.hookNodes & weak.destroyNodes reset after GC + flush (standalone Luau)
+		if not IS_ROBLOX then
+			const collect = (_G :: any).collectgarbage
+			if collect ~= nil then
+				do
+					local sHook: any = Flux.signal(0)
+					sHook:onObserved(function() end)
+					sHook:onDestroy(function() end)
+					sHook = nil
+				end
+				pcall(collect, "collect")
+				pcall(collect, "collect")
+				const dummy = Flux.signal(1)
+				const comp = Flux.computed(function()
+					return dummy() * 2
+				end)
+				const eff = Flux.effect(function()
+					const _ = comp()
+				end)
+				flush()
+				dummy:set(2)
+				flush()
+				expect.eq(comp(), 4, "stabilize runs cleanly after GC of unowned hooked/destroy signal")
+				eff:Destroy()
+				comp:Destroy()
+				dummy:Destroy()
+			end
+		end
+	end
+)
+
+test(
+	"graph · setIndexSignals & destroyRowsBatch cover computed/effect/multi observers and all fast-bind tags",
+	function()
+		-- 1. setIndexSignals: 0 observers, 1 effect, 1 computed (heights 1 & 2), 2 observers, inside flush & inside computed
+		const a, b, c, d = { id = "a" }, { id = "b" }, { id = "c" }, { id = "d" }
+		const listSig = Flux.signal({ a, b, c, d })
+		const effSeen: { [string]: number } = {}
+		const comp1Map: { [string]: any } = {}
+		const comp2Map: { [string]: any } = {}
+		const multiSeen: { [string]: { number } } = {}
+		const mapped = Flux.forKey(listSig, function(x)
+			return x.id
+		end, function(idx, item)
+			const id = item:peek().id
+			if id == "b" then
+				-- 1 effect observer
+				Flux.effect(function()
+					effSeen[id] = idx()
+				end)
+			elseif id == "c" then
+				-- 1 computed observer + height-2 chained computed
+				const c1 = Flux.computed(function()
+					return idx() * 10
+				end)
+				const c2 = Flux.computed(function()
+					return c1() + 1
+				end)
+				comp1Map[id] = c1
+				comp2Map[id] = c2
+				Flux.effect(function()
+					effSeen[id] = c2()
+				end)
+			elseif id == "d" then
+				-- 2 observers (multi-observer markObservers branch)
+				multiSeen[id] = { 0, 0 }
+				Flux.effect(function()
+					multiSeen[id][1] = idx()
+				end)
+				Flux.effect(function()
+					multiSeen[id][2] = idx() * 100
+				end)
+			end
+			-- "a" has 0 observers on idx
+			return Flux.new("Frame")({ Name = id })
+		end)
+		mapped()
+		flush()
+		expect.eq(effSeen.b, 2, "initial b effect idx")
+		expect.eq(effSeen.c, 31, "initial c chained computed idx")
+		expect.eq(multiSeen.d[1], 4, "initial d observer 1")
+		expect.eq(multiSeen.d[2], 400, "initial d observer 2")
+
+		-- Reorder outside flush
+		listSig:set({ d, c, b, a })
+		mapped()
+		flush()
+		expect.eq(effSeen.b, 3, "reordered b effect idx")
+		expect.eq(effSeen.c, 21, "reordered c chained computed idx")
+		expect.eq(multiSeen.d[1], 1, "reordered d observer 1")
+		expect.eq(multiSeen.d[2], 100, "reordered d observer 2")
+
+		-- Reorder triggered synchronously inside a computed (curNode ~= nil -> slow path)
+		const trigger = Flux.signal(0)
+		const insideComp = Flux.computed(function()
+			const t = trigger()
+			if t == 1 then
+				listSig:set({ c, a, d, b })
+			end
+			return #mapped()
+		end)
+		expect.eq(insideComp(), 4, "initial insideComp read")
+		trigger:set(1)
+		expect.eq(insideComp(), 4, "reordered inside computed read")
+		flush()
+		expect.eq(effSeen.b, 4, "after computed reorder b=4")
+		expect.eq(effSeen.c, 11, "after computed reorder c=11")
+		expect.eq(multiSeen.d[1], 3, "after computed reorder d=3")
+
+		-- Reorder triggered inside a flushing effect (isFlushing=true)
+		const flushTrig = Flux.signal(0)
+		const flushEff = Flux.effect(function()
+			if flushTrig() == 1 then
+				listSig:set({ b, d, a, c })
+				mapped()
+			end
+		end)
+		flush()
+		flushTrig:set(1)
+		flush()
+		expect.eq(effSeen.b, 1, "after flushing-effect reorder b=1")
+		expect.eq(effSeen.c, 41, "after flushing-effect reorder c=41")
+		expect.eq(multiSeen.d[1], 2, "after flushing-effect reorder d=2")
+		flushEff:Destroy()
+		insideComp:Destroy()
+		mapped:Destroy()
+		listSig:Destroy()
+		trigger:Destroy()
+		flushTrig:Destroy()
+
+		-- 2. destroyRowsBatch: all fast-bind tags, shared 2-observer swap, selector prune, queued dirty, external observer on idx
+		const sharedSig = Flux.signal("S1")
+		const auxSig = Flux.signal("X1")
+		const selKey = Flux.signal("r1")
+		const rowSel = Flux.selector(selKey)
+		const rowSrc = Flux.signal({ { id = "r1" }, { id = "r2" }, { id = "r3" } })
+		const rowRefs: { [string]: TextLabel } = {}
+		local extIdxNode: any = nil
+		local extIdxVal = 0
+		const rowMap = Flux.forKey(rowSrc, function(it)
+			return it.id
+		end, function(idx, item)
+			const id = item:peek().id
+			if id == "r1" then
+				extIdxNode = idx
+			end
+			const lbl = Flux.new("TextLabel")({
+				Name = sharedSig,
+				Text = function()
+					return `{sharedSig()}:{auxSig()}`
+				end,
+				Flux.attr("DirectAttr", sharedSig),
+				Flux.attr("Fn1Attr", function()
+					return auxSig()
+				end),
+				Flux.attr("FnMultiAttr", function()
+					return `{sharedSig()}-{auxSig()}`
+				end),
+				Flux.attr("SelAttr", function()
+					return rowSel(id)
+				end),
+				Changed = function() end,
+			})
+			rowRefs[id] = lbl
+			return lbl
+		end)
+		rowMap()
+		const extWatch = Flux.effect(function()
+			if extIdxNode ~= nil then
+				extIdxVal = extIdxNode()
+			end
+		end)
+		flush()
+		expect.eq(extIdxVal, 1, "external watcher saw row1 idx")
+		expect.eq(rowRefs.r1.Text, "S1:X1", "row1 multi-fn bound")
+		expect.eq(rowRefs.r1:GetAttribute("Fn1Attr"), "X1", "row1 fn1 attr bound")
+		expect.eq(rowRefs.r1:GetAttribute("FnMultiAttr"), "S1-X1", "row1 fnMulti attr bound")
+		expect.eq(rowRefs.r1:GetAttribute("SelAttr"), true, "row1 selector attr bound")
+
+		-- Dirty sharedSig without flushing so hasQueued=true during partial row removal (exercises non-fastClean path!)
+		sharedSig:set("S2")
+		rowSrc:set({ { id = "r2" } })
+		rowMap()
+		flush()
+		expect((rowRefs.r1 :: any)._destroyed == true, "r1 destroyed on partial removal")
+		expect((rowRefs.r3 :: any)._destroyed == true, "r3 destroyed on partial removal")
+		expect.eq(rowRefs.r2.Name, "S2", "surviving r2 received queued update")
+		expect.eq(rowRefs.r2.Text, "S2:X1", "surviving r2 multi-fn received update")
+
+		-- Full destroy with clean queue (fastClean=true)
+		rowMap:Destroy()
+		expect((rowRefs.r2 :: any)._destroyed == true, "r2 destroyed on full destroy")
+		sharedSig:set("S3")
+		auxSig:set("X2")
+		flush()
+		expect.eq(rowRefs.r2.Name, "S2", "destroyed r2 stopped updating")
+
+		extWatch:Destroy()
+		rowSel:Destroy()
+		selKey:Destroy()
+		rowSrc:Destroy()
+		sharedSig:Destroy()
+		auxSig:Destroy()
+	end
+)
+
+test("graph · bindFnNew, finishSlow, disposeBindList, and popCleanup edge cases", function()
+	const s1 = Flux.signal("A")
+	const s2 = Flux.signal("B")
+	const selfSig = Flux.signal(0)
+	local innerEffRuns = 0
+	local throwInnerDestroyed = false
+
+	const scope = Flux.scope(function()
+		-- 0-source static fn prop + attr, 1-source fn prop + attr, 2-source fn prop + attr
+		const lbl = Flux.new("TextLabel")({
+			Name = function()
+				return "StaticName"
+			end,
+			Text = function()
+				return s1()
+			end,
+			Flux.attr("StaticA", function()
+				return 42
+			end),
+			Flux.attr("OneA", function()
+				return s1()
+			end),
+			Flux.attr("TwoA", function()
+				return `{s1()}+{s2()}`
+			end),
+		})
+		expect.eq(lbl.Name, "StaticName", "0-src fn prop set initial value")
+		expect.eq(lbl.Text, "A", "1-src fn prop set initial value")
+		expect.eq(lbl:GetAttribute("StaticA"), 42, "0-src fn attr set initial value")
+		expect.eq(lbl:GetAttribute("OneA"), "A", "1-src fn attr set initial value")
+		expect.eq(lbl:GetAttribute("TwoA"), "A+B", "2-src fn attr set initial value")
+
+		-- Self-writing 1-source fn prop (wasSelf path) + child-creating fn prop (probeChildren ~= false)
+		const selfLbl = Flux.new("TextLabel")({
+			Text = function()
+				const v = selfSig()
+				if v == 0 then
+					selfSig:set(1)
+				end
+				return tostring(v)
+			end,
+			Name = function()
+				Flux.effect(function()
+					const _ = s2()
+					innerEffRuns += 1
+				end)
+				return s1()
+			end,
+		})
+		flush()
+		expect.eq(selfLbl.Text, "1", "wasSelf fn prop re-ran on flush")
+		expect.eq(innerEffRuns, 1, "fn prop with child effect ran child")
+
+		-- Throwing fn prop after creating a child cleans up probeChildren and resets fnProbeBusy
+		expectError(function()
+			Flux.new("TextLabel")({
+				Text = function()
+					Flux.cleanup(function()
+						throwInnerDestroyed = true
+					end)
+					error("fn prop boom")
+				end,
+			})
+		end, "fn prop boom", "throwing fn prop propagates error")
+		expect(throwInnerDestroyed, "throwing fn prop disposed probeChildren")
+
+		-- Flux.edit (weak-ref isDirect=false path) with 0, 1, 2-source fn props & attrs
+		const raw = env.Instance.new("TextLabel")
+		Flux.cleanup(raw)
+		Flux.edit(raw)({
+			Name = function()
+				return "EditedStatic"
+			end,
+			Text = function()
+				return `{s1()}/{s2()}`
+			end,
+			Flux.attr("E1", function()
+				return s1()
+			end),
+		})
+		expect.eq(raw.Name, "EditedStatic", "edit 0-src fn prop")
+		expect.eq(raw.Text, "A/B", "edit 2-src fn prop")
+		expect.eq(raw:GetAttribute("E1"), "A", "edit 1-src fn attr")
+
+		s1:set("A2")
+		s2:set("B2")
+		flush()
+		expect.eq(lbl.Text, "A2", "1-src fn prop updated")
+		expect.eq(lbl:GetAttribute("OneA"), "A2", "1-src fn attr updated")
+		expect.eq(lbl:GetAttribute("TwoA"), "A2+B2", "2-src fn attr updated")
+		expect.eq(raw.Text, "A2/B2", "edit 2-src fn prop updated")
+		expect.eq(raw:GetAttribute("E1"), "A2", "edit 1-src fn attr updated")
+		expect(innerEffRuns >= 2, "child effect inside fn prop updated")
+	end)
+	scope:Destroy()
+
+	const beforeDead = innerEffRuns
+	s1:set("A3")
+	s2:set("B3")
+	flush()
+	expect.eq(innerEffRuns, beforeDead, "fn prop child effect stopped after scope destroy")
+
+	-- popCleanup edge cases via Graph._internal
+	const gi = Graph._internal
+	expect.eq(gi.popCleanup(nil, {}), false, "popCleanup(nil) returns false")
+	const fakeIc = { gi.hooksFlag.instCleanTag, false }
+	const fakeOwner: any = { owned = fakeIc }
+	expect.eq(gi.popCleanup(fakeOwner, {}), false, "popCleanup single owned mismatch returns false")
+	expect.eq(gi.popCleanup(fakeOwner, fakeIc), true, "popCleanup single owned match returns true")
+	expect(fakeOwner.owned == nil, "popCleanup cleared single owned slot")
+
+	const bigFns: { any } = {}
+	for i = 1, 20 do
+		bigFns[i] = { id = i }
+	end
+	const scopeOwner: any = { owned = { 1, fns = bigFns } }
+	expect.eq(gi.popCleanup(scopeOwner, bigFns[1]), false, "popCleanup ignores entries outside last 16 window")
+	expect.eq(gi.popCleanup(scopeOwner, bigFns[20]), true, "popCleanup tail pop succeeds")
+	expect.eq(#bigFns, 19, "tail pop shrunk fns to 19")
+	const midItem = bigFns[15]
+	expect.eq(gi.popCleanup(scopeOwner, midItem), true, "popCleanup non-tail pop succeeds via table.remove")
+	expect.eq(#bigFns, 18, "non-tail pop shrunk fns to 18")
+
+	s1:Destroy()
+	s2:Destroy()
+	selfSig:Destroy()
+end)
+
+test("graph · abortBindFn cleans up probe state, child effects, and prunes on unscoped Flux.new throw", function()
+	-- Run OUTSIDE any Flux.scope so curChildren == nil -> enters bindPropFnNew fast probe -> abortBindFn!
+	const s1 = Flux.signal(1)
+	const s2 = Flux.signal(2)
+	const selKey = Flux.signal("k1")
+	const sel = Flux.selector(selKey)
+	local childCleaned = false
+	local childRuns = 0
+
+	-- 1. Throw after reading signals, self-writing, reading selector (prune), and creating a child effect
+	expectError(function()
+		Flux.new("TextLabel")({
+			Text = function()
+				const v = s1()
+				s1:set(v + 1)
+				const _ = s2()
+				const _selHit = sel("k1")
+				Flux.effect(function()
+					const _ = s2()
+					childRuns += 1
+					Flux.cleanup(function()
+						childCleaned = true
+					end)
+				end)
+				error("probe abort boom")
+			end,
+		})
+	end, "probe abort boom", "unscoped fn prop throw invokes abortBindFn")
+
+	-- Probe must be cleanly reset so a subsequent unscoped fn prop works normally
+	const okLbl = Flux.new("TextLabel")({
+		Text = function()
+			return tostring(s1())
+		end,
+	})
+	expect.eq(okLbl.Text, "2", "subsequent fn prop works cleanly after abortBindFn")
+	s1:set(10)
+	s2:set(20)
+	flush()
+	expect.eq(okLbl.Text, "10", "subsequent fn prop updates reactively after abortBindFn")
+	expect.eq(childRuns, 0, "aborted child effect did not run after abortBindFn")
+	const _ = childCleaned
+
+	-- 2. Throw after reading >16 distinct signals (forces newList overflow cleanup in abortBindFn)
+	const manySigs: { any } = {}
+	for i = 1, 20 do
+		manySigs[i] = Flux.signal(i)
+	end
+	expectError(function()
+		Flux.new("TextLabel")({
+			Text = function()
+				local sum = 0
+				for i = 1, 20 do
+					sum += manySigs[i]()
+				end
+				error(`overflow boom {sum}`)
+			end,
+		})
+	end, "overflow boom", "unscoped fn prop throw with >16 sources cleans up newList")
+
+	-- Verify subsequent multi-source fn prop still works
+	const okLbl2 = Flux.new("TextLabel")({
+		Text = function()
+			return `{manySigs[1]()}+{manySigs[2]()}`
+		end,
+	})
+	expect.eq(okLbl2.Text, "1+2", "multi-source fn prop works after newList abort")
+
+	okLbl:Destroy()
+	okLbl2:Destroy()
+	for i = 1, 20 do
+		manySigs[i]:Destroy()
+	end
+	sel:Destroy()
+	selKey:Destroy()
+	s1:Destroy()
+	s2:Destroy()
 end)

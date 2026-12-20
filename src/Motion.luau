@@ -10,20 +10,20 @@ const width = Flux.spring(function() return if open() then 300 else 0 end)
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring)
 ]]
 
-const Clock, ColorModule, Compat, Flags, Graph, Responsive =
-	require("./Clock").Clock,
+const ClockModule, ColorModule, Compat, Flags, Graph, Responsive =
+	require("./Clock"),
 	require("./Color"),
 	require("./Compat"),
 	require("./Flags"),
 	require("./Graph"),
 	require("./Responsive").Responsive
-const Enum, TweenInfo, typeof, warn = Compat.Enum, Compat.TweenInfo, Compat.typeof, Compat.warn
+const Enum, typeof, warn = Compat.Enum, Compat.typeof, Compat.warn
 const rgbToOklab, Oklab_toRGB, isHDRColor3 =
 	ColorModule._internal.rgbToOklab, ColorModule._internal.Oklab_toRGB, ColorModule._internal.isHDRColor3
 const clock, effect, isTracking, raw, read, untrack, gi =
-	Clock.now, Graph.effect, Graph.isTracking, Graph.raw, Graph.read, Graph.untrack, Graph._internal
+	ClockModule.Clock.now, Graph.effect, Graph.isTracking, Graph.raw, Graph.read, Graph.untrack, Graph._internal
 const isolate, isDynamic, graphRegister, SignalMT: any = gi.isolate, gi.isDynamic, gi.register, gi.SignalMT
-const setNode = SignalMT.set
+const setNode = gi.rawSet
 
 --- @ignore
 type Reactive<T> = Graph.Reactive<T>
@@ -31,34 +31,15 @@ type Reactive<T> = Graph.Reactive<T>
 type Unwrap<T> = Graph.Unwrap<T>
 --- @ignore
 type NodeSelf = { read __fluxNode: true }
-type SpringSelf = { read __fluxNode: true, read __fluxSpring: true }
-type TweenSelf = { read __fluxNode: true, read __fluxTween: true }
-type Hooks = {
-	read onObserved: (self: NodeSelf, fn: () -> ()) -> (),
-	read onUnobserved: (self: NodeSelf, fn: () -> ()) -> (),
-}
+--- @ignore
+type SpringSelf<T> = { read __fluxNode: true, read __fluxSpring: true, read __fluxProp: T }
+--- @ignore
+type TweenSelf<T> = { read __fluxNode: true, read __fluxTween: true, read __fluxProp: T }
 --- @ignore
 type NodeLike<T> = {
-	read peek: (self: any) -> T,
-	read get: (self: any) -> T,
-	read Destroy: (self: any) -> (),
-}
---- @ignore
-export type MotionOperators<T> = {
-	read __call: (self: unknown) -> T,
-	read __concat: Graph.OpCat,
-	read __tostring: (self: unknown) -> string,
-	read __unm: Graph.OpUnm,
-	read __add: Graph.OpAdd,
-	read __sub: Graph.OpAdd,
-	read __mul: Graph.OpMul,
-	read __div: Graph.OpDiv,
-	read __idiv: Graph.OpDiv,
-	read __mod: Graph.OpMod,
-	read __pow: Graph.OpMod,
-	read __lt: Graph.OpCmp,
-	read __le: Graph.OpCmp,
-	read __index: Hooks,
+	read peek: (self: never) -> T,
+	read get: (self: never) -> T,
+	read Destroy: (self: never) -> (),
 }
 --[[
 Reactive spring animation node created by `Flux.spring`.
@@ -84,13 +65,14 @@ export type Spring<T> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#reactive-targets)
 	]]
-		read set: (self: SpringSelf, value: T | NodeLike<T>, force: boolean?) -> T,
+		read set: (self: SpringSelf<T>, value: T | NodeLike<T>, force: boolean?) -> T,
 		--[[
-	Retargets the spring relative to its current target by calling `fn(target)` untracked.
+	Retargets the spring relative to its current target by calling `fn(target)` untracked. When `fn` is omitted, notifies
+	dependents of the current value.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 	]]
-		read update: (self: SpringSelf, fn: ((current: T) -> T | NodeLike<T>)?) -> Spring<T>,
+		read update: (self: SpringSelf<T>, fn: ((current: T) -> T | NodeLike<T>)?) -> Spring<T>,
 		--[[
 	Stops the spring and destroys the underlying reactive node.
 
@@ -108,25 +90,26 @@ export type Spring<T> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
 	]]
-		read impulse: (self: SpringSelf, delta: T | NodeLike<T>) -> (),
+		read impulse: (self: SpringSelf<T>, delta: T | NodeLike<T>) -> (),
 		--[[
 	Replaces the spring's velocity outright without changing its target.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
 	]]
-		read setVelocity: (self: SpringSelf, velocity: T | NodeLike<T>) -> (),
+		read setVelocity: (self: SpringSelf<T>, velocity: T | NodeLike<T>) -> (),
 		--[[
-	Sets the spring's current animated value immediately without altering its target or velocity.
+	Sets the spring's current animated value immediately without altering its target or velocity. Ignored while reduced
+	motion is active.
 
-	[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
+	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#snap)
 	]]
-		read setCurrent: (self: SpringSelf, value: T | NodeLike<T>) -> (),
+		read setCurrent: (self: SpringSelf<T>, value: T | NodeLike<T>) -> (),
 		--[[
 	Jumps both the target and current value to `value` (or the current target when omitted) and zeroes velocity.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#snap)
 	]]
-		read snap: (self: SpringSelf, value: (T | NodeLike<T>)?) -> Spring<T>,
+		read snap: (self: SpringSelf<T>, value: (T | NodeLike<T>)?) -> Spring<T>,
 		--- @ignore
 		read __fluxNode: true,
 		--- @ignore
@@ -136,7 +119,7 @@ export type Spring<T> = setmetatable<
 		--- @ignore
 		read __fluxWrite: nil,
 	},
-	MotionOperators<T>
+	Graph.Operators<T>
 >
 
 --[[
@@ -163,13 +146,14 @@ export type Tween<T> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#reactive-targets)
 	]]
-		read set: (self: TweenSelf, value: T | NodeLike<T>, force: boolean?) -> T,
+		read set: (self: TweenSelf<T>, value: T | NodeLike<T>, force: boolean?) -> T,
 		--[[
-	Retargets the tween relative to its current target by calling `fn(target)` untracked.
+	Retargets the tween relative to its current target by calling `fn(target)` untracked. When `fn` is omitted, notifies
+	dependents of the current value.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 	]]
-		read update: (self: TweenSelf, fn: ((current: T) -> T | NodeLike<T>)?) -> Tween<T>,
+		read update: (self: TweenSelf<T>, fn: ((current: T) -> T | NodeLike<T>)?) -> Tween<T>,
 		--[[
 	Stops the tween and destroys the underlying reactive node.
 
@@ -187,7 +171,7 @@ export type Tween<T> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#snap)
 	]]
-		read snap: (self: TweenSelf, value: (T | NodeLike<T>)?) -> Tween<T>,
+		read snap: (self: TweenSelf<T>, value: (T | NodeLike<T>)?) -> Tween<T>,
 		--- @ignore
 		read __fluxNode: true,
 		--- @ignore
@@ -197,7 +181,7 @@ export type Tween<T> = setmetatable<
 		--- @ignore
 		read __fluxWrite: nil,
 	},
-	MotionOperators<T>
+	Graph.Operators<T>
 >
 
 --[[
@@ -207,22 +191,22 @@ Non-finite (`math.huge` or `NaN`) and negative `DelayTime` values are sanitized 
 [Open Documentation](https://flux.kohl.gg/guide/motion/tween#reactive-tweeninfo)
 ]]
 export type TweenConfig = {
-	Time: number?,
-	EasingStyle: (Enum.EasingStyle | string)?,
-	EasingDirection: (Enum.EasingDirection | string)?,
-	RepeatCount: number?,
-	Reverses: boolean?,
-	DelayTime: number?,
-	reducedMotion: boolean?,
+	read Time: number?,
+	read EasingStyle: (Enum.EasingStyle | string)?,
+	read EasingDirection: (Enum.EasingDirection | string)?,
+	read RepeatCount: number?,
+	read Reverses: boolean?,
+	read DelayTime: number?,
+	read reducedMotion: boolean?,
 }
 --- @ignore
-export type Curve = (alpha: number) -> number
+type Curve = (alpha: number) -> number
 --- @ignore
-export type Motion = { [string]: any }
+type Motion = { [string]: any }
 --- @ignore
-export type EngineSpring = Motion
+type EngineSpring = Motion
 --- @ignore
-export type EngineTween = Motion
+type EngineTween = Motion
 --- @ignore
 type PendingSpec = { [string]: any }
 
@@ -440,22 +424,24 @@ const function itemKey(item: any): any
 	end
 	return if t == "string" then item else nil
 end
-const function resolveCurve(style: any, direction: any): Curve
+const function resolveCurve(style: any, direction: any, level: number?): Curve
 	const byDir = styles[style] or styles[itemKey(style)]
 	if byDir == nil then
-		error(`Unknown EasingStyle {tostring(style)}`, 3)
+		error(`Flux.Motion: Unknown EasingStyle {tostring(style)}`, level or 2)
 	end
 	const curve = byDir[direction] or byDir[itemKey(direction)]
 	if curve == nil then
-		error(`Unknown EasingDirection {tostring(direction)}`, 3)
+		error(`Flux.Motion: Unknown EasingDirection {tostring(direction)}`, level or 2)
 	end
 	return curve
 end
 --- @ignore
 const Easing = table.freeze({
-	curve = resolveCurve,
+	curve = function(style: any, direction: any): Curve
+		return resolveCurve(style, direction, 3)
+	end,
 	get = function(alpha: number, style: any, direction: any): number
-		return resolveCurve(style, direction)(math_clamp(alpha, 0, 1))
+		return resolveCurve(style, direction, 3)(math_clamp(alpha, 0, 1))
 	end,
 })
 
@@ -468,6 +454,11 @@ const activeSpringIdx: { [EngineSpring]: number }, activeTweens: { EngineTween }
 const snapBuf, tempArray = { 0, 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0, 0 }
 local activeSpringN, lastClock: number?, wakeHook: (() -> ())?, rmWatcher: Graph.Node<any>? = 0, nil, nil, nil
 local snapAllReducedMotion: () -> ()
+
+-- The first implicit step after a reset cannot use a sample from the old clock.
+ClockModule._internal.setResetTimeHook(function()
+	lastClock = nil
+end)
 
 const function copyArr(dst: { number }, src: { number }, n: number)
 	table.clear(dst)
@@ -558,17 +549,17 @@ const function deactivateTween(tw: EngineTween)
 	releaseRmWatcherIfIdle()
 end
 
-const DEFAULT_TWEEN_INFO: any = if TweenInfo ~= nil and Enum ~= nil
-	then TweenInfo.new(0.3, Enum.EasingStyle.Cubic, Enum.EasingDirection.InOut)
-	else table.freeze({
-		Time = 0.3,
-		EasingStyle = "Cubic",
-		EasingDirection = "InOut",
-		RepeatCount = 0,
-		Reverses = false,
-		DelayTime = 0,
-	})
-const TI_KEYS = { "Time", "EasingStyle", "EasingDirection", "RepeatCount", "Reverses", "DelayTime", "reducedMotion" }
+const DEFAULT_NORMALIZED_INFO: any = table.freeze({
+	Time = 0.3,
+	EasingStyle = if Enum ~= nil then Enum.EasingStyle.Cubic else "Cubic",
+	EasingDirection = if Enum ~= nil then Enum.EasingDirection.InOut else "InOut",
+	RepeatCount = 0,
+	Reverses = false,
+	DelayTime = 0,
+	reducedMotion = nil,
+})
+const DEFAULT_TWEEN_INFO: any = DEFAULT_NORMALIZED_INFO
+const TI_KEYS = { "Time", "EasingStyle", "EasingDirection", "RepeatCount", "Reverses", "DelayTime" }
 const function sameTweenInfo(a: any, b: any): boolean
 	if a == b then
 		return true
@@ -578,7 +569,9 @@ const function sameTweenInfo(a: any, b: any): boolean
 			return false
 		end
 	end
-	return true
+	const arm = if type(a) == "table" then a.reducedMotion else nil
+	const brm = if type(b) == "table" then b.reducedMotion else nil
+	return arm == brm
 end
 const function setMotionVelocity(sp: EngineSpring, arr: { number }, add: boolean, node: any?)
 	if #arr ~= sp.count then
@@ -623,13 +616,13 @@ const function newBase(kindType: number, count: number, ts: string, node: any): 
 end
 const function normalizeTweenInfo(info: any): any
 	if info == nil then
-		return DEFAULT_TWEEN_INFO
+		return DEFAULT_NORMALIZED_INFO
 	end
 	const rc = info.RepeatCount
 	return {
-		Time = sanitizeNum(info.Time, 0, DEFAULT_TWEEN_INFO.Time),
-		EasingStyle = info.EasingStyle or DEFAULT_TWEEN_INFO.EasingStyle,
-		EasingDirection = info.EasingDirection or DEFAULT_TWEEN_INFO.EasingDirection,
+		Time = sanitizeNum(info.Time, 0, DEFAULT_NORMALIZED_INFO.Time),
+		EasingStyle = info.EasingStyle or DEFAULT_NORMALIZED_INFO.EasingStyle,
+		EasingDirection = info.EasingDirection or DEFAULT_NORMALIZED_INFO.EasingDirection,
 		RepeatCount = if type(rc) ~= "number" or rc ~= rc then 0 elseif rc < 0 then -1 else math.floor(rc),
 		Reverses = info.Reverses == true,
 		DelayTime = sanitizeNum(info.DelayTime, 0, 0),
@@ -645,17 +638,23 @@ function Engine.setupSpring(s: EngineSpring, freq: number?, damp: number?, activ
 		activateSpring(s, node)
 	end
 end
-function Engine.setupTween(tw: EngineTween, tweenInfo: (TweenInfo | TweenConfig)?, activate: boolean?, node: any?)
+function Engine.setupTween(
+	tw: EngineTween,
+	tweenInfo: (TweenInfo | TweenConfig)?,
+	activate: boolean?,
+	node: any?,
+	level: number?
+)
 	const info = normalizeTweenInfo(tweenInfo)
 	const dly = math_max(info.DelayTime, 0)
 	tw.info, tw.ease, tw.elapsed, tw.startTime, tw.repeatsLeft, tw.reversing, tw.reducedMotion =
 		info,
-		resolveCurve(info.EasingStyle, info.EasingDirection),
+		resolveCurve(info.EasingStyle, info.EasingDirection, level or 3),
 		-dly,
 		dly,
 		info.RepeatCount,
 		false,
-		info.reducedMotion
+		if type(info) == "table" then info.reducedMotion else nil
 	if activate ~= false then
 		table.move(tw.value, 1, #tw.value, 1, tw.start)
 		activateTween(tw, node)
@@ -674,10 +673,16 @@ function Engine.newSpring(
 	Engine.setupSpring(s, freq, damp, false)
 	return s
 end
-function Engine.newTween(count: number, ts: string, node: any, tweenInfo: (TweenInfo | TweenConfig)?): EngineTween
+function Engine.newTween(
+	count: number,
+	ts: string,
+	node: any,
+	tweenInfo: (TweenInfo | TweenConfig)?,
+	level: number?
+): EngineTween
 	const tw = newBase(TYPE_TWEEN, count, ts, node)
 	tw.start = table.create(count, 0)
-	Engine.setupTween(tw, tweenInfo, false)
+	Engine.setupTween(tw, tweenInfo, false, nil, if level ~= nil then level + 1 else 4)
 	return tw
 end
 function Engine.snap(m: Motion, arr: { number })
@@ -818,6 +823,9 @@ const function stepTween(tw: EngineTween, dt: number): boolean
 			tw.elapsed, tw.startTime = elapsed, tw.startTime + full * cycleStride
 		end
 		if duration <= 0 then
+			if full == 0 and elapsed - dt >= -TIME_EPSILON then
+				return false
+			end
 			table.move(endSrc, 1, #endSrc, 1, tw.value)
 			return true
 		elseif elapsed < duration - TIME_EPSILON then
@@ -998,9 +1006,9 @@ end
 
 const NodeToMotion: { [Graph.Node<any>]: Motion }, PendingMotion: { [Graph.Node<any>]: PendingSpec } =
 	setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
-local initMotion: (any, any, string, PendingSpec, boolean, boolean?) -> Motion
+local initMotion: (any, any, string, PendingSpec, boolean, boolean?, number?) -> Motion
 
-const function packSpring(self: Graph.Node<any>, method: string, value: any): (EngineSpring?, any)
+const function packSpring(self: Graph.Node<any>, method: string, value: any, level: number): (EngineSpring?, any)
 	const sp = NodeToMotion[self]
 	if sp == nil or sp.type ~= TYPE_SPRING then
 		const p = PendingMotion[self]
@@ -1016,11 +1024,11 @@ const function packSpring(self: Graph.Node<any>, method: string, value: any): (E
 	const ts = typeof(val)
 	if ts ~= sp.typeString then
 		error(
-			`{if method == "impulse"
+			`Flux.spring: {if method == "impulse"
 				then `Cannot impulse a {sp.typeString} spring with`
 				elseif method == "setVelocity" then `Cannot set velocity of a {sp.typeString} spring to`
 				else `Cannot set a {sp.typeString} spring's current value to`} a {ts} value`,
-			3
+			level
 		)
 	elseif ts == "CFrame" and method ~= "setCurrent" then
 		packCFrameVelocity(tempArray, val, sp.value)
@@ -1041,7 +1049,7 @@ const function applyGoal(node: any, m: Motion, goal: any, force: boolean?)
 	Engine.setTarget(m, pack(tempArray, goal, m.typeString), force, node)
 end
 const function velOp(self: any, method: string, v: any, add: boolean)
-	const sp = packSpring(self, method, v)
+	const sp = packSpring(self, method, v, 4)
 	if sp ~= nil and not isReducedMotion(sp.reducedMotion) then
 		setMotionVelocity(sp, tempArray, add, self)
 	end
@@ -1061,29 +1069,21 @@ const function handlePendingGoal(self: any, goal: any, force: boolean?, clearCur
 	if goal ~= nil then
 		const ts = typeof(goal)
 		if #pack(tempArray, goal, ts) == 0 then
-			error(`Cannot animate a {ts} value`, 3)
+			error(`Flux.Motion: Cannot animate a {ts} value`, 3)
 		end
 		PendingMotion[self] = nil
-		initMotion(self, goal, ts, pending, true, force)
+		initMotion(self, goal, ts, pending, true, force, 4)
 	else
 		setNode(self, goal, force)
 	end
 	return true
 end
---[[
-Metatable attached to `Spring<T>` and `Tween<T>` motion nodes. Exposes retargeting and velocity methods (`set`,
-`update`, `impulse`, `setVelocity`, `setCurrent`, `snap`).
-
-[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
-
-@class Spring
-]]
+--- @ignore
 const MotionStateMetatable: { [string]: any } = table.clone(SignalMT)
 MotionStateMetatable.__index = MotionStateMetatable
 
 --[[
-Retargets the animation toward `value` from its current position (`motion(value)` does the same). If `value` is a node,
-it is read once.
+Retargets the animation toward `value` from its current position. If `value` is a node, it is read once.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/spring#reactive-targets)
 ]]
@@ -1095,7 +1095,7 @@ function MotionStateMetatable.set(self: any, value: any, force: boolean?): any
 		end
 		return goal
 	elseif typeof(goal) ~= m.typeString then
-		error(`Cannot retarget a {m.typeString} motion with a {typeof(goal)} value`, 2)
+		error(`Flux.Motion: Cannot retarget a {m.typeString} motion with a {typeof(goal)} value`, 2)
 	end
 	applyGoal(self, m, goal, force)
 	return goal
@@ -1103,15 +1103,16 @@ end
 
 --[[
 Retargets the animation relative to its current target (not its mid-flight value) by calling `fn(target)` untracked.
+When `fn` is omitted, notifies dependents of the current value.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 ]]
 function MotionStateMetatable.update<N>(self: N, fn: ((current: any) -> any)?): N
 	if fn == nil then
-		SignalMT.update(self)
+		setNode(self, (self :: any):peek(), true)
 		return self
 	elseif type(fn) ~= "function" then
-		error(`node:update expected a function or nil, got {typeof(fn)}`, 2)
+		error(`Flux.Motion: node:update expects a function or nil, got {typeof(fn)}`, 2)
 	end
 	const m = NodeToMotion[self]
 	if m == nil and PendingMotion[self] == nil then
@@ -1149,9 +1150,10 @@ function MotionStateMetatable.setVelocity<T>(self: Graph.Node<T>, velocity: T)
 end
 
 --[[
-Sets a spring's current animated value immediately without changing its target or velocity. Spring nodes only.
+Sets a spring's current animated value immediately without changing its target or velocity. Spring nodes only; ignored
+while reduced motion is active.
 
-[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
+[Open Documentation](https://flux.kohl.gg/guide/motion/spring#snap)
 ]]
 function MotionStateMetatable.setCurrent<T>(self: Graph.Node<T>, value: T)
 	const p = if NodeToMotion[self] == nil then PendingMotion[self] else nil
@@ -1162,13 +1164,13 @@ function MotionStateMetatable.setCurrent<T>(self: Graph.Node<T>, value: T)
 		end
 		const val = raw(value)
 		if val ~= nil and #pack(tempArray, val, typeof(val)) == 0 then
-			error(`Cannot animate a {typeof(val)} value`, 2)
+			error(`Flux.Motion: Cannot animate a {typeof(val)} value`, 2)
 		end
 		p.current = val
 		setNode(self, val)
 		return
 	end
-	const sp, val = packSpring(self, "setCurrent", value)
+	const sp, val = packSpring(self, "setCurrent", value, 3)
 	if sp == nil or isReducedMotion(sp.reducedMotion) then
 		return
 	elseif #tempArray ~= sp.count then
@@ -1213,7 +1215,7 @@ function MotionStateMetatable.snap<T>(self: any, value: T?): any
 		const ts = typeof(goal)
 		if ts ~= m.typeString then
 			error(
-				`Cannot snap a {m.typeString} {if m.type == TYPE_TWEEN then "tween" else "spring"} to a {ts} value`,
+				`Flux.Motion: Cannot snap a {m.typeString} {if m.type == TYPE_TWEEN then "tween" else "spring"} to a {ts} value`,
 				2
 			)
 		elseif m.kind == KIND_COLOR3 then
@@ -1260,14 +1262,22 @@ const function attachConfigEffects(stateNode: Graph.Node<any>, m: Motion, spec: 
 		end)
 	end
 end
-function initMotion(stateNode: any, goal: any, ts: string, spec: PendingSpec, publish: boolean, force: boolean?): Motion
+function initMotion(
+	stateNode: any,
+	goal: any,
+	ts: string,
+	spec: PendingSpec,
+	publish: boolean,
+	force: boolean?,
+	level: number?
+): Motion
 	const isSpring = spec.kind == TYPE_SPRING
 	const initA, initB =
 		raw(if isSpring then spec.frequency else spec.tweenInfo), if isSpring then raw(spec.damping) else nil
 	const goalArr = pack(tempArray, goal, ts)
 	const m = if isSpring
 		then Engine.newSpring(#goalArr, ts, nil, initA, initB, spec.reducedMotion)
-		else Engine.newTween(#goalArr, ts, nil, initA)
+		else Engine.newTween(#goalArr, ts, nil, initA, if level ~= nil then level + 1 else 5)
 	m.lastGoal, NodeToMotion[stateNode] = goal, m
 	if ts == "Color3" then
 		syncColorHdr(m, goal, false)
@@ -1313,7 +1323,7 @@ const function createMotion(target: any, spec: PendingSpec): any
 	const stateNode: any = setmetatable(Graph.signal(initialVal), MotionStateMetatable)
 	if #pack(tempArray, initialVal, ts) == 0 then
 		if ts ~= "nil" then
-			error(`Cannot animate a {ts} value`, 3)
+			error(`Flux.Motion: Cannot animate a {ts} value`, 3)
 		end
 		warn("[Flux] Animating a nil value; following the goal until an animatable value arrives")
 		PendingMotion[stateNode] = spec
@@ -1321,7 +1331,7 @@ const function createMotion(target: any, spec: PendingSpec): any
 			PendingMotion[stateNode] = nil
 		end)
 	else
-		initMotion(stateNode, initialVal, ts, spec, false, nil)
+		initMotion(stateNode, initialVal, ts, spec, false, nil, 4)
 	end
 	if Graph.getOwner() then
 		Graph.cleanup(stateNode)
@@ -1364,17 +1374,17 @@ const MotionModule = {
 	Advances active [`Flux.spring`](https://flux.kohl.gg/guide/motion/spring) and
 	[`Flux.tween`](https://flux.kohl.gg/guide/motion/tween) nodes (`Flux.Motion`).
 
-	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#full-engine-tests-in-ci)
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#virtual-time-with-flux-clock)
 	]]
 	Motion = table.freeze({
 		--[[
 		Advances every active [spring](https://flux.kohl.gg/guide/motion/spring) and
 		[tween](https://flux.kohl.gg/guide/motion/tween) by `dt` seconds (or the elapsed time since the previous step).
 		Springs step with a numerically stable analytical matrix across extreme damping ratios and time steps, and each
-		tween tracks its own relative elapsed time rather than a shared global clock epoch. Wired to `RunService`
+		tween tracks its own relative elapsed time instead of a shared global clock epoch. Wired to `RunService`
 		automatically in Roblox, so call this directly only in tests (`Flux.Motion.step(1 / 60)`).
 
-		[Open Documentation](https://flux.kohl.gg/guide/tips/testing#full-engine-tests-in-ci)
+		[Open Documentation](https://flux.kohl.gg/guide/tips/testing#virtual-time-with-flux-clock)
 		]]
 		step = Engine.step,
 	}),
@@ -1386,8 +1396,9 @@ const MotionModule = {
 Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that animates toward `target` using a numerically stable
 analytical harmonic oscillator across extreme damping ratios and time steps (`frequency` in Hz and `damping` ratio both
 default to `1` and may be reactive). Retargets preserve current velocity, and non-finite goal components are guarded
-against producing `NaN`. Pass `reducedMotion = false` to opt out of `Flags.reducedMotion` and
-`Responsive.reducedMotion`, or `true` to snap retargets immediately.
+against producing `NaN`. Optional `initialVelocity` seeds the starting velocity when reduced motion is off. Pass
+`reducedMotion = false` to opt out of `Flags.reducedMotion` and `Responsive.reducedMotion`, or `true` to snap retargets
+immediately.
 
 ```luau
 const size = Flux.spring(function() return if open() then 300 else 0 end, 4)
@@ -1413,10 +1424,12 @@ end
 
 --[[
 Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that eases toward `target` over a
-[`TweenInfo`](https://create.roblox.com/docs/reference/engine/datatypes/TweenInfo) or `TweenConfig` curve. Each tween
-tracks its own relative elapsed time instead of a shared global clock epoch. `DelayTime` (with non-finite or negative
-values sanitized to `0`) applies when starting from rest or between repeats; retargeting an active tween restarts
-immediately without waiting for `DelayTime`.
+[`TweenInfo`](https://create.roblox.com/docs/reference/engine/datatypes/TweenInfo) or `TweenConfig` curve (defaulting
+to `0.3`s `Cubic` `InOut`). Each tween tracks its own relative elapsed time instead of a shared global clock epoch.
+`DelayTime` (with non-finite or negative values sanitized to `0`) applies when starting from rest or between repeats;
+retargeting an active tween restarts immediately without waiting for `DelayTime`. Set `reducedMotion = false` in
+`TweenConfig` to opt out of `Flags.reducedMotion` and `Responsive.reducedMotion`, or `true` to snap retargets
+immediately.
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/tween#basic-usage)
 ]]

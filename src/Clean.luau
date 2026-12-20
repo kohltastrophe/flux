@@ -47,6 +47,27 @@ end
 
 const registry: { [any]: (obj: any) -> () } = setmetatable({}, { __mode = "k" })
 const TEARDOWN_KEYS = { "Destroy", "destroy", "Disconnect", "disconnect" }
+const NON_CLEANABLE_TYPES: { [string]: boolean } = {
+	Vector3 = true,
+	CFrame = true,
+	Color3 = true,
+	UDim2 = true,
+	UDim = true,
+	Vector2 = true,
+	Rect = true,
+	Font = true,
+	BrickColor = true,
+	NumberRange = true,
+	NumberSequence = true,
+	ColorSequence = true,
+	TweenInfo = true,
+	Ray = true,
+	Region3 = true,
+	PhysicalProperties = true,
+	Faces = true,
+	Axes = true,
+	Content = true,
+}
 const cleanSeen: { [any]: boolean } = {}
 
 const function teardownOf(obj: any): ((obj: any) -> ())?
@@ -59,8 +80,19 @@ const function teardownOf(obj: any): ((obj: any) -> ())?
 	return nil
 end
 const function findTeardown(obj: any, isTable: boolean): (((obj: any) -> ())?, boolean)
-	if getmetatable(obj) == nil then
+	if not isTable and NON_CLEANABLE_TYPES[typeof(obj)] then
+		return nil, true
+	end
+	const mt = getmetatable(obj)
+	if mt == nil then
 		return if isTable then teardownOf(obj) else nil, true
+	elseif type(mt) == "table" then
+		const idx = rawget(mt, "__index")
+		if idx == nil then
+			return if isTable then teardownOf(obj) else nil, true
+		elseif type(idx) == "table" and getmetatable(idx) == nil then
+			return teardownOf(obj), true
+		end
 	end
 	const ok, method = pcall(teardownOf, obj)
 	if ok then
@@ -104,19 +136,25 @@ const function protect(fn: (...any) -> ...any, ...: any)
 	end
 end
 local clean: (obj: any) -> ()
+const function iterClean(obj: any)
+	for k, item in obj do
+		if type(k) == "number" then
+			clean(item)
+		end
+	end
+end
 const function cleanArray(obj: any)
 	if not cleanSeen[obj] then
 		cleanSeen[obj] = true
-		const ok, err = pcall(function()
-			for k, item in obj do
-				if type(k) == "number" then
-					clean(item)
-				end
+		if getmetatable(obj) == nil then
+			iterClean(obj)
+			cleanSeen[obj] = nil
+		else
+			const ok, err = pcall(iterClean, obj)
+			cleanSeen[obj] = nil
+			if not ok then
+				error(err, 0)
 			end
-		end)
-		cleanSeen[obj] = nil
-		if not ok then
-			error(err, 0)
 		end
 	end
 end

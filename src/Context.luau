@@ -17,7 +17,8 @@ const Compat = require("./Compat")
 
 type ContextFrame = { parent: ContextFrame?, key: any, value: any, tokens: { [any]: any }? }
 
-type ContextSelf = { read __fluxContext: true }
+--- @ignore
+type ContextSelf<T> = { read __fluxContext: true, read default: T }
 
 --[[
 Dynamic-scoped context handle created by `Flux.context`. Read it via `:get()` and override it inside a subtree via
@@ -26,6 +27,11 @@ Dynamic-scoped context handle created by `Flux.context`. Read it via `:get()` an
 [Open Documentation](https://flux.kohl.gg/guide/concepts/context)
 ]]
 export type Context<T> = {
+	--[[
+	Default value returned by `:get()` when no `:provide()` call is active.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/context#creating-a-context)
+	]]
 	read default: T,
 	--- @ignore
 	read __fluxContext: true,
@@ -35,14 +41,14 @@ export type Context<T> = {
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/context#providing-and-reading)
 	]]
-	get: (self: ContextSelf) -> T,
+	read get: (self: ContextSelf<T>) -> T,
 	--[[
 	Runs `fn` with this context set to `value` for all code and reactive nodes created inside `fn`, then restores the
 	previous value.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/context#providing-and-reading)
 	]]
-	provide: <R...>(self: ContextSelf, value: T, fn: () -> R...) -> R...,
+	read provide: <R...>(self: ContextSelf<T>, value: T, fn: () -> R...) -> R...,
 }
 
 type ContextData<T> = { default: T }
@@ -107,7 +113,7 @@ previous value.
 ]]
 function Context.provide<T, R...>(self: ContextData<T>, value: T, fn: () -> R...): R...
 	if type(fn) ~= "function" then
-		error("Context:provide() expects a function as its second argument", 2)
+		error(`Context:provide() expects a function as its second argument, got {Compat.typeof(fn)}`, 2)
 	end
 	return runInContext({ parent = current(), key = self, value = value }, fn :: any)
 end
@@ -135,7 +141,7 @@ Captures the active context stack for a deferred callback so every call sees the
 ]]
 const function bindContext<A..., R...>(fn: (A...) -> R...): (A...) -> R...
 	if type(fn) ~= "function" then
-		error("Flux.bindContext expects a function", 2)
+		error(`Flux.bindContext expects a function, got {Compat.typeof(fn)}`, 2)
 	end
 	const ctx = current()
 	return function(...: A...): R...
@@ -155,6 +161,16 @@ return table.freeze({
 	_internal = table.freeze({
 		current = current,
 		setCurrent = setCurrent,
+		dispatchFrom = function(frame: ContextFrame?, key: any, arg: any): boolean
+			local cur = frame
+			while cur do
+				if cur.key == key and (cur.value :: (any) -> boolean)(arg) then
+					return true
+				end
+				cur = cur.parent
+			end
+			return false
+		end,
 		onChange = function(fn: (boolean) -> ())
 			changed = fn
 		end,

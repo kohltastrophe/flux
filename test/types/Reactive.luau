@@ -59,6 +59,17 @@ const _signalAsNode: Node<number> = _signal
 const _terseSig: Flux.State<number> = Flux(5)
 const _terse: number = _terseSig:set(6)
 const _terseAsNode: Node<any> = Flux(0)
+const _alwaysSig: Flux.State<number> = Flux.signal(0, false)
+const _alwaysComp: Node<number> = Flux.computed(function()
+	return _alwaysSig()
+end, false)
+const _alwaysGet, _alwaysSet = Flux.createSignal(0, false)
+const _alwaysMemo: () -> number = Flux.createMemo(function()
+	return _alwaysGet()
+end, false)
+const _alwaysSafe: Node<number> = Flux.safe(function()
+	return _alwaysSet(1)
+end, 0, false)
 const _derived: Node<string> = Flux.computed(function()
 	return name() .. "!"
 end)
@@ -74,6 +85,12 @@ const fastScope = Flux.scope(function()
 	end)
 end)
 fastScope:Destroy()
+const _asyncStale = Flux.async(
+	count,
+	function(id: number, _prev: string?, _refetching: unknown, isStale: () -> boolean): string
+		return if isStale() then "" else tostring(id)
+	end
+)
 const _hereFn = Flux.here()
 const _hereCheck: number? = _hereFn(function(): number
 	return 42
@@ -453,10 +470,82 @@ const _switchExternSub: Node<number?> = Flux.switch(enumItemSig)({
 	end,
 })
 
+-- Regression checks: default Node/State/Signal generics, OpMul scalar LHS, safe<T, F>, async NoInfer previous
+const _defaultNode: Flux.Node = count
+const _defaultState: Flux.State = Flux.signal(nil :: unknown)
+const _defaultSignal: Flux.Signal = Flux.signal(nil :: unknown)
+const _v2Sig = Flux.signal(Vector2.one)
+const _vecSig = Flux.signal(vector.one)
+const _opMulScalarV3: Vector3 = 2 * Flux.signal(Vector3.one)
+const _opMulNodeV3: Vector3 = count * Flux.signal(Vector3.one)
+const _opMulScalarV2: Vector2 = 2 * _v2Sig
+const _opMulNodeV2: Vector2 = count * _v2Sig
+const _opMulScalarVec: vector = 2 * _vecSig
+const _opMulNodeVec: vector = count * _vecSig
+const _safeUnionStatic: Flux.Node<number | string> = Flux.safe(function()
+	return count()
+end, "fallback")
+const _safeUnionFn: Flux.Node<number | string> = Flux.safe(function()
+	return count()
+end, function(_err, _reset)
+	return "fallback"
+end)
+const _asyncNoInfer: Flux.Async<number> = Flux.async(count, function(n: number, prev)
+	const _p: number? = prev
+	return n + 1
+end)
+const _hereType: Flux.Here = Flux.here()
+const _otherType: Flux.Otherwise = Flux.otherwise
+const _boolSwitchSig = Flux.signal(true)
+const _boolSwitchExhaustive: Node<string> = Flux.switch(_boolSwitchSig)({
+	[true] = function(): string
+		return "yes"
+	end,
+	[false] = function(): string
+		return "no"
+	end,
+})
+const _onDeferFalse: (prev: number?) -> number = Flux.on(count, function(v: number): number
+	return v + 1
+end, false)
+const _frozenTweenCfg: Flux.TweenConfig = table.freeze({
+	Time = 0.25,
+	EasingStyle = nil,
+	EasingDirection = nil,
+	RepeatCount = nil,
+	Reverses = nil,
+	DelayTime = 0.1,
+	reducedMotion = nil,
+})
+const _frozenRespCfg: Flux.ResponsivePartialConfig = table.freeze({
+	reference = nil,
+	mode = nil,
+	min = nil,
+	max = nil,
+	breakpoints = table.freeze({ phone = 500, tablet = 900 }),
+	viewport = nil,
+})
+
 return {
 	_fastVal,
+	_defaultNode,
+	_defaultState,
+	_defaultSignal,
+	_opMulScalarV3,
+	_opMulNodeV3,
+	_opMulScalarV2,
+	_opMulNodeV2,
+	_opMulScalarVec,
+	_opMulNodeVec,
+	_safeUnionStatic,
+	_safeUnionFn,
+	_asyncNoInfer,
 	_memoVal,
 	_terse,
+	_alwaysComp,
+	_alwaysMemo,
+	_alwaysSafe,
+	_asyncStale,
 	prevFast,
 	updatedCount,
 	updatedSet,
@@ -532,4 +621,10 @@ return {
 	_switchClosedUnion,
 	_switchExternSub,
 	_syncAsState,
+	_hereType,
+	_otherType,
+	_boolSwitchExhaustive,
+	_onDeferFalse,
+	_frozenTweenCfg,
+	_frozenRespCfg,
 }

@@ -16,6 +16,10 @@ const _badDynProp: Flux.Node<number> = Flux.property(box, dynProp) -- expect-err
 
 -- Flux.attr: reject invalid scalar inputs
 const _badAttrScalar = Flux.attr(123) -- expect-error: Flux.attr expects (name, value), map, or (instance, name)
+const _badAttrSignal = Flux.attr(Flux.signal(1)) -- expect-error: Flux.attr rejects Signal as attr map
+const _badAttrModel = Flux.attr(Flux.model(Flux.signal(1))) -- expect-error: Flux.attr rejects Model as attr map
+const _badAttrDir = Flux.attr(Flux.attr("Kind", "Btn")) -- expect-error: Flux.attr rejects Directive as attr map
+const _badPortalDir = Flux.portal(box, Flux.attr("Kind", "Btn")) -- expect-error: Flux.portal rejects Directive children
 
 -- Flux.tag: return type and invalid scalar / model value checks
 const _tag: string = Flux.tag(box, "Focused"):get() -- expect-error: Flux.tag(inst, name) returns Node<boolean>
@@ -60,9 +64,21 @@ const _plainRec: { foo: number } = { foo = 1 }
 const _badChildTypeRecord: Flux.Child = _plainRec -- expect-error: arbitrary record table is not a Child
 const _badChildTypeArr: Flux.Child = { 123 } -- expect-error: numeric array of numbers is not a Child
 const _badChildTypeModel: Flux.Child = Flux.model(Flux.signal("x")) -- expect-error: Model is not a Child
+const _badChildTypeScope: Flux.Child = Flux.scope(function() end) -- expect-error: Scope is not a Child
+const _badChildTypeSlot: Flux.Child = Flux.Clock.slot() -- expect-error: ClockSlot is not a Child
 
 -- Flux(...) call overloads
+const _badInstance = Flux(box) -- expect-error: an instance requires a property name
+const _badInstanceKey = Flux(box, "NotAProperty") -- expect-error: the shorthand requires a known property
+const _badProperty = Flux(box, 3) -- expect-error: property names must be strings
+const _badPropertyKey = Flux.property(box, 3) -- expect-error: property names must be strings
+const _missingKey = Flux.property(box, "NotAProperty") -- expect-error: reject unknown literal keys
+const _badParent = Flux.new("Frame")({ Parent = Flux.model(Flux.signal(box)) }) -- expect-error: parent writes may include nil
+const _badMirror: Flux.PropValue<Instance?> = Flux.model(Flux.signal(box)) -- expect-error: model cannot accept broader values
 const _badCallText: number = Flux(box, "Text"):get() -- expect-error: Flux(box, "Text") returns Node<string>
 const _badCallArity = Flux(box, "Text", "Text") -- expect-error: Flux(...) rejects 3 arguments
+const _badAttrAssign: number = Flux.attr(box, "Health"):get() -- expect-error: Flux.attr(inst, name) returns Node<unknown>, not any
+const _badPortalSel = Flux.portal(box, Flux.Find.Child("A")({})) -- expect-error: Flux.portal rejects Find Selection
+const _badPortalAction = Flux.portal(box, function(_inst: Instance) end) -- expect-error: Flux.portal rejects (Instance) -> () action
 
 return nil

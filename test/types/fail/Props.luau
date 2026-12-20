@@ -92,4 +92,44 @@ const _p3: { a: number, b: string, c: boolean, d: number? } = { a = 1, b = "x", 
 const _o1, _o2, _o3, _rest3 = Flux.split(_p3, _g1, _g2, _g3)
 const _leakedA: number? = _rest3.a -- expect-error: SplitRest omits keys claimed by g1/g2/g3
 
+-- Child validation, inline action class inference, and contravariant Directive<T> host checks
+const _badChildNum = Flux.new("Frame")({ 123 }) -- expect-error: numbers are not valid children
+const _badChildBool = Flux.new("Frame")({ true }) -- expect-error: booleans are not valid children
+const _badChildStr = Flux.new("Frame")({ "hello" }) -- expect-error: strings are not valid children
+const _badActionProp = Flux.new("Frame")({
+	function(frame)
+		const _wrong: string = frame.AbsoluteSize -- expect-error: inline action infers Frame (AbsoluteSize is Vector2)
+	end,
+})
+const _badRefSigClass = Flux.new("Frame")({ Flux.ref(Flux.signal(nil :: TextLabel?)) }) -- expect-error: State<TextLabel?> is incompatible with Frame
+const _badRefCbClass = Flux.new("Frame")({ Flux.ref(function(_l: TextLabel) end) }) -- expect-error: TextLabel ref callback is incompatible with Frame
+const _badRefUnannotated = Flux.new("Frame")({
+	Flux.ref(function(f) -- expect-error: AbsoluteSize on Frame is Vector2, not string
+		const _wrong: string = f.AbsoluteSize
+	end),
+})
+const _badChangedProp = Flux.new("Frame")({ Flux.changed("NotAProp", function() end) }) -- expect-error: NotAProp does not exist on Frame
+const _badChangedKeyNum = Flux.new("Frame")({ Flux.changed(123, function() end) }) -- expect-error: property name must be a string
+const _badChangedType = Flux.new("Frame")({ Flux.changed("AbsoluteSize", function(_v: string) end) }) -- expect-error: AbsoluteSize is Vector2, not string
+const _badChangedMapProp = Flux.new("Frame")({ Flux.changed({ NotAProp = function() end }) }) -- expect-error: NotAProp does not exist on Frame
+const _badChangedMapType = Flux.new("Frame")({ Flux.changed({ AbsoluteSize = function(_v: string) end }) }) -- expect-error: AbsoluteSize is Vector2, not string
+const _editBox = Instance.new("TextBox")
+Flux.edit(_editBox)({ Flux.changed("Text", function(_v: number) end) }) -- expect-error: TextBox.Text is string, not number
+Flux.edit(_editBox)({ Flux.ref(Flux.signal(nil :: TextLabel?)) }) -- expect-error: State<TextLabel?> is incompatible with TextBox
+
+-- Class name singleton validation (Flux.new, Flux.Find.*Class, Flux.Props, Flux.Listeners)
+const _badNewTypo = Flux.new("Fram") -- expect-error: typo class name rejected in Flux.new
+const _badNewAbstract = Flux.new("GuiObject") -- expect-error: abstract NotCreatable class rejected in Flux.new
+const _badNewService = Flux.new("Players") -- expect-error: Service class rejected in Flux.new
+const _badFindClass = Flux.Find.ChildClass("NotAClass") -- expect-error: unknown class name rejected in Flux.Find.ChildClass
+const _badPropsClass: Flux.Props<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Props
+const _badListenersClass: Flux.Listeners<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Listeners
+
+-- Flux.changed rejects methods, signals, and unreadable properties
+const _badChangedDestroy = Flux.new("Frame")({ Flux.changed("Destroy", function() end) }) -- expect-error: Destroy is a method, not a property
+const _badChangedSignal = Flux.new("Frame")({ Flux.changed("Changed", function() end) }) -- expect-error: Changed is an RBXScriptSignal
+const _badChangedUnreadable = Flux.new("Frame")({ Flux.changed("SourceAssetId", function() end) }) -- expect-error: SourceAssetId is unreadable
+const _badChangedMapDestroy = Flux.new("Frame")({ Flux.changed({ Destroy = function() end }) }) -- expect-error: map rejects Instance methods
+const _badChangedMapUnreadable = Flux.new("Frame")({ Flux.changed({ SourceAssetId = function() end }) }) -- expect-error: map rejects unreadable properties
+
 return nil

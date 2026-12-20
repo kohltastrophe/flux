@@ -41,7 +41,7 @@ const card = Flux.new "Frame" {
 
 	Flux.padding(12),
 	Flux.corner(8),
-	Flux.stroke({ Color = color, Thickness = 1 }),
+	Flux.stroke({ color = color, thickness = 1 }),
 	Flux.list({ direction = "y", gap = 8 }),
 
 	Flux.attr("Role", "Card"),
@@ -298,6 +298,22 @@ const unmount = Flux.mount(function()
 end)
 unmount()
 
+-- Regression checks: ReactiveLength, Insets -> padding, frozen layout configs, ListConfig enum align/justify, mount void, attr empty map
+const _lenSig: Flux.Signal<Flux.Length> = Flux.signal(8 :: Flux.Length)
+const _reactiveLen: Flux.ReactiveLength = _lenSig
+const _insets: Flux.Insets = { top = 4, bottom = UDim.new(0, 8), x = 12 }
+const _padFromInsets = Flux.padding(_insets)
+const _frozenListCfg: Flux.ListConfig = table.freeze({
+	direction = "y" :: Flux.Direction,
+	gap = _lenSig,
+	align = Enum.HorizontalAlignment.Center,
+	justify = Enum.UIFlexAlignment.SpaceBetween,
+} :: Flux.ListConfig)
+const _frozenList = Flux.list(_frozenListCfg)
+const _strokeOffset = Flux.stroke({ color = color, thickness = 1, offset = _lenSig })
+const _emptyAttr = Flux.attr({})
+const _voidMount: () -> () = Flux.mount(function() end)
+
 return {
 	card,
 	_absPos,
@@ -323,4 +339,10 @@ return {
 	_memoLabel,
 	_bg,
 	_sc,
+	_reactiveLen,
+	_padFromInsets,
+	_frozenList,
+	_strokeOffset,
+	_emptyAttr,
+	_voidMount,
 }

@@ -24,6 +24,8 @@ const SignalMT: any = gi.SignalMT
 const get, setValue, destroyNode = SignalMT.get, SignalMT.set, SignalMT.Destroy
 const isObserved, isLiveTracking, isObservedOrTracking, pruneWhenUnobserved, register =
 	gi.isObserved, gi.isLiveTracking, gi.isObservedOrTracking, gi.pruneWhenUnobserved, gi.register
+const rawSignal, rawSignalGet, wrapSignal, disposeRawSignal =
+	gi.rawSignal, gi.rawSignalGet, gi.wrapSignal, gi.disposeRawSignal
 
 type Meta = { [string]: any }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
@@ -83,9 +85,11 @@ const function readMetaTracker(meta: Meta, field: string): { [any]: any }
 end
 const function validatePos(pos: any, max: number): number
 	if type(pos) ~= "number" then
-		error(`Position must be a number, got {typeof(pos)}`, 3)
+		error(`Flux.Store: position must be a number, got {Compat.typeof(pos)}`, 3)
+	elseif max == 0 then
+		error(`Flux.Store: cannot access index {pos} of an empty array`, 3)
 	elseif pos ~= math.floor(pos) or pos < 1 or pos > max then
-		error(`Position {pos} out of range [1, {max}]`, 3)
+		error(`Flux.Store: position {pos} out of range [1, {max}]`, 3)
 	end
 	return pos
 end
@@ -129,7 +133,35 @@ const function linkIfProxied(rv: any, pp: any)
 		linkParent(proxyCache[rv], pp)
 	end
 end
-const function destroyProxy(proxy: any, visited: { [any]: boolean }?)
+local relinkFromRoots: (roots: { any }, targetRaw: any, targetProxy: any) -> boolean
+const function collectLiveRoots(startProxy: any): { any }
+	const roots: { any } = {}
+	const meta = getmetatable(startProxy) :: Meta?
+	if meta == nil then
+		return roots
+	end
+	const seen: { [any]: boolean }, stack: { any } = { [startProxy] = true }, { startProxy }
+	local top = 1
+	while top > 0 do
+		const p = stack[top]
+		stack[top], top = nil, top - 1
+		const cm = getmetatable(p) :: Meta?
+		if cm then
+			if cm.root then
+				table.insert(roots, p)
+			end
+			if cm.parents then
+				for pp in cm.parents do
+					if not seen[pp] then
+						seen[pp], top, stack[top + 1] = true, top + 1, pp
+					end
+				end
+			end
+		end
+	end
+	return roots
+end
+const function destroyProxy(proxy: any, visited: { [any]: boolean }?, liveRoots: { any }?)
 	const target, seen = proxyToRaw[proxy], visited or {}
 	if target == nil or seen[proxy] then
 		return
@@ -162,7 +194,10 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?)
 					cm.parents[proxy] = nil
 				end
 				if not isRootReachable(cp) then
-					destroyProxy(cp, seen)
+					const childRaw = proxyToRaw[cp]
+					if liveRoots == nil or childRaw == nil or not relinkFromRoots(liveRoots, childRaw, cp) then
+						destroyProxy(cp, seen, liveRoots)
+					end
 				end
 			end
 		end
@@ -174,7 +209,7 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?)
 	table.clear(meta.nodes)
 	if meta.absent ~= nil then
 		for _, n in meta.absent do
-			destroyNode(n)
+			disposeRawSignal(n)
 		end
 		table.clear(meta.absent)
 		meta.absent = nil
@@ -192,6 +227,17 @@ const function hookUnobservedPrune(meta: Meta, key: any, node: any)
 	pruneHooked[node] = pruneWhenUnobserved(node, function()
 		detachPrune(node)
 		if rawget(target, key) == nil and nodes[key] == node then
+			if rawget(node, "lazy") then
+				-- Lazy readers still depend on the raw signal. Retire only the
+				-- live wrapper so detaching an effect does not look like a write.
+				const raw = rawget(node, 1)
+				if not raw.destroys and not raw.hooks and not raw.owned then
+					const absent: { [any]: any } = meta.absent or setmetatable({}, WEAK_V) :: any
+					meta.absent, absent[key], nodes[key] = absent, raw, nil
+					rawset(node, 1, {})
+					return
+				end
+			end
 			pruneNode(nodes, key, node)
 		end
 	end)
@@ -232,18 +278,137 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 	end
 	return proxy
 end
+const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
+	local hasChildTable = false
+	for _, v in root do
+		if type(v) == "table" then
+			hasChildTable = true
+			break
+		end
+	end
+	if not hasChildTable then
+		return
+	end
+	seenDepth += 1
+	const parents = seenPool[seenDepth] or {}
+	seenPool[seenDepth] = parents
+	table.clear(parents)
+	const stopRaw = if rootProxied then root else proxyToRaw[pp]
+	parents[root] = stopRaw or root
+	const stack, path = { root }, {}
+	while #stack > 0 do
+		const current = table.remove(stack)
+		for _, value in current do
+			if type(value) ~= "table" then
+				continue
+			end
+			const child = proxyToRaw[value] or value
+			if not isPlainMutable(child) then
+				continue
+			end
+			const existing = proxyCache[child]
+			if existing ~= nil then
+				local ancestor: any = current
+				while ancestor ~= stopRaw and not proxyCache[ancestor] do
+					table.insert(path, ancestor)
+					ancestor = parents[ancestor]
+				end
+				local parent = if ancestor == stopRaw then pp else proxyCache[ancestor]
+				while #path > 0 do
+					parent = createProxy(table.remove(path), parent)
+				end
+				linkParent(existing, parent)
+			elseif not parents[child] then
+				parents[child] = current
+				table.insert(stack, child)
+			end
+		end
+	end
+	table.clear(parents)
+	seenDepth -= 1
+end
+const function linkAttached(rv: any, pp: any)
+	if type(rv) ~= "table" then
+		return
+	end
+	const cached = proxyCache[rv]
+	if cached ~= nil then
+		linkParent(cached, pp)
+	elseif isPlainMutable(rv) then
+		linkNestedProxies(rv, pp, false)
+	end
+end
+function relinkFromRoots(roots: { any }, targetRaw: any, targetProxy: any): boolean
+	if #roots == 0 then
+		return false
+	end
+	seenDepth += 1
+	const parents = seenPool[seenDepth] or {}
+	seenPool[seenDepth] = parents
+	local found = false
+	const path: { any } = {}
+	for _, rootProxy in roots do
+		const rootRaw = proxyToRaw[rootProxy]
+		if rootRaw == nil then
+			continue
+		end
+		table.clear(parents)
+		parents[rootRaw] = rootRaw
+		const stack: { any } = { rootRaw }
+		while #stack > 0 do
+			const current: any = table.remove(stack)
+			for _, value in current do
+				if type(value) ~= "table" then
+					continue
+				end
+				const child = proxyToRaw[value] or value
+				if not isPlainMutable(child) then
+					continue
+				end
+				if child == targetRaw then
+					local ancestor: any = current
+					while not proxyCache[ancestor] do
+						table.insert(path, ancestor)
+						ancestor = parents[ancestor]
+					end
+					local parent = proxyCache[ancestor]
+					while #path > 0 do
+						parent = createProxy(table.remove(path), parent)
+					end
+					linkParent(targetProxy, parent)
+					found = true
+					break
+				elseif not parents[child] then
+					parents[child] = current
+					table.insert(stack, child)
+				end
+			end
+			if found then
+				break
+			end
+		end
+		if found then
+			break
+		end
+	end
+	table.clear(parents)
+	seenDepth -= 1
+	return found
+end
 const function teardownDisplaced(
 	parentProxy: any,
 	target: { [any]: any },
 	displaced: any,
 	retained: { [any]: boolean }?
 )
+	-- New snapshot containers can hold proxies alongside raw rows.
+	displaced = toRaw(displaced)
 	const dp = if type(displaced) == "table" then proxyCache[displaced] else nil
 	if dp == nil or (retained ~= nil and retained[displaced]) then
 		return
 	elseif retained == nil then
 		for _, v in target do
-			if v == displaced then
+			if toRaw(v) == displaced then
 				return
 			end
 		end
@@ -258,7 +423,10 @@ const function teardownDisplaced(
 			cm.parents[parentProxy] = nil
 		end
 		if not isRootReachable(dp) then
-			destroyProxy(dp)
+			const roots = collectLiveRoots(parentProxy)
+			if not relinkFromRoots(roots, displaced, dp) then
+				destroyProxy(dp, nil, roots)
+			end
 		end
 	end
 end
@@ -270,7 +438,8 @@ const function setKeyValue(meta: Meta, key: any, value: any)
 		if absent == nil or value == nil or absent[key] == nil then
 			return
 		end
-		node, absent[key], nodes[key] = absent[key], nil, absent[key]
+		node, absent[key] = wrapSignal(absent[key]), nil
+		nodes[key] = node
 	end
 	setValue(node, value)
 	if value ~= nil or not isObservedOrTracking(node) then
@@ -285,9 +454,27 @@ end
 const function resyncIndices(meta: Meta, from: number, to: number, includeLen: boolean)
 	const nodes, absent, target = meta.nodes, meta.absent, meta.target
 	if next(nodes) ~= nil or (absent ~= nil and next(absent) ~= nil) then
-		for i = from, to do
-			if nodes[i] ~= nil or (absent ~= nil and absent[i] ~= nil) then
-				setKeyValue(meta, i, target[i])
+		if to - from > 32 then
+			for k in nodes do
+				if type(k) == "number" and k >= from and k <= to and k == math.floor(k) then
+					setKeyValue(meta, k, rawget(target, k))
+				end
+			end
+			if absent ~= nil then
+				for k in absent do
+					if type(k) == "number" and k >= from and k <= to and k == math.floor(k) then
+						const v = rawget(target, k)
+						if v ~= nil then
+							setKeyValue(meta, k, v)
+						end
+					end
+				end
+			end
+		else
+			for i = from, to do
+				if nodes[i] ~= nil or (absent ~= nil and absent[i] ~= nil) then
+					setKeyValue(meta, i, rawget(target, i))
+				end
 			end
 		end
 	end
@@ -296,7 +483,7 @@ end
 
 @native
 function index(proxy: any, key: any): any
-	if key == nil or key ~= key then
+	if key == nil or not rawequal(key, key) then
 		return nil
 	end
 	const meta: Meta = getmetatable(proxy)
@@ -308,16 +495,21 @@ function index(proxy: any, key: any): any
 			const absent = meta.absent
 			if value == nil and not isLiveTracking() then
 				const map: { [any]: any } = absent or setmetatable({}, WEAK_V) :: any
-				meta.absent, node = map, map[key] or newValue(nil)
-				map[key] = node
-				get(node)
+				const raw = map[key] or rawSignal(nil)
+				meta.absent, map[key] = map, raw
+				rawSignalGet(raw)
 				return nil
 			end
-			node = if absent ~= nil and absent[key] ~= nil then absent[key] else newValue(value)
-			if absent ~= nil then
-				absent[key] = nil
+			if absent ~= nil and absent[key] ~= nil then
+				node, absent[key] = wrapSignal(absent[key]), nil
+				rawset(node, "lazy", true)
+			else
+				node = newValue(value)
 			end
 			nodes[key] = node
+		end
+		if value == nil and gi.isTrackingMemo() then
+			rawset(node, "lazy", true)
 		end
 		if value == nil and pruneHooked[node] == nil and (isObserved(node) or isLiveTracking()) then
 			hookUnobservedPrune(meta, key, node)
@@ -341,7 +533,7 @@ function newindex(proxy: any, key: any, newVal: any)
 	const meta: Meta = getmetatable(proxy)
 	const target, isNewTable = meta.target, type(newVal) == "table"
 	const rawValue, oldValue = if isNewTable then proxyToRaw[newVal] or newVal else newVal, rawget(target, key)
-	if oldValue == rawValue or (oldValue ~= oldValue and rawValue ~= rawValue) then
+	if gi.sameValue(oldValue, rawValue) then
 		return
 	end
 	const checkLen = meta.lenTracker ~= nil
@@ -352,7 +544,7 @@ function newindex(proxy: any, key: any, newVal: any)
 	const oldLen = if checkLen then #target else 0
 	rawset(target, key, rawValue)
 	if isNewTable then
-		linkIfProxied(rawValue, proxy)
+		linkAttached(rawValue, proxy)
 	end
 	if type(oldValue) == "table" and oldValue ~= rawValue then
 		teardownDisplaced(proxy, target, oldValue)
@@ -381,8 +573,9 @@ Array mutation (`insert`, `remove`, `move`), snapshot diffing (`reconcile`), unw
 ]]
 const Store = {}
 --[[
-Tears down a store and all of its nested proxies. Disposes their per-key nodes via
-[`Flux.dispose`](https://flux.kohl.gg/api/Flux#dispose) and leaves the raw backing table intact.
+Tears down a store and any nested proxies not reachable from another live root, destroying their per-key nodes (also
+invoked by [`Flux.dispose`](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose)) and
+leaving the raw backing table intact.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/stores#destroying-a-store)
 ]]
@@ -423,7 +616,7 @@ Store.insert = (
 		end
 		const rv = toRaw(val)
 		table.insert(target, pos, rv)
-		linkIfProxied(rv, proxy)
+		linkAttached(rv, proxy)
 		resyncIndices(getmetatable(proxy), pos, math.max(#target, prevLen + 1), true)
 	end
 ) :: (<T>(proxy: { T }, value: T) -> ()) & (<T>(proxy: { T }, pos: number, value: T) -> ())
@@ -458,17 +651,58 @@ Moves the element at 1-based index `from` to `to` in one tracked step without te
 ]]
 function Store.move<T>(proxy: { T }, from: number, to: number)
 	const target = proxyToRaw[proxy]
-	if not target then
-		table.insert(proxy, to, table.remove(proxy, from) :: T)
-		return
-	end
-	const length = #target
+	const list = target or proxy
+	const length = #list
 	validatePos(from, length)
 	validatePos(to, length)
-	if from ~= to then
-		table.insert(target, to, table.remove(target, from))
+	if from == to then
+		return
+	end
+	table.insert(list, to, table.remove(list, from) :: T)
+	if target then
 		resyncIndices(getmetatable(proxy :: any), math.min(from, to), math.max(from, to), false)
 	end
+end
+
+const DISPLACED = table.freeze({})
+-- When live rows move, the old parent can be visited before the destination.
+const function deferRemoval(proxy: any, row: any, seen: { [any]: any }): boolean
+	const displaced = seen[DISPLACED]
+	row = toRaw(row)
+	if not displaced or not proxyCache[row] then
+		return false
+	end
+	const rows = displaced[proxy] or {}
+	displaced[proxy], rows[row] = rows, true
+	return true
+end
+
+const MAX_SCRATCH_KEYS = 512
+
+-- Reserve the snapshot's tables before any writes. A later row can be an
+-- earlier row's live proxy, including through an unobserved nested table.
+const function reserveSnapshot(snapshot: any, seen: { [any]: any }): number
+	seen[snapshot], seen[1] = snapshot, snapshot
+	local top, count = 1, 1
+	while top > 0 do
+		const current = seen[top]
+		seen[top] = nil
+		top -= 1
+		for _, value in current do
+			if type(value) == "table" then
+				const child = toRaw(value)
+				if not seen[child] and getmetatable(child) == nil then
+					if not seen[DISPLACED] and proxyCache[child] then
+						seen[DISPLACED] = {}
+					end
+					top += 1
+					count += 1
+					seen[child], seen[top] = child, child
+				end
+			end
+		end
+	end
+	return count
 end
 
 -- A shared target can only represent one incoming snapshot. Replace the
@@ -487,16 +721,23 @@ const function reconcileLeaf(
 	rk: string?,
 	seen: { [any]: any }
 ): boolean
-	const oldValue = rawget(target, key)
-	if oldValue == rawNew or (oldValue ~= oldValue and rawNew ~= rawNew) then
+	const rawOld = rawget(target, key)
+	const oldValue = toRaw(rawOld)
+	if gi.sameValue(oldValue, rawNew) then
+		if rawOld ~= oldValue then
+			rawset(target, key, oldValue)
+		end
 		return false
 	elseif canReuse(oldValue, rawNew, seen) and isPlainMutable(rawNew) then
+		if rawOld ~= oldValue then
+			rawset(target, key, oldValue)
+		end
 		reconcileTable(proxyCache[oldValue], oldValue, rawNew, rk, seen)
 		return false
 	end
 	rawset(target, key, rawNew)
 	if proxy ~= nil then
-		if type(oldValue) == "table" then
+		if type(oldValue) == "table" and not deferRemoval(proxy, oldValue, seen) then
 			teardownDisplaced(proxy, target, oldValue)
 		end
 		linkIfProxied(rawNew, proxy)
@@ -516,15 +757,19 @@ const function reconcilePrefixInPlace(
 	seen: { [any]: any }
 ): number
 	for i = 1, span do
-		const oldEl, rawNew = rawget(target, i), toRaw(rawget(newData, i))
+		const rawOld = rawget(target, i)
+		const oldEl, rawNew = toRaw(rawOld), toRaw(rawget(newData, i))
 		const sameRef = oldEl == rawNew
 		const canInPlace = not sameRef and canReuse(oldEl, rawNew, seen) and isPlainMutable(rawNew)
 		const ko = if type(oldEl) == "table" then rawget(oldEl, rk) else nil
 		if not sameRef and not (canInPlace and ko ~= nil and ko == rawget(rawNew, rk)) then
 			return i
 		end
+		if rawOld ~= oldEl then
+			rawset(target, i, oldEl)
+		end
 		if ko ~= nil then
-			const ks = if ko ~= ko then NAN_KEY else ko
+			const ks = if rawequal(ko, ko) then ko else NAN_KEY
 			if seenKeys[ks] then
 				return i
 			end
@@ -547,7 +792,7 @@ const function indexOldElements(
 	matched: { [any]: boolean }
 )
 	for i = 1, span do
-		const el = rawget(target, i)
+		const el = toRaw(rawget(target, i))
 		if i >= splitAt and el ~= nil then
 			oldElems[i] = el
 		end
@@ -557,7 +802,7 @@ const function indexOldElements(
 			end
 			const k = rawget(el, rk)
 			if k ~= nil then
-				oldByKey[if k ~= k then NAN_KEY else k] = el
+				oldByKey[if rawequal(k, k) then k else NAN_KEY] = el
 			end
 		end
 	end
@@ -570,7 +815,8 @@ const function teardownUnmatched(
 	span: number,
 	oldElems: { [number]: any },
 	matched: { [any]: boolean },
-	retained: { [any]: boolean }
+	retained: { [any]: boolean },
+	seen: { [any]: any }
 )
 	local hasRetained = false
 	for i = splitAt, span do
@@ -581,17 +827,30 @@ const function teardownUnmatched(
 		if proxy == nil then
 			destroyOrphan(el)
 			continue
+		elseif deferRemoval(proxy, el, seen) then
+			continue
 		end
 		if not hasRetained then
 			hasRetained = true
 			for _, v in target do
 				if type(v) == "table" then
-					retained[v] = true
+					retained[toRaw(v)] = true
 				end
 			end
 		end
 		teardownDisplaced(proxy, target, el, retained)
 	end
+end
+@native
+const function releaseKeyScratch(oversized: boolean)
+	const sc = keyScratchPool[keyScratchDepth]
+	if sc ~= nil then
+		clearScratch(sc)
+		if oversized then
+			keyScratchPool[keyScratchDepth] = nil
+		end
+	end
+	keyScratchDepth -= 1
 end
 @native
 const function reconcileArrayKeyed(
@@ -613,8 +872,7 @@ const function reconcileArrayKeyed(
 	local structural = false
 	const splitAt = if oldLen == newLen then reconcilePrefixInPlace(target, newData, rk, span, seenKeys, seen) else 1
 	if splitAt > span then
-		table.clear(seenKeys)
-		keyScratchDepth -= 1
+		releaseKeyScratch(span > MAX_SCRATCH_KEYS)
 		return span, false
 	end
 	indexOldElements(target, rk, splitAt, span, oldElems, oldByKey, matched)
@@ -625,7 +883,7 @@ const function reconcileArrayKeyed(
 			const k = rawget(rawNew, rk)
 			local reuse: any = nil
 			if k ~= nil then
-				const ks = if k ~= k then NAN_KEY else k
+				const ks = if rawequal(k, k) then k else NAN_KEY
 				if seenKeys[ks] then
 					warn(
 						`[Flux] Store.reconcile: duplicate key "{tostring(k)}" on field "{rk}"; keys must be unique or the duplicate aliases one element`
@@ -644,7 +902,9 @@ const function reconcileArrayKeyed(
 				end
 			end
 		end
-		if rawget(target, i) ~= placed then
+		const rawOld = rawget(target, i)
+		const oldVal = toRaw(rawOld)
+		if not gi.sameValue(oldVal, placed) then
 			structural = true
 			rawset(target, i, placed)
 			if proxy ~= nil then
@@ -653,11 +913,12 @@ const function reconcileArrayKeyed(
 				end
 				setKeyValue(meta :: Meta, i, placed)
 			end
+		elseif rawOld ~= placed then
+			rawset(target, i, placed)
 		end
 	end
-	teardownUnmatched(proxy, target, splitAt, span, oldElems, matched, retained)
-	clearScratch(sc)
-	keyScratchDepth -= 1
+	teardownUnmatched(proxy, target, splitAt, span, oldElems, matched, retained, seen)
+	releaseKeyScratch(span > MAX_SCRATCH_KEYS)
 	return span, structural
 end
 @native
@@ -681,8 +942,13 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 		end
 	end
 	for key, newVal in newData do
-		if not isArrayIdx(key, arrayLen) and rawget(target, key) ~= newVal then
-			structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
+		if not isArrayIdx(key, arrayLen) then
+			const rawOld = rawget(target, key)
+			if rawOld ~= newVal then
+				structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
+			elseif type(rawOld) == "table" and proxyToRaw[rawOld] ~= nil then
+				rawset(target, key, proxyToRaw[rawOld])
+			end
 		end
 	end
 	for key in target do
@@ -695,28 +961,156 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 		notifyTrackers(meta, lenTracker ~= nil and #target ~= oldLen)
 	end
 end
+-- A destination can be an unread list. Only materialize paths leading
+-- to existing proxies, so moving a row does not eagerly proxy its siblings.
+const function relinkRows(root: any, parents: { [any]: any })
+	if proxyCache[root] == nil then
+		return
+	end
+	table.clear(parents)
+	parents[root] = root
+	const stack, path = { root }, {}
+	while #stack > 0 do
+		const current = table.remove(stack)
+		for _, value in current do
+			const child = toRaw(value)
+			if not isPlainMutable(child) then
+				continue
+			end
+			if not parents[child] then
+				parents[child] = current
+				table.insert(stack, child)
+			end
+			const existing = proxyCache[child]
+			if existing then
+				local ancestor = current
+				while not proxyCache[ancestor] do
+					table.insert(path, ancestor)
+					ancestor = parents[ancestor]
+				end
+				local parent = proxyCache[ancestor]
+				while #path > 0 do
+					parent = createProxy(table.remove(path), parent)
+				end
+				linkParent(existing, parent)
+			end
+		end
+	end
+end
+const function tryShallowReconcile(proxy: any, target: { [any]: any }, snapshot: { [any]: any }): boolean
+	for key, newVal in snapshot do
+		if type(newVal) == "table" and toRaw(newVal) ~= toRaw(rawget(target, key)) then
+			return false
+		end
+	end
+	for key, oldVal in target do
+		if type(oldVal) == "table" and toRaw(rawget(snapshot, key)) ~= toRaw(oldVal) then
+			return false
+		end
+	end
+	const meta: Meta? = getmetatable(proxy) :: Meta?
+	const lenTracker = if meta ~= nil then meta.lenTracker else nil
+	const oldLen = if lenTracker ~= nil then #target else 0
+	local structural = false
+	for key, newVal in snapshot do
+		if type(newVal) == "table" then
+			const rawOld = rawget(target, key)
+			const rawTable = toRaw(rawOld)
+			if rawOld ~= rawTable then
+				rawset(target, key, rawTable)
+			end
+		else
+			const oldVal = rawget(target, key)
+			if not gi.sameValue(oldVal, newVal) then
+				structural = true
+				rawset(target, key, newVal)
+				if meta ~= nil then
+					setKeyValue(meta, key, newVal)
+				end
+			end
+		end
+	end
+	for key in target do
+		if rawget(snapshot, key) == nil then
+			structural = true
+			rawset(target, key, nil)
+			if meta ~= nil then
+				setKeyValue(meta, key, nil)
+			end
+		end
+	end
+	if structural and meta ~= nil then
+		notifyTrackers(meta, lenTracker ~= nil and #target ~= oldLen)
+	end
+	return true
+end
+const function reconcileSnapshot(proxy: any, target: any, snapshot: any, key: string?, seen: { [any]: any }): number
+	if snapshot == target then
+		return 0
+	end
+	if tryShallowReconcile(proxy, target, snapshot) then
+		return 0
+	end
+	const reserved = reserveSnapshot(snapshot, seen)
+	seen[target] = nil
+	reconcileTable(proxy, target, snapshot, key, seen)
+	const displaced = seen[DISPLACED]
+	if displaced then
+		relinkRows(target, seen)
+		if next(displaced) then
+			for parent, rows in displaced do
+				const raw = proxyToRaw[parent]
+				if raw then
+					const retained = {}
+					for _, value in raw do
+						if type(value) == "table" then
+							retained[toRaw(value)] = true
+						end
+					end
+					for row in rows do
+						teardownDisplaced(parent, raw, row, retained)
+					end
+				end
+			end
+		end
+	end
+	return reserved
+end
 --[[
 Diffs `newData` into `proxy` in place so only changed leaf nodes fire and unchanged nested proxies stay intact. Pass
-`key` to match array elements by `element[key]` instead of array index.
+`key` to match array elements by `element[key]` instead of array index. Returns `proxy`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/stores#reconciling-snapshots)
 ]]
 function Store.reconcile<T>(proxy: T & {}, newData: T, key: string?): T
 	const target = proxyToRaw[proxy]
-	assert(target ~= nil, "Store.reconcile expects a store proxy")
-	assert(type(newData) == "table", "Store.reconcile newData must be a table")
+	if target == nil then
+		error("Store.reconcile expects a store proxy", 2)
+	end
+	if type(newData) ~= "table" then
+		error(`Store.reconcile newData must be a table, got {Compat.typeof(newData)}`, 2)
+	end
 	seenDepth += 1
 	const seen, prevKeyDepth = seenPool[seenDepth] or {}, keyScratchDepth
 	seenPool[seenDepth] = seen
-	const ok, err = (pcall :: (...any) -> (boolean, any))(reconcileTable, proxy, target, toRaw(newData), key, seen)
+	const ok, resOrErr = (pcall :: (...any) -> (boolean, any))(
+		reconcileSnapshot,
+		proxy,
+		target,
+		toRaw(newData),
+		key,
+		seen
+	)
 	while keyScratchDepth > prevKeyDepth do
-		clearScratch(keyScratchPool[keyScratchDepth])
-		keyScratchDepth -= 1
+		releaseKeyScratch(true)
 	end
 	table.clear(seen)
+	if not ok or (type(resOrErr) == "number" and resOrErr > MAX_SCRATCH_KEYS) then
+		seenPool[seenDepth] = nil
+	end
 	seenDepth -= 1
 	if not ok then
-		error(err, 0)
+		error(resOrErr, 0)
 	end
 	return proxy
 end
@@ -724,8 +1118,9 @@ return table.freeze({
 	Store = table.freeze(Store),
 	--[[
 	Wraps a plain table in a deep reactive proxy that tracks each read key, nested table, and array length
-	independently. Values that already have a metatable (such as Flux nodes or class instances) stay untouched, and
-	dormant or lazy computed reads of absent keys do not re-run on writes to unrelated keys.
+	independently. Nested tables that are frozen or already have a metatable (such as Flux nodes or class instances) stay
+	untouched; passing a frozen root table throws. Dormant or lazy computed reads of absent keys do not re-run on writes
+	to unrelated keys.
 
 	```luau
 	const state = Flux.store({ player = { hp = 100 } })
@@ -736,7 +1131,18 @@ return table.freeze({
 	]]
 	new = function<T>(initialState: T & {} & _Type.PlainTable<T>): T
 		const state: any = initialState
-		assert(type(state) == "table", "Store initialState must be a table")
-		return createProxy(proxyToRaw[state] or state)
+		if type(state) ~= "table" then
+			error(`Store initialState must be a table, got {Compat.typeof(state)}`, 2)
+		end
+		const raw = proxyToRaw[state] or state
+		if table.isfrozen(raw) then
+			error("Store initialState cannot be a frozen table", 2)
+		end
+		const existed = proxyCache[raw] ~= nil
+		const proxy = createProxy(raw)
+		if not existed and isPlainMutable(raw) then
+			linkNestedProxies(raw, proxy, true)
+		end
+		return proxy
 	end,
 })

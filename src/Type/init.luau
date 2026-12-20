@@ -1,7 +1,7 @@
 --!strict
 --[[
-Type-level machinery for property tables and component props (`Props`, `Merge`, `Child`, `Children`, `Portal`,
-`DefaultProp`).
+Type-level machinery for property tables and component props (`Props`, `Listeners`, `Child`, `Children`, `Portal`,
+`PortalChild`, `Selection`, `Directive`, `Model`, `PropValue`).
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
 ]]
@@ -29,19 +29,23 @@ or portal removal.
 export type Portal = setmetatable<{ read __fluxPortal: true }, {}>
 
 --[[
-Result type returned by `Flux.Find` selectors when placed as children inside `Flux.edit`.
+Result type returned by `Flux.Find` selectors when placed as children inside `Flux.new` or `Flux.edit`.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 ]]
 export type Selection = setmetatable<{ read __fluxSelection: true }, {}>
 
+--- @ignore
+type DirectiveToken = { read __fluxDirective: true }
+
 --[[
 Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean` for placement in
-a `Flux.new` or `Flux.edit` table.
+a `Flux.new` or `Flux.edit` table. Parameterized contravariantly by host type `T` (`Flux.Directive` defaults to
+`Instance`, matching any host; `Flux.Directive<Frame>` checks compatibility against `Frame`).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
 ]]
-export type Directive = setmetatable<{ read __fluxDirective: true }, {}>
+export type Directive<T = Instance> = (host: T, __fluxDirective: DirectiveToken) -> ()
 
 --[[
 Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and
@@ -49,10 +53,10 @@ Two-way binding descriptor returned by `Flux.model(signal)` for writable propert
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
-export type Model<T> = setmetatable<{ read __fluxModel: T, read __fluxProp: T }, {}>
+export type Model<T> = setmetatable<{ read __fluxModel: T, read __fluxProp: T, read __fluxWrite: (T) -> () }, {}>
 
 --- @ignore
-type PropSource<T> = setmetatable<{ read __fluxProp: T }, {}>
+type PropSource<T> = setmetatable<{ read __fluxProp: T, read __fluxWrite: ((T) -> ())? }, {}>
 
 --[[
 Value accepted by a writable instance property in `Flux.new` / `Flux.edit` tables: either a `Reactive<T>` value or a
@@ -92,13 +96,16 @@ Component schema marker returned by `Flux.prop(default)` that makes the key opti
 `Flux.split`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
+
+@within Flux
+@private
 ]]
 export type DefaultProp<T> = { read __fluxDefault: T }
 
 --[[
 Anything a property table accepts at a numeric index: a child Instance, a node yielding children, a portal, a
-directive (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), an init action run with the instance, or
-a nested property table flattened into its parent.
+directive (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), a `Flux.Find` selection, an init action
+run with the instance, or a nested property table flattened into its parent.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#creating-hierarchies-children)
 ]]
@@ -106,7 +113,7 @@ export type Child =
 	Instance
 	| Graph.Node<unknown>
 	| Portal
-	| Directive
+	| Directive<never>
 	| Selection
 	| ((instance: Instance) -> ())
 	| { read [number]: Child? }
@@ -116,7 +123,16 @@ Array of `Child` entries accepted in component props or instance construction ta
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#accepting-children)
 ]]
-export type Children = { Child }
+export type Children = { read [number]: Child? }
+
+--[[
+Value accepted as `children` by `Flux.portal`: an `Instance`, reactive node, nested `Portal`, reactive getter `() -> unknown`,
+or nested array of portal children. Excludes `Directive`, `Selection`, and `(Instance) -> ()` actions, which only apply to
+`Flux.new` and `Flux.edit` tables.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal)
+]]
+export type PortalChild = Instance | Graph.Node<unknown> | Portal | (() -> unknown) | { read [number]: PortalChild? }
 
 --- @ignore
 type function isAbsent(g: type): boolean
@@ -428,7 +444,12 @@ export type function Properties(instance: type?)
 	const connectKey = types.singleton("Connect")
 	const propKey = types.singleton("__fluxProp")
 	const emptyMt = types.newtable()
-	const result = types.newtable(nil, { index = types.number, readresult = types.any, writeresult = types.any })
+	const refType = if instance then instance else RobloxInstance
+	const dirFn = types.newfunction({ head = { refType, DirectiveToken } }, {})
+	const childTable = types.intersectionof(types.newtable(), types.negationof(types.string))
+	const childLeaf =
+		types.optional(types.unionof(RobloxInstance, dirFn, types.newfunction({ head = { refType } }, {}), childTable))
+	const result = types.newtable(nil, { index = types.number, readresult = childLeaf, writeresult = childLeaf })
 	const derivedCache: { [type]: boolean } = {}
 	const function isExternDerived(sub: type?, base: type): boolean
 		if sub == nil or not sub:is("extern") then
@@ -491,6 +512,8 @@ export type function Properties(instance: type?)
 		end
 		const p = types.newtable()
 		p:setreadproperty(propKey, wt)
+		-- Only models accept writes. A narrow signal cannot mirror every value of a wider property.
+		p:setreadproperty(types.singleton("__fluxWrite"), types.optional(types.newfunction({ head = { wt } }, {})))
 		p:setmetatable(emptyMt)
 		const out = types.optional(types.unionof(wt, types.newfunction({}, { head = { wt } }), p))
 		propValCache[wt] = out
@@ -681,16 +704,30 @@ end
 --- @within Flux
 --- @private
 export type function PropertyType(instance: type, key: type)
-	const name = if key:is("singleton") then key:value() else nil
-	if name == nil or name == true or name == false then
-		return types.unknown
-	end
-	const nameStr = name :: string
 	const connectKey = types.singleton("Connect")
-	return resolveWalk(instance, function(cur)
-		const v = readProp(cur, key, nameStr)
-		return if v == nil then nil elseif readProp(v, connectKey, "Connect") ~= nil then types.unknown else v
-	end, true)
+	const function lookupOne(k: type): type
+		const name = if k:is("singleton") then k:value() else nil
+		if name == nil or name == true or name == false then
+			return types.unknown
+		end
+		const nameStr = name :: string
+		return resolveWalk(instance, function(cur)
+			const v = readProp(cur, k, nameStr)
+			return if v == nil then nil elseif readProp(v, connectKey, "Connect") ~= nil then types.unknown else v
+		end, true)
+	end
+	if key:is("union") then
+		const parts: { type } = {}
+		for _, part in key:components() do
+			const t = lookupOne(part)
+			if t:is("unknown") then
+				return types.unknown
+			end
+			table.insert(parts, t)
+		end
+		return combineList(parts, false)
+	end
+	return lookupOne(key)
 end
 --- @within Flux
 --- @private
@@ -718,12 +755,14 @@ type function pickTarget(target: type, resolved: type): type
 		if name ~= nil and name ~= true and name ~= false then
 			return resolved
 		end
+	elseif target:is("string") then
+		return RobloxInstance
 	end
 	return target
 end
 --- @within Flux
 --- @private
-export type ResolvePropsTarget<T> = pickTarget<T, index<Editable & { [string]: Instance }, asClassKey<T>>>
+export type ResolvePropsTarget<T> = pickTarget<T, index<Editable, asClassKey<T>>>
 --- @ignore
 type function filterUnion(t: type, dropFalse: boolean): type
 	const function drop(p: type): boolean
@@ -744,18 +783,15 @@ type function filterUnion(t: type, dropFalse: boolean): type
 end
 --- @ignore
 type function mergeAll(list: { type }, mode: number): type
-	const MODE_TABLES = 2
 	const result = types.newtable()
 	for _, s in list do
 		mergeIntoTarget(result, s, false, mode)
 	end
-	if mode == MODE_TABLES and result:indexer() == nil then
-		result:setindexer(types.number, types.any)
-	end
 	return result
 end
+--- @within Flux
 --- @private
-export type function Merge(base: type, extra: type)
+export type function MergeType(base: type, extra: type)
 	const MODE_MERGE = 0
 	return mergeAll({ base, extra }, MODE_MERGE)
 end
@@ -787,8 +823,8 @@ export type function CloneProps(t: type): type
 	return if t:is("nil") then types.newtable() elseif canBeNil(t) then Partial(t) else t
 end
 
---- @private
-export type function Partial(t: type): type
+--- @ignore
+type function Partial(t: type): type
 	if t:is("nil") then
 		return t
 	elseif t:is("union") then
@@ -1096,8 +1132,9 @@ export type function ListenerMap(instance: type, keys: type)
 	end
 	return map
 end
---- @ignore
-export type Listeners<T> = ListenerMap<T, PropKeys<T>>
+--- @within Flux
+--- @private
+export type ListenerTable<T> = ListenerMap<T, PropKeys<T>>
 --- @within Flux
 --- @private
 export type function FluxCall1(obj: type): type
@@ -1157,23 +1194,6 @@ type function isInstance(t: type): boolean
 end
 --- @within Flux
 --- @private
-export type function FluxCallReturn(obj: type, second: type): type
-	if second:is("nil") or second:is("unknown") or second:is("never") then
-		return FluxCall1(obj)
-	end
-	const arg2 = if second:is("union") then filterUnion(second, false) else second
-	if arg2:is("never") or arg2:is("nil") then
-		return FluxCall1(obj)
-	elseif hasConnect(obj) then
-		return types.unionof(SignalPayload(obj), arg2)
-	elseif isInstance(obj) then
-		return PropertyType(obj, arg2)
-	end
-	return types.unknown
-end
-
---- @within Flux
---- @private
 export type function FluxPlainValue(obj: type): type
 	if obj:is("any") or obj:is("unknown") or obj:is("function") or isInstance(obj) or hasConnect(obj) then
 		return types.never
@@ -1207,16 +1227,151 @@ end
 --- @within Flux
 --- @private
 export type function PlainTable(obj: type): type
-	if obj:is("table") and obj:readproperty(types.singleton("__fluxProp")) ~= nil then
+	const brands = {
+		"__fluxScope",
+		"__fluxContext",
+		"__fluxAsync",
+		"__fluxSlot",
+		"__fluxSelector",
+		"__fluxPortal",
+		"__fluxSelection",
+		"__fluxOwner",
+		"__fluxOtherwise",
+		"__fluxProp",
+		"__fluxState",
+		"__fluxSync",
+		"__fluxSpring",
+		"__fluxTween",
+		"__fluxModel",
+	}
+	const function isRejectedTable(t: type): boolean
+		if not t:is("table") then
+			return false
+		elseif t:metatable() ~= nil then
+			return true
+		end
+		for _, brand in brands do
+			if t:readproperty(types.singleton(brand)) ~= nil then
+				return true
+			end
+		end
+		local hasProp, hasWritable = false, false
+		for _, prop in t:properties() do
+			hasProp = true
+			if prop.write ~= nil then
+				hasWritable = true
+				break
+			end
+		end
+		if hasProp and not hasWritable then
+			return true
+		end
+		const idx = t:indexer()
+		if idx ~= nil and idx.readresult ~= nil and idx.writeresult == nil then
+			return true
+		end
+		return false
+	end
+	if isRejectedTable(obj) then
 		return types.never
 	elseif obj:is("union") or obj:is("intersection") then
 		for _, part in obj:components() do
-			if part:is("table") and part:readproperty(types.singleton("__fluxProp")) ~= nil then
+			if isRejectedTable(part) then
 				return types.never
 			end
 		end
 	end
 	return types.unknown
+end
+--- @ignore
+type function isInstanceNonProp(key: type, name: string): boolean
+	const un = Unreadable:readproperty(key)
+	if un ~= nil and un:is("singleton") and un:value() == true then
+		return true
+	end
+	local cur: type? = RobloxInstance
+	while cur and cur:is("extern") do
+		const m = readProp(cur, key, name)
+		if m ~= nil then
+			return m:is("function") or (m:is("intersection") and isFunctionType(m)) or hasConnect(m)
+		end
+		cur = cur:readparent()
+	end
+	return false
+end
+--- @within Flux
+--- @private
+export type function ChangedPropHost(key: type, listener: type)
+	if not key:issubtypeof(types.string) then
+		return types.never
+	end
+	const host = types.newtable()
+	if key:is("singleton") then
+		const name = key:value()
+		if name == nil or name == true or name == false or isInstanceNonProp(key, name :: string) then
+			return types.never
+		end
+		const head = if listener:is("function") then listener:parameters().head else nil
+		host:setreadproperty(key, if head and head[1] then head[1] else types.unknown)
+	end
+	return host
+end
+--- @within Flux
+--- @private
+export type function ChangedMapHost(listeners: type)
+	const host = types.newtable()
+	if listeners:is("table") then
+		for k, prop in listeners:properties() do
+			const name = if k:is("singleton") then k:value() else nil
+			if name ~= nil and name ~= true and name ~= false and isInstanceNonProp(k, name :: string) then
+				return types.never
+			end
+			local fn: type? = prop.read
+			if fn and fn:is("union") then
+				for _, part in fn:components() do
+					if part:is("function") then
+						fn = part
+						break
+					end
+				end
+			end
+			if fn and fn:is("function") then
+				const head = fn:parameters().head
+				host:setreadproperty(k, if head and head[1] then head[1] else types.unknown)
+			else
+				host:setreadproperty(k, types.unknown)
+			end
+		end
+	end
+	return host
+end
+--- @within Flux
+--- @private
+export type function CheckOnDeps(deps: type): type
+	if deps:is("table") then
+		if deps:readproperty(types.singleton("get")) and deps:readproperty(types.singleton("peek")) then
+			return types.unknown
+		end
+		for _ in deps:properties() do
+			return types.never
+		end
+		const idx = deps:indexer()
+		if idx and not idx.index:is("number") then
+			return types.never
+		end
+	elseif deps:is("union") then
+		for _, part in deps:components() do
+			if CheckOnDeps(part):is("never") then
+				return types.never
+			end
+		end
+	end
+	return types.unknown
+end
+--- @within Flux
+--- @private
+export type function PropertyArgument(key: type, keys: type): type
+	return if key:is("string") or key:issubtypeof(keys) then types.unknown else types.never
 end
 
 return nil

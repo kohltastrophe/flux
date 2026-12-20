@@ -11,6 +11,8 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -48,11 +50,29 @@ const _okStyle = { BackgroundTransparency = 1, BorderSizePixel = 0 }
 const _okStyleNew: Frame = Flux.new("Frame")(_okTypedStyle)
 const _okNestedNew: Frame = Flux.new("Frame")({ _okStyle, table.freeze({ Name = "Frozen" }) })
 const _okStyleEdit: TextBox = Flux.edit(box)({ _okStyle })
+const maybe = Flux.signal(nil :: number?)
+maybe:set(nil)
+const _next: Flux.State<number?> = maybe:update(function(n: number?) return (n or 0) + 1 end)
+const function increment(n: number): number return n + 1 end
+const callback, setCallback = Flux.createSignal(increment)
+setCallback(increment)
+const _result: number = callback()(1)
+const coins = Flux.Sync("Coins", 0)
+coins:set(1)
+const _updated: Flux.SyncSignal<number> = coins:update(increment)
+const _okChanged = Flux.changed("Text", function(_v: string) end)
+const _okStore = Flux.store({ hp = 100 })
+const makeButton = Flux.new("TextButton")
+const _first: TextButton = makeButton({ Text = "First" })
+const _second: TextButton = makeButton({ Text = "Second" })
 
 const _acNew = Flux.new("")
 const _acFind = Flux.Find.ChildClass("")
 const _acProp = Flux.property(box, "")
 const _acTable = Flux.new("TextButton")({
+\t
+})
+const _acReused = makeButton({
 	
 })
 const _acEdit = Flux.edit(box)({
@@ -112,7 +132,6 @@ class LspClient:
 			["luau-lsp", "lsp", f"--definitions={DEFS}", "--flag:LuauSolverV2=true"],
 			stdin=subprocess.PIPE,
 			stdout=subprocess.PIPE,
-			stderr=subprocess.PIPE,
 			cwd=ROOT,
 		)
 		self._id = 0
@@ -124,7 +143,7 @@ class LspClient:
 		self.proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
 		self.proc.stdin.flush()
 
-	def request(self, method: str, params: dict) -> dict:
+	def request(self, method: str, params: dict | None) -> dict:
 		assert self.proc.stdout is not None
 		self._id += 1
 		req_id = self._id
@@ -141,14 +160,26 @@ class LspClient:
 			if data.get("method") == "textDocument/publishDiagnostics":
 				self.diags[data["params"]["uri"]] = data["params"]["diagnostics"]
 			if data.get("id") == req_id:
+				if "error" in data:
+					raise RuntimeError(f"{method} failed: {data['error']}")
 				return data
 
 	def close(self) -> None:
-		self.proc.terminate()
+		if self.proc.poll() is not None:
+			return
+		# Bound both the shutdown response and the wait for process exit.
+		deadline = threading.Timer(10, self.proc.kill)
+		deadline.start()
 		try:
-			self.proc.wait(timeout=5)
-		except subprocess.TimeoutExpired:
-			self.proc.kill()
+			self.request("shutdown", None)
+			self.send({"jsonrpc": "2.0", "method": "exit"})
+			if self.proc.wait() != 0:
+				raise RuntimeError("luau-lsp failed to shut down cleanly")
+		finally:
+			deadline.cancel()
+			if self.proc.poll() is None:
+				self.proc.kill()
+				self.proc.wait()
 
 
 def complete_timed(client: LspClient, uri: str, line: int, col: int) -> tuple[list[dict], float]:
@@ -175,15 +206,23 @@ def pull_diagnostics(client: LspClient, uri: str) -> list[dict]:
 	return client.diags.get(uri, [])
 
 
-def run_bench(runs: int) -> int:
+def run_bench(runs: int, reuse: bool = False) -> int:
 	if not DEFS.exists():
 		print(f"FAIL: missing {DEFS} (run `python3 tools/sert.py fetch`)", file=sys.stderr)
 		return 1
 
 	for rows in (4, 12):
 		code = make_stress_code(rows)
+		if reuse:
+			declarations = []
+			for cls in ("Frame", "TextLabel", "TextButton"):
+				constructor = f'Flux.new "{cls}"'
+				declarations.append(f"const make{cls} = {constructor}")
+				code = code.replace(constructor, f"make{cls}")
+			code = code.replace("const _ui =", "\n".join(declarations) + "\nconst _ui =")
 		lines = code.splitlines()
-		idx_btn = next(i for i, l in enumerate(lines) if 'Flux.new "TextButton" {' in l and lines[i + 1].strip() == "") + 1
+		button = "makeTextButton {" if reuse else 'Flux.new "TextButton" {'
+		idx_btn = next(i for i, line in enumerate(lines) if line.strip() == button and not lines[i + 1].strip()) + 1
 		calls = rows * 3 + 6
 		client = LspClient()
 		try:
@@ -207,6 +246,8 @@ def run_bench(runs: int) -> int:
 			)
 			items, cold_ms = complete_timed(client, uri, idx_btn, 3)
 			fields = {it["label"] for it in items if it.get("kind") in (5, 10)}
+			if not {"Text", "TextColor3", "Activated", "Size"} <= fields or "AbsoluteSize" in fields:
+				raise RuntimeError(f"Invalid TextButton completions in {calls}-call benchmark")
 			_, warm_ms = complete_timed(client, uri, idx_btn, 3)
 			prefixes = ["T", "Te", "Tex", "Text", "TextC", "TextCo", "TextCol"][: max(1, runs)]
 			keystroke_ms: list[float] = []
@@ -223,11 +264,13 @@ def run_bench(runs: int) -> int:
 						},
 					}
 				)
-				_, ms = complete_timed(client, uri, idx_btn, 3 + len(prefix))
+				edits, ms = complete_timed(client, uri, idx_btn, 3 + len(prefix))
+				if not any(item["label"] == "TextColor3" for item in edits):
+					raise RuntimeError(f"Lost TextColor3 completion after typing {prefix!r}")
 				keystroke_ms.append(ms)
 			med = statistics.median(keystroke_ms)
 			print(
-				f"bench ({calls:2d} calls, {len(fields)} fields): "
+				f"bench ({calls:2d} prop tables, {code.count('Flux.new ')} Flux.new expressions, {len(fields)} fields): "
 				f"cold={cold_ms:7.1f}ms | warm={warm_ms:5.1f}ms | "
 				f"keystroke median={med:6.1f}ms min={min(keystroke_ms):5.1f}ms max={max(keystroke_ms):5.1f}ms"
 			)
@@ -239,10 +282,13 @@ def run_bench(runs: int) -> int:
 def main() -> int:
 	parser = argparse.ArgumentParser(description="Flux luau-lsp autocomplete, hover, and latency check.")
 	parser.add_argument("--bench", action="store_true", help="Run repeatable keystroke latency benchmarks")
+	parser.add_argument("--reuse", action="store_true", help="Benchmark reused constructors with --bench")
 	parser.add_argument("--runs", type=int, default=5, help="Keystroke samples per benchmark tier (default: 5)")
 	args = parser.parse_args()
 	if args.bench:
-		return run_bench(args.runs)
+		return run_bench(args.runs, args.reuse)
+	if args.reuse:
+		parser.error("--reuse requires --bench")
 
 	if not DEFS.exists():
 		print(f"FAIL: missing {DEFS} (run `python3 tools/sert.py fetch`)", file=sys.stderr)
@@ -327,6 +373,11 @@ def main() -> int:
 			(
 				"Flux.new TextButton props",
 				'_acTable = Flux.new("TextButton")({',
+				{"Text", "Size", "Active", "Activated"},
+			),
+			(
+				"Reused TextButton constructor",
+				"_acReused = makeButton({",
 				{"Text", "Size", "Active", "Activated"},
 			),
 			(
@@ -435,6 +486,36 @@ def main() -> int:
 				("function Flux.property", "PropKeys<"),
 				("CheckPropKey", "Namespace."),
 			),
+			(
+				"State.set",
+				"maybe:",
+				("set", "Writes"),
+				("Namespace.",),
+			),
+			(
+				"SyncSignal.set",
+				"coins:",
+				("set", "replication"),
+				("Namespace.",),
+			),
+			(
+				"Flux.changed",
+				"_okChanged = Flux.",
+				("read attr:", "read tag:"),
+				("Namespace.",),
+			),
+			(
+				"Flux.attr",
+				"_okAttr: Flux.Node<unknown> = Flux.",
+				("instance: Instance", "read __fluxProp: unknown"),
+				("Node<any>", "__fluxProp: any", "Namespace."),
+			),
+			(
+				"Flux.store",
+				"_okStore = Flux.",
+				("store", "PlainTable"),
+				("Namespace.",),
+			),
 		]:
 			ln, col = pos_after(needle)
 			hover_resp = client.request(
@@ -466,8 +547,17 @@ def main() -> int:
 		for d in valid_diags:
 			failures.append(f"Unexpected diagnostic L{d['range']['start']['line'] + 1}: {d['message'][:200]}")
 
-		# 6b. Error readability probe: a wrong property value must produce a short error with no *CYCLE* dump
-		err_code = '--!strict\nconst Flux = require("../../src")\nconst _bad = Flux.new "Frame" { Size = "wrong" }\n'
+		# Require a local, readable diagnostic for each invalid write.
+		err_code = """--!strict
+const Flux = require("../../src")
+const _bad = Flux.new "Frame" { Size = "wrong" }
+const count = Flux.signal(0)
+count:set("wrong")
+const _get, write = Flux.createSignal(nil :: number?)
+write("wrong")
+const memo = Flux.createMemo(function() return count() end)
+const _badRead: string = memo()
+"""
 		err_uri = (ROOT / "test/types/_lsp_err_virtual.luau").as_uri()
 		client.send(
 			{
@@ -477,13 +567,13 @@ def main() -> int:
 			}
 		)
 		err_diags = pull_diagnostics(client, err_uri)
-		if not err_diags:
-			failures.append("Error readability probe expected a type error for Size = 'wrong'")
-		else:
-			err_msg = err_diags[0]["message"]
-			print(f"Size='wrong' error length: {len(err_msg)} chars")
-			if "*CYCLE*" in err_msg or len(err_msg) > 350:
-				failures.append(f"Size='wrong' error is bloated ({len(err_msg)} chars): {err_msg[:220]}")
+		error_lines = {d["range"]["start"]["line"] + 1 for d in err_diags if d.get("severity") == 1}
+		if error_lines != {3, 5, 7, 9}:
+			failures.append(f"Expected invalid property and reactive values on lines 3, 5, 7, 9, got {sorted(error_lines)}")
+		for diag in err_diags:
+			msg = diag["message"]
+			if "*CYCLE*" in msg or "too complex" in msg.lower() or len(msg) > 350:
+				failures.append(f"Unreadable diagnostic ({len(msg)} chars): {msg[:220]}")
 
 		# 7. 40+ call nested stress probe: verify zero "too complex" errors, UI + non-UI completions, and print timing
 		stress_code = make_stress_code(12)
@@ -568,7 +658,8 @@ def main() -> int:
 		print(f"Roblox-prod FFlag parity: {len(clean_probes)} clean probes ok")
 
 	# 8b. Roblox-prod FFlag write rejection for omitted read-only & CoreScript-only properties in Flux.new / Flux.edit
-	ro_probe = ROOT / "test/types/_lsp_ux_ro_probe.luau"
+	with tempfile.NamedTemporaryFile(dir=ROOT / "test/types", prefix="_lsp_ux_", suffix=".luau", delete=False) as probe:
+		ro_probe = pathlib.Path(probe.name)
 	try:
 		ro_probe.write_text(
 			"--!strict\n"
@@ -593,7 +684,8 @@ def main() -> int:
 			text=True,
 		)
 		ro_errs = [ln for ln in (ro_res.stdout + "\n" + ro_res.stderr).splitlines() if "TypeError:" in ln]
-		ro_lines = {int(m.group(1)) for ln in ro_errs if (m := re.search(r"_lsp_ux_ro_probe\.luau\((\d+),", ln))}
+		ro_location = re.compile(re.escape(ro_probe.name) + r"\((\d+),")
+		ro_lines = {int(m.group(1)) for ln in ro_errs if (m := ro_location.search(ln))}
 		if ro_lines != {4, 5, 6}:
 			failures.append(f"Roblox-prod read-only write check expected errors on lines {{4, 5, 6}}, got {sorted(ro_lines)}")
 		else:

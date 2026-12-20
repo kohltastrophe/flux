@@ -20,6 +20,164 @@ const Flux = require("../src")
 assert(type(Flux.Compat) == "table" and table.isfrozen(Flux.Compat) and Flux.Compat.isRoblox == false)
 assert(Flux.Compat.typeof(123) == "number" and (Flux.Compat :: any).setWarnHook == nil)
 
+-- Exercise the root drain before any contexts or lifecycle hooks are registered.
+do
+	const a, b, c = Flux.signal(1), Flux.signal(2), Flux.signal(3)
+	local runs, total = 0, 0
+	const function read()
+		const n = a()
+		total = if n > 0 then n + b() + a() + c() else n
+		runs += 1
+	end
+	const first, last = Flux.effect(read), Flux.effect(read)
+	Flux.flush()
+	assert(total == 7 and runs == 2)
+	b:set(4)
+	Flux.flush()
+	assert(total == 9 and runs == 4, "a shared source must schedule both readers once")
+	first:Destroy()
+	assert(rawget(b :: any, 1)[4] == 1, "the first reader must detach before another write")
+	b:set(5)
+	Flux.flush()
+	assert(total == 10 and runs == 5, "removing the first reader must repair the moved subscriber")
+	a:set(0)
+	Flux.flush()
+	c:set(4)
+	Flux.flush()
+	assert(total == 0 and runs == 6, "shrinking a reader must detach the whole suffix")
+	a:set(2)
+	Flux.flush()
+	assert(total == 13 and runs == 7, "reappending sources must restore each subscription once")
+	last:Destroy()
+	for _, source in { a, b, c } do
+		const inner = rawget(source :: any, 1)
+		assert(inner[4] == 0 and inner[6] == nil, "teardown left a dangling signal observer")
+	end
+	a:Destroy()
+	b:Destroy()
+	c:Destroy()
+end
+
+do
+	const input, other = Flux.signal(0), Flux.signal(0)
+	local value = 0
+	const root = Flux.scope(function()
+		const first = Flux.computed(function()
+			return input() + 1
+		end)
+		const base = Flux.computed(function()
+			return other()
+		end)
+		const offset = Flux.computed(function()
+			return base() + 1
+		end)
+		const second = Flux.computed(function()
+			return first() + offset()
+		end)
+		Flux.effect(function()
+			value = second()
+		end)
+	end)
+	Flux.flush()
+	input:set(1)
+	Flux.flush()
+	assert(value == 3, "the update must cross an empty height bucket to reach its effect")
+	root:Destroy()
+end
+
+do
+	const input = Flux.signal(0)
+	local x, y = 0, 0
+	const root = Flux.scope(function()
+		const first = Flux.computed(function()
+			return input() + 1
+		end)
+		const second = Flux.computed(function()
+			return input() + 2
+		end)
+		Flux.effect(function()
+			x, y = first(), second()
+		end)
+	end)
+	Flux.flush()
+	input:set(3)
+	Flux.flush()
+	assert(x == 4 and y == 5, "both branches must settle before the effect")
+	root:Destroy()
+end
+
+do
+	const a, b = Flux.signal(0), Flux.signal(0)
+	local source, runs = a, 0
+	const root = Flux.scope(function()
+		Flux.effect(function()
+			runs += 1
+			source()
+		end)
+	end)
+	Flux.flush()
+	source = b
+	a:set(1)
+	Flux.flush()
+	a:set(2)
+	Flux.flush()
+	assert(runs == 2, "effect remained subscribed to its previous source")
+	root:Destroy()
+end
+
+do
+	const source, gate = Flux.signal(1), Flux.signal(false)
+	const root = Flux.scope(function()
+		const left = Flux.computed(function()
+			return source() * 2
+		end)
+		const right = Flux.computed(function()
+			return -source()
+		end)
+		const pick = Flux.computed(function()
+			return if gate() then right() else left()
+		end)
+		local last = 0
+		Flux.createEffect(function()
+			last = pick()
+		end)
+		Flux.flush()
+		assert(last == 2)
+		gate:set(true)
+		Flux.flush()
+		assert(last == -1)
+		-- Check both directions before another flush can follow a broken link.
+		const reader, leaf = rawget(pick :: any, 1), rawget(right :: any, 1)
+		assert(reader[13] == leaf and leaf[4] == reader, "branch transfer must install exactly one reciprocal edge")
+		gate:set(false)
+		Flux.flush()
+		assert(last == 2)
+	end)
+	root:Destroy()
+end
+
+do
+	const input = Flux.signal(0)
+	local value = 0
+	const root = Flux.scope(function()
+		Flux.effect(function()
+			if input() == 1 then
+				error("expected root drain failure")
+			end
+		end)
+		Flux.effect(function()
+			value = input()
+		end)
+	end)
+	Flux.flush()
+	input:set(1)
+	Flux.flush()
+	input:set(2)
+	Flux.flush()
+	assert(value == 2, "a failed effect blocked subsequent writes")
+	root:Destroy()
+end
+
 -- Weak references expose retained child records and comparator captures even
 -- when the public handles are already unreachable.
 do
@@ -45,6 +203,41 @@ do
 	collect("collect")
 	assert(next(seen) == nil, "destroyed scopes and comparator captures must be collectible")
 	parent:Destroy()
+end
+
+-- A failed final callback must release the batch without another flush.
+do
+	const compat = require("../src/Compat")
+	const seen = setmetatable({}, { __mode = "v" }) :: { [number]: any }
+	local warnings = 0
+	compat.setWarnHook(function(message)
+		assert(string.find(message, "expected batch failure", 1, true) ~= nil)
+		warnings += 1
+	end)
+	const function batch(size: number, fail: boolean)
+		const owner = Flux.scope(function()
+			for i = 1, size do
+				Flux.createEffect(function()
+					seen[i] = Flux.getOwner()
+					if fail and i == size then
+						error("expected batch failure")
+					end
+				end)
+			end
+		end)
+		Flux.flush()
+		assert(seen[1] and seen[size])
+		owner:Destroy()
+	end
+	const collect = collectgarbage :: any
+	for i, n in { 128, 2, 1, 128 } do
+		batch(n, i > 2)
+		collect("collect")
+		collect("collect")
+		assert(next(seen) == nil, "completed effects must be collectible after every batch")
+	end
+	compat.setWarnHook(nil)
+	assert(warnings == 2)
 end
 
 const function expectError(fn: () -> (), pattern: string, label: string)
@@ -188,10 +381,10 @@ expectError(function()
 end, "requires a Roblox environment", "Flux.edit")
 expectError(function()
 	Flux.Sync("server", 0)
-end, "Flux.Sync needs Roblox", "Flux.Sync(key)")
+end, "Flux.Sync requires a Roblox environment", "Flux.Sync(key)")
 expectError(function()
 	const _ = Flux.Sync.ready
-end, "Flux.Sync needs Roblox", "Flux.Sync.ready")
+end, "Flux.Sync requires a Roblox environment", "Flux.Sync.ready")
 for _, name in
 	string.split(
 		"padding,corner,stroke,aspectRatio,list,grid,flex,scale,gradient,sizeConstraint,textSizeConstraint,shadow",
@@ -223,12 +416,12 @@ assert(hereRan == 11, "Flux.here() attaches cleanups to its captured owning scop
 -- Clock.slot():Destroy(), splitOwn, takeChildren, and merge in standalone Luau
 local slotFired = 0
 const slot = Flux.Clock.slot()
-slot.delay(1, function()
+slot:delay(1, function()
 	slotFired += 1
 end)
-assert(slot.active(), "Clock.slot() active before Destroy")
+assert(slot:active(), "Clock.slot() active before Destroy")
 slot:Destroy()
-assert(not slot.active(), "Clock.slot():Destroy() cancels scheduled timer")
+assert(not slot:active(), "Clock.slot():Destroy() cancels scheduled timer")
 Flux.Clock.step(2)
 assert(slotFired == 0, "destroyed Clock.slot() timer never fires")
 

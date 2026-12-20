@@ -2,7 +2,7 @@
 --[[
 	Compile-time checks for `Flux.property`, `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, and `Flux.clean`: a
 	property node takes the property's type, `Flux.tag(inst, name)` gives `boolean`, `Flux.attr(inst, name)` gives
-	`any`, and directive helpers type-check their arguments strictly. Lint type-checks this file; it is never run.
+	`unknown`, and directive helpers type-check their arguments strictly. Lint type-checks this file; it is never run.
 ]]
 
 const Flux = require("../../src")
@@ -16,7 +16,7 @@ const borderMode: Flux.Node<Enum.BorderMode> = Flux.property(box, "BorderMode")
 const selObj: Flux.Node<GuiObject?> = Flux.property(box, "SelectionImageObject")
 const tagged: Flux.Node<boolean> = Flux.tag(box, "Focused")
 const _name: string = Flux.property(box, "Name"):get()
-const _health: number = Flux.attr(box, "Health"):get() -- an attribute is `any`
+const _health: unknown = Flux.attr(box, "Health"):get() -- an attribute is `unknown`
 const _terse: string = Flux(box, "Text"):get()
 
 const _attrDir: Flux.Directive = Flux.attr("Kind", "Input")
@@ -29,8 +29,8 @@ const listeners: Flux.Listeners<"Frame"> = {
 		const _size: Vector2 = size
 	end,
 }
-const _checkedListeners: Flux.Directive = Flux.changed(listeners)
-const _changedDir: Flux.Directive = Flux.changed("Text", function(_v: string) end)
+const _checkedListeners: Flux.Directive<Frame> = Flux.changed(listeners)
+const _changedDir: Flux.Directive<TextBox> = Flux.changed("Text", function(_v: string) end)
 const _cleanDir: Flux.Directive = Flux.clean(function() end)
 
 Flux.edit(box)({
@@ -328,6 +328,10 @@ const _fluxFn: Flux.Node<string> = Flux(function()
 	return "hi"
 end)
 const _fluxText: Flux.Node<string> = Flux(box, "Text")
+const _fluxEvent: Flux.Node<string> = Flux(box.Changed, "initial")
+const _parent = Flux.signal(nil :: Instance?)
+Flux.new("Frame")({ Parent = Flux.model(_parent) })
+Flux.new("Frame")({ Parent = Flux.signal(box) })
 const _strSig = Flux.signal("hello")
 const _boolSig = Flux.signal(true)
 const _strModel: Flux.Model<string> = Flux.model(_strSig)
@@ -355,12 +359,24 @@ const _contrastTarget: Color3 = Flux.Color.ensureContrast(Color3.new(0.5, 0.5, 0
 const _shadowStatic: UIShadow = Flux.shadow({ showBehindParent = true, blurRadius = 8 })
 const _shadowReactive: UIShadow = Flux.shadow({ showBehindParent = Flux.signal(false) })
 
--- Frozen directive maps, narrowed tag atoms, attr nil clear, and opaque Directive
+-- Frozen directive maps, narrowed tag atoms, attr nil clear, inferred actions, and contravariant Directive<T>
 const _inferredActionFrame: Frame = Flux.new("Frame")({
-	function(frame: Frame)
+	function(frame)
 		const _f: Frame = frame
 		const _bg: number = frame.BackgroundTransparency
 	end,
+	Flux.ref(Flux.signal(nil :: GuiObject?)),
+	Flux.ref(function(frame)
+		const _sz: Vector2 = frame.AbsoluteSize
+	end),
+	Flux.changed("AbsoluteSize", function(sz)
+		const _x: number = sz.X
+	end),
+	Flux.changed({
+		AbsoluteSize = function(sz)
+			const _y: number = sz.Y
+		end,
+	}),
 	Flux.attr("Cleared", nil),
 	Flux.attr(table.freeze({ Level = 2 })),
 	Flux.tag(table.freeze({ Active = true })),
@@ -379,8 +395,8 @@ const _inferredActionFrame: Frame = Flux.new("Frame")({
 		end,
 	}),
 })
-const _frameDirTyped: Flux.Directive = Flux.ref(Flux.signal(nil :: Frame?))
-const _labelDirTyped: Flux.Directive = Flux.ref(Flux.signal(nil :: TextLabel?))
+const _frameDirTyped: Flux.Directive<Frame> = Flux.ref(Flux.signal(nil :: Frame?))
+const _labelDirTyped: Flux.Directive<TextLabel> = Flux.ref(Flux.signal(nil :: TextLabel?))
 const _frameFromInstDir: Flux.Directive = Flux.ref(Flux.signal(nil :: Instance?))
 const _labelWithRef: TextLabel = Flux.new("TextLabel")({ _labelDirTyped })
 const _childWithSel: Flux.Child = Flux.Find.Child("Title")({ Text = "Hi" })
@@ -463,6 +479,16 @@ const function _SplitRefComp(props: Flux.Props<"Frame", typeof(SPLIT_REF_OWN)>):
 	})
 end
 
+const _unionKey: "Text" | "Name" = "Text"
+const _unionPropNode: Flux.Node<string> = Flux.property(box, _unionKey)
+const _cornerSidesSig = Flux.signal({ top = 8, bottom = 0 } :: Flux.CornerSides)
+const _reactiveCorner: UICorner = Flux.corner(_cornerSidesSig)
+const _strokeEnabled: UIStroke = Flux.stroke({ enabled = Flux.signal(true), zIndex = 2 })
+const _frozenChildren: Flux.Children = table.freeze({
+	if _condFlag then Flux.new("Frame")({}) else nil,
+	Flux.new("TextLabel")({}),
+})
+
 return {
 	text,
 	size,
@@ -527,4 +553,8 @@ return {
 	_inlineGetterTop,
 	_inlineGetterControlFlow,
 	_SplitRefComp,
+	_unionPropNode,
+	_reactiveCorner,
+	_strokeEnabled,
+	_frozenChildren,
 }

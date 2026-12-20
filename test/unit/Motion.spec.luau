@@ -1857,8 +1857,8 @@ test("motion · :set returns the goal and mid-flight :update reads target untrac
 	const setRet = spr:set(100)
 	expect(setRet == 100, "spring:set returns goal")
 	expect(not pcall(function()
-		spr(nil)
-	end), "explicit nil is invalid")
+		spr(nil, true)
+	end), "forced call-write is invalid")
 	const goal = spr:set(200)
 	expect(goal == 200, "spring:set returns the new goal")
 
@@ -3567,3 +3567,147 @@ test("motion · reactive config getter touching another motion does not clobber 
 	s:Destroy()
 	otherVec:Destroy()
 end)
+
+test("motion · default tweenInfo and userdata TweenInfo proxies never crash on reducedMotion", function()
+	expect.eq(type(Engine.DEFAULT_TWEEN_INFO), "table", "Engine.DEFAULT_TWEEN_INFO is a normalized table")
+	expect(table.isfrozen(Engine.DEFAULT_TWEEN_INFO), "Engine.DEFAULT_TWEEN_INFO is frozen")
+	expect.eq(Engine.DEFAULT_TWEEN_INFO.Time, 0.3, "default Time is 0.3")
+	expect.eq(Engine.DEFAULT_TWEEN_INFO.reducedMotion, nil, "default reducedMotion is nil")
+
+	-- Default Flux.tween(sig) without explicit tweenInfo
+	const target = Flux.signal(0)
+	const defaultTw = Flux.tween(target)
+	target:set(10)
+	flush()
+	advance(0.15)
+	expect(defaultTw:peek() > 0 and defaultTw:peek() < 10, "default tween advances smoothly")
+	advance(0.2)
+	expect(near(defaultTw:peek(), 10, 1e-4), "default tween reaches target")
+	defaultTw:Destroy()
+
+	-- Userdata-like TweenInfo proxy whose __index throws on "reducedMotion" (mirrors Roblox TweenInfo userdata)
+	const function makeStrictTweenInfoProxy(duration: number)
+		const proxy = newproxy(true)
+		const mt = getmetatable(proxy)
+		const fields: { [string]: any } = {
+			Time = duration,
+			EasingStyle = if Enum ~= nil then Enum.EasingStyle.Linear else "Linear",
+			EasingDirection = if Enum ~= nil then Enum.EasingDirection.Out else "Out",
+			RepeatCount = 0,
+			Reverses = false,
+			DelayTime = 0,
+		}
+		mt.__index = function(_self: any, k: string)
+			if fields[k] ~= nil then
+				return fields[k]
+			end
+			error(`{k} is not a valid member of TweenInfo`, 2)
+		end
+		return proxy
+	end
+
+	const infoSig: any = Flux.signal(nil)
+	const goal = Flux.signal(0)
+	const tw = Flux.tween(goal, infoSig)
+	goal:set(100)
+	flush()
+	advance(0.15)
+	expect(tw:peek() > 0 and tw:peek() < 100, "reactive tweenInfo starts with nil default")
+
+	-- Toggle to strict userdata proxy
+	infoSig:set(makeStrictTweenInfoProxy(0.4))
+	flush()
+	advance(0.1)
+	expect(tw:peek() > 0 and tw:peek() <= 100, "toggling reactive tweenInfo to userdata proxy succeeds")
+
+	-- Toggle back to nil
+	infoSig:set(nil)
+	flush()
+	advance(0.5)
+	expect(near(tw:peek(), 100, 1e-4), "toggling reactive tweenInfo back to nil succeeds and settles")
+
+	-- Toggle to table config with reducedMotion and back to userdata proxy
+	infoSig:set({ Time = 0.2, EasingStyle = "Linear", reducedMotion = true })
+	flush()
+	goal:set(200)
+	flush()
+	expect.eq(tw:peek(), 200, "reducedMotion table snaps retarget immediately")
+
+	infoSig:set(makeStrictTweenInfoProxy(0.2))
+	flush()
+	goal:set(300)
+	flush()
+	advance(0.1)
+	expect(tw:peek() > 200 and tw:peek() < 300, "toggling back to userdata proxy animates again")
+	advance(0.2)
+	expect(near(tw:peek(), 300, 1e-4), "userdata proxy tween reaches target")
+
+	tw:Destroy()
+	infoSig:Destroy()
+	goal:Destroy()
+	target:Destroy()
+end)
+
+test(
+	"motion · P3 zero-duration repeating tween skips intermediate delay fires and Color clamps HDR luminance/ensureContrast",
+	function()
+		-- 1. Zero-duration repeating tween with DelayTime > 0 does not notify every frame during delay
+		const zTw = Flux.tween(0, { Time = 0, RepeatCount = -1, DelayTime = 0.5 })
+		zTw:set(10)
+		const zMot = Motion.NodeToMotion[zTw]
+		expect(zTw:peek() == 0, "starts at 0 before delay")
+		advance(0.25)
+		expect(zTw:peek() == 0, "still 0 mid-delay")
+		advance(0.25) -- hits 0.5: fires once
+		expect(zTw:peek() == 10, "fires at delay boundary")
+		const startT = zMot.startTime
+		advance(0.1)
+		advance(0.1)
+		expect.eq(zMot.startTime, startT, "does not advance cycle mid-delay")
+		zTw:Destroy()
+
+		-- 2. Color.luminance clamps HDR (>1) and negative (<0) channels to [0, 1]
+		const hdrWhite = Color3.new(2.5, 2.5, 2.5)
+		const white = Color3.new(1, 1, 1)
+		const black = Color3.new(0, 0, 0)
+		near(Color.luminance(hdrWhite), Color.luminance(white), 1e-6, "HDR luminance clamped to white (1.0)")
+		near(Color.luminance(Color3.new(-0.5, -1, 0)), 0, 1e-6, "negative sRGB luminance clamped to 0")
+		near(Color.contrast(hdrWhite, black), 21, 1e-3, "HDR white vs black contrast clamped to WCAG max 21:1")
+
+		-- 3. Color.ensureContrast clamps baseL for HDR inputs and hits dark/light/already-readable/NaN branches
+		const fixedHdr = Color.ensureContrast(hdrWhite, white, 4.5)
+		expect(Color.contrast(fixedHdr, white) >= 4.5, "ensureContrast darkens HDR white against white to >= 4.5")
+		expect(
+			fixedHdr.R >= 0
+				and fixedHdr.R <= 1
+				and fixedHdr.G >= 0
+				and fixedHdr.G <= 1
+				and fixedHdr.B >= 0
+				and fixedHdr.B <= 1,
+			"ensureContrast output stays within sRGB [0, 1]"
+		)
+		const already = Color.ensureContrast(black, white, 4.5)
+		expect(already == black, "already-readable color returned unchanged")
+		const nanDefault = Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), white, 0 / 0)
+		expect(Color.contrast(nanDefault, white) >= 4.5, "NaN minContrast defaults to 4.5")
+		const midOnMid = Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), Color3.new(0.5, 0.5, 0.5), 4.5)
+		expect(
+			Color.contrast(midOnMid, Color3.new(0.5, 0.5, 0.5)) >= 4.5,
+			"equal-luminance foreground/background resolves contrast"
+		)
+		const impossible = Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), Color3.new(0.5, 0.5, 0.5), 21)
+		expect(
+			Color.contrast(impossible, Color3.new(0.5, 0.5, 0.5)) > 3,
+			"unreachable target falls back to higher-contrast extreme"
+		)
+
+		-- 4. Achromatic saturate/desaturate & hue rotation edge cases
+		const gray = Color3.new(0.5, 0.5, 0.5)
+		const satGray = Color.saturate(gray, 0.2)
+		near(satGray.R, 0.5, 1e-3, "saturating achromatic gray keeps neutral")
+		const rotGray = Color.rotateHue(gray, 90)
+		near(rotGray.R, 0.5, 1e-3, "rotating achromatic gray keeps neutral")
+		expect(Color.readable(white) == black, "readable on white picks black")
+		expect(Color.readable(black) == white, "readable on black picks white")
+	end
+)

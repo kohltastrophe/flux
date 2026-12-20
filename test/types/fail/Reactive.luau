@@ -121,6 +121,7 @@ const _badMemoWrongPrev = Flux.computed(badMemoWrongPrev) -- expect-error: prev 
 const _badEffectArg = Flux.effect(badEffectArg) -- expect-error: effect callback cannot require a non-nil argument
 const _badEffectRet: Flux.Node<number> = Flux.effect(function() end) -- expect-error: effect returns Node<nil>
 
+const _badOnDict = Flux.on({ a = count }, okOne) -- expect-error: Flux.on rejects dictionary dependencies
 const _badSwitchNoOtherwise: Flux.Node<Frame> = Flux.switch(name)({ a = frame }) -- expect-error: missing Flux.otherwise keeps return nullable
 
 const _badStorePrim = Flux.store(5) -- expect-error: Flux.store requires a table
@@ -193,5 +194,28 @@ const fakeNode = {
 }
 Flux.model(fakeNode) -- expect-error: Flux.model rejects plain tables without __fluxProp
 Flux.store(numSig) -- expect-error: Flux.store rejects Flux signal nodes
+const _forgedOwner: Flux.Owner = { 1 } -- expect-error: plain table cannot forge branded Owner
+const _badOpMulBool = 2 * boolSig -- expect-error: cannot multiply number and boolean node
+
+-- Cross-handle / cross-T branded receiver checks and PlainTable store hardening
+const numSpring = Flux.spring(0)
+const vecSpring = Flux.spring(Vector2.zero)
+numSpring.set(vecSpring, 1) -- expect-error: Spring<number>.set rejects Spring<Vector2> receiver
+numSpring.impulse(vecSpring, 1) -- expect-error: Spring<number>.impulse rejects Spring<Vector2> receiver
+numSpring.snap(vecSpring, 1) -- expect-error: Spring<number>.snap rejects Spring<Vector2> receiver
+const numTween = Flux.tween(0)
+const vecTween = Flux.tween(Vector2.zero)
+numTween.set(vecTween, 1) -- expect-error: Tween<number>.set rejects Tween<Vector2> receiver
+numTween.snap(vecTween, 1) -- expect-error: Tween<number>.snap rejects Tween<Vector2> receiver
+const numSel = Flux.selector(numSig)
+const strSel = Flux.selector(strSig)
+numSel.get(strSel, 1) -- expect-error: Selector<number>.get rejects Selector<string> receiver
+const clockSlot = Flux.Clock.slot()
+clockSlot.delay(1, function() end) -- expect-error: ClockSlot:delay requires colon call
+Flux.store(badScope) -- expect-error: Flux.store rejects Flux Scope handle
+Flux.store(badCtx) -- expect-error: Flux.store rejects Flux Context handle
+Flux.store(clockSlot) -- expect-error: Flux.store rejects ClockSlot handle
+Flux.store(table.freeze({ a = 1 })) -- expect-error: Flux.store rejects frozen tables
+Flux.store(setmetatable({ a = 1 }, {})) -- expect-error: Flux.store rejects metatabled tables
 
 return nil

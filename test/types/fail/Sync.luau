@@ -27,5 +27,15 @@ coins:validate(function(_, _value)
 end, "invalid") -- expect-error: write scope must be "player" or "global"
 const _dynNum: Flux.SyncSignal<number> = Flux.Sync("Dynamic") -- expect-error: 1-arg Flux.Sync returns Node<unknown>
 const _getNum: Flux.SyncSignal<number>? = Flux.Sync.get("Dynamic") -- expect-error: Flux.Sync.get returns Node<unknown>?
+const strSync = Flux.Sync("FailStrSync", "hi")
+const strSig = Flux.signal("hi")
+const numComp = Flux.computed(function()
+	return 1
+end)
+coins.of(strSync, (nil :: any) :: Player) -- expect-error: SyncSignal<number>.of rejects SyncSignal<string> receiver
+coins.clear(strSync, (nil :: any) :: Player) -- expect-error: SyncSignal<number>.clear rejects SyncSignal<string> receiver
+coins.set(strSync, 2) -- expect-error: SyncSignal<number>.set rejects SyncSignal<string> receiver
+coins.set(strSig, 2) -- expect-error: SyncSignal<number>.set rejects State<string> receiver
+coins.set(numComp, 2) -- expect-error: SyncSignal<number>.set rejects read-only computed receiver
 
 return {}

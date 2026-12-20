@@ -123,9 +123,14 @@ test("sync · lookups share a read-only view of the typed declaration", function
 			return 3
 		end)
 	end), "lookup cannot update")
-	expect(not pcall(function()
-		Flux.setter(view)(3)
-	end), "setter cannot bypass a lookup")
+	expect(
+		(Flux :: any).setter == nil and (Flux :: any).getter == nil,
+		"deprecated setter/getter helpers are not exported"
+	)
+	expect(table.isfrozen(getmetatable(view)), "LookupMT metatable is frozen")
+	expect.throws(function()
+		view(99)
+	end, "Flux.Sync lookups are read%-only", "lookup call-write throws read-only lookup error")
 	expect(not pcall(function()
 		view:Destroy()
 	end), "lookup cannot destroy the signal")
@@ -1217,7 +1222,7 @@ test("sync · functional update computes untracked, skips no-op writes, and supp
 
 	sert.throws(function()
 		serverScore:update("bad" :: any)
-	end, "expected a function or nil")
+	end, "expects a function or nil")
 
 	eff:Destroy()
 	bonus:Destroy()
@@ -1871,10 +1876,10 @@ test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless defau
 
 		sert.throws(function()
 			return Flux.Sync.ready
-		end, "needs Roblox")
+		end, "requires a Roblox environment")
 		sert.throws(function()
 			return Flux.Sync("NoRoblox", 1)
-		end, "needs Roblox")
+		end, "requires a Roblox environment")
 	end
 
 	w1.destroy()
@@ -2470,6 +2475,242 @@ test(
 		w.step()
 		expect.eq(c1.sync("Unrel40")(), 80, "chunked unreliable signals arrive intact")
 		expect(#w.log >= beforeUnrel + 2, "40 unreliable updates split across multiple packets")
+
+		-- Borrowed signal mutators / Destroy must respect read-only Sync lookups
+		const lookup = c1.sync("Bulk1")
+		const donor = Flux.signal("x")
+		expect.throws(function()
+			(donor.set :: any)(lookup, 999)
+		end, "read%-only", "borrowed signal.set throws on read-only Sync lookup")
+		expect.throws(function()
+			(donor.update :: any)(lookup)
+		end, "read%-only", "borrowed signal.update throws on read-only Sync lookup")
+		expect.throws(function()
+			(donor.Destroy :: any)(lookup)
+		end, "read%-only", "borrowed signal.Destroy throws on read-only Sync lookup")
+		expect.eq(lookup(), 1, "read-only Sync lookup value stays intact after rejected borrowed calls")
+		donor:Destroy()
+
+		w.destroy()
+	end
+)
+
+test("sync · server receive handles single-pair fast path and multi-pair deduplicated batches", function()
+	const w = world(0)
+	const a = w.server("A", 0):validate(function(_p, v)
+		return type(v) == "number"
+	end)
+	const b = w.server("B", "init"):validate(function(_p, v)
+		return type(v) == "string"
+	end)
+	const c = w.server("C", false):validate(function(_p, v)
+		return type(v) == "boolean"
+	end)
+	const client = w.addClient()
+	w.join(client)
+
+	-- Single-pair server receive (n <= 3 zero-alloc fast path)
+	const ca = client.sync("A", 0)
+	const cb = client.sync("B", "init")
+	const cc = client.sync("C", false)
+	ca:set(42)
+	w.step()
+	expect.eq(a:of(client)(), 42, "single-pair client write applies via server fast path")
+	expect.eq(ca(), 42, "single-pair client write stays acknowledged")
+
+	-- Multi-pair server receive (n > 3 packed path)
+	ca:set(7)
+	cb:set("hello")
+	cc:set(true)
+	w.step()
+	expect.eq(a:of(client)(), 7, "multi-pair batch updates first signal")
+	expect.eq(b:of(client)(), "hello", "multi-pair batch updates second signal")
+	expect.eq(cc(), true, "multi-pair batch updates third signal")
+	expect.eq(c:of(client)(), true, "multi-pair batch applies third signal on server")
+
+	-- Raw multi-pair packet with duplicate id (last value wins) and unknown id ignored
+	const idA, idB = (a :: any)._id, (b :: any)._id
+	w.serverInst:receive(client, idA, 100, "unknown_id", 999, idB, "first", idA, 200, idB, "last")
+	w.step()
+	expect.eq(a:of(client)(), 200, "duplicate id in multi-pair batch applies last value")
+	expect.eq(b:of(client)(), "last", "second duplicate id in multi-pair batch applies last value")
+
+	w.destroy()
+end)
+
+test("sync · validator error with throwing __tostring does not abort multi-entry batch", function()
+	const w = world(1)
+	const badErr = setmetatable({}, {
+		__tostring = function()
+			error("validator-tostring-boom")
+		end,
+	})
+	const a = w.server("BadErr", 1, function()
+		error(badErr)
+	end, "global")
+	const b = w.server("GoodSig", "init", function(_p, v)
+		return true, v
+	end, "global")
+	w.joinAll()
+
+	const c1 = w.clients[1]
+	const ca = c1.sync("BadErr", nil)
+	const cb = c1.sync("GoodSig", nil)
+	const idA, idB = (a :: any)._id, (b :: any)._id
+
+	const warnings = env.warnings(function()
+		w.serverInst:receive(c1, idA, 99, idB, "applied")
+		w.settle()
+	end)
+	expect.eq(a(), 1, "throwing validator rolls back first signal")
+	expect.eq(ca(), 1, "client rolls back first signal cleanly")
+	expect.eq(b(), "applied", "second entry in same batch still applies after throwing __tostring")
+	expect.eq(cb(), "applied", "client receives second entry cleanly")
+	expect.eq(#warnings, 1, "warns once with fallback string")
+	expect(string.find(warnings[1], "<error>", 1, true) ~= nil, "warning uses fallback string")
+
+	w.destroy()
+end)
+
+test(
+	"sync · P1-10 unreliable byte-budget chunking, single-entry fallback, P1-11 rollback throttling, P1-15 no dup global, and A2 1-arg lookup",
+	function()
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
+
+		-- 1. P1-10: Serialized byte budget splits medium unreliable strings well below 900B, with single-entry fallback
+		const unrelSigs = {}
+		for i = 1, 10 do
+			unrelSigs[i] = w.server(`UnrelStr{i}`, ""):unreliable(true)
+		end
+		const bigUnrel = w.server("UnrelBig", ""):unreliable(true)
+		const tblUnrel = w.server("UnrelTbl", {} :: any):unreliable(true)
+		w.joinAll()
+		w.settle()
+
+		const logBefore = #w.log
+		const payload200 = string.rep("x", 200)
+		for i = 1, 10 do
+			unrelSigs[i]:set(payload200)
+		end
+		bigUnrel:set(string.rep("B", 1100))
+		tblUnrel:set({ a = string.rep("t", 150), b = { c = 123, d = true } })
+		w.settle()
+
+		local unrelPackets = 0
+		for i = logBefore + 1, #w.log do
+			if w.log[i].unreliable then
+				unrelPackets += 1
+			end
+		end
+		expect(
+			unrelPackets >= 4,
+			`10x200B + 1100B + table unreliable burst splits into >=4 byte-budgeted packets (got {unrelPackets})`
+		)
+		expect.eq(c1.sync("UnrelStr10")(), payload200, "chunked unreliable string delivered intact")
+		expect.eq(c1.sync("UnrelBig")(), string.rep("B", 1100), "oversized single-entry fallback delivered intact")
+		expect.eq((c1.sync("UnrelTbl")() :: any).b.c, 123, "table unreliable payload delivered intact")
+
+		-- 2. P1-11: Rate-limit rejected-write rollbacks per player per frame
+		const authSigs = {}
+		const valSigs = {}
+		for i = 1, 30 do
+			authSigs[i] = w.server(`Auth{i}`, i)
+			valSigs[i] = w.server(`Val{i}`, i, function()
+				return false
+			end)
+		end
+		w.settle()
+
+		const spamArgs: { any } = { c1 }
+		for i = 1, 30 do
+			spamArgs[#spamArgs + 1] = (authSigs[i] :: any)._id
+			spamArgs[#spamArgs + 1] = 999
+		end
+		const beforeAuthSpam = #w.log
+		w.serverInst:receive(table.unpack(spamArgs))
+		w.step()
+		local authRollbackPairs = 0
+		for i = beforeAuthSpam + 1, #w.log do
+			if w.log[i].to == c1 and not w.log[i].unreliable then
+				-- first arg is ack, remaining are (id, val) pairs
+				authRollbackPairs += math.floor((w.log[i].n - 1) / 2)
+			end
+		end
+		expect(authRollbackPairs <= 4, `unvalidated rollback spam capped to <=4 pairs/frame (got {authRollbackPairs})`)
+
+		-- Next frame: validated rejections capped to <= 16 pairs/frame
+		const valSpam: { any } = { c1 }
+		for i = 1, 30 do
+			valSpam[#valSpam + 1] = (valSigs[i] :: any)._id
+			valSpam[#valSpam + 1] = 888
+		end
+		const beforeValSpam = #w.log
+		w.serverInst:receive(table.unpack(valSpam))
+		w.step()
+		local valRollbackPairs = 0
+		for i = beforeValSpam + 1, #w.log do
+			if w.log[i].to == c1 and not w.log[i].unreliable then
+				valRollbackPairs += math.floor((w.log[i].n - 1) / 2)
+			end
+		end
+		expect(
+			valRollbackPairs > 4 and valRollbackPairs <= 16,
+			`validated rollback spam capped to <=16 pairs/frame (got {valRollbackPairs})`
+		)
+
+		-- 3. P1-15: Validator directly writing a global signal sends NO duplicate per-player FireClient
+		local directGlobal: any = nil
+		directGlobal = w.server("DirectGlobal", 0, function(_p, v)
+			if type(v) == "number" then
+				directGlobal:set(math.clamp(v, 0, 10))
+			end
+			return true
+		end, "global")
+		w.settle()
+		const beforeDirect = #w.log
+		w.serverInst:receive(c1, (directGlobal :: any)._id, 50)
+		w.settle()
+		local directClientPairs, directAllPackets = 0, 0
+		for i = beforeDirect + 1, #w.log do
+			const pkt = w.log[i]
+			if pkt.to == "all" then
+				directAllPackets += 1
+			elseif pkt.to == c1 then
+				directClientPairs += math.floor((pkt.n - 1) / 2)
+			end
+		end
+		expect.eq(directAllPackets, 1, "direct global write broadcasts once via FireAllClients")
+		expect.eq(directClientPairs, 0, "direct global write sends zero duplicate per-player value pairs")
+		expect.eq(c1.sync("DirectGlobal")(), 10, "writing client receives clamped global value")
+		expect.eq(c2.sync("DirectGlobal")(), 10, "other client receives clamped global value")
+
+		-- 4. A2: 1-arg server Flux.Sync(key) does NOT announce a phantom nil key until declared
+		const beforePhantom = #w.log
+		const phantomView = w.server("PhantomKey")
+		expect(phantomView() == nil, "1-arg server lookup starts nil locally")
+		w.settle()
+		expect.eq(#w.log, beforePhantom, "1-arg server lookup sends zero announce packets to connected clients")
+		const c3 = w.addClient()
+		w.join(c3)
+		expect(c3.sync.get("PhantomKey") == nil, "new client handshake excludes undeclared 1-arg server lookup")
+		const declared = w.server("PhantomKey", 77)
+		w.settle()
+		expect.eq(phantomView(), 77, "prior 1-arg view updates once declared")
+		expect.eq(c1.sync("PhantomKey")(), 77, "connected client receives signal once declared")
+		expect.eq(c3.sync("PhantomKey")(), 77, "newly joined client receives signal once declared")
+
+		-- 5. P3: PlayerMT registered with Flux.dispose & normalized SyncSignal:update error prefix
+		const p1Handle = declared:of(c1)
+		p1Handle:set(123)
+		w.settle()
+		expect.eq(c1.sync("PhantomKey")(), 123, "per-player override active")
+		Flux.dispose(p1Handle)
+		w.settle()
+		expect.eq(c1.sync("PhantomKey")(), 77, "Flux.dispose cleans PlayerMT per-player override")
+		expect.throws(function()
+			(declared :: any):update(123)
+		end, "Flux%.Sync: SyncSignal:update", "SyncSignal:update error uses Flux.Sync prefix")
 
 		w.destroy()
 	end

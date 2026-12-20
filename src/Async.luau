@@ -34,7 +34,8 @@ and whether a fetch has resolved:
 ]]
 export type AsyncState = "unresolved" | "pending" | "ready" | "refreshing" | "errored"
 
-type AsyncSelf = { read __fluxAsync: true }
+--- @ignore
+type AsyncSelf<T> = { read __fluxAsync: true, read __fluxAsyncT: T }
 
 --[[
 Async resource exposing progress nodes (`data`, `error`, `loading`, `state`) and control methods (`refetch`, `mutate`,
@@ -43,31 +44,54 @@ Async resource exposing progress nodes (`data`, `error`, `loading`, `state`) and
 [Open Documentation](https://flux.kohl.gg/guide/concepts/async)
 ]]
 export type Async<T> = {
-	data: Graph.Node<T?>,
-	error: Graph.Node<string?>,
-	loading: Graph.Node<boolean>,
-	state: Graph.Node<AsyncState>,
+	--[[
+	Reactive node holding the latest resolved value (or `initialValue`, or `nil` before the first resolution).
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#reading-async-state)
+	]]
+	read data: Graph.Node<T?>,
+	--[[
+	Reactive node holding the latest fetch error string, or `nil` when no error is active.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#reading-async-state)
+	]]
+	read error: Graph.Node<string?>,
+	--[[
+	Reactive node that is `true` while a fetch is currently in flight.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#reading-async-state)
+	]]
+	read loading: Graph.Node<boolean>,
+	--[[
+	Reactive lifecycle state (`"unresolved"`, `"pending"`, `"ready"`, `"refreshing"`, or `"errored"`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#reading-async-state)
+	]]
+	read state: Graph.Node<AsyncState>,
 	--- @ignore
 	read __fluxAsync: true,
+	--- @ignore
+	read __fluxAsyncT: T,
 	--[[
 	Destroys the async node and disposes its internal signals and effect.
 
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#cleaning-up)
 	]]
-	Destroy: (self: AsyncSelf) -> (),
+	read Destroy: (self: AsyncSelf<T>) -> (),
 	--[[
 	Re-runs the fetcher with the current source value without writing the source node. Forwards an optional `refetching`
 	payload to the fetcher (defaults to `true`).
 
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#refetching-and-mutating)
 	]]
-	refetch: (self: AsyncSelf, refetching: unknown?) -> (),
+	read refetch: (self: AsyncSelf<T>, refetching: unknown?) -> (),
 	--[[
-	Writes `value` into `data` immediately, sets `state` to `"ready"`, and invalidates any in-flight fetch.
+	Writes `value` into `data` immediately, sets `loading` to `false`, clears `error`, sets `state` to `"ready"`, and
+	invalidates any in-flight fetch. No-op if already destroyed.
 
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/async#refetching-and-mutating)
 	]]
-	mutate: (self: AsyncSelf, value: T) -> (),
+	read mutate: (self: AsyncSelf<T>, value: T) -> (),
 }
 
 type Data = {
@@ -77,13 +101,14 @@ type Data = {
 	state: Graph.State<AsyncState>,
 	_resolved: boolean,
 	_effect: Graph.Node<any>?,
+	_hasSrc: boolean,
 	_src: any,
 	_fetcher: any,
 	_fetchId: number,
 	_refetching: any,
 }
-const function gatedOff(src: any, input: any): boolean
-	return src ~= nil and (input == nil or input == false)
+const function gatedOff(hasSrc: boolean, input: any): boolean
+	return hasSrc and (input == nil or input == false)
 end
 
 const function setStatus(self: Data, loading: boolean, err: string?, state: AsyncState)
@@ -92,21 +117,55 @@ const function setStatus(self: Data, loading: boolean, err: string?, state: Asyn
 	self.state:set(state)
 end
 const function runFetcher(self: Data, input: any, currentId: number, refetching: any)
-	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching)
+	const function isStale(): boolean
+		if currentId ~= self._fetchId then
+			return true
+		end
+		const watcher = self._effect
+		if watcher == nil then
+			return true
+		end
+		if Graph._internal.isSelfWritten(watcher) or Graph._internal.isStale(watcher) then
+			return true
+		end
+		return self._hasSrc and Graph.isNode(self._src) and Graph._internal.isStale(self._src)
+	end
+	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching, isStale)
 	-- A source write queues the effect before it can invalidate this fetch.
 	const watcher = self._effect
-	if currentId == self._fetchId and watcher and Graph._internal.isStale(watcher) then
-		raw(watcher)
+	if currentId == self._fetchId and watcher then
+		if Graph._internal.isSelfWritten(watcher) then
+			return
+		end
+		const watcherStale = Graph._internal.isStale(watcher)
+		if watcherStale then
+			raw(watcher)
+		end
+		if
+			currentId == self._fetchId
+			and self._hasSrc
+			and (watcherStale or (Graph.isNode(self._src) and Graph._internal.isStale(self._src)))
+		then
+			const okLatest, latest = (pcall :: any)(raw, self._src)
+			if not okLatest or gatedOff(self._hasSrc, latest) or not Graph._internal.sameValue(latest, input) then
+				return
+			end
+		end
 	end
-	if currentId ~= self._fetchId then
+	if currentId ~= self._fetchId or self._effect == nil then
 		return
 	end
 	if ok then
 		self._resolved = true
 		self.data:set(result)
-		setStatus(self, false, self.error:peek(), "ready")
+		setStatus(self, false, nil, "ready")
 	else
-		setStatus(self, false, tostring(result), "errored")
+		const okStr, msg = pcall(tostring, result)
+		const errText = if okStr and type(msg) == "string" then msg else "<error>"
+		if currentId ~= self._fetchId or self._effect == nil then
+			return
+		end
+		setStatus(self, false, errText, "errored")
 	end
 end
 const function trigger(self: Data, input: any, refetching: any)
@@ -128,6 +187,9 @@ const function new(source: any, fetcher: any, initialValue: any): Async<any>
 	const hasSrc = type(fetcher) == "function"
 	const src, fetch, init =
 		if hasSrc then source else nil, if hasSrc then fetcher else source, if hasSrc then initialValue else fetcher
+	if type(fetch) ~= "function" then
+		error(`Flux.async expects a fetcher function, got {Compat.typeof(fetch)}`, 2)
+	end
 	const self: any = setmetatable({
 		data = signal(init),
 		error = signal(nil :: string?),
@@ -135,8 +197,9 @@ const function new(source: any, fetcher: any, initialValue: any): Async<any>
 		state = signal("unresolved" :: AsyncState),
 		_resolved = false,
 		_effect = nil,
-		_src = src,
-		_fetcher = fetch,
+		_hasSrc = hasSrc,
+		_src = if type(src) == "function" then Graph.bindContext(src) else src,
+		_fetcher = Graph.bindContext(fetch),
 		_fetchId = 0,
 		_refetching = nil,
 	}, Async)
@@ -146,7 +209,7 @@ const function new(source: any, fetcher: any, initialValue: any): Async<any>
 		const input = read(src)
 		if refetching == MUTATE then
 			return
-		elseif gatedOff(src, input) then
+		elseif gatedOff(hasSrc, input) then
 			self._fetchId += 1
 			setStatus(self, false, nil, if self._resolved then "ready" else "unresolved")
 		else
@@ -162,14 +225,15 @@ end
 --[[
 Destroys the async node and disposes its internal signals and effect.
 
-[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
+[Open Documentation](https://flux.kohl.gg/guide/concepts/async#cleaning-up)
 ]]
 function Async.Destroy(self: Data)
 	const eff = self._effect
 	if eff == nil then
 		return
 	end
-	self._resolved, self._effect, self._src, self._fetcher, self._fetchId = false, nil, nil, nil, self._fetchId + 1
+	self._resolved, self._effect, self._hasSrc, self._src, self._fetcher, self._fetchId =
+		false, nil, false, nil, nil, self._fetchId + 1
 	self._refetching = nil
 	self.state:Destroy()
 	self.data:Destroy()
@@ -192,11 +256,12 @@ const function consumePending(self: Data, watcher: Graph.Node<any>, request: any
 end
 
 --[[
-Writes `value` into `data` immediately, sets `state` to `"ready"`, and invalidates any in-flight fetch.
+Writes `value` into `data` immediately, sets `loading` to `false`, clears `error`, sets `state` to `"ready"`, and
+invalidates any in-flight fetch. No-op if already destroyed.
 
-[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
+[Open Documentation](https://flux.kohl.gg/guide/concepts/async#refetching-and-mutating)
 ]]
-function Async.mutate(self: Data, value: any)
+function Async.mutate(self: Data, value: unknown)
 	const watcher = self._effect
 	if watcher == nil then
 		return
@@ -212,9 +277,9 @@ end
 Re-runs the fetcher with the current source value without writing the source node. Forwards an optional `refetching`
 payload to the fetcher (defaults to `true`).
 
-[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
+[Open Documentation](https://flux.kohl.gg/guide/concepts/async#refetching-and-mutating)
 ]]
-function Async.refetch(self: Data, refetching: any?)
+function Async.refetch(self: Data, refetching: unknown?)
 	const watcher = self._effect
 	if watcher == nil then
 		return
@@ -225,16 +290,17 @@ function Async.refetch(self: Data, refetching: any?)
 	end
 	const src = self._src
 	const input = raw(src)
-	if gatedOff(src, input) then
+	if gatedOff(self._hasSrc, input) then
 		return
 	end
 	trigger(self, input, payload)
 end
 
 --[[
-Creates an async resource that runs `fetcher(value, previous, refetching)` off the reactive graph whenever `source`
-changes (or once for source-free fetchers). A race guard keeps only the latest fetch result in `data`, `error`,
-`loading`, and `state`.
+Creates an async resource that runs `fetcher(value, previous, refetching, isStale)` off the reactive graph whenever
+`source` changes (or once for source-free fetchers). Skips fetching while a provided `source` evaluates to `nil` or
+`false`. The fourth `isStale()` callback returns `true` once a newer fetch supersedes or destroys the resource. A race
+guard keeps only the latest fetch result in `data`, `error`, `loading`, and `state`.
 
 ```luau
 const profile = Flux.async(userId, function(id)
@@ -246,10 +312,15 @@ end)
 ]]
 Async.new = new :: (<S, T>(
 	source: S,
-	fetcher: (value: Type.Truthy<Graph.Unwrap<S>>, previous: T?, refetching: unknown) -> T,
+	fetcher: (
+		value: Type.Truthy<Graph.Unwrap<S>>,
+		previous: Graph.NoInfer<T>?,
+		refetching: unknown,
+		isStale: () -> boolean
+	) -> T,
 	initialValue: T?
 ) -> Async<T>) & (<T>(
-	fetcher: (value: nil, previous: T?, refetching: unknown) -> T,
+	fetcher: (value: nil, previous: Graph.NoInfer<T>?, refetching: unknown, isStale: () -> boolean) -> T,
 	initialValue: Graph.NonFunction<T>?
 ) -> Async<T>)
 

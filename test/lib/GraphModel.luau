@@ -8,7 +8,7 @@ export type Options = {
 	teardown: boolean?, -- weight scopes, destroys, children and cleanups up
 	trackedOnly: boolean?, -- bodies read tracked only, so quiescent values don't depend on run order
 	lazy: boolean?, -- check laziness (default true)
-	solid: boolean?, -- exercise getter/setter/createSignal/createMemo/createEffect
+	solid: boolean?, -- exercise createSignal/createMemo/createEffect
 }
 
 GraphModel.RERUN_LIMIT = 100

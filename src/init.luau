@@ -43,19 +43,19 @@ Read-only reactive node holding `T` (a computed or effect).
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals)
 ]]
-export type Node<T> = Graph.Node<T>
+export type Node<T = unknown> = Graph.Node<T>
 --[[
 Writable signal node holding `T`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals)
 ]]
-export type State<T> = Graph.State<T>
+export type Signal<T = unknown> = Graph.Signal<T>
 --[[
-Alias for `State<T>`: a writable signal node holding `T`.
+Alias for `Signal<T>`: a writable signal node holding `T`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals)
 ]]
-export type Signal<T> = Graph.State<T>
+export type State<T = unknown> = Graph.State<T>
 --[[
 Cleanup scope created by `Flux.scope`.
 
@@ -81,6 +81,18 @@ Owner handle from `Flux.getOwner`, passed to `Flux.withOwner`.
 ]]
 export type Owner = Graph.Owner
 --[[
+Scope-bound runner returned by `Flux.here` that executes callbacks inside the captured scope and context.
+
+[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#capturing-the-active-scope)
+]]
+export type Here = Graph.Here
+--[[
+Unique sentinel key type of `Flux.otherwise` used for catch-all branches in `Flux.switch`.
+
+[Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#a-catch-all-branch)
+]]
+export type Otherwise = Conditional.Otherwise
+--[[
 Value that `Flux.cleanup` or `Flux.dispose` can tear down.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup)
@@ -92,23 +104,23 @@ Property table accepted by `Flux.new` / `Flux.edit` for a Roblox class name (`"F
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components)
 ]]
-export type Props<ClassName, Extra = {}> = Type.Merge<Type.Properties<Type.ResolvePropsTarget<ClassName>>, Extra>
+export type Props<ClassName, Extra = {}> = Type.MergeType<Type.Properties<Type.ResolvePropsTarget<ClassName>>, Extra>
 --[[
 Property listeners for `Flux.changed`. Use `Flux.Listeners<"Frame">` to check property names and infer callback values,
 including read-only properties such as `AbsoluteSize`.
 
-[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
 ]]
-export type Listeners<ClassName> = Type.Listeners<Type.ResolvePropsTarget<ClassName>>
+export type Listeners<ClassName> = Type.ListenerTable<Type.ResolvePropsTarget<ClassName>>
 --[[
 Merges component prop table types `Base` and `Extra` (`Extra` overrides matching keys in `Base`).
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
 ]]
-export type Merge<Base, Extra> = Type.Merge<Base, Extra>
+export type Merge<Base, Extra> = Type.MergeType<Base, Extra>
 --[[
-Any value a property table accepts at a numeric index (`Instance`, node, portal, directive, action callback, or nested
-table).
+Any value a property table accepts at a numeric index (`Instance`, node, portal, directive, `Flux.Find` selection,
+action callback, or nested table).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#creating-hierarchies-children)
 ]]
@@ -138,17 +150,25 @@ Portal handle returned by `Flux.portal(target, children)`.
 ]]
 export type Portal = Type.Portal
 --[[
-Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean`.
+Value accepted as `children` by `Flux.portal` (`Instance`, reactive node, nested `Portal`, reactive getter, or nested array).
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal)
+]]
+export type PortalChild = Type.PortalChild
+--[[
+Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean`. Parameterized
+contravariantly by host type `T` (`Flux.Directive` defaults to `Instance`; `Flux.Directive<Frame>` checks against
+`Frame`).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
 ]]
-export type Directive = Type.Directive
+export type Directive<T = Instance> = Type.Directive<T>
 --[[
 Descriptor returned by `Flux.Find.*` selectors and embedded as a child entry in `Flux.new` or `Flux.edit` tables.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 ]]
-export type Selection = Edit.Selection
+export type Selection = Type.Selection
 --[[
 Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and
 `Flux.tag` entries.
@@ -271,7 +291,7 @@ Per-call override configuration accepted by `Flux.Responsive.scaleOf` and `break
 ]]
 export type ResponsivePartialConfig = ResponsiveModule.PartialConfig
 --[[
-Most recent input modality reported by `Flux.Responsive.input`.
+Active player input method reported by `Flux.Responsive.input`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
 ]]
@@ -420,25 +440,18 @@ const Flux = table.freeze(setmetatable({
 	Compat = CompatModule.Public,
 	Clock = ClockModule.Clock,
 	Color = ColorModule.Color,
-	--[[
-	Mutable table of per-class default properties applied by
-	[`Flux.new`](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function).
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/defaults)
-	]]
 	Defaults = Edit.Defaults,
 	Find = Edit.Find,
+	--[[
+	Process-wide behavior switches (`defaults` toggles per-class `Flux.Defaults` in `Flux.new`, and `reducedMotion`
+	toggles automatic snapping of `Flux.spring` and `Flux.tween` when `Flux.Responsive.reducedMotion()` is `true`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/defaults#disabling-defaults)
+	]]
 	Flags = FlagsModule,
 	Motion = MotionModule.Motion,
 	Responsive = ResponsiveModule.Responsive,
 	Store = StoreModule.Store,
-	--[[
-	Network-synchronized signals replicated from the server to clients once per frame. Call `Flux.Sync(key, initial?)` to
-	create or look up a synced signal, `Flux.Sync.get(key)` to look up without creating, `Flux.Sync.ready` to wait for
-	initial client sync completion, and `Flux.Sync.flush()` to send pending changes immediately.
-
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync)
-	]]
 	Sync = SyncModule.Sync,
 	signal = Graph.signal,
 	computed = Graph.computed,

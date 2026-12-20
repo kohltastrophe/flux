@@ -31,7 +31,7 @@ test("frame · effects auto-flush on the frame hookup", function()
 	e:Destroy()
 end)
 
-rtest("frame · the hookup flushes at PreRender on a client and at Heartbeat elsewhere", function()
+const function verifyFrameFlush()
 	const RunService = game:GetService("RunService")
 	const client = RunService:IsClient()
 	const frame = if client then RunService.PreRender else RunService.Heartbeat
@@ -60,7 +60,10 @@ rtest("frame · the hookup flushes at PreRender on a client and at Heartbeat els
 	)
 	expect.eq(atStep, 2, `the {if client then "PreRender" else "Heartbeat"} step itself flushed the effect`)
 	e:Destroy()
-end)
+end
+
+rtest("frame · the hookup flushes at Heartbeat on server", verifyFrameFlush)
+sert.test.client("frame · the hookup flushes at PreRender on client", verifyFrameFlush)
 
 test("init · Flux(plainTable) holds table; Flux(customSignal) bridges :Connect()", function()
 	const plain = { value = 1 }

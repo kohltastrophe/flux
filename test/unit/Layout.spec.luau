@@ -1609,3 +1609,69 @@ test(
 		dirSrc:Destroy()
 	end
 )
+
+test("layout · reactive Flux.corner(CornerSides), Flux.stroke enabled/zIndex, and toSequence numeric loop", function()
+	-- 1. Reactive CornerSides signal + nested reactive side + switching to scalar length
+	const innerTop = Flux.signal(10)
+	const cornerSrc = Flux.signal({ top = innerTop, bottomLeft = 4 } :: any)
+	local c: UICorner
+	const s = Flux.scope(function()
+		c = Flux.corner(cornerSrc)
+	end)
+	flush()
+	expect(
+		c.TopLeftRadius == UDim.new(0, 10) and c.TopRightRadius == UDim.new(0, 10),
+		"reactive CornerSides sets top corners"
+	)
+	expect(
+		c.BottomLeftRadius == UDim.new(0, 4) and c.BottomRightRadius == UDim.new(0, 0),
+		"reactive CornerSides sets bottom corners"
+	)
+
+	innerTop:set(16)
+	flush()
+	expect(
+		c.TopLeftRadius == UDim.new(0, 16) and c.TopRightRadius == UDim.new(0, 16),
+		"nested reactive field inside CornerSides tracks"
+	)
+
+	cornerSrc:set(24)
+	flush()
+	expect(c.CornerRadius == UDim.new(0, 24), "reactive corner switches cleanly to scalar CornerRadius")
+
+	cornerSrc:set(nil)
+	flush()
+	expect(c.CornerRadius == UDim.new(0, 8), "reactive corner nil resets to default radius")
+
+	-- Function-backed reactive CornerSides cleans up internal computed with scope
+	const fnCorner = Flux.corner(function()
+		return { radius = innerTop() }
+	end)
+	flush()
+	expect(fnCorner.TopLeftRadius == UDim.new(0, 16), "getter-backed CornerSides applies radius")
+	fnCorner:Destroy()
+
+	-- 2. Flux.stroke enabled and zIndex (static and reactive)
+	const enSig = Flux.signal(false)
+	const zSig = Flux.signal(5)
+	const st = Flux.stroke({ enabled = enSig, zIndex = zSig, thickness = 2 })
+	flush()
+	expect(st.Enabled == false and st.ZIndex == 5, "stroke sets reactive enabled and zIndex")
+	enSig:set(true)
+	zSig:set(9)
+	flush()
+	expect(st.Enabled == true and st.ZIndex == 9, "stroke enabled and zIndex update reactively")
+	st:Destroy()
+
+	-- 3. toSequence iterates 1..n cleanly even with extra non-numeric keys
+	const mixedColors: any = { Color3.new(1, 0, 0), Color3.new(0, 0, 1), extra = "ignored" }
+	const grad = Flux.gradient({ color = mixedColors })
+	expect.eq(#grad.Color.Keypoints, 2, "toSequence builds keypoints from 1..n ignoring non-numeric keys")
+	grad:Destroy()
+
+	s:Destroy()
+	innerTop:Destroy()
+	cornerSrc:Destroy()
+	enSig:Destroy()
+	zSig:Destroy()
+end)

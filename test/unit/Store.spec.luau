@@ -23,6 +23,22 @@ const function fullCollect(): boolean
 	return collect ~= nil and (pcall(collect, "collect"))
 end
 
+test("store · non-reflexive table equality cannot hide a key or discard a replacement", function()
+	const mt = {
+		__eq = function()
+			return false
+		end,
+	}
+	const key = setmetatable({}, mt)
+	const a, b = setmetatable({}, mt), setmetatable({}, mt)
+	const state = Flux.store({ [key] = 5, item = a })
+	expect(state[key] == 5, "a table remains a valid key even when it compares unequal to itself")
+	state.item = b
+	expect(rawequal(state.item, b), "a direct write replaces the old object")
+	Store.reconcile(state, { [key] = 6, item = a })
+	expect(rawequal(state.item, a) and state[key] == 6, "reconciliation keeps the incoming object and key")
+end)
+
 test("store · metatable'd values stay unwrapped; plain tables proxy", function()
 	const innerNode = new(7)
 	const Class = {}
@@ -150,6 +166,97 @@ test("store.reconcile · aliased branches can diverge without losing either snap
 	expect(s.buy.amount == 2 and s.sell.amount == 4 and total == 6, "each edge matches its snapshot")
 	sub:Destroy()
 	Store.Destroy(s)
+end)
+
+test("store.reconcile · swapping live rows preserves both values and observers", function()
+	const s = Flux.store({ { x = 1 }, { x = 2 } })
+	const a, b = s[1], s[2]
+	local last = 0
+	const sub = Flux.effect(function()
+		last = a.x
+	end)
+	flush()
+	Store.reconcile(s, { b, a })
+	expect(s[1].x == 2 and s[2].x == 1, "reads the snapshot before overwriting either source")
+	expect(s[1] == b and s[2] == a, "the swapped proxies remain live")
+	s[2].x = 3
+	flush()
+	expect(last == 3, "the retained row keeps its subscribers")
+	sub:Destroy()
+	Store.Destroy(s)
+end)
+
+test("store.reconcile · moving a live record releases its old parent", function()
+	const s = Flux.store({ left = { row = { x = 1 } }, right = {} } :: any)
+	const row, right = s.left.row, s.right
+	Store.reconcile(s, { left = {}, right = { row = row } })
+	expect(right.row == row and row.x == 1, "the moved row keeps its proxy")
+	right.row = nil
+	expect(getmetatable(row) == nil, "the previous parent cannot keep an orphan alive")
+	Store.Destroy(s)
+end)
+
+test("store.reconcile · moving a live row between keyed lists preserves its subscribers", function()
+	for _, readDestination in { true, false } do
+		const s = Flux.store({ { id = 1, rows = { { id = 3, x = 1 } } }, { id = 2, rows = {} } })
+		const row = s[1].rows[1]
+		if readDestination then
+			expect(#s[2].rows == 0, "the second list starts empty")
+		end
+		local last = 0
+		const sub = Flux.effect(function()
+			last = row.x
+		end)
+		flush()
+		Store.reconcile(s, { { id = 1, rows = {} }, { id = 2, rows = { row } } }, "id")
+		expect(s[2].rows[1] == row and row.x == 1, "a row can move to a later list")
+		s[2].rows[1].x = 2
+		flush()
+		expect(last == 2, "the moved row remains observable")
+		sub:Destroy()
+		Store.remove(s[2].rows, 1)
+		expect(getmetatable(row) == nil, "the last removal releases the moved row")
+		Store.Destroy(s)
+	end
+end)
+
+test("store.reconcile · a new container can receive a live row from a removed container", function()
+	const s = Flux.store({ { id = 1, rows = { { id = 3, x = 1 } } } })
+	const row = s[1].rows[1]
+	local seenX = 0
+	const eff = Flux.effect(function()
+		seenX = row.x
+	end)
+	Flux.flush()
+	Store.reconcile(s, { { id = 2, rows = { row } } }, "id")
+	expect(s[1].rows[1] == row and row.x == 1, "replacing the old container keeps the row alive")
+	Store.reconcile(s, { { id = 2, rows = { { id = 3, x = 2 } } } }, "id")
+	Flux.flush()
+	expect(
+		s[1].rows[1] == row and row.x == 2 and seenX == 2,
+		"next reconcile preserves adopted row and updates subscribers"
+	)
+	eff:Destroy()
+	Store.remove(s[1].rows, 1)
+	expect(getmetatable(row) == nil, "removing the new edge releases the row")
+	Store.Destroy(s)
+end)
+
+test("store.reconcile · the snapshot can refer to the root being patched", function()
+	const s = Flux.store({ x = 1 } :: any)
+	Store.reconcile(s, { x = 2, self = s })
+	expect(s.x == 2 and s.self == s, "a back edge cannot skip the root update")
+	Store.Destroy(s)
+end)
+
+test("store.reconcile · a retained snapshot branch cannot be mutated through another edge", function()
+	for _, keyed in { false, true } do
+		const shared = { x = 1 }
+		const s = Flux.store({ { id = 1, info = shared }, { id = 2, info = shared } })
+		Store.reconcile(s, { { id = 1, info = { x = 3 } }, { id = 2, info = shared } }, if keyed then "id" else nil)
+		expect(s[1].info.x == 3 and s[2].info.x == 1 and shared.x == 1, "raw nested source stays intact")
+		Store.Destroy(s)
+	end
 end)
 
 test("store.reconcile · reordered keyed rows can split a shared nested record", function()
@@ -1091,8 +1198,87 @@ sert.model("store · random writes, array ops and reconciles match a plain-table
 	runs = 200,
 	length = 30,
 	exhaustive = { size = 1 },
-	regressions = { 894361127 },
+	regressions = { 894361127, 4009143200 },
 })
+
+test("store · dropping the last effect preserves a dormant missing-key dependency", function()
+	const store = Flux.store({} :: { [string]: number })
+	local runs = 0
+	const live = Flux.effect(function()
+		const _ = store.missing
+	end)
+	Flux.flush()
+	const lazy = Flux.computed(function()
+		runs += 1
+		return store.missing
+	end)
+	expect(lazy() == nil and runs == 1, "the dormant reader shares the absent key")
+	const meta = getmetatable(store) :: any
+	const retired = meta.nodes.missing
+	live:Destroy()
+	expect(meta.nodes.missing == nil and meta.absent.missing ~= nil, "only the weak dependency remains")
+	retired:Destroy()
+	store.other = 1
+	expect(lazy() == nil and runs == 1, "detaching the effect does not write the key")
+	store.missing = 7
+	expect(lazy() == 7 and runs == 2, "insertion still invalidates the dormant reader")
+	lazy:Destroy()
+	Store.Destroy(store)
+end)
+
+test("store · a memo keeps its cached missing key when its last observer detaches", function()
+	for _, populated in { false, true } do
+		const store = Flux.store(if populated then { key = 2 } else {})
+		local runs = 0
+		const memo = Flux.computed(function()
+			runs += 1
+			return store.key
+		end)
+		const live = Flux.effect(function()
+			const _ = memo()
+		end)
+		flush()
+		if populated then
+			store.key = nil
+			flush()
+		end
+		const before = runs
+		live:Destroy()
+		expect(memo() == nil and runs == before, "going dormant keeps the cached nil")
+		store.key = 7
+		expect(memo() == 7 and runs == before + 1, "insertion wakes the dormant memo once")
+		memo:Destroy()
+		Store.Destroy(store)
+	end
+end)
+
+test("store · missing-key retirement honors destroy callbacks and releases live-only dependencies", function()
+	const store = Flux.store({} :: { [string]: number })
+	const meta = getmetatable(store) :: any
+	const live = Flux.effect(function()
+		const _first, _second = store.first, store.second
+		const _again = store.second
+	end)
+	flush()
+	const lazy = Flux.computed(function()
+		return store.first
+	end)
+	expect(lazy() == nil)
+	local destroyed = 0
+	meta.nodes.first:onDestroy(function()
+		destroyed += 1
+	end)
+	live:Destroy()
+	expect(destroyed == 1, "an explicit destroy callback runs even with a lazy reader")
+	expect(
+		meta.nodes.second == nil and (not meta.absent or not meta.absent.second),
+		"live-only reads leave no dependency"
+	)
+	store.first = 3
+	expect(lazy() == 3, "the reader recovers after explicit teardown")
+	lazy:Destroy()
+	Store.Destroy(store)
+end)
 
 test("store · model replay covers nested writes, array ops, reconciles and readers", function()
 	const state, sut = sert.model.replay(storeModelSpec, {
@@ -2047,9 +2233,9 @@ test(
 		end)
 		const rawItems = Store.unwrap(s).box.items
 		expect(#uniqueWarnings == 0, "unique unproxied keys do not warn")
-		expect(activeName() == "A2", "unproxied keyed reconcile updates shared proxied item reactively")
+		expect(activeName() == "A" and item1.name == "A", "the retained active item keeps its incoming value")
 		expect(rawItems[1] == item2 and item2.name == "B2", "unproxied keyed item2 reused and updated")
-		expect(rawItems[2] == item1 and item1.name == "A2", "unproxied keyed item1 reused and updated")
+		expect(rawItems[2] ~= item1 and rawItems[2].name == "A2", "the conflicting keyed item splits from active")
 		expect(rawItems[3] == unkeyed and unkeyed.x == 2, "unproxied unkeyed element reused by position")
 		expect(rawItems[4] == "prim2", "unproxied primitive element replaced")
 		expect(rawItems[5] ~= frozen and rawItems[5].name == "F2", "frozen unproxied element replaced without mutating")
@@ -2589,4 +2775,524 @@ test("store · NaN SameValueZero suppresses spurious iteration wakes on direct w
 	expect.eq(runs, 1, "reconciling NaN over NaN does not re-run iteration effect")
 	eff:Destroy()
 	Store.Destroy(s)
+end)
+
+test("store · absent-key reads survive GC while referenced and collect once dropped", function()
+	if not fullCollect() then
+		return
+	end
+
+	const s = Flux.store({ other = 0 } :: { [string]: any })
+	const meta = getmetatable(s) :: any
+
+	-- 1. Dormant computed survives GC and reacts to both direct writes and Store.reconcile
+	const directComp = Flux.computed(function()
+		return s.direct
+	end)
+	const reconcileComp = Flux.computed(function()
+		return s.reconciled
+	end)
+	expect.eq(directComp:get(), nil, "directComp starts nil")
+	expect.eq(reconcileComp:get(), nil, "reconcileComp starts nil")
+	expect(
+		meta.absent ~= nil and meta.absent.direct ~= nil and meta.absent.reconciled ~= nil,
+		"dormant absent-key reads register weak raw signals"
+	)
+	fullCollect()
+	expect(
+		meta.absent.direct ~= nil and meta.absent.reconciled ~= nil,
+		"absent raw signals survive GC while dormant computeds depend on them"
+	)
+	s.direct = "written"
+	expect(meta.nodes.direct ~= nil, "first write promotes absent key into meta.nodes")
+	expect.eq(directComp:get(), "written", "direct write wakes dormant computed after GC")
+	s.direct = "written2"
+	expect.eq(directComp:get(), "written2", "subsequent write uses promoted meta.nodes entry")
+	Store.reconcile(s, { other = 0, direct = "written2", reconciled = "synced" })
+	expect.eq(reconcileComp:get(), "synced", "Store.reconcile wakes dormant computed after GC")
+	directComp:Destroy()
+	reconcileComp:Destroy()
+
+	-- 2. Dormant absent-key computed promoted to live via effect (or direct live read) survives GC
+	const promotedComp = Flux.computed(function()
+		return s.promoted or "empty"
+	end)
+	expect.eq(promotedComp:peek(), "empty", "promotedComp initial peek")
+	fullCollect()
+	local promotedSeen = ""
+	const promotedEff = Flux.effect(function()
+		promotedSeen = promotedComp()
+	end)
+	flush()
+	expect.eq(promotedSeen, "empty", "effect sees initial empty value")
+	fullCollect()
+	s.promoted = "arrived"
+	flush()
+	expect.eq(
+		promotedSeen,
+		"arrived",
+		"populating key updates live effect through previously dormant computed after GC"
+	)
+	promotedEff:Destroy()
+	promotedComp:Destroy()
+
+	const sharedComp = Flux.computed(function()
+		return s.shared
+	end)
+	expect.eq(sharedComp:get(), nil, "sharedComp starts nil")
+	fullCollect()
+	local sharedSeen: any = "init"
+	const sharedEff = Flux.effect(function()
+		sharedSeen = s.shared
+	end)
+	flush()
+	expect(
+		sharedSeen == nil and meta.nodes.shared ~= nil and meta.absent.shared == nil,
+		"live read promotes absent key"
+	)
+	s.shared = "both"
+	flush()
+	expect.eq(sharedSeen, "both", "live effect sees promoted write")
+	expect.eq(sharedComp:get(), "both", "dormant computed shares promoted signal and sees write")
+	sharedEff:Destroy()
+	sharedComp:Destroy()
+
+	const cached = Flux.computed(function()
+		return s.temporary
+	end)
+	expect.eq(cached(), nil)
+	const watcher = Flux.effect(function()
+		local _ = s.temporary
+	end)
+	flush()
+	watcher:Destroy()
+	fullCollect()
+	expect(meta.nodes.temporary == nil and meta.absent.temporary ~= nil, "a lazy reader keeps the demoted signal")
+	cached:Destroy()
+	fullCollect()
+	expect(meta.absent.temporary == nil, "dropping the lazy reader releases the demoted signal")
+
+	-- 3. Dropped/destroyed dormant computed allows meta.absent entry to collect (no leak)
+	do
+		local dropped: any = Flux.computed(function()
+			return s.ephemeral
+		end)
+		expect.eq(dropped:get(), nil, "dropped computed reads absent key")
+		expect(meta.absent.ephemeral ~= nil, "ephemeral key tracked while computed is alive")
+		dropped:Destroy()
+		dropped = nil
+	end
+	fullCollect()
+	expect(meta.absent.ephemeral == nil, "absent raw signal collects once dormant computed is dropped")
+
+	-- 4. Store.Destroy cleanly disposes surviving meta.absent entries
+	const tornComp = Flux.computed(function()
+		return s.torn
+	end)
+	expect.eq(tornComp:get(), nil, "tornComp reads absent key")
+	const tornRaw = meta.absent.torn
+	expect(tornRaw ~= nil, "torn key present in meta.absent before Store.Destroy")
+	local tornSeen: any = "init"
+	const tornEff = Flux.effect(function()
+		tornSeen = tornComp()
+	end)
+	flush()
+	expect.eq(tornSeen, nil, "tornEff observes tornComp")
+	const tornWrap = Graph._internal.wrapSignal(tornRaw)
+	expect(Graph._internal.isObserved(tornWrap), "tornRaw is observed before Store.Destroy")
+	Store.Destroy(s)
+	expect(meta.absent == nil, "Store.Destroy clears meta.absent")
+	expect(not Graph._internal.isObserved(tornWrap), "Store.Destroy disposes surviving meta.absent raw signal")
+	tornEff:Destroy()
+	tornComp:Destroy()
+end)
+
+test("store · moving a row into a new nested container preserves proxy, reactivity, and eventual disposal", function()
+	-- 1. Direct property assignment wrapping an existing store row
+	const s: any = Flux.store({ item = { hp = 50 } })
+	const moved = s.item
+	local seenHp = 0
+	const eff = Flux.effect(function()
+		seenHp = moved.hp
+	end)
+	flush()
+	expect(seenHp == 50, "initial subscription observes item.hp")
+
+	s.box = { row = s.item }
+	s.item = nil
+	expect(s.box.row.hp == 50, "nested reference inside newly assigned container survives displacement")
+
+	s.box.row.hp = 75
+	flush()
+	expect(seenHp == 75, "subscriptions on moved row stay live")
+
+	local disposed = 0
+	(getmetatable(s.box.row) :: any).nodes.hp:onDestroy(function()
+		disposed += 1
+	end)
+	s.box = nil
+	expect(disposed == 1, "removing the new container disposes the moved row cleanly")
+	eff:Destroy()
+	Store.Destroy(s)
+
+	-- 2. Replacing a slot with a container wrapping its own previous value
+	const sSelf: any = Flux.store({ item = { hp = 42 } })
+	const oldRef = sSelf.item
+	sSelf.item = { wrapped = oldRef }
+	expect(sSelf.item.wrapped.hp == 42, "in-place wrap preserves previous row")
+	Store.Destroy(sSelf)
+
+	-- 3. Store.insert with a newly created wrapper container
+	const sArr: any = Flux.store({ item = { hp = 30 }, list = {} })
+	Store.insert(sArr.list, { row = sArr.item })
+	sArr.item = nil
+	expect(sArr.list[1].row.hp == 30, "Store.insert links nested proxy before displacement")
+	Store.Destroy(sArr)
+
+	-- 4. Flux.store initializing a second store around a nested row from the first
+	const s1: any = Flux.store({ item = { hp = 99 } })
+	const s2: any = Flux.store({ box = { row = s1.item } })
+	s1.item = nil
+	expect(s2.box.row.hp == 99, "second store initialization links nested proxy from first store")
+	Store.Destroy(s1)
+	Store.Destroy(s2)
+end)
+
+test("store · unread sibling branch preserves shared-row proxy on assign, remove, and container drop", function()
+	-- 1. Direct property clear with shared row under unread branch
+	const r1 = { hp = 100 }
+	const s1: any = Flux.store({ a = r1, b = { row = r1 } })
+	const p1 = s1.a
+	local seen1 = 0
+	const eff1 = Flux.effect(function()
+		seen1 = p1.hp
+	end)
+	flush()
+	expect.eq(seen1, 100, "effect tracks shared row before clearing a")
+
+	s1.a = nil
+	expect(p1 == s1.b.row, "shared-row proxy stays alive and equals unread sibling branch")
+	s1.b.row.hp = 85
+	flush()
+	expect.eq(seen1, 85, "existing effect on shared-row proxy still fires after clearing a")
+	eff1:Destroy()
+	Store.Destroy(s1)
+
+	-- 2. Store.remove with shared row under unread sibling branch
+	const r2 = { hp = 50 }
+	const s2: any = Flux.store({ list = { r2 }, backup = { row = r2 } })
+	const p2 = s2.list[1]
+	local seen2 = 0
+	const eff2 = Flux.effect(function()
+		seen2 = p2.hp
+	end)
+	flush()
+	Store.remove(s2.list, 1)
+	expect(p2 == s2.backup.row, "Store.remove preserves proxy still living under unread sibling branch")
+	s2.backup.row.hp = 40
+	flush()
+	expect.eq(seen2, 40, "effect on removed array row proxy stays reactive via unread sibling")
+	eff2:Destroy()
+	Store.Destroy(s2)
+
+	-- 3. Dropping an entire read container while child row survives under an unread container
+	const r3 = { hp = 77 }
+	const s3: any = Flux.store({ x = { row = r3 }, y = { row = r3 } })
+	const p3 = s3.x.row
+	s3.x = nil
+	expect(p3 == s3.y.row, "dropping read container preserves child proxy living under unread sibling")
+	expect.eq(p3.hp, 77, "preserved child proxy stays readable")
+	Store.Destroy(s3)
+end)
+
+test("store · reconcile relinks live proxy nested in fresh wrapper even when nothing is displaced", function()
+	const s1: any = Flux.store({ row = { hp = 100 } })
+	const p = s1.row
+	local seen = 0
+	const eff = Flux.effect(function()
+		seen = p.hp
+	end)
+	flush()
+	expect.eq(seen, 100, "effect tracks live proxy from s1")
+
+	const s2: any = Flux.store({})
+	Store.reconcile(s2, { wrapper = { row = p } })
+	Store.Destroy(s1)
+
+	expect(p == s2.wrapper.row, "proxy survives source store Destroy after zero-displacement reconcile")
+	s2.wrapper.row.hp = 64
+	flush()
+	expect.eq(seen, 64, "reactive subscriptions on reconciled proxy keep firing after s1 Destroy")
+
+	eff:Destroy()
+	Store.Destroy(s2)
+end)
+
+test(
+	"store · 0.7.0 P1/P3: keyed NaN reconcile, sparse resyncIndices >32, plain Store.move bounds, proxy unwrap, frozen store",
+	function()
+		-- P1-5: keyed array reconcile with unchanged NaN elements does not trigger structural notifications
+		do
+			const s: any = Flux.store({ { id = 1, v = 1 }, 0 / 0, { id = 2, v = 2 } } :: { any })
+			local iterRuns = 0
+			const eff = Flux.effect(function()
+				for _ in s do
+				end
+				iterRuns += 1
+			end)
+			flush()
+			expect.eq(iterRuns, 1, "initial iteration effect run")
+			Store.reconcile(s, { { id = 1, v = 1 }, 0 / 0, { id = 2, v = 2 } }, "id")
+			flush()
+			expect.eq(iterRuns, 1, "unchanged NaN element in keyed array does not trigger structural notification")
+			eff:Destroy()
+			Store.Destroy(s)
+		end
+
+		-- P1-7: sparse resyncIndices (>32 range) updates both tracked nodes and absent indices accurately
+		do
+			const init: { number } = {}
+			for i = 1, 60 do
+				init[i] = i
+			end
+			const arr: any = Flux.store(init)
+			local firstVal: number?, lastVal: number?, absentVal: number? = nil, nil, nil
+			const eff = Flux.effect(function()
+				firstVal = arr[1]
+				lastVal = arr[60]
+				absentVal = arr[61]
+			end)
+			flush()
+			expect(firstVal == 1 and lastVal == 60 and absentVal == nil, "initial sparse tracked indices")
+
+			Store.insert(arr, 1, 999)
+			flush()
+			expect(
+				firstVal == 999 and lastVal == 59 and absentVal == 60,
+				"sparse insert (>32 span) synced nodes and absent[61]"
+			)
+
+			Store.remove(arr, 1)
+			flush()
+			expect(firstVal == 1 and lastVal == 60 and absentVal == nil, "sparse remove (>32 span) restored indices")
+
+			Store.move(arr, 1, 60)
+			flush()
+			expect(firstVal == 2 and lastVal == 1, "sparse move (>32 span) synced moved endpoints")
+
+			eff:Destroy()
+			Store.Destroy(arr)
+		end
+
+		-- P3: plain-table Store.move validates bounds and handles from == to as a no-op
+		do
+			const plain = { "a", "b", "c" }
+			Store.move(plain, 2, 2)
+			expect.eq(plain, { "a", "b", "c" }, "plain Store.move with from == to is a no-op")
+			Store.move(plain, 1, 3)
+			expect.eq(plain, { "b", "c", "a" }, "plain Store.move reorders elements")
+			expect.throws(function()
+				Store.move(plain, 0, 2)
+			end, "out of range", "plain Store.move rejects from < 1")
+			expect.throws(function()
+				Store.move(plain, 1, 4)
+			end, "out of range", "plain Store.move rejects to > #list")
+			expect.throws(function()
+				Store.move({}, 1, 1)
+			end, "empty array", "plain Store.move rejects empty table")
+		end
+
+		-- P3: reconcile unwraps if rawget(target, key) and newVal are the exact same store proxy
+		do
+			const child = Flux.store({ x = 5 })
+			const rawParent: any = { sub = child }
+			const parent: any = Flux.store(rawParent)
+			Store.reconcile(parent, { sub = child })
+			expect(
+				rawget(Store.unwrap(parent), "sub") == Store.unwrap(child),
+				"reconcile unwraps same-proxy field to raw table"
+			)
+			Store.Destroy(parent)
+			Store.Destroy(child)
+		end
+
+		-- P3: Store.new rejects frozen tables eagerly
+		do
+			const frozen = table.freeze({ a = 1 })
+			expect.throws(function()
+				Flux.store(frozen :: any)
+			end, "frozen", "Flux.store rejects frozen initialState eagerly")
+		end
+	end
+)
+
+test("store · validation, nested proxy relinking/orphan teardown, shallow/array/keyed reconcile edges", function()
+	-- 1. Store.new non-table validation, Store.remove default last index, Store.insert non-integer pos
+	expect.throws(function()
+		Flux.store("not_a_table" :: any)
+	end, "initialState must be a table", "Flux.store rejects non-table initialState")
+	expect.throws(function()
+		Store.reconcile({} :: any, {})
+	end, "store proxy", "Store.reconcile rejects plain table")
+	expect.throws(function()
+		const tmp = Flux.store({ a = 1 })
+		const ok = pcall(Store.reconcile, tmp, 123 :: any)
+		Store.Destroy(tmp)
+		if not ok then
+			error("reconcile non-table failed")
+		end
+	end, "reconcile non%-table", "Store.reconcile rejects non-table newData")
+
+	const arr = Flux.store({ 10, 20, 30 })
+	local lenSeen = 0
+	local lastSeen: number? = nil
+	const arrEff = Flux.effect(function()
+		lenSeen = #arr
+		lastSeen = arr[3]
+	end)
+	flush()
+	expect(lenSeen == 3 and lastSeen == 30, "initial array len and tail")
+	expect.eq(Store.remove(arr), 30, "Store.remove with no pos removes last element")
+	flush()
+	expect(lenSeen == 2 and lastSeen == nil, "Store.remove() updated #arr and arr[3]")
+	expect.throws(function()
+		Store.insert(arr, 1.5, 99)
+	end, "out of range", "Store.insert rejects non-integer pos")
+	-- Direct index write: non-nil overwrite does not change len; nil write shrinks; re-add grows
+	local lenRuns = 0
+	const lenEff = Flux.effect(function()
+		const _ = #arr
+		lenRuns += 1
+	end)
+	flush()
+	expect.eq(lenRuns, 1, "lenEff initial run")
+	arr[1] = 11
+	flush()
+	expect.eq(lenRuns, 1, "overwriting existing element does not fire lenTracker")
+	arr[2] = nil :: any
+	flush()
+	expect.eq(lenRuns, 2, "deleting tail element fires lenTracker")
+	arr[2] = 22
+	flush()
+	expect.eq(lenRuns, 3, "adding tail element fires lenTracker")
+	arrEff:Destroy()
+	lenEff:Destroy()
+	Store.Destroy(arr)
+
+	-- 2. Multi-level nested proxy linking (linkNestedProxies) + relinkFromRoots + orphan destruction
+	const sharedRaw = { hp = 50 }
+	const s1 = Flux.store({ sub = sharedRaw } :: any)
+	const subProxy = s1.sub
+	local hpSeen = 0
+	const hpEff = Flux.effect(function()
+		hpSeen = subProxy.hp
+	end)
+	flush()
+	expect.eq(hpSeen, 50, "subProxy initial hp")
+
+	-- Wrap sharedRaw inside 2 unproxied intermediate plain tables in s2 (exercises linkNestedProxies path loop)
+	const s2 = Flux.store({ outer = { middle = { target = sharedRaw } } } :: any)
+	-- Unlink from s1: subProxy must remain alive because it is still reachable via s2.outer.middle.target!
+	s1.sub = nil
+	expect(getmetatable(subProxy) ~= nil, "subProxy survives unlink from s1 via s2 nested link")
+	s2.outer.middle.target.hp = 75
+	flush()
+	expect.eq(hpSeen, 75, "subProxy still reactive after relink through s2")
+
+	-- Also attach through linkAttached (rootProxied=false) on an existing store s3
+	const s3 = Flux.store({ slot = nil } :: any)
+	s3.slot = { wrapA = { wrapB = sharedRaw } }
+	-- Remove from s2: subProxy must STILL survive via s3.slot.wrapA.wrapB (exercises relinkFromRoots path loop)
+	s2.outer = nil
+	expect(getmetatable(subProxy) ~= nil, "subProxy survives unlink from s2 via s3 nested attachment")
+	s3.slot.wrapA.wrapB.hp = 99
+	flush()
+	expect.eq(hpSeen, 99, "subProxy still reactive after relinkFromRoots via s3")
+
+	-- Now remove from s3 too: subProxy is orphaned and must be destroyed!
+	s3.slot = nil
+	expect(getmetatable(subProxy) == nil, "orphaned subProxy destroyed once unreachable from all roots")
+	hpEff:Destroy()
+	Store.Destroy(s1)
+	Store.Destroy(s2)
+	Store.Destroy(s3)
+
+	-- 3. Shallow reconcile key deletion fires key observer & structural/len trackers
+	const sh = Flux.store({ a = 1, b = 2 } :: any)
+	local bVal: any = nil
+	local keysCount = 0
+	const shEff = Flux.effect(function()
+		bVal = sh.b
+		local n = 0
+		for _ in sh do
+			n += 1
+		end
+		keysCount = n
+	end)
+	flush()
+	expect(bVal == 2 and keysCount == 2, "shallow initial")
+	Store.reconcile(sh, { a = 1 })
+	flush()
+	expect(bVal == nil and keysCount == 1, "shallow reconcile deletion notifies key and structural trackers")
+	shEff:Destroy()
+	Store.Destroy(sh)
+
+	-- 4. Unkeyed array reconcile grow/shrink + structural & len tracking + NaN/dup keyed reconcile + displaced-retained
+	const ua = Flux.store({ list = { 1, 2 }, map = { k1 = "v1", k2 = "v2" } } :: any)
+	local uaLen, uaSum, mapKeys = 0, 0, 0
+	const uaEff = Flux.effect(function()
+		uaLen = #ua.list
+		local s = 0
+		for i = 1, #ua.list do
+			s += ua.list[i]
+		end
+		uaSum = s
+		local mk = 0
+		for _ in ua.map do
+			mk += 1
+		end
+		mapKeys = mk
+	end)
+	flush()
+	expect(uaLen == 2 and uaSum == 3 and mapKeys == 2, "unkeyed initial")
+	Store.reconcile(ua, { list = { 1, 2, 3, 4 }, map = { k1 = "v1" } })
+	flush()
+	expect(uaLen == 4 and uaSum == 10 and mapKeys == 1, "unkeyed array grow and map key removal")
+	Store.reconcile(ua, { list = { 5 }, map = { k1 = "v1", k3 = "v3" } })
+	flush()
+	expect(uaLen == 1 and uaSum == 5 and mapKeys == 2, "unkeyed array shrink and map key add")
+	uaEff:Destroy()
+	Store.Destroy(ua)
+
+	-- Keyed reconcile with NaN key, duplicate key warning, and displaced row retained in sibling field
+	const keepRow = { id = "keep", v = 1 }
+	const nanVal = 0 / 0
+	const kr = Flux.store({
+		rows = { keepRow, { id = nanVal, v = 2 }, { id = "x", v = 3 } } :: { any },
+		pinned = keepRow,
+	} :: any)
+	const keepProxy = kr.pinned
+	const krWarns = env.warnings(function()
+		Store.reconcile(kr, {
+			rows = { { id = nanVal, v = 20 }, { id = "x", v = 30 }, { id = "x", v = 31 } },
+			pinned = keepRow,
+		}, "id")
+	end)
+	expect(#krWarns >= 1, "keyed reconcile duplicate key emits warning")
+	expect(getmetatable(keepProxy) ~= nil and kr.pinned.v == 1, "displaced row retained in sibling field stays alive")
+	expect.eq(kr.rows[1].v, 20, "NaN-keyed row updated cleanly")
+	Store.Destroy(kr)
+
+	-- Large >256 keys reconcile (exercises MAX_SCRATCH_KEYS release path)
+	const bigA: { [string]: number } = {}
+	const bigB: { [string]: number } = {}
+	for i = 1, 270 do
+		bigA[`k{i}`] = i
+		bigB[`k{i}`] = i + 1
+	end
+	const bigStore = Flux.store(bigA)
+	Store.reconcile(bigStore, bigB)
+	expect.eq(bigStore.k1, 2, "large >256 key reconcile updated k1")
+	expect.eq(bigStore.k270, 271, "large >256 key reconcile updated k270")
+	Store.Destroy(bigStore)
 end)
