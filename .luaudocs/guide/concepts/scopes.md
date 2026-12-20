@@ -31,7 +31,9 @@ scope:Destroy()
 
 ## Creating a Scope
 
-`Flux.scope(fn)` runs `fn(scope)` inside a new owner scope and returns `(scope, result)`. You use the same `Flux.signal`, `Flux.computed`, `Flux.effect`, and `Flux.new` calls inside a scope as outside. Ownership attaches automatically.
+`Flux.scope` and `Flux.withOwner` reject callbacks that yield. Wait for data in an event handler or a [fetcher](/guide/concepts/async), then enter the scope to create UI or register cleanup.
+
+`Flux.scope(fn)` runs `fn(scope)` inside a new owner scope and returns `(scope, ...)` forwarding all values returned by `fn` (or only `scope` when `fn` returns nothing). You use the same `Flux.signal`, `Flux.computed`, `Flux.effect`, and `Flux.new` calls inside a scope as outside. Ownership attaches automatically, and `scope:Destroy()` runs registered `Flux.cleanup` handlers in **LIFO (reverse registration) order**.
 
 `Flux.scope` combines a reactive root (like SolidJS's `createRoot`) with a resource cleanup container (like Roblox's Maid or Trove patterns).
 
@@ -39,8 +41,8 @@ scope:Destroy()
 
 Everything created while a scope is active that holds a subscription or resource attaches to that scope automatically:
 
-- **Computeds and Effects** (`Flux.computed`, `Flux.effect`, `Flux(fn)`)
-- **Instances and bindings** from [`Flux.new`](/guide/roblox/creation) (destroying the created `Instance`), plus bindings and listeners attached by [`Flux.edit`](/guide/roblox/hydration), [`Flux.property`](/guide/concepts/signals#binding-from-an-instance-property), [`Flux.fromSignal`](/guide/concepts/signals#bridging-signals), [`Flux.collection`](/guide/concepts/signals#tracking-live-collections-flux-collection), and [`Flux.listen`](/guide/concepts/effects#bridging-to-external-systems) (which disconnect without destroying the target `Instance`)
+- **Computeds, Effects, and Watchers** (`Flux.computed`, `Flux.createMemo`, `Flux.effect`, `Flux.createEffect`, `Flux.watch`, `Flux(fn)`)
+- **Instances and bindings** from [`Flux.new`](/guide/roblox/creation) and [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template) clones (destroying the created `Instance`), plus bindings and listeners attached by [`Flux.edit`](/guide/roblox/hydration), [`Flux.bind`](/guide/roblox/hydration#direct-bindings-flux-bind), [`Flux.property`](/guide/concepts/signals#binding-from-an-instance-property), `Flux.attr(inst, name)`, `Flux.tag(inst, tag)`, [`Flux.fromSignal`](/guide/concepts/signals#bridging-signals), [`Flux.collection`](/guide/concepts/signals#tracking-live-collections-flux-collection), and [`Flux.listen`](/guide/concepts/effects#bridging-to-external-systems) (which disconnect without destroying the target `Instance`)
 - **State helpers:** [Stores](/guide/concepts/stores), [Async](/guide/concepts/async) tasks, [Selectors](/guide/concepts/selectors), [Mapping](/guide/concepts/mapping) (`forValue`, `forKey`, `forIndex`), and [Conditionals](/guide/concepts/conditionals) (`show`, `showKeyed`, `switch`, `presence`)
 - **Timers & motion nodes:** [`Flux.Clock.slot`](/guide/tips/testing#virtual-time-with-flux-clock) handles, [`Flux.spring`](/guide/motion/spring), and [`Flux.tween`](/guide/motion/tween)
 - **Custom teardown items** registered with [`Flux.cleanup`](/guide/concepts/effects#cleanup-with-flux-cleanup)
@@ -74,16 +76,16 @@ const owner = Flux.getOwner()
 
 task.delay(1, function()
 	Flux.withOwner(owner, function()
-		const toast = Flux.new "TextLabel" { Text = "Saved!", Parent = playerGui }
-		Flux.cleanup(toast)
+		-- Attached to `owner` automatically; destroyed when `owner` tears down
+		Flux.new "TextLabel" { Text = "Saved!", Parent = playerGui }
 	end)
 end)
 ```
 
 - `Flux.withOwner(owner, fn)` restores both ownership and any [Context](/guide/concepts/context) values active where `owner` was created, without enabling dependency tracking.
 - Pass `nil` as `owner` to create unowned root reactions from inside an existing scope.
-- If `owner` was **already destroyed** before `withOwner` runs (for example, a late timer callback firing after a modal closed), `withOwner` disposes everything created inside `fn` as soon as `fn` returns.
-- `Flux.here()` creates an empty child `Scope` under the active owner and returns a `Flux.Here` closure `(fn) -> ...`. It requires an active owner (`Flux.scope`, `Flux.mount`, etc.) and throws if called at root without one so deferred UI or subscriptions can't leak silently. Calling that closure runs `fn` inside the captured scope and context while alive, then becomes a silent no-op once destroyed.
+- `Flux.getOwner()` captures the active context even if the owner is later destroyed. `Flux.withOwner(owner, fn)` still runs `fn` in that context and immediately disposes anything it creates under the destroyed owner.
+- `Flux.here()` creates an empty child `Scope` under the active owner and returns a captured-scope runner `(fn) -> ...`. It requires an active owner (`Flux.scope`, `Flux.mount`, etc.) and throws if called at root without one so deferred UI or subscriptions can't leak silently. While the scope lives, the runner returns all values from `fn`. After disposal it skips `fn` and returns `nil`. Strict Luau makes the first four results optional. Additional results have type `unknown`. Narrow each result before using it.
 
 ## Disposing by Hand with `Flux.dispose`
 
@@ -102,7 +104,7 @@ Flux.dispose(connections) -- disconnects both immediately
 
 ## Connecting a Scope to an Instance Lifetime
 
-When a component returns a root `Instance` that callers may `:Destroy()` directly, pass the scope to the `__CLEAN` directive. Destroying either the `Instance` or the `scope` then tears down the whole unit once.
+When a component returns a root `Instance` that callers may `:Destroy()` directly, pass the scope to `Flux.clean(scope)`. Destroying either the `Instance` or the `scope` then tears down the whole unit once.
 
 ```luau
 const function Toast(message: string): Frame
@@ -112,7 +114,7 @@ const function Toast(message: string): Frame
 		return Flux.new "Frame" {
 			BackgroundTransparency = opacity,
 			Size = UDim2.fromOffset(300, 60),
-			__CLEAN = scope,
+			Flux.clean(scope),
 
 			Flux.new "TextLabel" { Text = message },
 		}
@@ -122,4 +124,4 @@ const function Toast(message: string): Frame
 end
 ```
 
-The instance owns getter functions bound to its properties, but not a [spring](/guide/motion/spring#lifecycle) or [tween](/guide/motion/tween#lifecycle) node bound to one. Without the scope on `__CLEAN`, `opacity` would outlive `frame`.
+The instance owns getter functions bound to its properties, but not a [spring](/guide/motion/spring#lifecycle) or [tween](/guide/motion/tween#lifecycle) node bound to one. Without `Flux.clean(scope)`, `opacity` would outlive `frame`.

@@ -44,13 +44,16 @@ end)
 
 ## `corner` {#corner}
 
-`Flux.corner(radius?)` returns a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/UICorner). Pass offset pixels, a `UDim`, or a per-corner table `{ topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right, radius }` (omitted corners in a table fall back to `radius` or `0` px; omit the argument or pass `nil` for `8` px):
+`Flux.corner(radius?)` returns a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/UICorner). Pass offset pixels, a `UDim`, a per-corner `CornerSides` table `{ topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right, radius }`, or a reactive source yielding either a length or a `CornerSides` table (`Reactive<Length | CornerSides>?`; omitted corners fall back to `radius` or `0` px; omit the argument or pass `nil` for `8` px):
 
 ```luau
 Flux.corner()                          -- default 8 px rounding
 Flux.corner(12)                        -- CornerRadius = UDim.new(0, 12)
 Flux.corner(UDim.new(0.5, 0))          -- pill / circle
 Flux.corner({ top = 12, bottom = 0 })  -- round only the top corners
+Flux.corner(function()
+	return if isDocked() then { top = 12, bottom = 0 } else 12
+end)
 ```
 
 ## `stroke` {#stroke}
@@ -67,6 +70,8 @@ Flux.stroke({
 	position = "inner",   -- "outer" (default) | "center" | "inner"
 	offset = 0,           -- border offset in px or UDim
 	sizing = "fixed",     -- "fixed" (default) | "scaled" | Enum.StrokeSizingMode
+	enabled = true,       -- static or reactive boolean
+	zIndex = 1,           -- static or reactive number
 })
 ```
 
@@ -83,7 +88,7 @@ Flux.shadow({
 	spread = 0,
 	mode = "shape",       -- "shape" (default) | "text" | Enum.ApplyShadowMode
 	inset = false,
-	showBehindParent = true,
+	showBehindParent = false, -- false (default, overriding Roblox's true)
 	zIndex = 1,
 	enabled = true,
 })
@@ -156,7 +161,7 @@ end, 4, 0.8)
 
 Flux.new "Frame" {
 	Size = UDim2.fromOffset(200, 120),
-	__CLEAN = { openScale },
+	Flux.clean(openScale),
 	Flux.scale(openScale),
 }
 ```
@@ -172,7 +177,7 @@ Flux.gradient({
 	rotation = 45,
 	offset = Vector2.new(0, 0),
 	type = "linear",      -- "linear" | "radial" | "conical" | "elliptical" | Enum.GradientType
-	scale = 1,            -- reactive number (GradientScale)
+	scale = 1,            -- reactive number (Scale)
 	tileMode = "clamp",   -- "clamp" | "repeat" | "mirror" | Enum.GradientTileMode
 	enabled = true,
 })

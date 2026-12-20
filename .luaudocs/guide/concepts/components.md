@@ -46,7 +46,7 @@ const screen = Flux.new "Frame" {
 			return `Count: {count()}`
 		end,
 		onClick = function()
-			count(count() + 1)
+			count:set(count() + 1)
 		end,
 	}),
 }
@@ -88,32 +88,35 @@ Use `Flux.isNode(value)` when you explicitly need to check whether a value is a 
 
 Reusable components often accept both **component-specific props** (like `label` or `accent`) and **pass-through Instance properties** (like `Size`, `Position`, `LayoutOrder`, or children) in one table.
 
-Declare your component's own prop schema once with `Flux.prop()`, derive the full prop table type with `Flux.Props<ClassName, typeof(OWN)>`, and separate them at runtime with `Flux.split(props, OWN)`:
+Declare your component's own prop schema once at module scope with `Flux.own(...)` and `Flux.prop()`, derive the full prop table type with `Flux.Props<ClassName, typeof(OWN)>`, and separate them at runtime with `Flux.splitOwn(props, OWN)`:
 
 ```luau
-const OWN = {
+const OWN = Flux.own({
 	label = Flux.prop() :: Flux.Reactive<string>,
 	accent = Flux.prop() :: Flux.Reactive<Color3>?,
 	padding = Flux.prop(8), -- optional for callers, always `number` inside the component
-}
+})
 
 type BadgeProps = Flux.Props<"TextLabel", typeof(OWN)>
 
 const function Badge(props: BadgeProps): TextLabel
-	const own, rest = Flux.split(props, OWN)
+	const own, rest = Flux.splitOwn(props, OWN)
 
-	return Flux.edit(Flux.new "TextLabel" {
-		Text = function()
-			return `[ {Flux.read(own.label)} ]`
-		end,
-		TextColor3 = Flux.fallback(own.accent, Color3.fromRGB(120, 170, 255)),
-		Flux.padding(own.padding),
-	})(rest)
+	return Flux.new "TextLabel" {
+		{
+			Text = function()
+				return `[ {Flux.read(own.label)} ]`
+			end,
+			TextColor3 = Flux.fallback(own.accent, Color3.fromRGB(120, 170, 255)),
+			Flux.padding(own.padding),
+		} :: Flux.Props<"TextLabel">,
+		rest,
+	}
 end
 ```
 
-- **Single source of truth:** `Flux.prop()` marks the key in `OWN`, while the type cast beside it gives `typeof(OWN)` and `own` (`Flux.Pick<BadgeProps, typeof(OWN)>`) their exact `--!strict` property types (keeping required props required). Pass a default value (`Flux.prop(default)`) to make a key optional in `Flux.Props` while guaranteeing a non-`nil` `default` value inside `own` whenever callers omit it or pass `nil` (plain unfrozen table defaults without metatables are deep-cloned on each `Flux.split` call so mutations don't leak across component instances). Annotated key-literal arrays like `const OWN: { "label" | "accent" } = { "label", "accent" }` and schemas preserve exact `Pick` and `Omit` types for up to 3 groups (4 or more groups, or unannotated key arrays, widen to `Flux.Partial<T>`).
-- **Pass-through forwarding:** `rest` is typed as `Flux.Omit<BadgeProps, typeof(OWN)>` and holds every remaining property, event, numeric child, and `__ATTR` / `__EVENT` / `__TAG` / `__CLEAN` directive without mutating `props`. Use `Flux.splitOwn(props, OWN)` for a single-pass fast path on a single `Flux.own` schema (supporting optional `props`, exact `--!strict` types, and `Flux.prop(default)` defaults), and reserve `Flux.split` for multiple groups or key-literal arrays.
+- **Single source of truth:** `Flux.prop()` marks the key in `OWN`, while the type cast beside it gives `typeof(OWN)` and `own` (`Flux.Pick<BadgeProps, typeof(OWN)>`) their exact `--!strict` property types (keeping required props required). Pass a default value (`Flux.prop(default)`) to make a key optional in `Flux.Props` while guaranteeing a non-`nil` `default` value inside `own` whenever callers omit it or pass `nil` (plain unfrozen table defaults without metatables are deep-cloned on each `Flux.split` call so mutations don't leak across component instances). Annotated key-literal arrays like `const OWN: { "label" | "accent" } = { "label", "accent" }` and schemas preserve exact `Pick` and `Omit` types for up to 3 groups (4 or more groups, or unannotated key arrays, widen to optional fields).
+- **Pass-through forwarding:** `rest` is typed as `Flux.Omit<BadgeProps, typeof(OWN)>` and holds every remaining property, event, numeric child, and `Flux.attr` / `Flux.tag` / `Flux.changed` / `Flux.ref` / `Flux.clean` directive without mutating `props`. Use `Flux.splitOwn(props, OWN)` as the single-schema `--!strict` overload (sharing `Flux.split`'s single-pass runtime path with optional `props`, exact types, and `Flux.prop(default)` defaults without multi-group overload complexity), and use `Flux.split` for multiple groups or key-literal arrays.
 - **Composing schemas with `Flux.own`:** Freeze a standalone schema or merge several shared schemas into one with `Flux.own(...)`:
 
 ```luau
@@ -144,7 +147,7 @@ const function Card(props: Flux.Props<"Frame">?)
 end
 ```
 
-`Flux.merge` copies each table's keys shallowly without invoking reactive getters, nodes, or event callbacks, then freezes the resulting snapshot. Because merging is shallow per key, rightmost numeric children and directive tables (`__ATTR`, `__TAG`, `__CLEAN`) replace earlier ones at the same key; wrap `{ base, rest }` as nested arrays at numeric indices or chain `Flux.edit(base)(rest)` when defaults and caller additions should accumulate. In `--!strict`, a non-optional key on any of the 1 to 4 merged tables narrows away optionality from earlier tables (distinct from `Flux.Merge<Base, Extra>`, where `Extra` overwrites matching keys on `Base`). Call `Flux.split(resolved)` if you need a mutable shallow copy.
+`Flux.merge` copies each table's keys shallowly without invoking reactive getters, nodes, or event callbacks, then freezes the resulting snapshot. Because merging is shallow per key, rightmost numeric children and directives replace earlier ones at the same numeric index; wrap `{ base, rest }` as nested arrays at numeric indices or chain `Flux.edit(base)(rest)` when defaults and caller additions should accumulate. In `--!strict`, a non-optional key on any of the 1 to 4 merged tables narrows away optionality from earlier tables (distinct from `Flux.Merge<Base, Extra>`, where `Extra` overwrites matching keys on `Base`). Call `Flux.split(resolved)` if you need a mutable shallow copy.
 
 ## Accepting Children
 
@@ -162,13 +165,13 @@ const function Panel(props: { title: Flux.Reactive<string>, children: Flux.Child
 end
 ```
 
-Wrapper components often strip numeric `GuiObject` children before forwarding `rest` (`const children, rest = Flux.takeChildren(props, orderFrom?)`). `Flux.takeChildren` pulls integer-keyed `GuiObject`, `Portal`, reactive child node, and nested-child entries into a sorted dense array. Non-`GuiObject` instances (such as `UIPadding`, `UICorner`, or `UIListLayout`), `Flux.Find` selectors, action functions, and plain prop tables stay in `rest`. Passing `orderFrom` assigns monotonic `LayoutOrder` starting at `orderFrom + 1` across both static `GuiObject`s (whose `LayoutOrder` is still `0`) and reactive child-node outputs (`Flux.show`, `Flux.forKey`, etc.).
+Wrapper components often strip numeric `GuiObject` children before forwarding `rest` (`const children, rest = Flux.takeChildren(props, orderFrom?)`). `Flux.takeChildren` pulls integer-keyed `GuiObject`, `Portal`, reactive child node, and nested-child entries into a sorted dense array. Non-`GuiObject` instances (such as `UIPadding`, `UICorner`, or `UIListLayout`), directives (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), `Flux.Find` selectors, action functions, and plain prop tables stay in `rest`. Passing `orderFrom` assigns monotonic `LayoutOrder` starting at `orderFrom + 1` across both static `GuiObject`s (whose `LayoutOrder` is still `0`) and reactive child-node outputs (`Flux.show`, `Flux.forKey`, etc.).
 
 ## Component Scopes and Lifecycles
 
 When you call a component inside a parent [`Flux.scope`](/guide/concepts/scopes), everything it creates attaches to that parent scope automatically.
 
-When a standalone component creates internal Effects or resources whose lifetime should follow its own root `Instance`, wrap its body in `Flux.scope` and bind the scope to `__CLEAN`:
+When a standalone component creates internal Effects or resources whose lifetime should follow its own root `Instance`, wrap its body in `Flux.scope` and pass the scope to `Flux.clean(scope)`:
 
 ```luau
 const function TimerLabel(): TextLabel
@@ -176,14 +179,14 @@ const function TimerLabel(): TextLabel
 		const elapsed = Flux.signal(0)
 
 		Flux.cleanup(Flux.Clock.connect("Heartbeat", function(dt)
-			elapsed(elapsed() + dt)
+			elapsed:set(elapsed() + dt)
 		end))
 
 		return Flux.new "TextLabel" {
 			Text = function()
 				return string.format("%.1fs", elapsed())
 			end,
-			__CLEAN = scope,
+			Flux.clean(scope),
 		}
 	end)
 
@@ -197,26 +200,25 @@ Flux exports its core reactive and component types directly on the `Flux` module
 
 | Type | Meaning |
 | :--- | :--- |
-| **`Flux.State<T>` / `Flux.Signal<T>`** | Writable [Signal](/guide/concepts/signals) or [SyncSignal](/guide/concepts/sync) node (`:set` is checked against `T`; `Signal<T>` aliases `State<T>`) |
+| **`Flux.Signal<T>` / `Flux.State<T>`** | Writable [Signal](/guide/concepts/signals) or [SyncSignal](/guide/concepts/sync) node (`:set` is checked against `T`; `State<T>` aliases `Signal<T>`) |
 | **`Flux.Node<T>`** | Read/lifecycle reactive node (Signals, Computeds, Effects, Springs, Tweens) |
 | **`Flux.Scope`** | Scope handle returned by [`Flux.scope`](/guide/concepts/scopes) (`Destroy` and `onDestroy`) |
-| **`Flux.Here`** | Captured-scope runner `(fn) -> ...` returned by [`Flux.here`](/guide/concepts/scopes#capturing-the-active-scope) |
 | **`Flux.Reactive<T>`** | `T \| Flux.Node<T> \| () -> T` (static value, node, or getter) |
 | **`Flux.PropValue<T>`** | `Flux.Reactive<T> \| Flux.Model<T>` for two-way model-aware component props |
 | **`Flux.Model<T>`** | Branded two-way binding returned by [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) |
-| **`Flux.Otherwise`** | Branded catch-all branch key type (`typeof(Flux.otherwise)`) for [`Flux.switch`](/guide/concepts/conditionals#a-catch-all-branch) |
-| **`Flux.Unwrap<T>`** | Extracts `V` from `Node<V>`, `State<V>`, `Spring<V>`, `SyncSignal<V>`, or `() -> V` (leaves plain `T` as-is) |
-| **`Flux.Props<ClassName, Extra?>`** | `Flux.new(className)` property table merged with `Extra` (your component's own props override conflicting class members) |
-| **`Flux.DefaultProp<T>`** | Schema default marker produced by `Flux.prop(default)` (optional in `Props`, non-`nil` `T` in `split`) |
+| **`Flux.Unwrap<T>`** | Extracts `V` from `Node<V>`, `State<V>`, `Spring<V>`, `Tween<V>`, `SyncSignal<V>`, or `() -> V` (leaves plain `T` as-is) |
+| **`Flux.Props<ClassName, Extra?>`** | Writable property and event table for an editable class name (`"Frame"`, `"GuiObject"`, `"BasePart"`, …) or direct `Instance`/table type, merged with `Extra` (`Extra` wins) |
+| **`Flux.Listeners<ClassName>`** | Property change listener map accepted by [`Flux.changed`](/guide/roblox/creation#change-listeners-flux-changed), including read-only properties |
 | **`Flux.Merge<Base, Extra>`** | Table merge where fields in `Extra` replace matching keys on `Base` |
-| **`Flux.Pick<T, K>` / `Flux.Omit<T, K>` / `Flux.Partial<T>`** | Table projection helpers used by [`Flux.split`](#splitting-props-with-flux-split) |
-| **`Flux.Component<P, I?>`** | `(props: P) -> I` (defaults `I` to `Instance`) |
-| **`Flux.Portal`** | Portal handle returned by [`Flux.portal`](/guide/roblox/creation#portals-flux-portal) |
-| **`Flux.Child` / `Flux.Children`** | Single child item, portal, or nested array accepted at numeric indices in `Flux.new` / `Flux.edit` |
+| **`Flux.Pick<T, K>` / `Flux.Omit<T, K>`** | Table projection helpers used by [`Flux.split`](#splitting-props-with-flux-split) |
+| **`Flux.Portal` / `Flux.PortalChild`** | Portal handle returned by [`Flux.portal`](/guide/roblox/creation#portals-flux-portal) and valid portal child values |
+| **`Flux.Template<T?>`** | Reusable static instance template returned by [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template) |
+| **`Flux.Directive<T?>`** | Declarative directive token returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, and `Flux.clean` |
+| **`Flux.Selection`** | Hydration selector descriptor returned by [`Flux.Find.*`](/guide/roblox/hydration#instance-selectors-flux-find) |
+| **`Flux.Child` / `Flux.Children`** | Single child item, portal, directive, or nested array accepted at numeric indices in `Flux.new` / `Flux.edit` |
 | **`Flux.Cleanable`** | Any value accepted by [`Flux.cleanup`](/guide/concepts/effects#cleanup-with-flux-cleanup) and [`Flux.dispose`](/guide/concepts/scopes#disposing-by-hand-with-flux-dispose) |
 | **`Flux.Owner`** | Active scope/context handle returned by [`Flux.getOwner()`](/guide/concepts/scopes#capturing-the-active-scope) |
 | **`Flux.ClockSlot`** | Single-slot timer handle returned by [`Flux.Clock.slot()`](/guide/tips/testing#virtual-time-with-flux-clock) |
 | **`Flux.Datatypes`** | Cross-runtime Roblox datatype facade exposed on [`Flux.Compat`](/guide/tips/testing#full-engine-tests-in-ci) |
-| **`Flux.Namespace`** | Full type of the `Flux` module table (for dependency injection or plugin helpers) |
 
 See the [`Flux` API reference](/api/Flux) for the full list of exported types (including motion, async, context, selector, sync, layout config, and responsive types).

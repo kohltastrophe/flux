@@ -11,16 +11,16 @@ Unhandled errors inside reactive computations or async tasks can interrupt UI up
 
 ## Structured Error Handling (`Flux.safe`) {#structured-error-handling-flux-safe}
 
-`Flux.safe(tryFn, fallback, equals?)` wraps a computation in a self-healing reactive error boundary. It returns a [Computed](/guide/concepts/computeds) node that evaluates `tryFn`. If `tryFn` throws, it returns `fallback` (or calls `fallback(err, reset)` whenever `type(fallback) == "function"`):
+`Flux.safe(tryFn, fallback, equals?)` wraps a computation in a self-healing reactive error boundary. It returns a [Computed](/guide/concepts/computeds) node that evaluates `tryFn`. If `tryFn` or any descendant effect created inside it throws, it returns `fallback` (or calls `fallback(err, reset)` whenever `type(fallback) == "function"`):
 
 ```luau
 const HttpService = game:GetService("HttpService")
 const rawJson = Flux.signal('{"malformed JSON')
 local retry: (() -> ())? = nil
 
-const parsed = Flux.safe(function()
+const parsed = Flux.safe(function(): { ok: boolean }?
 	return HttpService:JSONDecode(rawJson())
-end, function(err, reset)
+end, function(err: unknown, reset: () -> ()): { ok: boolean }?
 	warn("JSON parse failed:", err)
 	retry = reset
 	return nil
@@ -30,8 +30,9 @@ print(parsed()) -- nil (after warning)
 
 -- Self-healing: fixing `rawJson` automatically re-evaluates `parsed`,
 -- or call `retry()` later to attempt `tryFn` again manually
-rawJson('{"ok": true}')
-print(parsed().ok) -- true
+rawJson:set('{"ok": true}')
+const result = parsed()
+print(result and result.ok) -- true
 ```
 
 Any reactive dependencies read before `tryFn` threw remain tracked, so updating `rawJson` re-runs `parsed` and recovers cleanly. When `tryFn` throws, Flux disposes any partial child scopes, effects, and cleanups created before the failure immediately prior to invoking `fallback`. Calling `reset()` forces `tryFn` to re-run even when no tracked signal changed (such as retrying a time-dependent or external check), while calling `reset` after `parsed` heals or is destroyed does nothing. Call `reset()` only from events or deferred tasks; calling it synchronously inside `fallback` logs a warning. The `fallback` handler itself runs **untracked** under the `safe` node's owner so fallback logging or recovery reads don't subscribe the computation to unintended dependencies.

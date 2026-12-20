@@ -20,7 +20,7 @@ const progressBar = Flux.new "Frame" {
 }
 
 -- Smoothly tween toward 1 (100%) over 1 second
-loadingProgress(1)
+loadingProgress:set(1)
 ```
 
 ## Basic Usage
@@ -30,7 +30,7 @@ loadingProgress(1)
 1. **`target`**: The value (or reactive source) the tween animates toward. If a reactive target starts at `nil`, the tween transitions smoothly into animated stepping as soon as it yields an animatable value.
 2. **`tweenInfo`** *(optional)*: A Roblox [`TweenInfo`](https://create.roblox.com/docs/reference/engine/datatypes/TweenInfo) or plain `Flux.TweenConfig` table (`{ Time?, EasingStyle?, EasingDirection?, RepeatCount?, Reverses?, DelayTime?, reducedMotion? }`) controlling duration, easing curve, repeats, reversal (reverse legs mirror Roblox's `TweenService` with `ease(1 - alpha)`), and per-tween reduced-motion behavior. `DelayTime` applies when starting a tween from rest and between repeat cycles, while mid-flight retargets skip `DelayTime` and redirect right away. Defaults to `0.3` seconds with `Cubic` `InOut` easing.
 
-The returned `Flux.Tween<T>` node works like a [Signal](/guide/concepts/signals). Read it with `tween()`, retarget it with `tween(newGoal)` or `:set(newGoal, force?)`, call `tween:update(fn)` to compute a new goal untracked from its current **target** (not mid-flight value), and bind it directly to properties.
+The returned `Flux.Tween<T>` node works like a [Signal](/guide/concepts/signals). Read it with `tween()`, retarget it with `tween:set(newGoal, force?)`, call `tween:update(fn)` to compute a new goal untracked from its current **target** (not mid-flight value), and bind it directly to properties.
 
 > [!NOTE] Automatic Reduced Motion
 > When `Flux.Flags.reducedMotion` is `true` (the default) and [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled, tweens snap directly to their target unless `TweenConfig.reducedMotion = false` opts that tween out (useful for subtle opacity fades or progress bars).
@@ -53,10 +53,10 @@ const myButton = Flux.new "TextButton" {
 	Size = UDim2.fromOffset(200, 50),
 	BackgroundColor3 = buttonColor,
 	MouseEnter = function()
-		isHovering(true)
+		isHovering:set(true)
 	end,
 	MouseLeave = function()
-		isHovering(false)
+		isHovering:set(false)
 	end,
 }
 ```
@@ -86,7 +86,7 @@ Call `tween:snap(value?)` when you need an animated value to jump cleanly withou
 ```luau
 const progress = Flux.tween(0, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
 
-progress(1)
+progress:set(1)
 progress:snap()  -- jumps directly to 1 at rest
 progress:snap(0) -- resets target and current value to 0 immediately
 ```
@@ -96,7 +96,7 @@ progress:snap(0) -- resets target and current value to 0 immediately
 When created inside a [Scope](/guide/concepts/scopes), a tween's per-frame step registration cleans up automatically when the scope is destroyed. To stop and dispose a tween early, call `tween:Destroy()`.
 
 > [!CAUTION] A Bound Tween Is Not Owned by Its Instance
-> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Size = function() ... end`), whereas a tween passed straight to a property (`Size = Flux.tween(fn)`) only attaches a property binding. Created outside any owner, a tween with a reactive target or `tweenInfo` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the tween inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `__CLEAN`.
+> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Size = function() ... end`), whereas a tween passed straight to a property (`Size = Flux.tween(fn)`) only attaches a property binding. Created outside any owner, a tween with a reactive target or `tweenInfo` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the tween inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `Flux.clean(...)`.
 
 ```luau
 const width = Flux.tween(function()
@@ -105,7 +105,7 @@ end)
 
 const panel = Flux.new "Frame" {
 	Size = width,
-	__CLEAN = width, -- destroying `panel` destroys the tween and its Effect
+	Flux.clean(width), -- destroying `panel` destroys the tween and its Effect
 }
 ```
 

@@ -28,7 +28,7 @@ const function CounterControls(props: { count: Flux.State<number> })
 		Size = UDim2.fromOffset(200, 50),
 		Text = "Increment",
 		Activated = function()
-			props.count(props.count() + 1)
+			props.count:set(props.count() + 1)
 		end,
 	}
 end
@@ -116,7 +116,7 @@ const function InventorySystem()
 end
 ```
 
-## 5. Subscribing Outside Flux (`Flux.listen` & `Flux.on`)
+## 5. Subscribing Outside Flux (`Flux.listen`, `Flux.watch` & `Flux.on`)
 
 To subscribe an imperative callback to a `Node` outside the reactive graph, pass a Signal or Computed node to [`Flux.listen`](/guide/concepts/effects#bridging-to-external-systems). Like [`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect), it fires on subsequent updates on its own [`task.spawn`](https://create.roblox.com/docs/reference/engine/libraries/task#spawn) thread:
 
@@ -133,7 +133,17 @@ end)
 -- Call disconnect() (and masterVolume:Destroy() if unowned) when done
 ```
 
-For synchronous, scope-owned reactions that also run on the initial flush (or receive `prevVolume`), pass a Node or getter function to [`Flux.on`](/guide/concepts/tracking#flux-on) inside [`Flux.effect`](/guide/concepts/effects):
+For synchronous, scope-owned reactions that read any node, `createSignal`/`createMemo` getter, or derived function (including a Store field) and pass `(nextValue, prevValue)` untracked, use [`Flux.watch`](/guide/concepts/effects#watching-changes-with-flux-watch). It skips the initial value by default; pass `{ immediate = true }` to run on the initial flush as well:
+
+```luau
+const stop = Flux.watch(function()
+	return settings.audio.masterVolume
+end, function(volume, prevVolume)
+	masterSoundGroup.Volume = volume
+end)
+```
+
+When you need the callback to run on the initial flush inside an explicit [`Flux.effect`](/guide/concepts/effects), pass a Node or getter function to [`Flux.on`](/guide/concepts/tracking#flux-on):
 
 ```luau
 const effectNode = Flux.effect(Flux.on(function()
@@ -152,4 +162,4 @@ end))
 | **`ModuleScript`s** | Client-wide singletons (player settings, session data, round state) |
 | **`Flux.Sync`** | Server-to-client synced state (shared, per-player, or validated writes) |
 | **`Flux.scope`** | Multi-component features with a bounded lifetime (windows, minigames) |
-| **`Flux.listen`** | Bridging reactive updates out to external or yielding systems |
+| **`Flux.listen` / `Flux.watch`** | Bridging reactive updates out to external systems (`listen` spawns a thread; `watch` runs synchronously and untracked) |

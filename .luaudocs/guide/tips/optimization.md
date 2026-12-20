@@ -23,7 +23,7 @@ Creating and destroying Roblox [`Instances`](https://create.roblox.com/docs/refe
 
 ## 3. Sharing Explicit Computeds
 
-Every inline function passed to a property in `Flux.new` or `Flux.edit` creates an implicit [Computed](/guide/concepts/computeds). When multiple properties derive from the same calculation, hoist it into a single shared `Flux.computed` so the math runs once:
+An inline property getter runs directly in its binding effect. If several properties share an expensive calculation, put it in one [Computed](/guide/concepts/computeds) so the bindings can reuse its result.
 
 ```luau
 const health = Flux.signal(50)
@@ -46,8 +46,6 @@ In hot loops or high-frequency reactive graphs where you want to avoid metatable
 | `const get, set = Flux.createSignal(v, eq?)` | `const s = Flux.signal(v, eq?)` (`set(v, force?)` returns `T`) |
 | `const get = Flux.createMemo(fn, eq?)` | `const c = Flux.computed(fn, eq?)` |
 | `Flux.createEffect(fn)` | `Flux.effect(fn)` (registered to the active [Scope](/guide/concepts/scopes)) |
-| `const get = Flux.getter(node)` | Extracts a direct `() -> T` closure from an existing Signal or Computed |
-| `const set = Flux.setter(node)` | Extracts a direct `(value: T, force: boolean?) -> T` closure from an existing Signal |
 
 ```luau
 const getCount, setCount = Flux.createSignal(0)
@@ -55,14 +53,20 @@ const getDoubled = Flux.createMemo(function()
 	return getCount() * 2
 end)
 
-Flux.createEffect(function()
-	print("Doubled:", getDoubled())
+const scope = Flux.scope(function()
+	Flux.createEffect(function()
+		print("Doubled:", getDoubled())
+	end)
 end)
 
 setCount(10)
+Flux.flush()
+scope:Destroy()
 ```
 
-`createSignal` and `createMemo` closures are valid `Flux.Reactive<T>` sources. You can pass `getCount` or `getDoubled` directly to property bindings, `Flux.spring`, or `Flux.show`.
+`createSignal` and `createMemo` closures are valid `Flux.Reactive<T>` sources. You can pass `getCount` or `getDoubled` directly to property bindings (`Flux.new`, `Flux.edit`, `Flux.bind`, `Flux.template`), `Flux.selector`, `Flux.forValue` / `Flux.forKey` / `Flux.forIndex`, `Flux.model(get, set)`, `Flux.watch`, `Flux.spring`, or `Flux.show`, and peek them without tracking via `Flux.raw(getCount)`. Always call `Flux.createEffect` inside a `Flux.scope` or `Flux.mount`; calling it without an active owner logs a warning and leaves the effect running forever.
+
+For large homogeneous lists, combine [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), [`Flux.bind`](/guide/roblox/hydration#direct-bindings-flux-bind), `Flux.createSignal`, and `Flux.selector`: each row clones once with zero `Defaults` overhead and wires its reactive bindings directly into the row's scope cleanup list. Use [`Flux.batch`](/guide/concepts/effects#batching-updates-with-flux-batch) when applying multi-signal imperative mutations that should flush synchronously once.
 
 ## 5. How the Reactive Graph Minimizes Work
 

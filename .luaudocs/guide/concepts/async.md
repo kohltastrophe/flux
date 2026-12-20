@@ -9,6 +9,8 @@ sidebar_position: 8
 
 `Flux.async` runs yielding work (`DataStore` requests, HTTP fetches, `Players:GetNameFromUserIdAsync`) off the reactive graph and exposes its progress as four reactive nodes. If inputs change while a request is in flight, it discards stale responses automatically.
 
+The source getter and fetcher see the context where you created the resource. Calling `:refetch()` under a different provider keeps the original context, even when the fetcher yields.
+
 ```luau
 const currentUserId = Flux.signal(1)
 
@@ -33,7 +35,7 @@ const label = Flux.new "TextLabel" {
 Call `Flux.async(source, fetcher, initialValue?)` (or `Flux.async(fetcher, initialValue?)` for a one-shot fetch with no reactive source):
 
 1. **`source`** *(optional)*: A reactive Node or `() -> S` getter. Whenever `source` changes to a truthy value on a flush, `fetcher` runs on a spawned thread (before the first flush runs, synchronous reads see `state() == "unresolved"` and `loading() == false`). While `source` is `nil` or `false`, the fetch doesn't run.
-2. **`fetcher(value, previous, refetching)`**: The yielding callback. It receives `source`'s current `value`, the `previous` `.data` value (starting at `initialValue` and reflecting `:mutate`), and `refetching` (`false` on automatic runs, or the argument passed to `:refetch(info)`). The fetcher runs [untracked](/guide/concepts/tracking), so pass any reactive inputs through `source`.
+2. **`fetcher(value, previous, refetching, isStale)`**: The yielding callback. It receives `source`'s current `value`, the `previous` `.data` value (starting at `initialValue` and reflecting `:mutate`), `refetching` (`false` on automatic runs, or the argument passed to `:refetch(info)`), and `isStale: () -> boolean` (returns `true` once a newer fetch supersedes this run or the resource is destroyed). The fetcher runs [untracked](/guide/concepts/tracking), so pass any reactive inputs through `source`.
 3. **`initialValue`** *(optional)*: Starting value for `.data` before the first fetch resolves.
 
 ```luau

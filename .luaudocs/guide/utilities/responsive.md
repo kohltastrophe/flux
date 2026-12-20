@@ -28,7 +28,7 @@ For safe areas (the Roblox topbar, device notches, and rounded corners), configu
 
 ### Viewport {#viewport}
 
-`Flux.Responsive.viewport` (`Node<Vector2>`) tracks `workspace.CurrentCamera.ViewportSize` live on the client and in Studio edit mode (defaulting to `1920×1080` on the server or headless CLI):
+`Flux.Responsive.viewport` (`State<Vector2>`) tracks `workspace.CurrentCamera.ViewportSize` on the client and in Studio edit mode. It defaults to `1920×1080` on the server and in the headless CLI. Read it with `viewport()` and use `viewport:set(size)` for a test override. A later camera change can replace that value.
 
 ```luau
 const isPortrait = Flux.computed(function()
@@ -129,7 +129,7 @@ Flux.Responsive.config.breakpoints = { phone = 700, tablet = 1100 }
 
 ### Per-Surface Overrides {#per-surface-overrides}
 
-Use `Flux.Responsive.scaleOf(partialConfig?)` and `Flux.Responsive.breakpointOf(partialConfig?)` to create derived nodes with custom thresholds or a custom `viewport` source (such as a `SurfaceGui` or Studio `DockWidgetPluginGui`). All supplied `PartialConfig` fields (`reference`, `mode`, `min`, `max`, `breakpoints`) are validated on creation with the same finite-number rules as `Flux.Responsive.config`:
+Use `Flux.Responsive.scaleOf(partialConfig?)` and `Flux.Responsive.breakpointOf(partialConfig?)` to create derived nodes with custom thresholds or a custom `viewport` source (such as a `SurfaceGui` or Studio `DockWidgetPluginGui`). All supplied `Flux.ResponsivePartialConfig` fields (`reference`, `mode`, `min`, `max`, `breakpoints`) are validated on creation with the same finite-number rules as `Flux.Responsive.config`:
 
 ```luau
 const dockSize = Flux.property(dockWidget, "AbsoluteSize")

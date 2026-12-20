@@ -11,9 +11,9 @@ Mapping over a reactive array inside a plain Computed or property binding rebuil
 
 | Helper | Keyed By | Mapper Signature | Best For |
 | :--- | :--- | :--- | :--- |
-| **`Flux.forValue(list, fn, fallback?)`** | Item identity (`value`) | `(index: Node<number>, value: T)` | Unique object references or instances that reorder, insert, or remove |
-| **`Flux.forKey(list, keyOf, fn, fallback?)`** | `keyOf(item)` | `(index: Node<number>, item: Node<T>)` | Immutable records or snapshots keyed by a stable ID (`item.id`, `userId`) |
-| **`Flux.forIndex(list, fn, fallback?)`** | Array index (`number`) | `(index: number, item: Node<T>)` | Primitive values (strings, numbers) or fixed-slot lists |
+| **`Flux.forValue(list, fn, fallback?)`** | Item identity (`value`) | `(index: () -> number, value: T)` | Unique object references or instances that reorder, insert, or remove |
+| **`Flux.forKey(list, keyOf, fn, fallback?)`** | `keyOf(item)` | `(index: () -> number, item: () -> T)` | Immutable records or snapshots keyed by a stable ID (`item.id`, `userId`) |
+| **`Flux.forIndex(list, fn, fallback?)`** | Array index (`number`) | `(index: number, item: () -> T)` | Primitive values (strings, numbers) or fixed-slot lists |
 
 Place the returned node at a numeric index inside [`Flux.new`](/guide/roblox/creation) or [`Flux.edit`](/guide/roblox/hydration) to bind its results as children.
 
@@ -44,7 +44,7 @@ Values in `forValue` must be **unique** (duplicate values share one entry). Bind
 
 ## `Flux.forKey` (Keyed by Function)
 
-When a server snapshot or immutable update replaces `{ id = 1, score = 10 }` with a fresh `{ id = 1, score = 20 }` table, `forValue` sees a new table reference and rebuilds that row. `Flux.forKey(list, keyOf, fn)` keys each entry by `keyOf(item)` instead, keeping the row's Instance mounted while updating both `index` (`Node<number>`) and `item` (`Node<T>`) in place:
+When a server snapshot or immutable update replaces `{ id = 1, score = 10 }` with a fresh `{ id = 1, score = 20 }` table, `forValue` sees a new table reference and rebuilds that row. `Flux.forKey(list, keyOf, fn)` keys each entry by `keyOf(item)` instead. It keeps the row's Instance mounted and updates both `index` (`() -> number`) and `item` (`() -> T`) in place:
 
 ```luau
 type Entry = { userId: number, name: string, score: number }
@@ -62,7 +62,7 @@ const board = Flux.new "Frame" {
 		function(entry: Entry)
 			return entry.userId
 		end,
-		function(index, entry: Flux.Node<Entry>)
+		function(index: () -> number, entry: () -> Entry)
 			return Flux.new "TextLabel" {
 				LayoutOrder = index,
 				Size = UDim2.new(1, 0, 0, 30),
@@ -91,14 +91,14 @@ const tagList = Flux.new "Frame" {
 	Flux.forIndex(tags, function(index, tag)
 		return Flux.new "TextLabel" {
 			Name = `Slot_{index}`,
-			Text = tag, -- Node<string>: updates in place when tags()[index] changes
+			Text = tag, -- () -> string: updates in place when tags()[index] changes
 			Size = UDim2.new(1, 0, 0, 30),
 		}
 	end),
 }
 ```
 
-All three mappers run their callback untracked once per entry and destroy that entry's child scope (plus any returned `Instance` outside that scope) when the item, key, or slot leaves the array. Non-Instance values or plain tables returned by `fn` are never auto-disposed. For `O(1)` single-item selection across a mapped list, pair mapping with [`Flux.selector`](/guide/concepts/selectors).
+All three mappers run their callback untracked once per entry and destroy that entry's child scope plus any returned `Instance` (including raw `Instance.new` values returned directly) when the item, key, or slot leaves the array. Non-Instance values or plain tables returned by `fn` are never auto-disposed. For `O(1)` single-item selection across a mapped list, pair mapping with [`Flux.selector`](/guide/concepts/selectors).
 
 ## Empty-List Fallback
 
@@ -117,5 +117,7 @@ const container = Flux.new "Frame" {
 	end),
 }
 ```
+
+The fallback occupies index `1`, even when the input uses string keys.
 
 `fallback` runs untracked inside its own child [Scope](/guide/concepts/scopes) when `list` becomes empty or `nil` and stays cached across repeated empty updates. As soon as items arrive, Flux disposes the fallback scope automatically and swaps in the mapped elements.

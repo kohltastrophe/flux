@@ -20,7 +20,7 @@ const ui = Flux.new "Frame" {
 }
 
 -- Smoothly animate toward 200
-xPosition(200)
+xPosition:set(200)
 ```
 
 ## Basic Usage
@@ -36,7 +36,7 @@ xPosition(200)
 4. **`initialVelocity`** *(optional)*: Starting velocity in the target's type (read once via `Flux.raw`, not tracked reactively; silently ignored if its unwrapped type differs from `target`, whereas `:setVelocity` throws on mismatch). Omit to start at rest.
 5. **`reducedMotion`** *(optional)*: Per-spring override matching `TweenConfig.reducedMotion`. Pass `false` to opt an essential spring out of global reduced motion, `true` to always snap immediately, or omit (`nil`) to follow `Flux.Flags.reducedMotion` and `Flux.Responsive.reducedMotion()`.
 
-A spring works like a standard [Signal](/guide/concepts/signals). Read it with `spring()` or `:get()`, retarget it with `spring(newGoal)` or `:set(newGoal, force?)`, call `spring:update(fn)` to derive a new goal untracked from its current **target** (not mid-flight value), and bind it directly to Instance properties. If a reactive target starts at `nil`, the spring transitions smoothly into spring stepping as soon as the target yields its first animatable value.
+A spring works like a standard [Signal](/guide/concepts/signals). Read it with `spring()` or `:get()`, retarget it with `spring:set(newGoal, force?)`, call `spring:update(fn)` to derive a new goal untracked from its current **target** (not mid-flight value), and bind it directly to Instance properties. If a reactive target starts at `nil`, the spring transitions smoothly into spring stepping as soon as the target yields its first animatable value.
 
 > [!NOTE] Automatic Reduced Motion
 > When `Flux.Flags.reducedMotion` is `true` (the default) and [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled, springs snap directly to their target (including snapping in-flight springs immediately if the player toggles Reduced Motion mid-animation). Pass `false` as the fifth `reducedMotion` argument to opt an essential spring out, or set `Flux.Flags.reducedMotion = false` to opt out globally.
@@ -56,10 +56,10 @@ const myButton = Flux.new "TextButton" {
 	Size = buttonSize,
 	Text = "Hover Me",
 	MouseEnter = function()
-		isHovering(true)
+		isHovering:set(true)
 	end,
 	MouseLeave = function()
-		isHovering(false)
+		isHovering:set(false)
 	end,
 }
 ```
@@ -107,14 +107,14 @@ offset:setCurrent(140)
 offset:snap()
 ```
 
-`:impulse()`, `:setVelocity()`, and `:setCurrent()` are spring-only (calling them on a [Tween](/guide/motion/tween) warns and does nothing), whereas `:snap(value?)` works on both Springs and Tweens. Calling any motion method on an already-destroyed node warns and does nothing.
+`:impulse()`, `:setVelocity()`, and `:setCurrent()` are spring-only (calling them on a [Tween](/guide/motion/tween) warns and does nothing) and are ignored while reduced motion is active on the spring (unless `reducedMotion = false` was passed), whereas `:snap(value?)` works on both Springs and Tweens. Calling any motion method on an already-destroyed node warns and does nothing.
 
 ## Lifecycle
 
 When created inside a [Scope](/guide/concepts/scopes) (such as a component), a spring's per-frame step registration cleans up automatically when the scope is destroyed. To stop and dispose a spring early, call `spring:Destroy()`.
 
 > [!CAUTION] A Bound Spring Is Not Owned by Its Instance
-> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Position = function() ... end`), whereas a spring passed straight to a property (`Position = Flux.spring(fn)`) only attaches a property binding. Created outside any owner, a spring with a reactive `target`, `frequency`, or `damping` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the spring inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `__CLEAN`.
+> `Flux.new` and `Flux.edit` own a getter function bound to a property (`Position = function() ... end`), whereas a spring passed straight to a property (`Position = Flux.spring(fn)`) only attaches a property binding. Created outside any owner, a spring with a reactive `target`, `frequency`, or `damping` keeps its driving Effect subscribed to those sources after the instance is destroyed. Create the spring inside a [Scope](/guide/concepts/scopes) that tears down with the instance, or pass it to `Flux.clean(...)`.
 
 ```luau
 const _, button = Flux.scope(function(scope)
@@ -122,7 +122,7 @@ const _, button = Flux.scope(function(scope)
 		Size = Flux.spring(function()
 			return if isHovering() then UDim2.fromScale(1.1, 1.1) else UDim2.fromScale(1, 1)
 		end, 3, 0.75),
-		__CLEAN = scope, -- destroying `button` destroys the scope, which owns the spring
+		Flux.clean(scope), -- destroying `button` destroys the scope, which owns the spring
 	}
 end)
 ```

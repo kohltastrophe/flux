@@ -13,7 +13,7 @@ Flux runs directly in Roblox Studio with zero extra tooling and pairs cleanly wi
 
 ### Luau Language Server (`luau-lsp`)
 
-[luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) powers autocomplete, go-to-definition, and inline type diagnostics in VS Code, Cursor, and Neovim. Flux `0.6.0+` requires **Roblox Studio ≥ 713 / Luau ≥ 0.713** and Luau's **New Type Solver** (`"luau-lsp.types.newSolver": true` in editor settings, `--flag:LuauSolverV2=true` on the CLI, and the New Luau Type Solver in Roblox Studio). That solver is required for `const`, `read` properties, and type functions (`Flux.new`, `Flux.edit`, `Flux.Props`, `Flux.split`, `Flux.Unwrap`).
+[luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) powers autocomplete, go-to-definition, and inline type diagnostics in VS Code, Cursor, and Neovim. Flux `0.6.0+` requires **Roblox Studio ≥ 713 / Luau ≥ 0.713** and Luau's **New Type Solver** (`"luau-lsp.fflags.enableNewSolver": true` in editor settings, `--flag:LuauSolverV2=true` on the CLI, and the New Luau Type Solver in Roblox Studio). That solver is required for `const`, `read` properties, and type functions (`Flux.new`, `Flux.edit`, `Flux.Props`, `Flux.split`, `Flux.Unwrap`).
 
 Generate a [Rojo](https://rojo.space/) sourcemap so the language server can resolve module paths:
 
@@ -40,6 +40,7 @@ Given a reusable `Counter` component:
 ```luau
 --!strict
 -- Counter.luau
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 
 const function Counter(step: Flux.Reactive<number>?)
@@ -50,7 +51,7 @@ const function Counter(step: Flux.Reactive<number>?)
 			return `Clicks: {count()}`
 		end,
 		Activated = function()
-			count(count() + (Flux.read(step) or 1))
+			count:set(count() + (Flux.read(step) or 1))
 		end,
 	}
 end
@@ -65,6 +66,7 @@ A bare `function(target)` story works in [Hoarcekat](https://github.com/Kampfkar
 ```luau
 --!strict
 -- Counter.story.luau
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 const Counter = require(script.Parent.Counter)
 
@@ -86,6 +88,7 @@ end
 ```luau
 --!strict
 -- Counter.story.luau
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 const Counter = require(script.Parent.Counter)
 
@@ -100,7 +103,7 @@ return {
 	render = function(props: StoryProps)
 		const step = Flux.signal(props.controls.step)
 		props.subscribe(function(values)
-			step(values.step)
+			step:set(values.step)
 		end)
 		const scope, root = Flux.scope(function()
 			return Counter(step)
@@ -120,6 +123,7 @@ return {
 ```luau
 --!strict
 -- Counter.story.luau
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 const Counter = require(script.Parent.Counter)
 

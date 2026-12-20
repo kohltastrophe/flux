@@ -15,8 +15,8 @@ const round = Flux.Sync("Round", "Lobby")
 const coins = Flux.Sync("Coins", 0)
 
 -- Server
-round("Fighting")        -- every client sees "Fighting"
-coins:of(player)(250)    -- only this player sees 250
+round:set("Fighting")        -- every client sees "Fighting"
+coins:of(player):set(250)    -- only this player sees 250
 
 -- Client
 Flux.new "TextLabel" {
@@ -32,10 +32,13 @@ Call `Flux.Sync(key, initial, validate?, writeScope?)` from code that runs on bo
 
 ```luau
 const round = Flux.Sync("Round", "Lobby") -- SyncSignal<string>
-print(Flux.Sync.get("Round") == round) --> true
+const view = Flux.Sync.get("Round") -- Node<unknown>?
+print(view and view()) --> Lobby
 ```
 
-The `Flux.Sync` namespace is frozen (`table.freeze`) and does **not** auto-create signals on index lookup (`Flux.Sync.Round` is `nil`). Use `Flux.Sync(key, initial)` to declare or retrieve a typed signal (`Flux.Sync(key)` without `initial` returns `SyncSignal<unknown>`), or `Flux.Sync.get(key)` for a read-only lookup that returns `SyncSignal<unknown>?` without creating one (`ready`, `flush`, and `get` are reserved keys and cannot be passed as signal names). A later `Flux.Sync(key, initial)` fills in the initial value as long as nothing has written the signal yet. A client can declare a key before the server has created it; the client's signal links up and takes the server's value once the server announces it. Shared `SyncSignal` instances cannot be destroyed manually (`sig:Destroy()` throws; pass `Flux.dispose(sig:of(player))` or call `sig:of(player):Destroy()` to clear a single player's override instead).
+Use the typed handle returned by `Flux.Sync(key, initial)` for writes. Dynamic lookups return a separate read-only view of the same value. `Flux.Sync(key)` returns a `Node<unknown>` and creates a local entry if needed; on the server, 1-arg `Flux.Sync(key)` defers wire ID assignment until the key is declared with `Flux.Sync(key, initial)`, so it does not broadcast phantom `nil` keys to clients before declaration. `Flux.Sync.get(key)` returns a `Node<unknown>?` and leaves missing entries alone. Compare values, not handle identity.
+
+The namespace is frozen. `ready`, `flush`, and `get` are reserved names. A later `Flux.Sync(key, initial)` supplies the initial value if nothing has written to the entry. Clients can declare a key before the server announces it. Shared signals cannot be destroyed manually. Use `sig:clear(player)` to clear one player's override.
 
 > [!TIP] Declare Once in a Shared Module
 > Declare each synced signal once in a shared `ReplicatedStorage` module with `Flux.Sync(key, initial)` and export the typed handles. Use `Flux.Sync.get(key)` only for dynamic or debug lookups.
@@ -46,7 +49,7 @@ A synced signal is a normal `Flux.State<T>`. Read it with `sig()`, `sig:get()`, 
 
 Writes don't go out right away. Sync collects them and sends one batch per frame, after the reactive graph flushes. If a signal changes three times in a frame, only the last value goes out. Call `Flux.Sync.flush()` to send pending changes right now.
 
-When a player joins, their client asks the server for every current value, so a client never has to wait for remotes with `WaitForChild` (make sure a server script also requires `Flux` so the server creates its remotes and answers the handshake). Until the handshake arrives, a client reads the `initial` it passed. `Flux.Sync.ready` tells you when the handshake has arrived and is always `true` on the server. It is strictly read-only at runtime (`:set`, `:update`, call-writes, and `:Destroy()` throw).
+When a player joins, their client asks the server for every current value, so a client never has to wait for remotes with `WaitForChild`. On the server, declare a synced signal or access `Flux.Sync.ready` to initialize the remotes. Requiring Flux alone does not start Sync. Until the handshake arrives, a client reads the `initial` it passed. `Flux.Sync.ready` tells you when the handshake has arrived and is always `true` on the server. It is strictly read-only at runtime (`:set`, `:update`, call-writes, and `:Destroy()` throw).
 
 ```luau
 Flux.new "Frame" {
@@ -66,7 +69,7 @@ On the server, `sig:of(player)` returns a signal holding the value that one play
 const coins = Flux.Sync("Coins", 0)
 
 Players.PlayerAdded:Connect(function(player)
-	coins:of(player)(loadCoins(player))
+	coins:of(player):set(loadCoins(player))
 end)
 
 Players.PlayerRemoving:Connect(function(player)
@@ -86,7 +89,7 @@ const theme = Flux.Sync("Theme", "Dark", function(player, value)
 end)
 
 -- Client
-theme("Light") -- shows right away, rolled back if the server rejects it
+theme:set("Light") -- shows right away, rolled back if the server rejects it
 ```
 
 Return `true` to accept the value, or `false` (or nothing) to reject it. Return `true, other` to store a different value, such as a clamped number. The sender is corrected whenever the stored value differs from what they sent:
@@ -100,7 +103,7 @@ const volume = Flux.Sync("Volume", 5):validate(function(player, value)
 end)
 ```
 
-An accepted client write updates the sender's per-player override (`sig:of(player)`) by default (`writeScope = "player"`). To let validated clients update the shared value for all players, pass `"global"` (`Flux.SyncWriteScope`) explicitly as the second argument to `:validate(fn, "global")` or the fourth argument to `Flux.Sync(key, initial, fn, "global")`. A validator can also write the signal itself (`sig(v)` or `sig:of(player)(v)`). In that case its return value is ignored.
+An accepted client write updates the sender's per-player override (`sig:of(player)`) by default (`writeScope = "player"`). To let validated clients update the shared value for all players, pass `"global"` (`Flux.SyncWriteScope`) explicitly as the second argument to `:validate(fn, "global")` or the fourth argument to `Flux.Sync(key, initial, fn, "global")`. A validator can also write the signal itself (`sig:set(v)` or `sig:of(player):set(v)`). In that case its return value is ignored.
 
 Call `sig:validate(fn, writeScope?)` at any time to attach or replace a validator, or pass `nil` to make the signal server-only again. Omitting `writeScope` (or passing `nil`) resets the write scope to `"player"`, so opt into `"global"` explicitly whenever you replace a validator. Clients validate the `writeScope` argument too (so typos fail loudly on both sides) without running `fn`, so you can call `:validate` in shared code.
 
@@ -111,18 +114,18 @@ A client's optimistic value wins until the server has answered that write. A sta
 
 ## Unreliable Signals
 
-`sig:unreliable()` sends a signal's server-to-client changes over an `UnreliableRemoteEvent`. Use it for values that change every frame, like positions or timers, where a dropped update is replaced by the next one:
+`sig:unreliable()` applies to **server-to-client** pushes only, sending updates over an `UnreliableRemoteEvent`. Use it for values that change every frame, like positions or timers, where a dropped update is replaced by the next one:
 
 ```luau
 const timer = Flux.Sync("Timer", 0):unreliable()
 ```
 
-Unreliable messages can drop or arrive out of order, and the last value in a burst may never arrive. All `:unreliable()` signals updated in the same server frame share one `UnreliableRemoteEvent` packet (capped around ~900-1,000 bytes by the engine), so keep unreliable payloads small, and pass `false` to switch back. Client writes always travel reliably.
+Unreliable messages can drop or arrive out of order, and the last value in a burst may never arrive. Server `:unreliable()` updates in the same frame batch into `UnreliableRemoteEvent` packets chunked to at most 32 pairs and ~800 estimated bytes per packet (keeping under the engine's ~900-1,000 byte ceiling). Keep unreliable payloads small, and pass `false` to switch back. Client-to-server writes and server rollbacks always travel reliably over `RemoteEvent`.
 
 ## Limitations
 
 - Sync replicates values, not events. Use a `RemoteEvent` for one-off actions like "play this sound".
-- In Studio Edit Mode (`RunService:IsRunning() == false`), Sync runs local-only in memory with `Flux.Sync.ready()` set to `true`, skipping `RemoteEvent` creation and `WaitForChild`.
+- In Studio Edit Mode (`RunService:IsEdit()` or `RunService:IsStudio() and not RunService:IsRunning()`), Sync runs local-only in memory with `Flux.Sync.ready()` set to `true`, skipping `RemoteEvent` creation and `WaitForChild`.
 - Server inbound batch processing handles at most 256 pairs per remote packet and coalesces duplicate signal IDs within a packet (preserving trailing `nil` clears).
 - Values must be serializable over a `RemoteEvent` (plain values or tables with string or array keys, without functions or metatables).
 - A table changed in place isn't seen as a change. Write a new table, or call `sig:update()` (or `sig:set(value, true)`) to replicate an in-place change.

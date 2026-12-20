@@ -13,9 +13,9 @@ Whenever a [Computed](/guide/concepts/computeds), [Effect](/guide/concepts/effec
 | :--- | :--- | :--- | :--- |
 | **`Flux.read(value)`** | Yes | Node, getter, or plain value | Reading `Flux.Reactive<T>` component props |
 | **`Flux.raw(value)`** | No | Node, getter, or plain value | Peeking at a Node, getter, or value without tracking |
-| **`Flux.untrack(fn)`** | No | `() -> ...T` | Running a block or `task.spawn` without tracking reads |
+| **`Flux.untrack(fn, ...)`** | No | `(A...) -> R..., A...` | Running a block or `task.spawn` without tracking reads |
 | **`Flux.on(deps, fn, defer?)`** | Declared `deps` only | Node/getter or array of them | Running `fn` untracked whenever `deps` change |
-| **`Flux.isNode(value)`** | No | `any` | Checking whether a value is a reactive Flux `Node` |
+| **`Flux.isNode(value)`** | No | `unknown` | Checking whether a value is a reactive Flux `Node` |
 | **`Flux.isReactive(value)`** | No | `unknown` | Checking whether a value is a reactive `Node` or getter function |
 | **`Flux.isTracking()`** | - | None | Checking whether code is currently running inside a tracked reaction |
 
@@ -52,7 +52,7 @@ end)
 
 ## `Flux.untrack`
 
-`Flux.untrack(fn)` runs `fn` with dependency tracking suspended and returns all of its results. It preserves the current [Scope](/guide/concepts/scopes) owner so `Flux.cleanup` still attaches to the enclosing reaction:
+`Flux.untrack(fn, ...)` runs `fn(...)` with dependency tracking suspended and returns all of its results. It preserves the current [Scope](/guide/concepts/scopes) owner so `Flux.cleanup` still attaches to the enclosing reaction:
 
 ```luau
 const selectedId = Flux.signal(1)
@@ -94,7 +94,7 @@ const trigger = Flux.signal(1)
 const multiplier = Flux.signal(10)
 
 -- Re-runs ONLY when `trigger` changes (`multiplier` is read untracked)
-const total = Flux.computed(Flux.on(trigger, function(value, previousValue)
+const total = Flux.computed(Flux.on(trigger, function(value: number, previousValue: number?)
 	return value * multiplier()
 end))
 ```

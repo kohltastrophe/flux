@@ -21,7 +21,7 @@ const function CounterButton()
 			return `Clicks: {count()} | K/D: {stats.kills}/{stats.deaths}`
 		end,
 		Activated = function()
-			count(count() + 1)
+			count:set(count() + 1)
 			stats.kills += 1
 		end,
 	}
@@ -48,13 +48,12 @@ Components in Flux are plain Luau functions that **run once** to create [`Instan
 
 ## Batteries Included
 
-- **Reactive State:** Track values with [`Flux.signal`](/guide/concepts/signals), [`Flux.computed`](/guide/concepts/computeds), [`Flux.effect`](/guide/concepts/effects), and nested [`Flux.store`](/guide/concepts/stores) proxies.
-- **Networked State:** Replicate server-authoritative and per-player signals to clients with [`Flux.Sync`](/guide/concepts/sync).
-- **Declarative Instances:** Build trees with [`Flux.new`](/guide/roblox/creation) or wire up existing templates with [`Flux.edit`](/guide/roblox/hydration).
-- **Scoped Cleanup:** Wrap a tree in [`Flux.scope`](/guide/concepts/scopes) to tear down all of its instances and reactions with a single `:Destroy()` call.
-- **Control Flow & Lists:** Render conditional branches with [`Flux.show`](/guide/concepts/conditionals) and [`Flux.switch`](/guide/concepts/conditionals#switching-between-many-branches), or map dynamic lists with [`Flux.forValue`](/guide/concepts/mapping) and [`Flux.forKey`](/guide/concepts/mapping#flux-forkey-keyed-by-function).
-- **Built-in Motion:** Animate any state with physics [springs](/guide/motion/spring), [tweens](/guide/motion/tween), or perceptual [color](/guide/motion/color) blending.
-- **UI Utilities:** Read screen [breakpoints](/guide/utilities/responsive) and drop in terse [layout constraints](/guide/utilities/layout).
-- **Async & Testing:** Run race-safe [`Flux.async`](/guide/concepts/async) fetches, catch failures with [`Flux.safe`](/guide/tips/errors), and step a virtual [`Flux.Clock`](/guide/tips/testing) in tests.
+Flux tracks reactive state with [`Flux.signal`](/guide/concepts/signals), [`Flux.fromSignal`](/guide/concepts/signals#bridging-signals), [`Flux.collection`](/guide/concepts/signals#tracking-live-collections-flux-collection), [`Flux.computed`](/guide/concepts/computeds), [`Flux.effect`](/guide/concepts/effects), [`Flux.batch`](/guide/concepts/effects#batching-updates-with-flux-batch), [`Flux.watch`](/guide/concepts/effects#watching-changes-with-flux-watch), and nested [`Flux.store`](/guide/concepts/stores) proxies. For hot paths, zero-wrapper [`createSignal`, `createMemo`, and `createEffect`](/guide/tips/optimization#zero-wrapper-primitives) avoid node allocations. Server-authoritative and per-player signals replicate to clients through [`Flux.Sync`](/guide/concepts/sync).
+
+Build declarative instance trees with [`Flux.new`](/guide/roblox/creation), [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), [`Flux.mount`](/guide/roblox/creation#mounting-a-root-flux-mount), and [`Flux.portal`](/guide/roblox/creation#portals-flux-portal), or attach behavior to existing instances with [`Flux.edit`](/guide/roblox/hydration) and [`Flux.bind`](/guide/roblox/hydration#direct-bindings-flux-bind). Array-slot directives ([`attr`](/guide/roblox/creation#attributes-flux-attr), [`tag`](/guide/roblox/creation#tags-flux-tag), [`changed`](/guide/roblox/creation#change-listeners-flux-changed), [`ref`](/guide/roblox/creation#references-flux-ref), and [`clean`](/guide/roblox/creation#cleanup-flux-clean)) replace magic keys, while [`own`/`prop`/`split`/`splitOwn`/`takeChildren`/`merge`](/guide/concepts/components#splitting-props-with-flux-split) compose typed component props. Wrap any tree in [`Flux.scope`](/guide/concepts/scopes) to tear down its instances and reactions with one `:Destroy()` call.
+
+Render conditional branches with [`Flux.show`](/guide/concepts/conditionals) and [`Flux.switch`](/guide/concepts/conditionals#switching-between-many-branches), and map dynamic lists with [`Flux.forValue`](/guide/concepts/mapping), [`Flux.forKey`](/guide/concepts/mapping#flux-forkey-keyed-by-function), and [`Flux.forIndex`](/guide/concepts/mapping#flux-forindex-keyed-by-index). Animate any state with physics [springs](/guide/motion/spring), [tweens](/guide/motion/tween), or perceptual [color](/guide/motion/color) helpers. Read screen [breakpoints](/guide/utilities/responsive) and drop in `flex`, `scale`, and `shadow` [layout constraints](/guide/utilities/layout); interaction primitives and instance inspection live in [`FluxPrimitives`](/guide/packages/primitives) and [`FluxInspect`](/guide/packages/inspect).
+
+Run race-safe [`Flux.async`](/guide/concepts/async) fetches, catch failures with [`Flux.safe`](/guide/tips/errors), share engine datatypes headlessly via [`Flux.Compat`](/guide/tips/testing#full-engine-tests-in-ci), and step a virtual [`Flux.Clock`](/guide/tips/testing) in tests.
 
 See **[Getting Started](/guide/introduction/getting-started)** to install Flux and build your first component.

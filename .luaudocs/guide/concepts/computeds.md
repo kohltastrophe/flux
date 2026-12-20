@@ -7,7 +7,7 @@ sidebar_position: 2
 
 # Computeds
 
-A **Computed** derives a cached reactive value from other reactive nodes, recomputing only when its dependencies change.
+A **Computed** derives a cached reactive value from other reactive nodes, recomputing only when its dependencies change. Keep the computation synchronous. Use [`Flux.async`](/guide/concepts/async) to load data and read the result in a computed.
 
 ```luau
 const price = Flux.signal(25)
@@ -38,9 +38,9 @@ const tripled = Flux(function()
 end)
 ```
 
-Pass an optional `equals(old, new)` comparator as the second argument to stop downstream updates when a recomputed result hasn't logically changed (see [Custom Equality](/guide/concepts/signals#custom-equality)). `equals` skips the initial evaluation and runs untracked; when `equals(old, new)` returns `true` on later runs, the Computed keeps its previous cached value `old` (matching `Flux.signal`) so downstream observers stay asleep. Computeds are strictly read-only at runtime (`computed:set(...)` or `computed(value)` throws).
+Pass an optional `equals(old, new)` comparator (or `false` to always propagate) as the second argument to stop downstream updates when a recomputed result hasn't logically changed (see [Custom Equality](/guide/concepts/signals#custom-equality)). `equals` skips the initial evaluation and runs untracked; when `equals(old, new)` returns `true` on later runs, the Computed keeps its previous cached value `old` (matching `Flux.signal`) so downstream observers stay asleep. Computeds are strictly read-only at runtime (`computed:set(...)` or `computed(value)` throws).
 
-In hot code where you want to avoid node table wrappers, `const get = Flux.createMemo(fn, equals?)` returns a plain getter closure (or wrap an existing node with `Flux.getter(node)`). See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
+In hot code where you want to avoid node table wrappers, `const get = Flux.createMemo(fn, equals?)` returns a plain getter closure. See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
 
 ## How Computeds Evaluate
 
@@ -63,7 +63,7 @@ end)
 print(isEven()) --> false
 print(isEven()) --> false (cached, body does not re-run)
 
-count(3)
+count:set(3)
 -- 3 is still odd. When `isEven` re-evaluates, its value stays `false`,
 -- so any UI binding watching `isEven` is skipped.
 ```
@@ -79,11 +79,11 @@ const highScore = Flux.computed(function(previous: number?): number
 	return math.max(previous or 0, score())
 end)
 
-score(40)
+score:set(40)
 print(highScore()) --> 40
-score(15)
+score:set(15)
 print(highScore()) --> 40
-score(90)
+score:set(90)
 print(highScore()) --> 90
 ```
 
@@ -106,9 +106,9 @@ const label = Flux.new "TextLabel" {
 }
 ```
 
-## Implicit vs. Explicit Computeds
+## Inline Getters and Shared Computeds
 
-Passing an inline function (`Text = function() ... end`) to `Flux.new` or `Flux.edit` binds that property reactively with the same tracking as an explicit Computed. Choose between them based on **reuse**:
+Passing an inline function (`Text = function() ... end`) to `Flux.new` or `Flux.edit` runs the getter directly in the property binding effect. Choose between them based on **reuse**:
 
 - **Inline function (`Property = function() ... end`):** Best when a derived value feeds a **single** property.
 - **Explicit Computed (`Flux.computed`):** Best when the **same** derived value feeds **multiple** properties or downstream computations, so the calculation runs once and cuts off early when unchanged.

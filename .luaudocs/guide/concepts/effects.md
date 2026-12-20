@@ -7,7 +7,7 @@ sidebar_position: 3
 
 # Effects
 
-While [Signals](/guide/concepts/signals) and [Computeds](/guide/concepts/computeds) hold and derive state, **Effects** run side effects (logging, audio, network calls, or imperative instance updates) in response to state changes.
+While [Signals](/guide/concepts/signals) and [Computeds](/guide/concepts/computeds) hold and derive state, **Effects** run side effects (logging, audio, network calls, or imperative instance updates) in response to state changes. Keep effect callbacks synchronous. For work that yields, use [`Flux.async`](/guide/concepts/async) or `Flux.listen`.
 
 ```luau
 const count = Flux.signal(0)
@@ -16,14 +16,14 @@ Flux.effect(function()
 	print(`The current count is: {count()}`)
 end)
 
-count(1) -- Queues the effect to run on the next frame flush
+count:set(1) -- Queues the effect to run on the next frame flush
 ```
 
 ## Creating an Effect
 
 Call `Flux.effect(fn)` to schedule a reactive observer. It runs on the next flush, subscribes to every reactive node read during its execution, and re-runs whenever any of those dependencies change. It returns a `Node` handle so you can stop it early with `effectNode:Destroy()` (and tears down automatically with its enclosing [Scope](/guide/concepts/scopes)). When you don't need a handle, `Flux.createEffect(fn)` attaches the same observer to the active Scope without allocating a wrapper node (see [Optimization](/guide/tips/optimization#zero-wrapper-primitives)).
 
-## Heartbeat Deferral and Flushing
+## Frame Batching and Flushing {#heartbeat-deferral-and-flushing}
 
 In game loops, mutating state dozens of times in a single frame would waste work if side effects fired synchronously on every write. Flux **batches Effects to the frame** (`RunService.PreRender` on the client, `RunService.Heartbeat` on the server):
 
@@ -38,9 +38,9 @@ Flux.effect(function()
 end)
 
 -- Mutate multiple times in the same frame:
-count(1)
-count(2)
-count(3)
+count:set(1)
+count:set(2)
+count:set(3)
 
 -- On the next frame flush, prints once:
 -- > "Effect ran! Count is 3"
@@ -52,7 +52,7 @@ If an Effect writes to a signal that it also read during the same run, Flux re-q
 
 ## Cleanup with `Flux.cleanup`
 
-Register resources inside an Effect (or Computed/Scope) with `Flux.cleanup(cleanable)`. Inside an Effect, registered cleanups run **right before the next re-run** and **when the Effect is destroyed**:
+Register resources inside an Effect (or Computed/Scope) with `Flux.cleanup(cleanable)`. Inside an Effect, registered cleanups run in **LIFO (reverse registration) order** **right before the next re-run** and **when the Effect is destroyed**:
 
 ```luau
 const selectedPart = Flux.signal(nil :: BasePart?)
@@ -112,4 +112,31 @@ end)
 
 -- Later, when no longer needed:
 disconnect()
+```
+
+## Batching Updates with `Flux.batch`
+
+Wrap multiple synchronous signal writes in `Flux.batch(fn)` to run them atomically and flush all affected computeds, effects, and bindings once when the outermost batch exits (forwarding any return values from `fn`). Nested `Flux.batch` calls coalesce until the outermost batch completes, and errors inside `fn` still restore frame scheduling and flush committed writes before rethrowing:
+
+```luau
+const first, setFirst = Flux.createSignal("Ada")
+const last, setLast = Flux.createSignal("Lovelace")
+
+Flux.batch(function()
+	setFirst("Grace")
+	setLast("Hopper")
+end) -- Dependent effects and UI bindings flush synchronously once here
+```
+
+## Watching Changes with `Flux.watch`
+
+Use `Flux.watch(source, fn, opts?)` to observe changes to a signal, computed, `Flux.createSignal` / `Flux.createMemo` getter, or getter function. `fn(nextValue, prevValue)` runs untracked so reading other signals inside the callback never creates accidental subscriptions. By default `watch` skips the initial value and fires only on subsequent changes; pass `{ immediate = true }` to also invoke `fn(initialValue, nil)` on the first flush. It cleans up automatically with the active [Scope](/guide/concepts/scopes) and returns a `stop()` function:
+
+```luau
+const stop = Flux.watch(volume, function(nextLevel, prevLevel)
+	print(`Volume changed from {tostring(prevLevel)} to {nextLevel}`)
+end)
+
+-- Later:
+stop()
 ```
