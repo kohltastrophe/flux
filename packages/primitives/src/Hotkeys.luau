@@ -32,43 +32,43 @@ export type Combo = {
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	key: string,
+	read key: string,
 	--[[
 	Non-modifier keys that must already be held when `key` is pressed.
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	held: { string },
+	read held: { read [number]: string },
 	--[[
 	Requires Ctrl (`LeftControl` / `RightControl`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	ctrl: boolean,
+	read ctrl: boolean,
 	--[[
 	Requires Shift (`LeftShift` / `RightShift`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	shift: boolean,
+	read shift: boolean,
 	--[[
 	Requires Alt (`LeftAlt` / `RightAlt`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	alt: boolean,
+	read alt: boolean,
 	--[[
 	Requires Meta / Command / Super.
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	meta: boolean,
+	read meta: boolean,
 	--[[
 	Matches either Ctrl or Meta.
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#combo)
 	]]
-	mod: boolean,
+	read mod: boolean,
 }
 
 --[[
@@ -114,7 +114,8 @@ export type Options = {
 	]]
 	group: string?,
 	--[[
-	Optional `GuiObject` scoping input to its `PluginGui` host when global `UserInputService` is unavailable.
+	Optional `GuiObject` scoping matching to its `PluginGui` host (or the main viewport) while mounted; auto-destroys the
+	binding on `target.Destroying`.
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#options)
 	]]
@@ -132,7 +133,7 @@ export type Binding = {
 
 	[Open Documentation](https://flux.kohl.gg/api/Hotkeys#binding)
 	]]
-	read combos: { Combo },
+	read combos: { read [number]: Combo },
 	--[[
 	Unregisters the binding and tears down any associated watchers.
 
@@ -179,10 +180,22 @@ export type Entry = {
 	active: boolean,
 }
 
+--[[
+Roblox `InputBinding` instance or compatible table accepted by `Hotkeys.fromBinding`, `Hotkeys.formatBinding`, and
+`Hotkeys.applyBinding`.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#inputbindinglike)
+]]
+export type InputBindingLike = InputBinding | {
+	read KeyCode: Enum.KeyCode | EnumItem,
+	read PrimaryModifier: (Enum.KeyCode | EnumItem)?,
+	read SecondaryModifier: (Enum.KeyCode | EnumItem)?,
+}
+
 --- @ignore
 type Record = {
 	combos: { Combo },
-	callback: (input: any?) -> (),
+	callback: (input: InputObject?) -> (),
 	options: Options,
 	order: number,
 	index: number,
@@ -342,7 +355,7 @@ for name in SELF_MODIFIERS do
 	HEADLESS_KEYS[string.lower(name)] = name
 end
 
-const function keyNameOf(part: string): string
+const function keyNameOf(part: string, errorLevel: number): string
 	const lower = string.lower(part)
 	const alias = ALIASES[lower]
 	if alias then
@@ -359,38 +372,68 @@ const function keyNameOf(part: string): string
 		end
 		keyNames = names
 	end
-	return names[lower] or error(`unknown key "{part}"`, 3)
+	return names[lower] or error(`[FluxPrimitives] Hotkeys: unknown key "{part}"`, errorLevel)
 end
 
---[[
-Parses a combo string such as `"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"` into a `Combo` record; errors on an empty or
-unknown key.
+const function trimAscii(text: string): string
+	const first = string.find(text, "%S")
+	if first == nil then
+		return ""
+	end
+	local last = #text
+	while last > first do
+		const b = string.byte(text, last)
+		if b ~= 32 and (b < 9 or b > 13) then
+			break
+		end
+		last -= 1
+	end
+	if first == 1 and last == #text then
+		return text
+	end
+	return string.sub(text, first, last)
+end
 
-[Open Documentation](https://flux.kohl.gg/api/Hotkeys#parse)
-]]
-function Hotkeys.parse(combo: string): Combo
+const function parseCombo(combo: string, errorLevel: number): Combo
 	const parts = string.split(combo, "+")
 	if #parts > 1 and parts[#parts] == "" and parts[#parts - 1] == "" then
 		table.remove(parts)
 		parts[#parts] = "Plus"
 	end
-	const result: Combo = { key = "", held = {}, ctrl = false, shift = false, alt = false, meta = false, mod = false }
+	const result =
+		{ key = "", held = {} :: { string }, ctrl = false, shift = false, alt = false, meta = false, mod = false }
 	for index, raw in parts do
-		const part = string.match(raw, "^%s*(.-)%s*$") or raw
+		const part = trimAscii(raw)
 		if part == "" then
-			error(`empty key in combo "{combo}"`, 2)
+			error(`[FluxPrimitives] Hotkeys: empty key in combo "{combo}"`, errorLevel)
 		end
 		const modifier = MODIFIERS[string.lower(part)]
 		if index < #parts and modifier ~= nil then
 			const flags: any = result
 			flags[modifier] = true
 		elseif index < #parts then
-			table.insert(result.held, keyNameOf(part))
+			table.insert(result.held, keyNameOf(part, errorLevel + 1))
 		else
-			result.key = keyNameOf(part)
+			result.key = keyNameOf(part, errorLevel + 1)
 		end
 	end
-	return result
+	table.freeze(result.held)
+	return table.freeze(result)
+end
+
+const function hasKeyboardModifiers(combo: Combo): boolean
+	return combo.ctrl or combo.shift or combo.alt or combo.meta or combo.mod
+end
+
+--[[
+Parses a combo string such as `"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"` into a `Combo` record.
+Empty keys raise an error. Roblox also rejects unknown key names.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#parse)
+]]
+function Hotkeys.parse(combo: string): Combo
+	const parsed = parseCombo(combo, 3)
+	return parsed
 end
 
 --[[
@@ -399,7 +442,7 @@ Formats a combo string or `Combo` into a human-readable shortcut label (for exam
 [Open Documentation](https://flux.kohl.gg/api/Hotkeys#label)
 ]]
 function Hotkeys.label(combo: string | Combo): string
-	const parsed = if type(combo) == "string" then Hotkeys.parse(combo) else combo
+	const parsed = if type(combo) == "string" then parseCombo(combo, 3) else combo
 	const parts: { string } = {}
 	if parsed.ctrl or parsed.mod then
 		table.insert(parts, "Ctrl")
@@ -448,6 +491,189 @@ function Hotkeys.format(combo: Combo): string
 	end
 	table.insert(parts, combo.key)
 	return table.concat(parts, "+")
+end
+
+const function keyCodesEnum(): any
+	return if Enum ~= nil then Enum.KeyCode else nil
+end
+
+const function lookupKeyCode(keyCodes: any, name: string): EnumItem?
+	if keyCodes == nil then
+		return nil
+	end
+	const ok, item = pcall(function(): any
+		return keyCodes[name]
+	end)
+	if not ok or Flux.Compat.typeof(item) ~= "EnumItem" then
+		return nil
+	end
+	return item
+end
+
+const function readBindingKey(binding: any, field: string): EnumItem?
+	const ok, value = pcall(function(): any
+		return binding[field]
+	end)
+	if not ok or Flux.Compat.typeof(value) ~= "EnumItem" then
+		return nil
+	end
+	const enumType = (value :: any).EnumType
+	if enumType ~= nil and tostring(enumType) ~= "KeyCode" then
+		return nil
+	end
+	const name = value.Name
+	if name == "Unknown" or name == "None" or name == "" then
+		return nil
+	end
+	return value
+end
+
+--[[
+Reads a Roblox `InputBinding` (or compatible table) into a `Combo` record, returning `nil` when unbound or invalid.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#frombinding)
+]]
+function Hotkeys.fromBinding(binding: InputBindingLike?): Combo?
+	if binding == nil then
+		return nil
+	end
+	const keyCode = readBindingKey(binding, "KeyCode")
+	if keyCode == nil then
+		return nil
+	end
+	local ctrl, alt, shift, meta = false, false, false, false
+	const held: { string } = {}
+	for _, field in { "PrimaryModifier", "SecondaryModifier" } do
+		const modifier = readBindingKey(binding, field)
+		if modifier ~= nil then
+			const name = modifier.Name
+			const flag = SELF_MODIFIERS[name]
+			if flag == "ctrl" then
+				ctrl = true
+			elseif flag == "alt" then
+				alt = true
+			elseif flag == "shift" then
+				shift = true
+			elseif flag == "meta" then
+				meta = true
+			else
+				table.insert(held, name)
+			end
+		end
+	end
+	table.freeze(held)
+	return table.freeze({
+		key = keyCode.Name,
+		held = held,
+		ctrl = ctrl,
+		shift = shift,
+		alt = alt,
+		meta = meta,
+		mod = false,
+	})
+end
+
+--[[
+Formats a Roblox `InputBinding` (or compatible table) into a canonical `Hotkeys` combo string (for example,
+`"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"`), or `nil` when unbound.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#formatbinding)
+]]
+function Hotkeys.formatBinding(binding: InputBindingLike?): string?
+	const combo = Hotkeys.fromBinding(binding)
+	if combo == nil then
+		return nil
+	end
+	const formatted = Hotkeys.format(combo)
+	return if formatted ~= "" then formatted else nil
+end
+
+--[[
+Writes a `Hotkeys` combo string or `Combo` onto a Roblox `InputBinding` (`KeyCode`, `PrimaryModifier`,
+`SecondaryModifier`), or clears all three to `Enum.KeyCode.Unknown` when `combo` is `nil` or empty. Returns `false`
+without mutating `binding` if `combo` is malformed, uses an invalid key, or requires more than two modifiers.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#applybinding)
+]]
+function Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo)?): boolean
+	if binding == nil then
+		return false
+	end
+	const keyCodes = keyCodesEnum()
+	const unknownKey = lookupKeyCode(keyCodes, "Unknown") or lookupKeyCode(keyCodes, "None")
+	local parsed: Combo
+	if combo == nil then
+		const ok = pcall(function()
+			const target: any = binding
+			target.KeyCode = unknownKey
+			target.PrimaryModifier = unknownKey
+			target.SecondaryModifier = unknownKey
+		end)
+		return ok
+	elseif type(combo) == "string" then
+		const trimmed = trimAscii(combo)
+		if trimmed == "" then
+			const ok = pcall(function()
+				const target: any = binding
+				target.KeyCode = unknownKey
+				target.PrimaryModifier = unknownKey
+				target.SecondaryModifier = unknownKey
+			end)
+			return ok
+		end
+		const okParse, result = pcall(Hotkeys.parse, trimmed)
+		if not okParse then
+			return false
+		end
+		parsed = result
+	elseif type(combo) == "table" then
+		if type(combo.key) ~= "string" or combo.key == "" then
+			return false
+		end
+		parsed = combo
+	else
+		return false
+	end
+	const keyCode = lookupKeyCode(keyCodes, parsed.key)
+	if keyCode == nil or keyCode == unknownKey or keyCode.Name == "Unknown" or keyCode.Name == "None" then
+		return false
+	end
+	const modifierNames: { string } = {}
+	if parsed.ctrl or parsed.mod then
+		table.insert(modifierNames, "LeftControl")
+	end
+	if parsed.alt then
+		table.insert(modifierNames, "LeftAlt")
+	end
+	if parsed.shift then
+		table.insert(modifierNames, "LeftShift")
+	end
+	if parsed.meta then
+		table.insert(modifierNames, "LeftMeta")
+	end
+	if type(parsed.held) == "table" then
+		for _, name in parsed.held do
+			table.insert(modifierNames, name)
+		end
+	end
+	if #modifierNames > 2 then
+		return false
+	end
+	const modifiers: { EnumItem } = {}
+	for _, name in modifierNames do
+		const modKey = lookupKeyCode(keyCodes, name)
+		if modKey == nil or modKey == unknownKey or modKey.Name == "Unknown" or modKey.Name == "None" then
+			return false
+		end
+		table.insert(modifiers, modKey)
+	end
+	const okWrite = pcall(function()
+		const target: any = binding
+		target.KeyCode = keyCode
+		target.PrimaryModifier = modifiers[1] or unknownKey
+		target.SecondaryModifier = modifiers[2] or unknownKey
+	end)
+	return okWrite
 end
 
 --[[
@@ -629,6 +855,9 @@ const function selectBest(
 				continue
 			end
 			if gamepad then
+				if hasKeyboardModifiers(combo) then
+					continue
+				end
 				matched = true
 				break
 			end
@@ -659,8 +888,16 @@ const function selectBest(
 	return best
 end
 
+local menuOpenOverride: boolean? = nil
+
 const function dispatch(input: any, processed: boolean, source: PluginGui?)
 	if suspended > 0 then
+		return
+	end
+	const menuOpen = if menuOpenOverride ~= nil
+		then menuOpenOverride
+		else IS_ROBLOX and game:GetService("GuiService").MenuIsOpen
+	if source == nil and menuOpen then
 		return
 	end
 	const keyName, gamepad = keyNameOfInput(input)
@@ -804,14 +1041,15 @@ wins.
 
 [Open Documentation](https://flux.kohl.gg/api/Hotkeys#bind)
 ]]
-function Hotkeys.bind(combo: string | { string }, callback: (input: any?) -> (), options: Options?): Binding
+function Hotkeys.bind(combo: string | { string }, callback: (input: InputObject?) -> (), options: Options?): Binding
 	const combos: { Combo } = {}
 	for _, text in (if type(combo) == "table" then combo else { combo }) :: { string } do
-		table.insert(combos, Hotkeys.parse(text))
+		table.insert(combos, parseCombo(text, 3))
 	end
+	table.freeze(combos)
 	order += 1
 	const opts: Options = options or {}
-	const boundRoot: any = if opts.target ~= nil then opts.target else LayerHost.currentRoot()
+	const boundRoot: any = if opts.target ~= nil then opts.target else LayerHost.scopedRoot()
 	local watchStop: (() -> ())? = if boundRoot ~= nil then watchPluginTarget(boundRoot) else nil
 	local targetDestroying: any = nil
 
@@ -910,7 +1148,7 @@ function Hotkeys.trigger(combo: string): boolean
 	if suspended > 0 or #records == 0 then
 		return false
 	end
-	const wanted = Hotkeys.parse(combo)
+	const wanted = parseCombo(combo, 3)
 	const bucket = recordsByKey[wanted.key]
 	if bucket == nil then
 		return false
@@ -1027,19 +1265,20 @@ function Hotkeys.matches(combo: string | Combo, input: unknown): boolean
 	if keyName == nil then
 		return false
 	end
-	const parsed = if type(combo) == "string" then Hotkeys.parse(combo) else combo
+	const parsed = if type(combo) == "string" then parseCombo(combo, 3) else combo
 	if parsed.key ~= keyName or not heldDownMatches(parsed, input, nil, gamepad) then
 		return false
 	end
 	if gamepad then
-		return true
+		return not hasKeyboardModifiers(parsed)
 	end
 	const ctrl, shift, alt, meta = modifiersOfInput(input)
 	return modifiersMatch(parsed, SELF_MODIFIERS[keyName], ctrl, shift, alt, meta)
 end
 
 --[[
-Returns `true` while a `TextBox` or `TextChatService` chat input bar has keyboard focus (delegates to `Input.isTyping()`).
+Returns `true` while an editable `TextBox` (`TextEditable ~= false`, excluding read-only boxes) or `TextChatService`
+chat input bar has keyboard focus (delegates to `Input.isTyping()`).
 
 [Open Documentation](https://flux.kohl.gg/api/Hotkeys#typing)
 ]]
@@ -1065,6 +1304,7 @@ const function reset()
 	table.clear(testDown)
 	suspended = 0
 	order = 0
+	menuOpenOverride = nil
 	unlisten()
 end
 
@@ -1072,6 +1312,9 @@ Testing.register("Hotkeys", {
 	reset = reset,
 	setDown = function(name: string, down: boolean?)
 		testDown[name] = if down then true else nil
+	end,
+	setMenuOpen = function(value: boolean?)
+		menuOpenOverride = value
 	end,
 })
 

@@ -2414,3 +2414,167 @@ test("interact · ObjectMux snapshots bExtra and aExtra when 3+ listeners dispos
 	p5:Destroy()
 	Testing.reset()
 end)
+
+test("interact · hover ignores obscuring hit with Interactable == false on self or ancestor", function()
+	const world = hoverWorld()
+	const target = fakeGui()
+	function target:FindFirstAncestorWhichIsA(cls)
+		return if cls == "LayerCollector" or cls == "BasePlayerGui" then world.root else nil
+	end
+	const overlay = fakeGui()
+	overlay.Interactable = false
+	overlay.Active = true
+	overlay.InputSink = Enum.InputSink.Activate
+	world.at = function()
+		return { overlay, target }
+	end
+
+	const hovering = InteractSeam.hoverWith(target, world.env)
+	target.InputBegan:Fire(moveAt(10, 10))
+	expect.eq(hovering:get(), true, "overlay with Interactable == false does not block hover on target below")
+	hovering:Destroy()
+
+	-- Ancestor with Interactable == false also makes child non-claiming.
+	const disabledAncestor: any = {
+		Interactable = false,
+		Parent = nil,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject"
+		end,
+	}
+	const childOverlay = fakeGui()
+	childOverlay.Interactable = true
+	childOverlay.Active = true
+	childOverlay.Parent = disabledAncestor
+	world.at = function()
+		return { childOverlay, target }
+	end
+
+	const hovering2 = InteractSeam.hoverWith(target, world.env)
+	target.InputBegan:Fire(moveAt(10, 10))
+	expect.eq(hovering2:get(), true, "child under Interactable == false ancestor does not block hover")
+	hovering2:Destroy()
+	Testing.reset()
+end)
+
+test("interact · re-entrant unmount during pressed:set(true) does not leak pressHub or listeners", function()
+	const Graph = require("@flux/Graph") :: any
+	const env = fakeServices()
+	const target = fakeGui()
+	const stateChanged = Helpers.fakeSignal()
+	const pressInput: any = {
+		UserInputType = MOUSE_BUTTON1,
+		UserInputState = Enum.UserInputState.Begin,
+		Position = Compat.Vector2.new(10, 10),
+		GetPropertyChangedSignal = function(_, prop: string)
+			if prop == "UserInputState" then
+				return stateChanged
+			end
+			return Helpers.fakeSignal()
+		end,
+	}
+
+	local pressNode: any = nil
+	local scope: any = nil
+	local unmountedDuringSet = false
+	scope = Flux.scope(function()
+		pressNode = InteractSeam.pressWith(target, env)
+		Flux.effect(function()
+			pressNode:get()
+		end)
+	end)
+	Flux.flush()
+
+	const prevWake = Graph._internal.setWake(function()
+		if not unmountedDuringSet and pressNode:peek() == true then
+			unmountedDuringSet = true
+			scope:Destroy()
+		end
+	end)
+	const ok, err = pcall(function()
+		target.InputBegan:Fire(pressInput)
+	end)
+	Graph._internal.setWake(prevWake)
+	if not ok then
+		error(err, 0)
+	end
+
+	expect.eq(unmountedDuringSet, true, "re-entrant unmount fired synchronously during pressed:set(true)")
+	expect.eq(pressNode:peek(), nil, "press node was destroyed re-entrantly during pressed:set(true)")
+	expect.eq(target.InputEnded:listeners(), 0, "no leaked object InputEnded listener after re-entrant unmount")
+	expect.eq(stateChanged:listeners(), 0, "no leaked UserInputState listener after re-entrant unmount")
+	expect.eq(
+		env.UserInputService.InputEnded:listeners(),
+		0,
+		"pressRelease hub never leaked an active entry on re-entrant unmount"
+	)
+
+	-- Firing InputEnded later is a safe no-op with zero leaked hub listeners.
+	pressInput.UserInputState = Enum.UserInputState.End
+	env.UserInputService.InputEnded:Fire(pressInput, false)
+	expect.eq(env.UserInputService.InputEnded:listeners(), 0)
+	Testing.reset()
+end)
+
+test("interact · re-entrant unmount during hovering:set(on) does not leak hover tracker or touch entries", function()
+	const Graph = require("@flux/Graph") :: any
+	const function runHoverUnmount(inputKind: any, label: string)
+		Testing.reset()
+		const world = hoverWorld()
+		const target = fakeGui()
+		target.MouseEnter = fakeSignal()
+		target.MouseLeave = fakeSignal()
+		target.Parent = world.playerGui
+		target.FindFirstAncestorWhichIsA = function(_, cls: string)
+			return if cls == "BasePlayerGui" or cls == "PlayerGui" then world.playerGui else nil
+		end
+
+		local hoverNode: any = nil
+		local scope: any = nil
+		local unmountedDuringSet = false
+		scope = Flux.scope(function()
+			hoverNode = InteractSeam.hoverWith(target, world.env)
+			Flux.effect(function()
+				hoverNode:get()
+			end)
+		end)
+		Flux.flush()
+
+		const input: any = {
+			UserInputType = inputKind,
+			UserInputState = Enum.UserInputState.Begin,
+			Position = Compat.Vector3.new(10, 10, 0),
+		}
+
+		const prevWake = Graph._internal.setWake(function()
+			if not unmountedDuringSet and hoverNode:peek() == true then
+				unmountedDuringSet = true
+				scope:Destroy()
+			end
+		end)
+		const ok, err = pcall(function()
+			target.InputBegan:Fire(input)
+		end)
+		Graph._internal.setWake(prevWake)
+		if not ok then
+			error(err, 0)
+		end
+
+		expect.eq(unmountedDuringSet, true, `{label}: re-entrant unmount fired synchronously during hovering:set(true)`)
+		expect.eq(hoverNode:peek(), nil, `{label}: hover node was destroyed re-entrantly`)
+		expect.eq(world.listening(), 0, `{label}: hover tracker leaked zero global listeners`)
+		expect.eq(target.InputBegan:listeners(), 0, `{label}: target InputBegan cleaned up`)
+		expect.eq(target.InputChanged:listeners(), 0, `{label}: target InputChanged cleaned up`)
+		expect.eq(target.InputEnded:listeners(), 0, `{label}: target InputEnded cleaned up`)
+
+		-- Subsequent events after disposal are safe no-ops and do not re-retain tracker.
+		target.InputEnded:Fire(input)
+		target.MouseEnter:Fire(10, 10)
+		target.MouseLeave:Fire()
+		expect.eq(world.listening(), 0, `{label}: post-disposal events never re-retain hover tracker`)
+		Testing.reset()
+	end
+
+	runHoverUnmount(MOUSE_MOVEMENT, "mouse hover")
+	runHoverUnmount(TOUCH, "touch hover")
+end)

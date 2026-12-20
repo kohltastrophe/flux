@@ -5,7 +5,7 @@ preventing single-frame flicker before bounds stabilize. `LayoutReady.reveal` re
 `open` and layout stability, while `LayoutReady.new` invokes a one-shot callback.
 
 ```luau
-local ready = LayoutReady.reveal(panel, open) -- bind `Visible = ready`
+const ready = LayoutReady.reveal(panel, open) -- bind `Visible = ready`
 LayoutReady.new(frame, function() ready:set(true) end) -- one-shot form
 ```
 
@@ -56,7 +56,7 @@ export type Options = {
 	waitFor: (() -> boolean)?,
 }
 
-const gates: { [() -> boolean]: true } = {}
+const gates: { [() -> boolean]: number } = {}
 const activeStops: { [() -> ()]: true } = {}
 
 const function anyGatePending(waitFor: (() -> boolean)?): boolean
@@ -92,7 +92,7 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 		end
 		stopped = true
 		activeStops[stop] = nil
-		timerSlot.cancel()
+		timerSlot:cancel()
 		for _, disconnect in disconnects do
 			disconnect()
 		end
@@ -201,7 +201,7 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 	if Testing.isTracking() then
 		activeStops[stop] = true
 	end
-	timerSlot.delay(timeout, function()
+	timerSlot:delay(timeout, function()
 		if not stopped then
 			ready()
 		end
@@ -221,12 +221,13 @@ the unregister callback (automatically cleaned up with the caller's scope if pre
 [Open Documentation](https://flux.kohl.gg/api/LayoutReady#registergate)
 ]]
 function LayoutReady.registerGate(isPending: () -> boolean): () -> ()
-	gates[isPending] = true
+	gates[isPending] = (gates[isPending] or 0) + 1
 	local active = true
 	const function unregister()
 		if active then
 			active = false
-			gates[isPending] = nil
+			const remaining = (gates[isPending] or 1) - 1
+			gates[isPending] = if remaining > 0 then remaining else nil
 		end
 	end
 	if Flux.getOwner() ~= nil then

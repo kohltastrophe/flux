@@ -1,8 +1,9 @@
 --!strict
+--!optimize 2
 --[[
 Low-level pointer gesture follower (`follow`, `isPrimary`, `SLOP`): tracks a mouse or touch press across screen, releases
-`PluginGui` drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore
-on end, object destroy, or owning scope teardown.
+drags on window blur, and suspends ancestor `ScrollingFrame`s under temporary refcounted leases that restore on end,
+object destroy, or owning scope teardown.
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
@@ -10,6 +11,7 @@ on end, object destroy, or owning scope teardown.
 const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
+const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 const Ticker = require("./Ticker")
 
@@ -47,6 +49,14 @@ export type FollowOptions = {
 
 const function noop() end
 
+const function readRelativeMousePosition(gui: any): Vector2?
+	const fn = gui.GetRelativeMousePosition
+	if type(fn) ~= "function" then
+		return nil
+	end
+	return (fn :: (any) -> Vector2?)(gui)
+end
+
 const scrollLeases = Handles.new<<ScrollingFrame, { count: number, enabled: boolean }>>()
 const activeMoves: { [(InputObject) -> ()]: true } = {}
 
@@ -73,15 +83,17 @@ function Pointer.isPrimary(input: InputObject): boolean
 end
 
 --[[
-Follows `input` until it ends or cancels, invoking `onMove(position, changed)` per move and `onEnd(cancelled)` once.
-Automatically cleans up on owning scope disposal, `MenuIsOpen`, `PluginGui` focus loss, or target destruction.
+Follows `input` until it ends or cancels, invoking `onMove(position, changed)` per move and `onEnd(canceled)` once.
+Automatically cleans up on owning scope disposal, `MenuIsOpen`, `PluginGui` focus loss, or target destruction. Inside a
+`PluginGui`, mouse movement passes a lightweight synthetic `changed` table with `UserInputType`, `UserInputState`,
+`Position`, and `Delta`.
 
 [Open Documentation](https://flux.kohl.gg/api/Pointer#follow)
 ]]
 function Pointer.follow(
 	input: InputObject,
 	onMove: (position: Vector2, changed: InputObject) -> (),
-	onEnd: ((cancelled: boolean) -> ())?,
+	onEnd: ((canceled: boolean) -> ())?,
 	options: FollowOptions?
 ): () -> ()
 	if game == nil then
@@ -91,18 +103,22 @@ function Pointer.follow(
 	const state = (input :: any).UserInputState
 	if Enum ~= nil and (state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel) then
 		if onEnd then
-			const cancelled = state == Enum.UserInputState.Cancel
-			const slot = Flux.Clock.slot()
-			slot.defer(function()
+			const canceled = state == Enum.UserInputState.Cancel
+			const slot = Flux.withOwner(nil, Flux.Clock.slot)
+			const function stopEarly()
+				stopped = true
+				slot:cancel()
+			end
+			slot:defer(function()
 				if not stopped then
 					stopped = true
-					onEnd(cancelled)
+					onEnd(canceled)
 				end
 			end)
-			return function()
-				stopped = true
-				slot.cancel()
+			if Flux.getOwner() ~= nil then
+				Flux.cleanup(stopEarly)
 			end
+			return stopEarly
 		end
 		return noop
 	end
@@ -112,9 +128,7 @@ function Pointer.follow(
 		or input.UserInputType == Enum.UserInputType.MouseButton2
 	const optionTarget = if options then options.target else nil
 	local target = if optionTarget and input.UserInputType == Enum.UserInputType.Touch then optionTarget else nil
-	const pluginGui: PluginGui? = if optionTarget ~= nil
-		then optionTarget:FindFirstAncestorWhichIsA("PluginGui")
-		else nil
+	const pluginGui: PluginGui? = if optionTarget ~= nil then PluginHost.of(optionTarget) else nil
 	const axis: Flux.Reactive<Axis?>? = if options then options.axis else nil
 	const start = Vector2.new(input.Position.X, input.Position.Y)
 	const held: { ScrollingFrame } = {}
@@ -202,8 +216,11 @@ function Pointer.follow(
 						scrollLeases[current] = lease
 					end
 					lease.count += 1
-					current.ScrollingEnabled = false
 					table.insert(held, current)
+					current.ScrollingEnabled = false
+					if stopped then
+						return false
+					end
 				end
 			end
 			current = current.Parent
@@ -226,18 +243,27 @@ function Pointer.follow(
 		local lastPos = start
 		const synthetic: any = {
 			UserInputType = Enum.UserInputType.MouseMovement,
+			UserInputState = Enum.UserInputState.Change,
 			Position = Vector3.new(start.X, start.Y, 0),
+			Delta = Vector3.new(0, 0, 0),
 		}
 		stopRender = Flux.withOwner(nil, function()
 			return Ticker.render(nil, function()
 				if stopped then
 					return
 				end
-				const pos = pluginGui:GetRelativeMousePosition()
-				if pos.X ~= lastPos.X or pos.Y ~= lastPos.Y then
-					lastPos = pos
-					synthetic.Position = Vector3.new(pos.X, pos.Y, 0)
-					onMove(pos, synthetic)
+				const ok, pos = pcall(readRelativeMousePosition, pluginGui)
+				if not ok or pos == nil then
+					cancel()
+					return
+				end
+				const curPos: Vector2 = pos
+				if curPos.X ~= lastPos.X or curPos.Y ~= lastPos.Y then
+					const delta = Vector3.new(curPos.X - lastPos.X, curPos.Y - lastPos.Y, 0)
+					lastPos = curPos
+					synthetic.Position = Vector3.new(curPos.X, curPos.Y, 0)
+					synthetic.Delta = delta
+					onMove(curPos, synthetic)
 				end
 			end)
 		end)
@@ -250,6 +276,9 @@ function Pointer.follow(
 				const position = Vector2.new(changed.Position.X, changed.Position.Y)
 				if target ~= nil then
 					const claimed = claim(position)
+					if stopped then
+						return
+					end
 					if claimed == false then
 						cancel()
 						return
@@ -269,14 +298,14 @@ function Pointer.follow(
 		unwatchPlugin = Flux.withOwner(nil, function()
 			return Input.watchPluginGui(pluginGui)
 		end)
-		focusReleased = Flux.withOwner(nil, function()
-			return Input.onWindowFocusReleased(function(source: PluginGui?)
-				if source == pluginGui then
-					cancel()
-				end
-			end)
-		end)
 	end
+	focusReleased = Flux.withOwner(nil, function()
+		return Input.onWindowFocusReleased(function(source: PluginGui?)
+			if source == pluginGui then
+				cancel()
+			end
+		end)
+	end)
 	if optionTarget ~= nil then
 		const destroySig = (optionTarget :: any).Destroying
 		if destroySig ~= nil then

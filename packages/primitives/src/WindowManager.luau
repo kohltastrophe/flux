@@ -1,7 +1,7 @@
 --!strict
 --!optimize 2
 --[[
-Window stacking, focus tracking, geometry persistence, and keep-clear region coordinator for `Window` instances.
+Window stacking, focus tracking, geometry persistence, and keep-clear region coordinator for floating windows and panels.
 Supports isolated instances via `WindowManager.new()` and `WindowManager.provide`, alongside a default shared manager.
 
 ```luau
@@ -20,8 +20,12 @@ const Input = require("./Input")
 const Interact = require("./Interact")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
+const Visible = require("./Visible")
 
 const Enum = Flux.Compat.Enum
+const Vector2 = Flux.Compat.Vector2
+const rawWarn: (string) -> () = (warn :: any) or print
+local warnFn: (string) -> () = rawWarn
 
 --[[
 Saved window bounds and maximized state persisted by `WindowManager.remember` and `WindowManager.geometry`.
@@ -100,7 +104,7 @@ export type Clear = {
 	]]
 	read size: Flux.Node<Vector2>,
 	--[[
-	Reactive `Visible` property node tracked for `object`.
+	Reactive visibility node tracked for `object` (including ancestor `Visible` and `LayerCollector.Enabled`).
 
 	[Open Documentation](https://flux.kohl.gg/api/WindowManager#clear)
 	]]
@@ -254,6 +258,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 	end
 
 	const function changed()
+		if destroyed then
+			return
+		end
 		local front: any = nil
 		for index = #order, 1, -1 do
 			const entry = order[index]
@@ -290,7 +297,10 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		if cachedPlugin ~= source then
 			return false
 		end
-		return Interact.pointIn(x, y, element)
+		if not Interact.pointIn(x, y, element) then
+			return false
+		end
+		return Visible.inClip(element, Vector2.new(x, y))
 	end
 
 	const function onPress(input: InputObject, _processed: boolean, source: PluginGui?)
@@ -394,22 +404,29 @@ const function createManager(owned: boolean): (Manager, () -> ())
 					object = object,
 					position = Geometry.track(object, "AbsolutePosition"),
 					size = Geometry.track(object, "AbsoluteSize"),
-					visible = Flux.property(object, "Visible"),
+					visible = Visible.new(object),
 				})
 			end)
 		end)
+		local destroyingConn: any = nil
 		local disposed = false
 		const function release()
 			if disposed then
 				return
 			end
 			disposed = true
+			if destroyingConn ~= nil then
+				destroyingConn:Disconnect()
+				destroyingConn = nil
+			end
 			clearDisposers[clear] = nil
-			const now = table.clone(clearingSignal:peek())
-			const index = table.find(now, clear)
-			if index then
-				table.remove(now, index)
-				clearingSignal:set(now)
+			if not destroyed then
+				const now = table.clone(clearingSignal:peek())
+				const index = table.find(now, clear)
+				if index then
+					table.remove(now, index)
+					clearingSignal:set(now)
+				end
 			end
 			clear.position:Destroy()
 			clear.size:Destroy()
@@ -419,7 +436,13 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		const list = table.clone(clearingSignal:peek())
 		table.insert(list, clear)
 		clearingSignal:set(list)
-		Flux.edit(object) { __CLEAN = { release } }
+		const destroySig = (object :: any).Destroying
+		if destroySig ~= nil then
+			const onceFn = destroySig.Once
+			destroyingConn = if type(onceFn) == "function"
+				then (onceFn :: (any, () -> ()) -> any)(destroySig, release)
+				else destroySig:Connect(release)
+		end
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(release)
 		end
@@ -505,7 +528,10 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		end
 		for _, entry in table.clone(order) do
 			if entries[entry] and entry.visible() and not isOverlay(entry) then
-				pcall(entry.close)
+				const ok, problem = pcall(entry.close)
+				if not ok then
+					warnFn(`[FluxPrimitives] WindowManager couldn't close a window: {problem}`)
+				end
 			end
 		end
 	end
@@ -546,7 +572,10 @@ const function createManager(owned: boolean): (Manager, () -> ())
 				continue
 			end
 			table.insert(was, { entry = entry, setMinimized = setMinimized, minimized = minimizedFn() == true })
-			pcall(setMinimized, true, true)
+			const ok, problem = pcall(setMinimized, true, true)
+			if not ok then
+				warnFn(`[FluxPrimitives] WindowManager couldn't minimize a window: {problem}`)
+			end
 		end
 		local restored = false
 		const function restore()
@@ -556,7 +585,10 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			restored = true
 			for _, previous in was do
 				if not destroyed and entries[previous.entry] then
-					pcall(previous.setMinimized, previous.minimized, nil)
+					const ok, problem = pcall(previous.setMinimized, previous.minimized, nil)
+					if not ok then
+						warnFn(`[FluxPrimitives] WindowManager couldn't restore a window: {problem}`)
+					end
 				end
 			end
 		end
@@ -614,7 +646,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		end
 		table.clear(entryPlugins)
 		table.clear(entryElements)
-		clearingSignal:set({})
+		if not destroyed then
+			clearingSignal:set({})
+		end
 		table.clear(order)
 		table.clear(entries)
 		table.clear(remembered)
@@ -626,7 +660,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			inputStop = nil
 			stop()
 		end
-		changed()
+		if not destroyed then
+			changed()
+		end
 	end
 
 	const function destroy(_self: any?)
@@ -830,26 +866,55 @@ function WindowManager.configure(options: Config)
 	ManagerContext:get().configure(options)
 end
 
-Testing.register("WindowManager", { reset = resetDefault })
+--[[
+Handle of the frontmost visible non-overlay window on the current manager, or `nil` when none is visible.
+
+[Open Documentation](https://flux.kohl.gg/api/WindowManager#focused)
+]]
+WindowManager.focused = (nil :: any) :: Flux.Node<unknown>
+
+--[[
+Monotonic revision counter on the current manager incremented when window order or visibility changes.
+
+[Open Documentation](https://flux.kohl.gg/api/WindowManager#version)
+]]
+WindowManager.version = (nil :: any) :: Flux.Node<number>
+
+--[[
+Reactive array of keep-clear regions registered on the current manager.
+
+[Open Documentation](https://flux.kohl.gg/api/WindowManager#clearing)
+]]
+WindowManager.clearing = (nil :: any) :: Flux.Node<{ Clear }>
+
+Testing.register("WindowManager", {
+	setWarn = function(fn: ((string) -> ())?)
+		warnFn = fn or rawWarn
+	end,
+	reset = function()
+		warnFn = rawWarn
+		resetDefault()
+	end,
+})
 
 --- @ignore
 type WindowManagerModule = typeof(WindowManager) & {
 	--[[
 	Handle of the frontmost visible non-overlay window on the current manager, or `nil` when none is visible.
 
-	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
+	[Open Documentation](https://flux.kohl.gg/api/WindowManager#focused)
 	]]
 	read focused: Flux.Node<unknown>,
 	--[[
 	Monotonic revision counter on the current manager incremented when window order or visibility changes.
 
-	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
+	[Open Documentation](https://flux.kohl.gg/api/WindowManager#version)
 	]]
 	read version: Flux.Node<number>,
 	--[[
 	Reactive array of keep-clear regions registered on the current manager.
 
-	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
+	[Open Documentation](https://flux.kohl.gg/api/WindowManager#clearing)
 	]]
 	read clearing: Flux.Node<{ Clear }>,
 }

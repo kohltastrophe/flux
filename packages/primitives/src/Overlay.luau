@@ -5,7 +5,7 @@ are open, tracks open floats so modals or newer floats can dismiss older ones, a
 
 ```luau
 Overlay.hold(exiting, function()
-	local layer = DismissableLayer.new(surface, { onDismiss = close })
+	const layer = DismissableLayer.new(surface, { onDismiss = close })
 	return function()
 		layer:Destroy()
 	end
@@ -20,7 +20,8 @@ const DismissableLayer = require("./DismissableLayer")
 const Flux = require("./Flux")
 const Testing = require("./Testing")
 
-const warn: (string) -> () = (warn :: any) or print
+const rawWarn: (string) -> () = (warn :: any) or print
+local warnFn: (string) -> () = rawWarn
 
 --[[
 Handle returned by `Overlay.group()` for coordinating and dismissing a set of related overlays together.
@@ -97,14 +98,18 @@ const Overlay = {}
 const groupContext = Flux.context(nil :: Group?)
 const groupMembers: { [Group]: { Member } } = setmetatable({}, { __mode = "k" }) :: any
 
-const modalSurfaces = Flux.signal({} :: { GuiObject })
+const modalSurfaces = Flux.withOwner(nil, function(): Flux.State<{ GuiObject }>
+	return Flux.signal({} :: { GuiObject })
+end)
 --[[
 Read-only boolean node that is `true` while at least one modal surface is open.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#modalopen)
 ]]
-Overlay.modalOpen = Flux.computed(function(): boolean
-	return #modalSurfaces:get() > 0
+Overlay.modalOpen = Flux.withOwner(nil, function(): Flux.Node<boolean>
+	return Flux.computed(function(): boolean
+		return #modalSurfaces:get() > 0
+	end)
 end) :: Flux.Node<boolean>
 
 --[[
@@ -112,9 +117,11 @@ Read-only node holding the topmost currently open modal `GuiObject`, or `nil` wh
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#foremostmodal)
 ]]
-Overlay.foremostModal = Flux.computed(function(): GuiObject?
-	const surfaces = modalSurfaces:get()
-	return surfaces[#surfaces]
+Overlay.foremostModal = Flux.withOwner(nil, function(): Flux.Node<GuiObject?>
+	return Flux.computed(function(): GuiObject?
+		const surfaces = modalSurfaces:get()
+		return surfaces[#surfaces]
+	end)
 end) :: Flux.Node<GuiObject?>
 
 const floats: { Float } = {}
@@ -144,7 +151,7 @@ function Overlay.group(): Group
 			for index = #open, 1, -1 do
 				const ok, problem = pcall(open[index].close)
 				if not ok then
-					warn(`[FluxPrimitives] Overlay couldn't close a grouped overlay: {problem}`)
+					warnFn(`[FluxPrimitives] Overlay couldn't close a grouped overlay: {problem}`)
 				end
 			end
 		end,
@@ -220,10 +227,10 @@ function Overlay.whenGone<T>(element: Flux.Node<T>, fn: () -> ()): Flux.Node<nil
 		if element:get() ~= nil then
 			shown = true
 			fired = false
-			slot.cancel()
+			slot:cancel()
 		elseif shown and not fired then
 			fired = true
-			slot.defer(function()
+			slot:defer(function()
 				if ended or element:peek() ~= nil then
 					fired = false
 					return
@@ -235,7 +242,7 @@ function Overlay.whenGone<T>(element: Flux.Node<T>, fn: () -> ()): Flux.Node<nil
 	end)
 	watch:onDestroy(function()
 		ended = true
-		slot.cancel()
+		slot:cancel()
 	end)
 	return watch
 end
@@ -273,37 +280,92 @@ function Overlay.countModal(surface: GuiObject): () -> ()
 end
 
 --[[
-Runs `attach()` immediately when `exiting` is `false` and invokes its returned release callback once as soon as `exiting`
-turns `true` or the owning scope disposes.
+Keeps `attach()` active whenever `exiting` is `false`, invoking its returned release callback when `exiting` turns
+`true` or the owning scope disposes. Re-attaches automatically if an exit reverses back to `false` before disposal.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#hold)
 ]]
-function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ())
-	if Flux.raw(exiting) == true then
-		return
-	end
-	local release: (() -> ())? = attach()
+function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ()): () -> ()
+	const boundAttach = Flux.bindContext(attach)
+	local release: (() -> ())? = nil
 	local watch: Flux.Node<nil>? = nil
-	local finished = false
-	const function finish()
-		finished = true
-		if watch ~= nil then
-			const w = watch
-			watch = nil
-			Flux.dispose(w)
-		end
+	local disposed = false
+	const function detach()
 		const pending = release
 		release = nil
 		if pending then
 			pending()
 		end
 	end
-	watch = Flux.effect(function()
-		if Flux.read(exiting) == true then
-			finish()
+	const function runAttach(): () -> ()
+		local innerRelease: (() -> ())? = nil
+		local scope: Flux.Scope? = nil
+		local freed = false
+		const function releaseAll()
+			if freed then
+				return
+			end
+			freed = true
+			const pending = innerRelease
+			innerRelease = nil
+			if pending then
+				pending()
+			end
+			const owned = scope
+			scope = nil
+			if owned then
+				owned:Destroy()
+			end
 		end
-	end)
-	if finished and watch ~= nil then
+		const created = Flux.withOwner(nil, function(): Flux.Scope
+			return Flux.scope(function()
+				innerRelease = boundAttach()
+			end)
+		end)
+		scope = created
+		if freed then
+			scope = nil
+			created:Destroy()
+		end
+		return releaseAll
+	end
+	const function sync()
+		if disposed then
+			return
+		end
+		if Flux.read(exiting) == true then
+			detach()
+		elseif release == nil then
+			const nextRelease = Flux.untrack(runAttach)
+			if disposed or Flux.raw(exiting) == true then
+				nextRelease()
+			else
+				release = nextRelease
+			end
+		end
+	end
+	const function finish()
+		if disposed then
+			return
+		end
+		disposed = true
+		if watch ~= nil then
+			const w = watch
+			watch = nil
+			Flux.dispose(w)
+		end
+		detach()
+	end
+	if Flux.raw(exiting) ~= true then
+		const nextRelease = Flux.untrack(runAttach)
+		if disposed or Flux.raw(exiting) == true then
+			nextRelease()
+		else
+			release = nextRelease
+		end
+	end
+	watch = Flux.effect(sync)
+	if disposed and watch ~= nil then
 		const w = watch
 		watch = nil
 		Flux.dispose(w)
@@ -311,6 +373,7 @@ function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ())
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(finish)
 	end
+	return finish
 end
 
 --[[
@@ -366,7 +429,10 @@ function Overlay.closeFloats(over: GuiObject, tooltipsOnly: boolean?, opened: nu
 			and type((owner :: any).IsDescendantOf) == "function"
 			and owner:IsDescendantOf(over)
 		if owner == nil or not (owner == over or descendant) then
-			pcall(entry.close)
+			const ok, problem = pcall(entry.close)
+			if not ok then
+				warnFn(`[FluxPrimitives] Overlay couldn't close a floating overlay: {problem}`)
+			end
 		end
 	end
 end
@@ -377,10 +443,10 @@ joins the active or provided `Overlay.Group`, and increments `Overlay.countModal
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodal)
 ]]
-function Overlay.holdModal(exiting: Flux.Reactive<boolean>, surface: GuiObject, options: HoldModalOptions)
+function Overlay.holdModal(exiting: Flux.Reactive<boolean>, surface: GuiObject, options: HoldModalOptions): () -> ()
 	const close = options.close
 	const dismissable = options.dismissable ~= false
-	Overlay.hold(exiting, function(): () -> ()
+	return Overlay.hold(exiting, function(): () -> ()
 		Overlay.closeFloats(surface, false, options.opened)
 		const layer = DismissableLayer.new(surface, {
 			onDismiss = function()
@@ -410,7 +476,11 @@ function Overlay.holdModal(exiting: Flux.Reactive<boolean>, surface: GuiObject, 
 end
 
 Testing.register("Overlay", {
+	setWarn = function(fn: ((string) -> ())?)
+		warnFn = fn or rawWarn
+	end,
 	reset = function()
+		warnFn = rawWarn
 		for _, release in table.clone(modalReleases) do
 			release()
 		end

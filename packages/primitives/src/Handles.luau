@@ -5,7 +5,7 @@ Maps an `Instance` to the component handle kept beside it, backing lookups such 
 `Swipe.of(frame)`. Reads and writes use plain indexing, and each entry drops when its instance fires `Destroying`.
 
 ```luau
-local pressables: Handles.Handles<TextButton, Pressable.Pressable> = Handles.new()
+const pressables: Handles.Handles<TextButton, Pressable.Pressable> = Handles.new()
 pressables[button] = pressable
 ```
 
@@ -36,6 +36,7 @@ type DestroyWatcher = {
 	singleCb: (() -> ())?,
 	singleCount: number,
 	callbacks: { [() -> ()]: number }?,
+	order: { () -> () }?,
 }
 
 const destroyWatchers: { [any]: DestroyWatcher } = {}
@@ -54,10 +55,11 @@ const function fireDestroy(instance: any)
 	end
 	const singleCb = watcher.singleCb
 	if singleCb ~= nil then
-		const count = watcher.singleCount
-		watcher.singleCb = nil
-		watcher.singleCount = 0
-		for _ = 1, count do
+		while watcher.singleCb == singleCb and watcher.singleCount > 0 do
+			watcher.singleCount -= 1
+			if watcher.singleCount == 0 then
+				watcher.singleCb = nil
+			end
 			const ok, err = pcall(singleCb)
 			if not ok then
 				warn(`[FluxPrimitives] Destroying callback failed: {err}`)
@@ -66,17 +68,23 @@ const function fireDestroy(instance: any)
 		return
 	end
 	const callbacks = watcher.callbacks
-	if callbacks == nil then
+	const order = watcher.order
+	if callbacks == nil or order == nil then
 		return
 	end
-	while true do
-		const cb = next(callbacks)
-		if cb == nil then
-			break
-		end
-		const count = callbacks[cb]
-		callbacks[cb] = nil
-		for _ = 1, count do
+	const snapshot = table.clone(order)
+	table.clear(order)
+	for _, cb in snapshot do
+		while true do
+			const current = callbacks[cb]
+			if current == nil or current <= 0 then
+				break
+			end
+			if current <= 1 then
+				callbacks[cb] = nil
+			else
+				callbacks[cb] = current - 1
+			end
 			const ok, err = pcall(cb)
 			if not ok then
 				warn(`[FluxPrimitives] Destroying callback failed: {err}`)
@@ -95,39 +103,52 @@ function Handles.onDestroying(instance: unknown, callback: () -> ()): () -> ()
 	if destroySig == nil then
 		return noop
 	end
-	const watcher = destroyWatchers[instance]
-	if watcher == nil then
-		const created: DestroyWatcher = {
+	const existing = destroyWatchers[instance]
+	const targetWatcher: DestroyWatcher = if existing ~= nil
+		then existing
+		else {
 			conn = nil,
 			singleCb = callback,
 			singleCount = 1,
 			callbacks = nil,
+			order = nil,
 		}
-		destroyWatchers[instance] = created
+	if existing == nil then
+		destroyWatchers[instance] = targetWatcher
 		const function onDestroy()
 			fireDestroy(instance)
 		end
 		const onceFn = destroySig.Once
-		created.conn = if type(onceFn) == "function"
+		targetWatcher.conn = if type(onceFn) == "function"
 			then (onceFn :: (any, () -> ()) -> any)(destroySig, onDestroy)
 			else destroySig:Connect(onDestroy)
 	else
-		const cbs = watcher.callbacks
+		const cbs = targetWatcher.callbacks
 		if cbs ~= nil then
-			cbs[callback] = (cbs[callback] or 0) + 1
-		elseif watcher.singleCb == callback then
-			watcher.singleCount += 1
-		elseif watcher.singleCb == nil then
-			watcher.singleCb = callback
-			watcher.singleCount = 1
+			if cbs[callback] == nil then
+				cbs[callback] = 1
+				const ord = targetWatcher.order
+				if ord ~= nil then
+					table.insert(ord, callback)
+				end
+			else
+				cbs[callback] += 1
+			end
+		elseif targetWatcher.singleCb == callback then
+			targetWatcher.singleCount += 1
+		elseif targetWatcher.singleCb == nil then
+			targetWatcher.singleCb = callback
+			targetWatcher.singleCount = 1
 		else
+			const prevCb = targetWatcher.singleCb :: () -> ()
 			const promoted: { [() -> ()]: number } = {
-				[watcher.singleCb :: () -> ()] = watcher.singleCount,
+				[prevCb] = targetWatcher.singleCount,
 				[callback] = 1,
 			}
-			watcher.singleCb = nil
-			watcher.singleCount = 0
-			watcher.callbacks = promoted
+			targetWatcher.singleCb = nil
+			targetWatcher.singleCount = 0
+			targetWatcher.callbacks = promoted
+			targetWatcher.order = { prevCb, callback }
 		end
 	end
 	local active = true
@@ -136,25 +157,23 @@ function Handles.onDestroying(instance: unknown, callback: () -> ()): () -> ()
 			return
 		end
 		active = false
-		const current = destroyWatchers[instance]
-		if current == nil then
-			return
-		end
-		const cbs = current.callbacks
+		const cbs = targetWatcher.callbacks
 		if cbs == nil then
-			if current.singleCb ~= callback then
+			if targetWatcher.singleCb ~= callback then
 				return
 			end
-			if current.singleCount <= 1 then
-				current.singleCb = nil
-				current.singleCount = 0
-				destroyWatchers[instance] = nil
-				if current.conn ~= nil then
-					current.conn:Disconnect()
-					current.conn = nil
+			if targetWatcher.singleCount <= 1 then
+				targetWatcher.singleCb = nil
+				targetWatcher.singleCount = 0
+				if destroyWatchers[instance] == targetWatcher then
+					destroyWatchers[instance] = nil
+				end
+				if targetWatcher.conn ~= nil then
+					targetWatcher.conn:Disconnect()
+					targetWatcher.conn = nil
 				end
 			else
-				current.singleCount -= 1
+				targetWatcher.singleCount -= 1
 			end
 			return
 		end
@@ -164,11 +183,20 @@ function Handles.onDestroying(instance: unknown, callback: () -> ()): () -> ()
 		end
 		if count <= 1 then
 			cbs[callback] = nil
+			const ord = targetWatcher.order
+			if ord ~= nil then
+				const idx = table.find(ord, callback)
+				if idx ~= nil then
+					table.remove(ord, idx)
+				end
+			end
 			if next(cbs) == nil then
-				destroyWatchers[instance] = nil
-				if current.conn ~= nil then
-					current.conn:Disconnect()
-					current.conn = nil
+				if destroyWatchers[instance] == targetWatcher then
+					destroyWatchers[instance] = nil
+				end
+				if targetWatcher.conn ~= nil then
+					targetWatcher.conn:Disconnect()
+					targetWatcher.conn = nil
 				end
 			end
 		else

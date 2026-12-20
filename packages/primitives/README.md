@@ -1,8 +1,8 @@
 # FluxPrimitives
 
-Headless UI primitives, shared Roblox coordinators, and text formatters for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+) in `--!strict` Luau.
+Headless UI primitives and shared Roblox coordinators for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+) in `--!strict` Luau.
 
-Use it directly to build custom game HUDs and Studio plugins without design-system styling, or pair it with a higher-level UI library so dialogs, menus, windows, hotkeys, and touch-safe layers coordinate globally. All stateful handles unify on `:Destroy()` (`Flux.Cleanable`).
+Use it directly to build custom game HUDs and Studio plugins without design-system styling, or pair it with a higher-level UI library so dialogs, menus, windows, hotkeys, and touch-safe layers coordinate globally. Release mounted handles with `:Destroy()` and clear a lookup cache with `cache.clear()`.
 
 ## Quick Start
 
@@ -45,9 +45,9 @@ end, gui)
 
 ## Modules
 
-- **Core re-export and coordinators:** `Flux` (package resolution shim for Roblox `Core` child, pesde `roblox_packages`, Wally/Rojo sibling, and standalone Luau `@flux`, re-exporting core types), `LayerHost` portals (`base` through `drag` Z-order tiers), `WindowManager`, `DismissableLayer`, `Overlay` modal and float coordination, `FocusScope` (`FocusScope.new`), `CoreGui` (`hide({ resetButton = true })`), `TouchControls`, `Hotkeys`, `Secondary`, `Ticker`, and `UserLookup`.
-- **Interaction, pointer, and layout:** `Pressable` (with ambient `Pressable.provide` config), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `FocusWithin`, `RovingFocus` (`RovingFocus.new`), `Popper`, `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) rows, `rowSize` for variable heights), `Visible`, and `TextMeasure`.
-- **Headless state, handles, and formatters:** `Variants` (`Variants.new`), `Controllable`, `Draft`, `DateMath`, `Fuzzy`, `Handles`, `LookupCache`, `FrameBudget`, `ValueList`, and `Format` (`Duration`, `Number`, `Relative`, `Rich`, `TimeOfDay`).
+- **Core re-export and coordinators:** `Flux` (package resolution shim for Roblox `Core` child, pesde `roblox_packages`, Wally/Rojo sibling, and standalone Luau `@flux`), `LayerHost` portals (`base` through `drag` Z-order tiers), `WindowManager`, `DismissableLayer`, `Overlay` modal and float coordination, `Focus` (`scope`, `within`, `roving`, `blankSelectionImage`), `CoreGui` (`hide({ resetButton = true })`, `TextChatService` chat hiding), `TouchControls`, `Hotkeys` (with `InputBinding` bridge helpers), and `Ticker`.
+- **Interaction, pointer, and layout:** `Pressable` (with `Pressable.secondary`, lazy `hitArea`, and ambient `Pressable.provide` config), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `Popper` (with lazy `anchorVisible`), `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) rows, `rowSize` for variable heights, `maxPool`, `VirtualizerMountOptions`), `Visible` (`new`, `now`, `onScreen`, `clipRect`, `inClip`, `clipped`, `once`), and `TextMeasure` (`bounds`, `guess`, `peek`, `node`, `width`, `maxWidth` accepting mixed `string | TextMeasureEntry` arrays with merged per-entry options, `clear`).
+- **Headless state and handles:** `Controllable` (`value`, `field`, `open` accepting `Flux.Model<boolean>` and `Flux.Model<boolean?>`, `draft`, `list`), `Handles`, and `LookupCache` (with scope-owned `watch` and `keep`).
 
 See the [`FluxPrimitives` API reference](https://flux.kohl.gg/api/FluxPrimitives) for full module exports, options, and types.
 
@@ -69,12 +69,12 @@ Run commands from the `flux` repository root:
 
 | Task | Command |
 | :--- | :--- |
-| Fetch pinned toolkit and `luau` | `python3 tools/sert.py --root packages/primitives fetch` |
+| Fetch pinned sert toolkit and engine types | `python3 tools/sert.py --root packages/primitives fetch` |
 | Run lint, type checks, and audits | `python3 tools/sert.py --root packages/primitives lint` |
 | Run headless unit specs | `python3 tools/sert.py --root packages/primitives run` |
 | Check headless line coverage | `python3 tools/sert.py --root packages/primitives run --coverage && python3 tools/sert.py --root packages/primitives coverage --min 90` |
 | Run Studio UI suite | `python3 tools/sert.py --root packages/primitives studio --suite ui` |
-| Stage and build `.rbxm` package | `python3 .github/scripts/stage_roblox_pkg.py --package packages/primitives --out build/primitives --smoke && rojo build build/primitives/default.project.json --output FluxPrimitives.rbxm` |
+| Stage and build `.rbxm` package | `rm -rf /tmp/flux-primitives-stage && python3 .github/scripts/stage_roblox_pkg.py --package packages/primitives --out /tmp/flux-primitives-stage --smoke && rojo build /tmp/flux-primitives-stage/default.project.json --output FluxPrimitives.rbxm` |
 
 ## License
 

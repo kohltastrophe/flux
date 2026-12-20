@@ -6,7 +6,7 @@ and edge shift, and an arrow pointing at the anchor. `Popper.compute` performs p
 subscribes to live instance geometry and returns reactive placement nodes.
 
 ```luau
-local placement = Popper.compute({ anchor = anchorRect, size = floatSize, viewport = screen, side = "bottom" })
+const placement = Popper.compute({ anchor = anchorRect, size = floatSize, viewport = screen, side = "bottom" })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -17,6 +17,7 @@ const Geometry = require("./Geometry")
 const LayerHost = require("./LayerHost")
 const LayoutReady = require("./LayoutReady")
 const TouchControls = require("./TouchControls")
+const Visible = require("./Visible")
 
 const Compat = Flux.Compat
 const UDim2 = Compat.UDim2
@@ -345,6 +346,13 @@ export type Attached = {
 	]]
 	read ready: Flux.Node<boolean>,
 	--[[
+	Reactive boolean node tracking whether the anchor is currently visible with a non-empty clipped rectangle across
+	ancestor `ClipsDescendants`, `ScrollingFrame`, `CanvasGroup`, and `LayerCollector` bounds.
+
+	[Open Documentation](https://flux.kohl.gg/api/Popper#attached)
+	]]
+	read anchorVisible: Flux.Node<boolean>,
+	--[[
 	Disconnects geometry watchers and tears down all derived placement nodes.
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attached)
@@ -374,6 +382,19 @@ const function sameSize(a: Size, b: Size): boolean
 	return a.width == b.width and a.height == b.height
 end
 
+const function samePlacement(a: Placement, b: Placement): boolean
+	if a.x ~= b.x or a.y ~= b.y or a.side ~= b.side or a.align ~= b.align or a.fits ~= b.fits then
+		return false
+	end
+	const aa, ba = a.arrow, b.arrow
+	if aa == ba then
+		return true
+	elseif aa == nil or ba == nil then
+		return false
+	end
+	return aa.x == ba.x and aa.y == ba.y
+end
+
 const function viewportHostOf(element: GuiObject): GuiBase2d?
 	const frame = LayerHost.hostOf(element) or element:FindFirstAncestorWhichIsA("LayerCollector")
 	if frame ~= nil and frame:IsA("GuiBase2d") then
@@ -392,27 +413,7 @@ const function viewportFor(element: GuiObject, origin: Vector2, scale: number): 
 	const view = rectIn(frame, origin, scale)
 	const keyboard = TouchControls.keyboardNow()
 	if keyboard then
-		local screenOrigin: Vector2
-		if LayerHost.currentRoot() == nil then
-			const collector: Instance? = if frame:IsA("LayerCollector")
-				then frame
-				else frame:FindFirstAncestorWhichIsA("LayerCollector")
-			if
-				collector ~= nil
-				and collector:IsA("ScreenGui")
-				and (
-					collector.IgnoreGuiInset
-					or (Compat.Enum ~= nil and collector.ScreenInsets == Compat.Enum.ScreenInsets.None)
-				)
-			then
-				screenOrigin = Vector2.zero
-			else
-				screenOrigin = TouchControls.origin()
-			end
-		else
-			screenOrigin = TouchControls.origin()
-		end
-		const at = frame.AbsolutePosition + screenOrigin
+		const at = frame.AbsolutePosition + TouchControls.origin()
 		const size = frame.AbsoluteSize
 		if keyboard.right > at.X and keyboard.left < at.X + size.X and keyboard.bottom > at.Y then
 			view.height = math.clamp((keyboard.top - at.Y) / scale, 0, view.height)
@@ -437,8 +438,8 @@ end
 
 --[[
 Subscribes to live geometry on `anchor` and `element`, returning reactive `placement`, `position`, `anchorPoint`,
-`anchored`, and `ready` nodes in the element parent's coordinate units. Tears down on owning scope disposal or
-`element` destruction.
+`anchored`, `anchorVisible`, and `ready` nodes in the element parent's coordinate units. Tears down on owning scope
+disposal or `element` destruction.
 
 [Open Documentation](https://flux.kohl.gg/api/Popper#attach)
 ]]
@@ -530,7 +531,7 @@ function Popper.attach(anchor: GuiBase2d, element: GuiObject, options: AttachOpt
 				padding = Flux.read(opts.padding),
 				arrow = Flux.read(opts.arrow),
 			})
-		end)
+		end, samePlacement)
 
 		const anchorPoint = Flux.computed(function(): Vector2
 			const current = placement:get()
@@ -563,6 +564,32 @@ function Popper.attach(anchor: GuiBase2d, element: GuiObject, options: AttachOpt
 			return laidOut:get() and size.width > 0 and size.height > 0 and view.width > 0 and view.height > 0
 		end)
 
+		local destroyed = false
+		local anchorClipNode: Flux.Node<boolean>? = nil
+		Flux.cleanup(function()
+			destroyed = true
+			if anchorClipNode ~= nil then
+				anchorClipNode:Destroy()
+				anchorClipNode = nil
+			end
+		end)
+		const anchorVisible = Flux.computed(function(): boolean
+			if destroyed then
+				return false
+			end
+			if anchorClipNode == nil then
+				anchorClipNode = Flux.untrack(function(): Flux.Node<boolean>
+					return Flux.withOwner(nil, function(): Flux.Node<boolean>
+						const isA = (anchor :: any).IsA
+						return if type(isA) == "function" and (anchor :: Instance):IsA("GuiObject")
+							then Visible.clipped(anchor :: GuiObject)
+							else Visible.new(anchor)
+					end)
+				end)
+			end
+			return (anchorClipNode :: Flux.Node<boolean>):get()
+		end)
+
 		Flux.cleanup(LayoutReady.new(element, function()
 			laidOut:set(true)
 		end, { measure = refresh }))
@@ -573,12 +600,13 @@ function Popper.attach(anchor: GuiBase2d, element: GuiObject, options: AttachOpt
 			anchorPoint = anchorPoint,
 			anchored = anchored,
 			ready = ready,
+			anchorVisible = anchorVisible,
 			Destroy = function(_self: any)
 				innerScope:Destroy()
 			end,
 		})
 	end)
-	Flux.edit(element) { __CLEAN = { scope } }
+	Flux.edit(element) { Flux.clean(scope) }
 	return attached
 end
 

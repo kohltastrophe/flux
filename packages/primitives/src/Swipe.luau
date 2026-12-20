@@ -1,10 +1,11 @@
 --!strict
+--!optimize 2
 --[[
 Directional swipe recognizer for `GuiObject` targets combining Roblox's `TouchSwipe` event with `Pointer` drag tracking
 and optional live drag/release callbacks.
 
 ```luau
-local swipe = Swipe.new(panel, {
+const swipe = Swipe.new(panel, {
 	axis = "x",
 	onSwipe = function(direction) turnPage(direction) end,
 })
@@ -17,6 +18,7 @@ const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const InteractHit = require("./InteractHit")
 const PluginHost = require("./PluginHost")
 const Pointer = require("./Pointer")
 const Testing = require("./Testing")
@@ -105,23 +107,6 @@ const IS_ROBLOX = game ~= nil
 const registry = Handles.new() :: Handles.Handles<GuiObject, Swipe>
 const activeDestroys: { [() -> ()]: true } = {}
 
-const SINK_NONE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.None else nil
-const function readInputSink(gui: any): any
-	return gui.InputSink
-end
-
---- @ignore
-type HitCache = { token: InputObject?, root: Instance?, list: { Instance }? }
-const hitCache: HitCache = setmetatable({}, { __mode = "v" }) :: any
-local hitPoint = Vector2.zero
-const hitSlot = Flux.withOwner(nil, Flux.Clock.slot)
-const function clearHitCache()
-	hitSlot.cancel()
-	hitCache.token = nil
-	hitCache.root = nil
-	hitCache.list = nil
-end
-
 const pluginGuiOf = PluginHost.of
 
 --- @ignore
@@ -154,14 +139,15 @@ const function register(target: GuiObject, begin: (InputObject) -> ())
 				startsSnapshot = built
 			end
 			const pos = input.Position
+			const point = Vector2.new(pos.X, pos.Y)
 			for _, entry in list :: { StartEntry } do
 				const object = entry.object
 				if
 					starts[object] == entry.callback
 					and pluginGuiOf(object) == source
 					and Interact.isViewport2D(object)
-					and Visible.now(object)
-					and Interact.pointIn(pos.X, pos.Y, object)
+					and Visible.inClip(object, point)
+					and InteractHit.isInteractable(object)
 				then
 					entry.callback(input)
 				end
@@ -177,7 +163,7 @@ const function unregister(target: GuiObject)
 	end
 	if next(starts) == nil then
 		startsSnapshot = nil
-		clearHitCache()
+		InteractHit.clearMemo()
 		if inputStop ~= nil then
 			const stop = inputStop
 			inputStop = nil
@@ -220,39 +206,27 @@ const function matchesAxis(dir: Direction, axis: Axis): boolean
 end
 
 const function descendantClaims(target: GuiObject, input: InputObject, axis: Axis): boolean
-	const collector = target:FindFirstAncestorWhichIsA("LayerCollector")
-	if collector == nil then
+	const root = InteractHit.hitRoot(target)
+	if root == nil then
 		return false
 	end
-	const root: Instance = target:FindFirstAncestorWhichIsA("BasePlayerGui") or collector
-	const pos = Vector2.new(input.Position.X, input.Position.Y)
-	local list = hitCache.list
-	if input ~= hitCache.token or root ~= hitCache.root or pos ~= hitPoint or list == nil then
-		const ok, found = pcall((root :: any).GetGuiObjectsAtPosition, root, pos.X, pos.Y)
-		if not ok then
-			return false
-		end
-		hitCache.token, hitCache.root, hitPoint, hitCache.list = input, root, pos, found
-		list = found
-		if not hitSlot.active() then
-			hitSlot.defer(clearHitCache)
-		end
+	const pos = input.Position
+	const list = InteractHit.hits(root, pos.X, pos.Y, input)
+	if list == nil then
+		return false
 	end
-	for _, gui in list :: { Instance } do
+	for _, gui in list do
 		if gui == target then
 			return false
 		end
 		if not gui:IsA("GuiObject") or not gui:IsDescendantOf(target) then
 			continue
 		end
-		if not gui:IsA("ScrollingFrame") then
-			if (gui :: any).Active == true then
-				return true
-			end
-			const okSink, sink = pcall(readInputSink, gui)
-			if okSink and sink ~= nil and sink ~= SINK_NONE then
-				return true
-			end
+		if not InteractHit.isInteractable(gui) then
+			continue
+		end
+		if not gui:IsA("ScrollingFrame") and (gui.Active == true or InteractHit.hasActiveInputSink(gui)) then
+			return true
 		end
 		const recognizer = registry[gui]
 		if recognizer ~= nil and Flux.read(recognizer.options.disabled) ~= true then
@@ -293,6 +267,10 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 	const maxDuration = options.maxDuration or MAX_DURATION
 	const debounceInterval = options.debounce or DEBOUNCE_INTERVAL
 	const allowMouse = options.allowMouse == true
+	const onSwipe = Flux.bindContext(options.onSwipe)
+	const onDrag = if options.onDrag then Flux.bindContext(options.onDrag) else nil
+	const onRelease = if options.onRelease then Flux.bindContext(options.onRelease) else nil
+	const filter = if options.filter then Flux.bindContext(options.filter) else nil
 
 	local destroyed = false
 	local lastTrigger = -math.huge
@@ -310,19 +288,23 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 	}
 	const trackingInputs: { [InputObject]: InputTracker } = {}
 
-	const function trigger(dir: Direction)
+	const function canTrigger(dir: Direction): boolean
 		if destroyed or Flux.read(options.disabled) == true then
-			return
+			return false
 		end
 		if not matchesAxis(dir, axis) then
-			return
+			return false
 		end
-		const now = Flux.Clock.now()
-		if now - lastTrigger < debounceInterval then
-			return
+		return Flux.Clock.now() - lastTrigger >= debounceInterval
+	end
+
+	const function trigger(dir: Direction): boolean
+		if not canTrigger(dir) then
+			return false
 		end
-		lastTrigger = now
-		options.onSwipe(dir)
+		lastTrigger = Flux.Clock.now()
+		onSwipe(dir)
+		return true
 	end
 
 	local handle: Swipe
@@ -370,17 +352,18 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 					return
 				end
 				const dir = dirFromEnum(swipeDirection)
-				if dir ~= nil then
-					local shouldTrigger = false
-					for _, tracker in trackingInputs do
-						if not tracker.swiped then
-							tracker.swiped = true
-							shouldTrigger = true
-						end
+				if dir == nil or not canTrigger(dir) then
+					return
+				end
+				local shouldTrigger = false
+				for _, tracker in trackingInputs do
+					if not tracker.swiped then
+						tracker.swiped = true
+						shouldTrigger = true
 					end
-					if shouldTrigger then
-						trigger(dir)
-					end
+				end
+				if shouldTrigger then
+					trigger(dir)
 				end
 			end)
 		end)
@@ -402,21 +385,22 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		if not isTouch and not isMouse then
 			return
 		end
+		const startPos = Vector2.new(input.Position.X, input.Position.Y)
 		if IS_ROBLOX and typeof(target) == "Instance" then
 			if
 				not Interact.isViewport2D(target)
-				or not Visible.now(target)
-				or Interact.covered(input.Position.X, input.Position.Y, target, input)
+				or not Visible.inClip(target, startPos)
+				or not InteractHit.isInteractable(target)
+				or Interact.covered(startPos.X, startPos.Y, target, input)
 				or descendantClaims(target, input, axis)
 			then
 				return
 			end
 		end
-		if options.filter and not options.filter(input, target) then
+		if filter and not filter(input, target) then
 			return
 		end
 
-		const startPos = Vector2.new(input.Position.X, input.Position.Y)
 		const startTime = Flux.Clock.now()
 		local lastMovePos = startPos
 		local lastMoveTime = startTime
@@ -430,7 +414,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		}
 		trackingInputs[input] = tracker
 
-		const function finish(cancelled: boolean)
+		const function finish(canceled: boolean)
 			if trackingInputs[input] ~= tracker then
 				return
 			end
@@ -454,17 +438,17 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			const endPos = if tracker.lastPos ~= tracker.startPos then tracker.lastPos else currentPos
 			const delta = endPos - startPos
 
-			if cancelled then
-				if options.onRelease then
-					options.onRelease(Vector2.zero, Vector2.zero)
+			if canceled then
+				if onRelease then
+					onRelease(Vector2.zero, Vector2.zero)
 				end
 				return
 			end
 
 			const timeSinceLastMove = Flux.Clock.now() - lastMoveTime
 			const releaseVelocity = if timeSinceLastMove > 0.08 then Vector2.zero else velocity
-			if options.onRelease then
-				const handled = options.onRelease(releaseVelocity, delta)
+			if onRelease then
+				const handled = onRelease(releaseVelocity, delta)
 				if handled == true then
 					tracker.swiped = true
 					return
@@ -513,8 +497,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 				lastMovePos = newPos
 				lastMoveTime = now
 				tracker.lastPos = newPos
-				if options.onDrag and not tracker.swiped and Flux.read(options.disabled) ~= true then
-					options.onDrag(newPos - startPos)
+				if onDrag and not tracker.swiped and Flux.read(options.disabled) ~= true then
+					onDrag(newPos - startPos)
 				end
 			end
 		end
@@ -549,15 +533,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 	end
 
 	if IS_ROBLOX and typeof(target) == "Instance" then
-		const syncPlugin, stop = PluginHost.watch(target)
-		stopPlugin = stop
+		stopPlugin = PluginHost.watchAncestry(target)
 		register(target, trackInput)
-		table.insert(
-			connections,
-			target.AncestryChanged:Connect(function()
-				syncPlugin()
-			end)
-		)
 	end
 
 	handle = table.freeze({
@@ -565,15 +542,17 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		Destroy = destroy,
 	})
 	seams[handle] = {
-		swipe = trigger,
+		swipe = function(dir: Direction)
+			trigger(dir)
+		end,
 		drag = function(delta: Vector2)
-			if options.onDrag and Flux.read(options.disabled) ~= true then
-				options.onDrag(delta)
+			if onDrag and Flux.read(options.disabled) ~= true then
+				onDrag(delta)
 			end
 		end,
 		release = function(velocity: Vector2, delta: Vector2)
-			if options.onRelease and Flux.read(options.disabled) ~= true then
-				options.onRelease(velocity, delta)
+			if onRelease and Flux.read(options.disabled) ~= true then
+				onRelease(velocity, delta)
 			end
 		end,
 	}
@@ -600,7 +579,7 @@ const function reset()
 		inputStop = nil
 		stop()
 	end
-	clearHitCache()
+	InteractHit.clearMemo()
 	Handles.clear(registry)
 end
 

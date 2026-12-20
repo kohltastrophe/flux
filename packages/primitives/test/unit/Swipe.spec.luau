@@ -536,3 +536,131 @@ test(
 		)
 	end
 )
+
+test("swipe · descendantClaims ignores Interactable == false on self or ancestor", function()
+	local hitList: { any } = {}
+	const fakePlayerGui = {
+		GetGuiObjectsAtPosition = function()
+			return hitList
+		end,
+	}
+	const target: any = {
+		FindFirstAncestorWhichIsA = function(_, cls: string)
+			if cls == "LayerCollector" or cls == "BasePlayerGui" then
+				return fakePlayerGui
+			end
+			return nil
+		end,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject"
+		end,
+	}
+	const nonInteractableBtn: any = {
+		Interactable = false,
+		InputSink = Enum.InputSink.Activate,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject" or cls == "GuiButton"
+		end,
+		IsDescendantOf = function(_, anc: any)
+			return anc == target
+		end,
+	}
+	hitList = { nonInteractableBtn, target }
+	expect.eq(
+		swipeSeam.descendantClaims(target, { Position = Vector2.new(10, 10) }, "x"),
+		false,
+		"descendant with Interactable == false does not claim swipe"
+	)
+
+	const disabledGroup: any = {
+		Interactable = false,
+		Parent = target,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject"
+		end,
+	}
+	const childUnderDisabled: any = {
+		Interactable = true,
+		InputSink = Enum.InputSink.Activate,
+		Parent = disabledGroup,
+		IsA = function(_, cls: string)
+			return cls == "GuiObject" or cls == "GuiButton"
+		end,
+		IsDescendantOf = function(_, anc: any)
+			return anc == target
+		end,
+	}
+	hitList = { childUnderDisabled, target }
+	expect.eq(
+		swipeSeam.descendantClaims(target, { Position = Vector2.new(11, 11) }, "x"),
+		false,
+		"descendant under Interactable == false ancestor does not claim swipe"
+	)
+end)
+
+test("swipe · cross-axis, disabled, and debounced TouchSwipe never poison tracker.swiped", function()
+	const target = fakeElement()
+	const disabled = Flux.signal(false)
+	const swipes: { string } = {}
+	const drags: { Vector2 } = {}
+	const handle = Swipe.new(target :: any, {
+		axis = "x",
+		minDistance = 25,
+		maxDuration = 0.5,
+		debounce = 0.25,
+		disabled = disabled,
+		onSwipe = function(dir)
+			table.insert(swipes, dir)
+		end,
+		onDrag = function(delta)
+			table.insert(drags, delta)
+		end,
+	})
+
+	-- 1. Cross-axis TouchSwipe (Up on axis="x") must not poison onDrag or release detection.
+	const input1, finish1, move1 = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(40, 50))
+	target.InputBegan:Fire(input1)
+	target.TouchSwipe:Fire(Enum.SwipeDirection.Up, 1)
+	expect.eq(swipes, {}, "cross-axis TouchSwipe does not fire onSwipe")
+
+	move1(Vector2.new(60, 50))
+	target.InputChanged:Fire(input1)
+	expect.eq(#drags, 1, "onDrag still runs after ignored cross-axis TouchSwipe")
+
+	finish1()
+	expect.eq(swipes, { "left" }, "release still triggers horizontal swipe after cross-axis TouchSwipe")
+
+	-- 2. Debounced TouchSwipe within debounce window must not poison onDrag or subsequent release after cooldown.
+	const dragsBefore2 = #drags
+	const input2, finish2, move2 = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(40, 50))
+	target.InputBegan:Fire(input2)
+	target.TouchSwipe:Fire(Enum.SwipeDirection.Left, 1)
+	expect.eq(swipes, { "left" }, "debounced TouchSwipe does not fire onSwipe")
+
+	move2(Vector2.new(60, 50))
+	target.InputChanged:Fire(input2)
+	expect.eq(#drags, dragsBefore2 + 1, "onDrag still runs after debounced TouchSwipe")
+
+	nextGesture()
+	finish2()
+	expect.eq(swipes, { "left", "left" }, "release still fires once debounce elapses")
+
+	-- 3. Disabled TouchSwipe must not poison tracker.swiped when re-enabled mid-gesture.
+	nextGesture()
+	const dragsBefore3 = #drags
+	const input3, finish3, move3 = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(40, 50))
+	target.InputBegan:Fire(input3)
+	disabled:set(true)
+	target.TouchSwipe:Fire(Enum.SwipeDirection.Left, 1)
+	expect.eq(#swipes, 2, "disabled TouchSwipe does not fire onSwipe")
+
+	disabled:set(false)
+	move3(Vector2.new(60, 50))
+	target.InputChanged:Fire(input3)
+	expect.eq(#drags, dragsBefore3 + 1, "onDrag still runs after re-enabling following disabled TouchSwipe")
+
+	finish3()
+	expect.eq(swipes, { "left", "left", "left" }, "release fires after re-enabling following disabled TouchSwipe")
+
+	handle:Destroy()
+end)

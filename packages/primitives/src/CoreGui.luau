@@ -5,8 +5,8 @@ state on the first request and restores it when the last holder releases. Off a 
 calling core scripts.
 
 ```luau
-local release = CoreGui.hide({ all = true, topbar = true, chat = true })
-local hold = CoreGui.hide({ touchControls = true }) -- modal dialog: hides thumbstick and jump, then restores
+const release = CoreGui.hide({ all = true, topbar = true, chat = true })
+const hold = CoreGui.hide({ touchControls = true }) -- modal dialog: hides thumbstick and jump, then restores
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -30,7 +30,7 @@ export type Request = {
 	types: { Enum.CoreGuiType }?,
 	-- The Roblox topbar.
 	topbar: boolean?,
-	-- The chat window (`SetCore("ChatActive", false)`) and chat bar.
+	-- The TextChatService chat window (`ChatWindowConfiguration.Enabled`) and input bar (`ChatInputBarConfiguration.Enabled`).
 	chat: boolean?,
 	-- The reset button (`SetCore("ResetButtonCallback", false)`).
 	resetButton: boolean?,
@@ -52,15 +52,48 @@ export type Snapshot = {
 }
 
 -- `Enum.CoreGuiType.All` is an AND mask over the others, not a type of its own, so it is never set or read.
-const TYPES: { Enum.CoreGuiType } = {
-	Enum.CoreGuiType.PlayerList,
-	Enum.CoreGuiType.Health,
-	Enum.CoreGuiType.Backpack,
-	Enum.CoreGuiType.Chat,
-	Enum.CoreGuiType.EmotesMenu,
-	Enum.CoreGuiType.SelfView,
-	Enum.CoreGuiType.Captures,
-}
+const TYPES: { Enum.CoreGuiType } = (function(): { Enum.CoreGuiType }
+	const enumType: any = if Enum ~= nil then Enum.CoreGuiType else nil
+	if enumType == nil then
+		return table.freeze({} :: { Enum.CoreGuiType })
+	end
+	const allItem = enumType.All
+	const out: { Enum.CoreGuiType } = {}
+	if type(enumType.GetEnumItems) == "function" then
+		const ok, items = pcall(enumType.GetEnumItems, enumType)
+		if ok and type(items) == "table" and #items > 0 then
+			for _, item in items do
+				if item ~= allItem then
+					table.insert(out, item)
+				end
+			end
+			if #out > 0 then
+				return table.freeze(out)
+			end
+		end
+	end
+	for _, name in
+		{
+			"PlayerList",
+			"Health",
+			"Backpack",
+			"Chat",
+			"EmotesMenu",
+			"SelfView",
+			"Captures",
+			"AvatarSwitcher",
+			"ExperienceShop",
+		}
+	do
+		const ok, item = pcall(function(): any
+			return enumType[name]
+		end)
+		if ok and item ~= nil and item ~= allItem then
+			table.insert(out, item :: Enum.CoreGuiType)
+		end
+	end
+	return table.freeze(out)
+end)()
 
 -- SetCore can throw while the core scripts are still starting; a few frames is long enough for them to be ready.
 const RETRIES = 30
@@ -69,11 +102,21 @@ const CoreGui = {}
 
 const function nothingHidden(): Snapshot
 	const types: { [Enum.CoreGuiType]: boolean } = {}
-	return table.freeze({ types = types, topbar = false, chat = false, resetButton = false, touchControls = false })
+	return table.freeze({
+		types = table.freeze(types),
+		topbar = false,
+		chat = false,
+		resetButton = false,
+		touchControls = false,
+	})
 end
 
-const stateSignal = Flux.signal(nothingHidden())
-const hiddenSignal = Flux.signal(false)
+const stateSignal = Flux.withOwner(nil, function(): Flux.State<Snapshot>
+	return Flux.signal(nothingHidden())
+end)
+const hiddenSignal = Flux.withOwner(nil, function(): Flux.State<boolean>
+	return Flux.signal(false)
+end)
 
 --[[
 Reactive snapshot of what `CoreGui` is currently hiding (`true` means this coordinator is holding it hidden).
@@ -100,12 +143,27 @@ type Held = {
 
 local held: Held = { types = {}, topbar = 0, chat = 0, resetButton = 0, touchControls = 0 }
 local saved: Snapshot? = nil
+local savedChatWindow = true
+local savedChatInputBar = true
 local requests = 0
 local generation = 0
-local applyEpoch = 0
+local starterGuiOverride: any = nil
+local guiServiceOverride: any = nil
+
+const function isClientActive(): boolean
+	return NATIVE_CLIENT or starterGuiOverride ~= nil or guiServiceOverride ~= nil
+end
 
 const function services(): (StarterGui, GuiService)
-	return game:GetService("StarterGui"), game:GetService("GuiService")
+	const sg = if starterGuiOverride ~= nil
+		then starterGuiOverride
+		elseif game ~= nil then game:GetService("StarterGui")
+		else nil
+	const gs = if guiServiceOverride ~= nil
+		then guiServiceOverride
+		elseif game ~= nil then game:GetService("GuiService")
+		else nil
+	return sg :: StarterGui, gs :: GuiService
 end
 
 --[[
@@ -115,7 +173,7 @@ end
 const pending: { [any]: () -> () } = {}
 
 const function attempt(key: any, call: () -> ())
-	if not NATIVE_CLIENT then
+	if not isClientActive() then
 		return
 	end
 	pending[key] = call
@@ -123,10 +181,14 @@ const function attempt(key: any, call: () -> ())
 		pending[key] = nil
 		return
 	end
-	task.spawn(function()
+	const taskLib: any = task
+	if taskLib == nil then
+		return
+	end
+	taskLib.spawn(function()
 		for _ = 2, RETRIES do
 			-- real time: retries until the engine's CoreGui accepts the call.
-			task.wait()
+			taskLib.wait()
 			if pending[key] ~= call then
 				return
 			end
@@ -140,13 +202,27 @@ const function attempt(key: any, call: () -> ())
 	end)
 end
 
--- A core value through `GetCore`, or `fallback` while the core scripts can't answer.
+-- A core value through `GetCore`, or `fallback` while the core scripts can't answer or would yield.
 const function readCore(name: string, fallback: boolean): boolean
 	const StarterGui = services()
-	const ok, value = pcall(function(): any
+	const co = coroutine.create(function(): any
 		return StarterGui:GetCore(name)
 	end)
-	return if ok and type(value) == "boolean" then value else fallback
+	const ok, value = coroutine.resume(co)
+	if not ok then
+		return fallback
+	end
+	if coroutine.status(co) == "suspended" then
+		const taskLib: any = task
+		if taskLib ~= nil and taskLib.cancel ~= nil then
+			const _ok = pcall(taskLib.cancel, co)
+		end
+		if coroutine.status(co) == "suspended" then
+			const _ok = pcall(coroutine.close, co)
+		end
+		return fallback
+	end
+	return if type(value) == "boolean" then value else fallback
 end
 
 -- Whether the touch controls are on (`GuiService.TouchControlsEnabled`), or on where it can't be read.
@@ -158,18 +234,61 @@ const function readTouchControls(): boolean
 	return if ok and type(value) == "boolean" then value else true
 end
 
+const function readTextChatConfigs(): (ChatWindowConfiguration?, ChatInputBarConfiguration?)
+	if game == nil then
+		return nil, nil
+	end
+	const okService, textChatService = pcall(game.GetService :: any, game, "TextChatService")
+	if not okService or textChatService == nil then
+		return nil, nil
+	end
+	const okWin, win = pcall(textChatService.FindFirstChildOfClass, textChatService, "ChatWindowConfiguration")
+	const okBar, bar = pcall(textChatService.FindFirstChildOfClass, textChatService, "ChatInputBarConfiguration")
+	return if okWin then win :: ChatWindowConfiguration? else nil,
+		if okBar then bar :: ChatInputBarConfiguration? else nil
+end
+
+const function readConfigEnabled(config: Instance?, fallback: boolean): boolean
+	if config == nil then
+		return fallback
+	end
+	const ok, value = pcall(function(): any
+		return (config :: any).Enabled
+	end)
+	return if ok and type(value) == "boolean" then value else fallback
+end
+
+const function readTextChatState(): (boolean, boolean, boolean)
+	const win, bar = readTextChatConfigs()
+	if win == nil and bar == nil then
+		return true, true, true
+	end
+	const winEnabled = readConfigEnabled(win, true)
+	const barEnabled = readConfigEnabled(bar, true)
+	const anyEnabled = (win ~= nil and winEnabled) or (bar ~= nil and barEnabled)
+	return anyEnabled, winEnabled, barEnabled
+end
+
 --[[
 	What the game (and the player) have showing, so a player who closed their chat keeps it closed after a release.
 	The reset button has no getter, so it is taken as on.
 ]]
-const function readSnapshot(): Snapshot
+const function readSnapshot(): (Snapshot, boolean, boolean)
 	const types: { [Enum.CoreGuiType]: boolean } = {}
 	-- GetCore yields forever on a server, even in a pcall.
-	if not NATIVE_CLIENT then
+	if not isClientActive() then
 		for _, kind in TYPES do
 			types[kind] = true
 		end
-		return table.freeze({ types = types, topbar = true, chat = true, resetButton = true, touchControls = true })
+		return table.freeze({
+			types = table.freeze(types),
+			topbar = true,
+			chat = true,
+			resetButton = true,
+			touchControls = true,
+		}),
+			true,
+			true
 	end
 	const StarterGui = services()
 	for _, kind in TYPES do
@@ -178,17 +297,19 @@ const function readSnapshot(): Snapshot
 		end)
 		types[kind] = if ok then enabled else true
 	end
+	const chatEnabled, chatWindowEnabled, chatInputBarEnabled = readTextChatState()
 	return table.freeze({
-		types = types,
+		types = table.freeze(types),
 		topbar = readCore("TopbarEnabled", true),
-		chat = readCore("ChatActive", true),
+		chat = chatEnabled,
 		resetButton = true,
 		touchControls = readTouchControls(),
-	})
+	}),
+		chatWindowEnabled,
+		chatInputBarEnabled
 end
 
--- What was last written to the engine, so a change to one part doesn't write the others again: writing `ChatActive`
--- on every change reopened a chat window the player had closed. Nil until something is written.
+-- What was last written to the engine, so a change to one part doesn't write the others again. Nil until something is written.
 --- @ignore
 type Applied = {
 	types: { [Enum.CoreGuiType]: boolean },
@@ -200,11 +321,9 @@ type Applied = {
 local applied: Applied = { types = {} }
 
 const function apply()
-	applyEpoch += 1
-	const epoch = applyEpoch
 	local StarterGui: StarterGui = nil :: any
 	local GuiService: GuiService = nil :: any
-	if NATIVE_CLIENT then
+	if isClientActive() then
 		StarterGui, GuiService = services()
 	end
 	const snapshot = saved
@@ -212,7 +331,6 @@ const function apply()
 		return
 	end
 	const shown: { [Enum.CoreGuiType]: boolean } = {}
-	local chatTypeBack = false
 	for _, kind in TYPES do
 		const hiding = (held.types[kind] or 0) > 0
 		shown[kind] = snapshot.types[kind] and not hiding
@@ -222,9 +340,6 @@ const function apply()
 			before = snapshot.types[kind]
 		end
 		if target ~= before then
-			if kind == Enum.CoreGuiType.Chat and target then
-				chatTypeBack = true
-			end
 			attempt(kind, function()
 				StarterGui:SetCoreGuiEnabled(kind, target)
 			end)
@@ -240,21 +355,39 @@ const function apply()
 	applied.topbar = topbar
 	const chat = snapshot.chat and held.chat == 0
 	if chat ~= (if applied.chat == nil then snapshot.chat else applied.chat) then
-		attempt("ChatActive", function()
-			StarterGui:SetCore("ChatActive", chat)
-		end)
-	elseif chatTypeBack and not chat and NATIVE_CLIENT then
-		-- The chat coming back may open its window by itself; one the player had closed stays closed.
-		task.defer(function()
-			if epoch ~= applyEpoch then
-				return
+		const targetWin = if chat then savedChatWindow else false
+		const targetBar = if chat then savedChatInputBar else false
+		if isClientActive() then
+			const currentApplied = applied
+			local call: () -> ()
+			call = function()
+				if saved ~= snapshot or pending["TextChatService"] ~= call then
+					return
+				end
+				const win, bar = readTextChatConfigs()
+				if win == nil and bar == nil then
+					error("TextChatService configs unavailable")
+				end
+				if saved ~= snapshot or pending["TextChatService"] ~= call then
+					return
+				end
+				if win ~= nil then
+					win.Enabled = targetWin
+				end
+				if bar ~= nil then
+					bar.Enabled = targetBar
+				end
+				if applied == currentApplied then
+					currentApplied.chat = chat
+				end
 			end
-			attempt("ChatActive", function()
-				StarterGui:SetCore("ChatActive", false)
-			end)
-		end)
+			attempt("TextChatService", call)
+		else
+			applied.chat = chat
+		end
+	else
+		pending["TextChatService"] = nil
 	end
-	applied.chat = chat
 	const reset = snapshot.resetButton and held.resetButton == 0
 	if reset ~= (if applied.resetButton == nil then snapshot.resetButton else applied.resetButton) then
 		attempt("ResetButtonCallback", function()
@@ -278,7 +411,7 @@ const function apply()
 			hiddenTypes[kind] = snapshot.types[kind] and not shown[kind]
 		end
 		stateSignal:set(table.freeze({
-			types = hiddenTypes,
+			types = table.freeze(hiddenTypes),
 			topbar = snapshot.topbar and not topbar,
 			chat = snapshot.chat and not chat,
 			resetButton = snapshot.resetButton and held.resetButton > 0,
@@ -294,6 +427,8 @@ const function afterRelease()
 	apply()
 	if requests == 0 then
 		saved = nil
+		savedChatWindow = true
+		savedChatInputBar = true
 		applied = { types = {} }
 	end
 end
@@ -348,7 +483,7 @@ snapshotted on the first request and restored once the last request releases.
 function CoreGui.hide(request: Request): () -> ()
 	const snapshot = cloneRequest(request)
 	if requests == 0 then
-		saved = readSnapshot()
+		saved, savedChatWindow, savedChatInputBar = readSnapshot()
 	end
 	requests += 1
 	count(snapshot, 1)
@@ -378,7 +513,6 @@ Drops all active requests and restores the snapshotted CoreGui state immediately
 ]]
 function CoreGui.releaseAll()
 	generation += 1
-	applyEpoch += 1
 	table.clear(pending)
 	if requests == 0 then
 		return
@@ -399,7 +533,7 @@ function CoreGui.resync()
 		return
 	end
 	-- What the game wants is what is showing, plus whatever this owner is holding down.
-	const current = readSnapshot()
+	const current, currentChatWindow, currentChatInputBar = readSnapshot()
 	const wanted: { [Enum.CoreGuiType]: boolean } = {}
 	const previous = saved
 	for _, kind in TYPES do
@@ -409,8 +543,12 @@ function CoreGui.resync()
 			wanted[kind] = current.types[kind]
 		end
 	end
+	if held.chat == 0 then
+		savedChatWindow = currentChatWindow
+		savedChatInputBar = currentChatInputBar
+	end
 	saved = table.freeze({
-		types = wanted,
+		types = table.freeze(wanted),
 		topbar = if held.topbar > 0 then (if previous then previous.topbar else true) else current.topbar,
 		chat = if held.chat > 0 then (if previous then previous.chat else true) else current.chat,
 		resetButton = if held.resetButton > 0
@@ -423,9 +561,22 @@ function CoreGui.resync()
 	apply()
 end
 
+const function resetForTest()
+	CoreGui.releaseAll()
+	starterGuiOverride = nil
+	guiServiceOverride = nil
+end
+
 Testing.register("CoreGui", {
 	types = TYPES,
-	reset = CoreGui.releaseAll,
+	setServices = function(sg: any, gs: any)
+		starterGuiOverride = sg
+		guiServiceOverride = gs
+	end,
+	pendingCall = function(key: any): (() -> ())?
+		return pending[key]
+	end,
+	reset = resetForTest,
 })
 
 return table.freeze(CoreGui)

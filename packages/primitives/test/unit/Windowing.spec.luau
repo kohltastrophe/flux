@@ -955,3 +955,257 @@ test("window manager · depth() tracks versionSignal reactively", function()
 	u2()
 	mgr:Destroy()
 end)
+
+test(
+	"window manager · destroy skips reactive broadcasts, keepClear disconnects on Destroying, and hit respects clipRect",
+	function()
+		Testing.reset()
+		const mgr = WindowManager.new()
+		const Vector2 = Helpers.Compat.Vector2
+		const winElem = Helpers.fakeElement(0, 0, 100, 100)
+		winElem.Visible = true
+		winElem.IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end
+
+		mgr.register({
+			handle = "w1",
+			element = function()
+				return winElem
+			end,
+			visible = function()
+				return true
+			end,
+			close = function() end,
+		})
+
+		-- keepClear uses Visible.new and disconnects directly on Destroying.
+		const simEnv = Helpers.sert.env.new({
+			isClient = true,
+			signalBehavior = "Immediate",
+			datatypes = Helpers.Compat,
+		})
+		const okClear, errClear = pcall(function()
+			const clearObj = simEnv.Instance.new("Frame")
+			clearObj.Visible = true
+			clearObj.Position = Helpers.Compat.UDim2.fromOffset(10, 10)
+			clearObj.Size = Helpers.Compat.UDim2.fromOffset(40, 40)
+			const stopClear = mgr.keepClear(clearObj :: any, "top")
+			expect.eq(#mgr.clearing:get(), 1)
+			clearObj:Destroy()
+			expect.eq(#mgr.clearing:get(), 0, "keepClear removes entry when object Destroying fires")
+			stopClear()
+		end)
+		simEnv:shutdown()
+		if not okClear then
+			error(errClear, 0)
+		end
+
+		-- hit() respects Visible.inClip: a window clipped by a parent with ClipsDescendants does not receive click focus outside clip.
+		const InputSeam = Testing.seam("Input")
+		const w2Elem = Helpers.fakeElement(300, 300, 100, 100)
+		w2Elem.Visible = true
+		w2Elem.IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end
+		mgr.register({
+			handle = "w2",
+			element = function()
+				return w2Elem
+			end,
+			visible = function()
+				return true
+			end,
+			close = function() end,
+		})
+		expect.eq(mgr.focused:get(), "w2")
+
+		const clipParent: any = {
+			Visible = true,
+			ClipsDescendants = true,
+			AbsolutePosition = Vector2.new(0, 0),
+			AbsoluteSize = Vector2.new(50, 50),
+			Parent = nil,
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject"
+			end,
+		}
+		winElem.AbsolutePosition = Vector2.new(0, 0)
+		winElem.AbsoluteSize = Vector2.new(100, 100)
+		winElem.Parent = clipParent
+		InputSeam.dispatchBegan({
+			UserInputType = Helpers.Compat.Enum.UserInputType.MouseButton1,
+			Position = Vector2.new(75, 75),
+		} :: any)
+		expect.eq(mgr.focused:get(), "w2", "click outside ancestor clipRect does not hit or focus clipped window")
+		InputSeam.dispatchBegan({
+			UserInputType = Helpers.Compat.Enum.UserInputType.MouseButton1,
+			Position = Vector2.new(25, 25),
+		} :: any)
+		expect.eq(mgr.focused:get(), "w1", "click inside clipped window rect hits and focuses w1")
+
+		-- destroy() skips reactive broadcasts (effects observing focused/version/clearing do not re-run during Destroy).
+		local focusRuns = 0
+		local versionRuns = 0
+		local clearingRuns = 0
+		const scope = Flux.scope(function()
+			Flux.effect(function()
+				mgr.focused:get()
+				focusRuns += 1
+			end)
+			Flux.effect(function()
+				mgr.version:get()
+				versionRuns += 1
+			end)
+			Flux.effect(function()
+				mgr.clearing:get()
+				clearingRuns += 1
+			end)
+		end)
+		Flux.flush()
+		expect.eq(focusRuns, 1)
+		expect.eq(versionRuns, 1)
+		expect.eq(clearingRuns, 1)
+
+		mgr:Destroy()
+		Flux.flush()
+		expect.eq(focusRuns, 1, "Destroy skips focused reactive broadcast")
+		expect.eq(versionRuns, 1, "Destroy skips version reactive broadcast")
+		expect.eq(clearingRuns, 1, "Destroy skips clearing reactive broadcast")
+
+		scope:Destroy()
+		Testing.reset()
+	end
+)
+
+test("window manager · closeAll and minimizeOthers warn instead of swallowing failing callbacks", function()
+	const wmSeam = Testing.seam("WindowManager")
+	const warned: { string } = {}
+	wmSeam.setWarn(function(message: string)
+		table.insert(warned, message)
+	end)
+	const ok, err = pcall(function()
+		const mgr = WindowManager.new()
+		const e1 = Helpers.fakeElement(0, 0, 100, 100)
+		const e2 = Helpers.fakeElement(120, 0, 100, 100)
+		local siblingClosed = 0
+		local siblingMinState: boolean? = false
+
+		const u1 = mgr.register({
+			element = function()
+				return e1
+			end,
+			visible = function()
+				return true
+			end,
+			close = function()
+				error("boom-window-close", 0)
+			end,
+			minimized = function()
+				return false
+			end,
+			setMinimized = function(nextState: boolean)
+				if nextState then
+					error("boom-window-minimize", 0)
+				else
+					error("boom-window-restore", 0)
+				end
+			end,
+			handle = "bad",
+		})
+		const u2 = mgr.register({
+			element = function()
+				return e2
+			end,
+			visible = function()
+				return true
+			end,
+			close = function()
+				siblingClosed += 1
+			end,
+			minimized = function()
+				return siblingMinState == true
+			end,
+			setMinimized = function(nextState: boolean)
+				siblingMinState = nextState
+			end,
+			handle = "good",
+		})
+
+		const restore = mgr.minimizeOthers("other")
+		expect.eq(siblingMinState, true, "sibling window still minimizes when another throws")
+		expect.eq(#warned, 1, "minimizeOthers warns on throwing setMinimized")
+		expect(string.find(warned[1] or "", "boom-window-minimize", 1, true) ~= nil, "minimize warning includes error")
+
+		restore()
+		expect.eq(siblingMinState, false, "sibling window still restores when another throws")
+		expect.eq(#warned, 2, "restore warns on throwing setMinimized")
+		expect(string.find(warned[2] or "", "boom-window-restore", 1, true) ~= nil, "restore warning includes error")
+
+		mgr.closeAll()
+		expect.eq(siblingClosed, 1, "sibling window still closes when another throws")
+		expect.eq(#warned, 3, "closeAll warns on throwing close")
+		expect(string.find(warned[3] or "", "boom-window-close", 1, true) ~= nil, "closeAll warning includes error")
+
+		u1()
+		u2()
+		mgr:Destroy()
+	end)
+	wmSeam.setWarn(nil)
+	Testing.reset()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("window manager · top-level keepClear and refresh delegate to current manager", function()
+	Testing.reset()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Helpers.Compat,
+	})
+	const ok, err = pcall(function()
+		const bar = simEnv.Instance.new("Frame")
+		bar.Visible = true
+		bar.Position = Helpers.Compat.UDim2.fromOffset(0, 0)
+		bar.Size = Helpers.Compat.UDim2.fromOffset(1280, 48)
+
+		const releaseClear = WindowManager.keepClear(bar :: any)
+		expect.eq(
+			#WindowManager.clearing:get(),
+			1,
+			"WindowManager.keepClear registers keep-clear region on default manager"
+		)
+		expect.eq(WindowManager.clearing:get()[1].object, bar)
+
+		const versionBefore = WindowManager.version:peek()
+		const unregister = WindowManager.register({
+			element = function()
+				return bar :: any
+			end,
+			visible = function()
+				return true
+			end,
+			close = function() end,
+			handle = "refresh-win",
+		})
+		const versionAfterReg = WindowManager.version:peek()
+		expect(versionAfterReg > versionBefore, "register increments manager version")
+		WindowManager.refresh()
+		expect(
+			WindowManager.version:peek() > versionAfterReg,
+			"WindowManager.refresh recomputes focus and bumps version"
+		)
+
+		unregister()
+		releaseClear()
+		expect.eq(#WindowManager.clearing:get(), 0, "releasing keepClear clears region")
+		bar:Destroy()
+	end)
+	simEnv:shutdown()
+	Testing.reset()
+	if not ok then
+		error(err, 0)
+	end
+end)

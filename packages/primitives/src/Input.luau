@@ -162,7 +162,7 @@ local focusedBoxOverride: TextBox? = nil
 local uisOverride: any = nil
 local chatFocusedOverride: boolean? = nil
 local chatServiceOverride: any = nil
-local collectionFactoryOverride: ((query: string, root: Instance) -> any)? = nil
+local collectionFactoryOverride: ((query: string, root: Instance) -> ...any)? = nil
 local chatConfig: any = false
 local chatWatchedSvc: any = nil
 const chatConns: { any } = {}
@@ -172,8 +172,12 @@ local chatFocusedObserved = false
 local chatFocusWatching = false
 local lastChatFocused = false
 
-const focusedBoxSignal: Flux.State<TextBox?> = Flux.signal(nil :: TextBox?)
-const chatFocusedSignal: Flux.State<boolean> = Flux.signal(false)
+const focusedBoxSignal: Flux.State<TextBox?> = Flux.withOwner(nil, function(): Flux.State<TextBox?>
+	return Flux.signal(nil :: TextBox?)
+end)
+const chatFocusedSignal: Flux.State<boolean> = Flux.withOwner(nil, function(): Flux.State<boolean>
+	return Flux.signal(false)
+end)
 const boxConns: { any } = {}
 
 const function clearSeenInputs()
@@ -187,7 +191,7 @@ const function scheduleClearSeen()
 		return
 	end
 	clearPending = true
-	clearSlot.defer(clearSeenInputs)
+	clearSlot:defer(clearSeenInputs)
 end
 
 const function markInput(seen: { [any]: boolean }, input: any): boolean
@@ -259,11 +263,16 @@ const function retainFocusWatcher(pluginGui: PluginGui)
 	if watcher == nil then
 		const created: FocusWatcher = { count = 1, conn = nil }
 		focusWatchers[pluginGui] = created
-		const sig = (pluginGui :: any).WindowFocusReleased
-		if sig ~= nil then
-			created.conn = sig:Connect(function()
-				dispatchFocusReleased(pluginGui)
+		const okSig, sig = readProp(pluginGui, "WindowFocusReleased")
+		if okSig and sig ~= nil then
+			const okConn, conn = pcall(function(): RBXScriptConnection
+				return sig:Connect(function()
+					dispatchFocusReleased(pluginGui)
+				end)
 			end)
+			if okConn then
+				created.conn = conn
+			end
 		end
 		return
 	end
@@ -401,7 +410,9 @@ const function shouldBindPluginDescendant(descendant: Instance, pluginGui: Plugi
 	return not okCls or cls == nil
 end
 
-const PLUGIN_INTERACTIVE_QUERY = "GuiButton, TextBox, GuiObject[Active = true]"
+const PLUGIN_INTERACTIVE_QUERY_BASE = "GuiButton, TextBox, GuiObject[Active = true]"
+const PLUGIN_INTERACTIVE_QUERY =
+	"GuiButton, TextBox, GuiObject[Active = true], GuiObject[InputSink = Activate], GuiObject[InputSink = All]"
 
 const function isInsidePluginGui(descendant: Instance, pluginGui: PluginGui): boolean
 	const okFn, isDescendantOf = readProp(descendant, "IsDescendantOf")
@@ -419,20 +430,29 @@ const function isInsidePluginGui(descendant: Instance, pluginGui: PluginGui): bo
 	return false
 end
 
-const function createPluginCollection(pluginGui: PluginGui): any
+const function createPluginCollection(pluginGui: PluginGui): (any, boolean)
 	if collectionFactoryOverride ~= nil then
-		const ok, col = pcall(collectionFactoryOverride, PLUGIN_INTERACTIVE_QUERY, pluginGui)
-		return if ok then col else nil
+		const ok, col, tracksInputSink = pcall(collectionFactoryOverride, PLUGIN_INTERACTIVE_QUERY, pluginGui)
+		if ok and col ~= nil then
+			return col, tracksInputSink == true
+		end
+		return nil, false
 	end
 	const collectionSvc = getService("CollectionService")
 	if collectionSvc ~= nil then
 		const okCreate, createFn = readProp(collectionSvc, "CreateCollection")
 		if okCreate and type(createFn) == "function" then
 			const okCol, col = pcall(createFn, collectionSvc, PLUGIN_INTERACTIVE_QUERY, pluginGui)
-			return if okCol then col else nil
+			if okCol and col ~= nil then
+				return col, true
+			end
+			const okBase, baseCol = pcall(createFn, collectionSvc, PLUGIN_INTERACTIVE_QUERY_BASE, pluginGui)
+			if okBase and baseCol ~= nil then
+				return baseCol, false
+			end
 		end
 	end
-	return nil
+	return nil, false
 end
 
 const function watchPluginInstance(root: Instance): () -> ()
@@ -440,6 +460,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 	const childBound: { [Instance]: boolean } = {}
 	const childBegan: { [Instance]: any } = {}
 	const childEnded: { [Instance]: any } = {}
+	const childSinkConn: { [Instance]: any } = {}
 	local activeGui: PluginGui? = nil
 	local activeCollection: any = nil
 
@@ -458,9 +479,13 @@ const function watchPluginInstance(root: Instance): () -> ()
 				ec:Disconnect()
 			end
 		end
+		for _, sc in childSinkConn do
+			sc:Disconnect()
+		end
 		table.clear(childBound)
 		table.clear(childBegan)
 		table.clear(childEnded)
+		table.clear(childSinkConn)
 		if activeCollection ~= nil then
 			const col = activeCollection
 			activeCollection = nil
@@ -508,14 +533,14 @@ const function watchPluginInstance(root: Instance): () -> ()
 		pluginGui: PluginGui,
 		onAdded: (Instance) -> (),
 		onRemoved: (Instance) -> ()
-	): any
-		const col = createPluginCollection(pluginGui)
+	): (any, boolean)
+		const col, tracksInputSink = createPluginCollection(pluginGui)
 		if col == nil then
-			return nil
+			return nil, false
 		end
 		const okDestroy, destroyFn = readProp(col, "Destroy")
 		if not (okDestroy and type(destroyFn) == "function") then
-			return nil
+			return nil, false
 		end
 		const okAdded, addedVal = readProp(col, "OnAdded")
 		const okRemoved, removedVal = readProp(col, "OnRemoved")
@@ -530,7 +555,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 		if okAddConn and type(addConnect) == "function" and okRemConn and type(remConnect) == "function" then
 			conns[#conns + 1] = (addedVal :: any):Connect(onAdded)
 			conns[#conns + 1] = (removedVal :: any):Connect(onRemoved)
-			return col
+			return col, tracksInputSink
 		elseif type(col) == "userdata" then
 			const colAny: any = col
 			const okBind = pcall(function()
@@ -538,11 +563,11 @@ const function watchPluginInstance(root: Instance): () -> ()
 				colAny.OnRemoved = onRemoved
 			end)
 			if okBind then
-				return col
+				return col, tracksInputSink
 			end
 		end
 		const _okDestroy = pcall(destroyFn, col)
-		return nil
+		return nil, false
 	end
 
 	const function sync()
@@ -588,6 +613,64 @@ const function watchPluginInstance(root: Instance): () -> ()
 					end
 				end
 			end
+			const function unwatchInputSink(descendant: Instance)
+				const sc = childSinkConn[descendant]
+				if sc ~= nil then
+					childSinkConn[descendant] = nil
+					sc:Disconnect()
+				end
+			end
+			const function watchInputSink(descendant: Instance)
+				if SINK_NONE == nil or childSinkConn[descendant] ~= nil or not isGuiObject(descendant) then
+					return
+				end
+				const d: any = descendant
+				if game ~= nil and typeof(descendant) == "Instance" then
+					if descendant:IsA("GuiButton") or descendant:IsA("TextBox") then
+						return
+					end
+				else
+					const dIsA = d.IsA
+					if type(dIsA) == "function" then
+						const okBtn, isBtn = pcall(dIsA, d, "GuiButton")
+						if okBtn and isBtn == true then
+							return
+						end
+						const okBox, isBox = pcall(dIsA, d, "TextBox")
+						if okBox and isBox == true then
+							return
+						end
+					end
+				end
+				const okGetSig, getSig = readProp(d, "GetPropertyChangedSignal")
+				if not (okGetSig and type(getSig) == "function") then
+					return
+				end
+				const okSig, sig = pcall(getSig, d, "InputSink")
+				if not (okSig and sig ~= nil) then
+					return
+				end
+				childSinkConn[descendant] = sig:Connect(function()
+					if not isInsidePluginGui(descendant, pluginGui) then
+						unwatchInputSink(descendant)
+						detachDescendant(descendant)
+					elseif shouldBindPluginDescendant(descendant, pluginGui) then
+						attachDescendant(descendant)
+					else
+						detachDescendant(descendant)
+					end
+				end)
+			end
+			const function handleCollectionRemoved(descendant: Instance)
+				if not isInsidePluginGui(descendant, pluginGui) then
+					unwatchInputSink(descendant)
+					detachDescendant(descendant)
+				elseif not shouldBindPluginDescendant(descendant, pluginGui) then
+					detachDescendant(descendant)
+				end
+			end
+			const col, tracksInputSink = attachPluginCollection(pluginGui, attachDescendant, handleCollectionRemoved)
+			activeCollection = col
 			const getDesc: any = (pluginGui :: any).GetDescendants
 			const getChildren: any = (pluginGui :: any).GetChildren
 			const descendants: { Instance } = if type(getDesc) == "function"
@@ -595,38 +678,45 @@ const function watchPluginInstance(root: Instance): () -> ()
 				elseif type(getChildren) == "function" then (getChildren :: (any) -> { Instance })(pluginGui)
 				else {}
 			for i = 1, #descendants do
-				attachDescendant(descendants[i])
-			end
-			const function handleCollectionRemoved(descendant: Instance)
-				if
-					not isInsidePluginGui(descendant, pluginGui)
-					or not shouldBindPluginDescendant(descendant, pluginGui)
-				then
-					detachDescendant(descendant)
+				const descendant = descendants[i]
+				attachDescendant(descendant)
+				if not tracksInputSink then
+					watchInputSink(descendant)
 				end
 			end
-			activeCollection = attachPluginCollection(pluginGui, attachDescendant, handleCollectionRemoved)
 			const function attachDirectChild(child: Instance)
 				if not childBound[child] and isGuiObject(child) then
 					bindChild(child)
+				end
+				if not tracksInputSink then
+					watchInputSink(child)
 				end
 			end
 			const function attachInputSinkDescendant(descendant: Instance)
 				if not childBound[descendant] and isGuiObject(descendant) and hasActiveInputSink(descendant) then
 					bindChild(descendant)
 				end
+				watchInputSink(descendant)
+			end
+			const function attachFallbackDescendant(descendant: Instance)
+				attachDescendant(descendant)
+				watchInputSink(descendant)
+			end
+			const function removeDescendant(descendant: Instance)
+				unwatchInputSink(descendant)
+				detachDescendant(descendant)
 			end
 			const hasDescendantAdded = (pluginGui :: any).DescendantAdded ~= nil
 			const hasDescendantRemoving = (pluginGui :: any).DescendantRemoving ~= nil
 			const hasChildAdded = (pluginGui :: any).ChildAdded ~= nil
 			const hasChildRemoved = (pluginGui :: any).ChildRemoved ~= nil
-			if hasDescendantAdded then
+			if hasDescendantAdded and not (activeCollection ~= nil and tracksInputSink) then
 				conns[#conns + 1] = pluginGui.DescendantAdded:Connect(
-					if activeCollection ~= nil then attachInputSinkDescendant else attachDescendant
+					if activeCollection ~= nil then attachInputSinkDescendant else attachFallbackDescendant
 				)
-				if hasDescendantRemoving then
-					conns[#conns + 1] = pluginGui.DescendantRemoving:Connect(detachDescendant)
-				end
+			end
+			if hasDescendantRemoving then
+				conns[#conns + 1] = pluginGui.DescendantRemoving:Connect(removeDescendant)
 			end
 			if hasChildAdded and (activeCollection ~= nil or not hasDescendantAdded) then
 				conns[#conns + 1] = pluginGui.ChildAdded:Connect(attachDirectChild)
@@ -634,18 +724,16 @@ const function watchPluginInstance(root: Instance): () -> ()
 			if hasChildRemoved then
 				if activeCollection ~= nil or hasDescendantRemoving then
 					conns[#conns + 1] = pluginGui.ChildRemoved:Connect(function(child: Instance)
-						if
-							childBound[child]
-							and (
-								not isInsidePluginGui(child, pluginGui)
-								or not shouldBindPluginDescendant(child, pluginGui)
-							)
-						then
+						const inside = isInsidePluginGui(child, pluginGui)
+						if not inside then
+							unwatchInputSink(child)
+						end
+						if childBound[child] and (not inside or not shouldBindPluginDescendant(child, pluginGui)) then
 							detachDescendant(child)
 						end
 					end)
 				else
-					conns[#conns + 1] = pluginGui.ChildRemoved:Connect(detachDescendant)
+					conns[#conns + 1] = pluginGui.ChildRemoved:Connect(removeDescendant)
 				end
 			end
 		else
@@ -694,17 +782,23 @@ const function syncListeners()
 		const uis = getUIS()
 		if uis ~= nil then
 			if #beganListeners.items > 0 and uisBeganConn == nil then
-				uisBeganConn = uis.InputBegan:Connect(function(input: InputObject, processed: boolean)
-					dispatchBegan(input, processed, nil)
-				end)
+				const sig = uis.InputBegan
+				if sig ~= nil then
+					uisBeganConn = sig:Connect(function(input: InputObject, processed: boolean)
+						dispatchBegan(input, processed, nil)
+					end)
+				end
 			elseif #beganListeners.items == 0 and uisBeganConn ~= nil then
 				uisBeganConn:Disconnect()
 				uisBeganConn = nil
 			end
 			if #endedListeners.items > 0 and uisEndedConn == nil then
-				uisEndedConn = uis.InputEnded:Connect(function(input: InputObject, processed: boolean)
-					dispatchEnded(input, processed, nil)
-				end)
+				const sig = uis.InputEnded
+				if sig ~= nil then
+					uisEndedConn = sig:Connect(function(input: InputObject, processed: boolean)
+						dispatchEnded(input, processed, nil)
+					end)
+				end
 			elseif #endedListeners.items == 0 and uisEndedConn ~= nil then
 				uisEndedConn:Disconnect()
 				uisEndedConn = nil
@@ -1084,7 +1178,7 @@ Input.typing = Flux.withOwner(nil, function(): Flux.Node<boolean>
 		end
 		return Input.chatFocused:get()
 	end)
-end)
+end) :: Flux.Node<boolean>
 
 --[[
 Watches a `PluginGui` (or a `GuiObject` inside one) so `Input` receives its pointer/keyboard events and tracks held
@@ -1157,7 +1251,7 @@ end
 
 --[[
 Subscribes `callback` to `WindowFocusReleased` from `UserInputService` (`source = nil`) and watched `PluginGui`s,
-returning an unsubscribe function.
+returning an unsubscribe function (automatically cleaned up with the caller's scope if present).
 
 [Open Documentation](https://flux.kohl.gg/api/Input#onwindowfocusreleased)
 ]]
@@ -1167,7 +1261,7 @@ end
 
 --[[
 Subscribes `callback` to `GuiService.SelectedObject` changes, passing `(selected, previous)` and returning an
-unsubscribe function.
+unsubscribe function (automatically cleaned up with the caller's scope if present).
 
 [Open Documentation](https://flux.kohl.gg/api/Input#onselectedchanged)
 ]]
@@ -1230,7 +1324,7 @@ const function deactivateListeners<T>(list: ListenerList<T>)
 end
 
 const function reset()
-	clearSlot.cancel()
+	clearSlot:cancel()
 	clearPending = false
 	table.clear(seenBegan)
 	table.clear(seenEnded)
@@ -1255,6 +1349,7 @@ const function reset()
 	table.clear(downKeys)
 	syncListeners()
 	syncSelected()
+	lastSelected = nil
 	disconnectBoxConns()
 	disconnectChatConns()
 	typingOverride = nil
@@ -1283,15 +1378,6 @@ Testing.register("Input", {
 			map[input.KeyCode] = true
 		end
 		dispatchBegan(input, processed == true, source)
-	end,
-	dispatchEnded = function(input: InputObject, processed: boolean?, source: PluginGui?)
-		if source ~= nil and isKeyOrButtonInput(input) then
-			const map = downKeys[source]
-			if map ~= nil then
-				map[input.KeyCode] = nil
-			end
-		end
-		dispatchEnded(input, processed == true, source)
 	end,
 	dispatchFocusReleased = dispatchFocusReleased,
 	setTyping = function(value: boolean?)
@@ -1324,7 +1410,7 @@ Testing.register("Input", {
 		chatServiceOverride = svc
 		syncChatFocus()
 	end,
-	setCollectionFactory = function(factory: ((query: string, root: Instance) -> any)?)
+	setCollectionFactory = function(factory: ((query: string, root: Instance) -> ...any)?)
 		collectionFactoryOverride = factory
 	end,
 	setSelected = function(nextSelected: GuiObject?, prevSelected: GuiObject?)

@@ -14,11 +14,9 @@ const _props: Flux.Props<"TextLabel", { tone: "muted"? }> = { Text = label, tone
 const _children: Flux.Children = { Flux.new("Frame")({}) }
 const _compat: Flux.Datatypes = Flux.Compat
 const _color: Color3 = Flux.Compat.Color3.new()
-const _syncScope: Flux.SyncWriteScope = "player"
 const _model: Flux.Model<string> = Flux.model(Flux.signal("hi"))
 const _propVal: Flux.PropValue<string> = _model
-const _other: Flux.Otherwise = Flux.otherwise
 
-const _ = { _props, _children, _compat, _color, _syncScope, _propVal, _other }
+const _ = { _props, _children, _compat, _color, _propVal }
 
 return nil

@@ -7,62 +7,72 @@
 const Flux = require("../../src/Flux")
 const FluxPrimitives = require("../../src")
 
-const _ns: FluxPrimitives.Namespace = FluxPrimitives
+const _ns: typeof(FluxPrimitives) = FluxPrimitives
 const _dat: Flux.Datatypes = Flux.Compat
 
-const count: FluxPrimitives.Node<number> = FluxPrimitives.Flux.signal(0)
-const sig: FluxPrimitives.Signal<number> = FluxPrimitives.Flux.signal(1)
+const count: Flux.Node<number> = FluxPrimitives.Flux.signal(0)
+const sig: Flux.Signal<number> = FluxPrimitives.Flux.signal(1)
 const _sigVal: number = sig:get()
-const _computed: FluxPrimitives.Node<string> = FluxPrimitives.Flux.computed(function(): string
+const _computed: Flux.Node<string> = FluxPrimitives.Flux.computed(function(): string
 	return `{count:get()}`
 end)
 const _frame: Frame = FluxPrimitives.Flux.new("Frame")({ Name = _computed })
 
--- Flux 0.6.0 primitives re-exported through FluxPrimitives.Flux
+-- Flux primitives re-exported through FluxPrimitives.Flux
 const _slot: Flux.ClockSlot = FluxPrimitives.Flux.Clock.slot()
 const _here: Flux.Here = FluxPrimitives.Flux.here()
+const _otherwise: Flux.Otherwise = FluxPrimitives.Flux.otherwise
+const _defaultNode: Flux.Node = FluxPrimitives.Flux.signal(1)
+const _defaultSig: Flux.Signal = FluxPrimitives.Flux.signal(1 :: unknown)
+const _defaultState: Flux.State = FluxPrimitives.Flux.signal(1 :: unknown)
 const _taken: Flux.Children, _takenRest = FluxPrimitives.Flux.takeChildren({ _frame, Name = "Keep" }, 0)
 
--- Format
-const _sec: number? = FluxPrimitives.Format.Duration.parse("1d 2h")
-const _durFmt: string = FluxPrimitives.Format.Duration.compact(0, { zero = "Now", negative = "Past" })
-const _hr: number? = FluxPrimitives.Format.TimeOfDay.parse("6:30 pm")
-const _tod: string = FluxPrimitives.Format.TimeOfDay.format(6.5, { hour12 = true })
-const _num: string = FluxPrimitives.Format.Number.commas(123456)
-const _relStyle: FluxPrimitives.RelativeStyle = "short"
-const _rel: string = FluxPrimitives.Format.Relative.format(100, { style = _relStyle })
-const _rich: string = FluxPrimitives.Format.Rich.highlight("hello", "he", { bold = true })
-
 -- Pure & Core
-const _checked: FluxPrimitives.Controllable<boolean> = FluxPrimitives.Controllable.value({ defaultValue = true }, false)
-const _open: FluxPrimitives.ControllableOpen = FluxPrimitives.Controllable.open({ open = Flux.signal(false) })
-const _listVal: FluxPrimitives.ValueListValue = FluxPrimitives.ValueList.toggle({ "a" }, "b", { multiple = true })
-const _day: number = FluxPrimitives.DateMath.fromParts(2026, 9, 17)
-const _dayState: FluxPrimitives.DateDayState = FluxPrimitives.DateMath.stateOf("single", _day, _day)
-const _draft: FluxPrimitives.Draft = FluxPrimitives.Draft.new({
+const _checkedProps: FluxPrimitives.ControllableProps<boolean> = { defaultValue = true }
+const _checked: FluxPrimitives.Controllable<boolean> =
+	FluxPrimitives.Controllable.value<<boolean>>(_checkedProps, false)
+const _field: boolean = FluxPrimitives.Controllable.field({ checked = Flux.signal(true) }, "checked", false).value:get()
+const _defaults = FluxPrimitives.Controllable.field({ defaultChecked = true }, "checked", false)
+type CommonToggleProps = {
+	disabled: Flux.Reactive<boolean>?,
+	label: string?,
+}
+type IntersectedToggleProps = CommonToggleProps & {
+	checked: (Flux.Reactive<boolean> | Flux.Model<boolean>)?,
+	defaultChecked: boolean?,
+	onCheckedChange: ((boolean) -> ())?,
+}
+const _intersectedProps: IntersectedToggleProps = { defaultChecked = true, label = "Mute" }
+const _intersectedField: FluxPrimitives.Controllable<boolean> =
+	FluxPrimitives.Controllable.field(_intersectedProps, "checked", false)
+const _intersectedChecked: boolean = _intersectedField.value:get()
+type NestedIntersectedProps = CommonToggleProps & { defaultExpanded: boolean? } & {
+	onExpandedChange: ((boolean) -> ())?,
+}
+const _nestedIntersectedProps: NestedIntersectedProps = { defaultExpanded = false }
+const _nestedField: boolean = FluxPrimitives.Controllable.field(_nestedIntersectedProps, "expanded", false).value:get()
+const _openProps: FluxPrimitives.ControllableOpenProps = { open = Flux.signal(false) }
+const _open: FluxPrimitives.ControllableOpen = FluxPrimitives.Controllable.open(_openProps)
+FluxPrimitives.Controllable.open({ open = Flux.model(Flux.signal(false)) })
+FluxPrimitives.Controllable.open({ open = Flux.model(Flux.signal<<boolean?>>(nil)) })
+const _listOpts: FluxPrimitives.ListOptions = { multiple = true }
+const _listVal: FluxPrimitives.ListValue = FluxPrimitives.Controllable.list.toggle({ "a" }, "b", _listOpts)
+const _listOf: { string } = FluxPrimitives.Controllable.list.of(_listVal)
+const _listHas: boolean = FluxPrimitives.Controllable.list.has(_listVal, "a")
+const _listOrder: { string } = FluxPrimitives.Controllable.list.order({ "b", "a" }, { "a", "b" })
+const _listRem: FluxPrimitives.ListValue = FluxPrimitives.Controllable.list.remove(_listVal, "a", _listOpts)
+const _draftOpts: FluxPrimitives.DraftOptions = {
 	format = function(): string
 		return "0"
 	end,
-})
+}
+const _draft: FluxPrimitives.Draft = FluxPrimitives.Controllable.draft(_draftOpts)
 const _handles: FluxPrimitives.Handles<Instance, string> = FluxPrimitives.Handles.new<<Instance, string>>()
 const _cache: FluxPrimitives.LookupCache<string, number> = FluxPrimitives.LookupCache.new<<string, number>>(10)
-const _fuzzy: { FluxPrimitives.FuzzyMatch<string> } = FluxPrimitives.Fuzzy.rank("a", { "abc" })
-const _job: FluxPrimitives.FrameBudgetJob = FluxPrimitives.FrameBudget.run(
-	function(cp: FluxPrimitives.FrameBudgetCheckpoint)
-		cp()
-		return true
-	end
-)
-const _selImg: Frame = FluxPrimitives.FocusScope.blankSelectionImage()
-const _userCfg: FluxPrimitives.UserLookupConfig = { ttl = 60, capacity = 128 }
-FluxPrimitives.UserLookup.configure(_userCfg)
-const _userInfo: FluxPrimitives.UserInfo? = FluxPrimitives.UserLookup.byId(1)
-const _userByQuery: FluxPrimitives.UserInfo? = FluxPrimitives.UserLookup.byQuery("Roblox")
-const _userPeek: FluxPrimitives.UserInfo? = FluxPrimitives.UserLookup.peek(1)
-FluxPrimitives.UserLookup.remember(1, _userInfo)
-const _userUnwatch: () -> () = FluxPrimitives.UserLookup.watch(1, function() end)
-FluxPrimitives.UserLookup.invalidate(1)
-FluxPrimitives.UserLookup.clear()
+const _sharedNumber: number? = _cache.once("answer", function()
+	return 42
+end)
+const _selImg: Frame = FluxPrimitives.Focus.blankSelectionImage()
 
 -- Input, Interact, Geometry, Pointer
 const _stopBegan: () -> () = FluxPrimitives.Input.onInputBegan(
@@ -107,48 +117,18 @@ const _stopFollow: () -> () = FluxPrimitives.Pointer.follow(
 -- LayerHost (greenfield options)
 const _layer: FluxPrimitives.LayerName = "modal"
 const _layerOpts: FluxPrimitives.LayerOptions = { base = count, insets = Enum.ScreenInsets.DeviceSafeInsets }
-const _modalHost: Instance = FluxPrimitives.LayerHost.get(_layer, _layerOpts)
-const _backdrop: Instance = FluxPrimitives.LayerHost.backdrop("modal", 1000)
-const _portal: FluxPrimitives.Portal = FluxPrimitives.LayerHost.portal("popover", _frame, { base = 100 })
-const _base: FluxPrimitives.Reactive<number>? = FluxPrimitives.LayerHost.provideBase(count, function()
+const _modalHost: Frame = FluxPrimitives.LayerHost.get(_layer, _layerOpts)
+const _backdrop: Frame = FluxPrimitives.LayerHost.backdrop("modal", 1000)
+const _portal: Flux.Portal = FluxPrimitives.LayerHost.portal("popover", _frame, { base = 100 })
+const _base: Flux.Reactive<number>? = FluxPrimitives.LayerHost.provideBase(count, function()
 	return FluxPrimitives.LayerHost.currentBase()
 end)
-const _displayOverride: FluxPrimitives.LayerDisplayOverride = { topbarHeight = 58 }
-const _provideOpts: FluxPrimitives.LayerProvideOptions = { base = count, display = _displayOverride }
+const _provideOpts: FluxPrimitives.LayerProvideOptions = { base = count }
 const _providedVal: number = FluxPrimitives.LayerHost.provide(_frame, function(): number
 	return 1
 end, _provideOpts)
 
--- Variants
-const _variantsDef: FluxPrimitives.VariantsDefinition<{ size: number }, { size: { sm: { size: number } } }> = {
-	base = { size = 12 },
-	variants = { size = { sm = { size = 10 } } },
-	defaults = { size = "sm" },
-}
-const _variants = FluxPrimitives.Variants.new(_variantsDef)
-const _resolvedVariant = _variants({ size = "sm" })
-const _literalVariants = FluxPrimitives.Variants.new({
-	base = { height = 40 },
-	variants = {
-		variant = { filled = { height = 40 }, tonal = { height = 36 } },
-		size = { sm = { height = 32 }, md = {} },
-	},
-	defaults = { variant = "filled", size = "md" },
-})
-const _variantChoice: Flux.Reactive<"filled" | "tonal"> = Flux.signal("filled" :: "filled" | "tonal")
-const _literalDirect = _literalVariants({ variant = "filled", size = "sm" })
-const _literalNode = _literalVariants:node({ variant = _variantChoice, size = "sm" })
-const _extendedVariants = _literalVariants:extend({
-	variants = {
-		variant = { outlined = { height = 38 } },
-		shape = { round = {} },
-	},
-})
-const _extendedStyle = _extendedVariants({ variant = "outlined", shape = "round", size = "sm" })
-const _wideVariants: FluxPrimitives.Variants<{ height: number }> = _literalVariants
-const _wideExtended: FluxPrimitives.Variants<{ height: number }> = _extendedVariants
-
--- Pressable, Secondary & Adjust
+-- Pressable & Adjust
 const _btn = Instance.new("TextButton")
 const _pressCfg: FluxPrimitives.PressableConfig = {
 	hitTarget = 48,
@@ -166,12 +146,18 @@ const _press: FluxPrimitives.Pressable = FluxPrimitives.Pressable.provide(
 			return 24
 		end
 		const area = FluxPrimitives.Pressable.hitArea(hitTarget, false, "auto", 44)
-		return FluxPrimitives.Pressable.new(_btn, { hitArea = area, onPress = function() end })
+		return FluxPrimitives.Pressable.new(_btn, {
+			hitArea = area,
+			syncInteractable = true,
+			onPress = function() end,
+		})
 	end
 )
-const _stopSecondary: () -> () = FluxPrimitives.Secondary.attach(_frame, function(_pos: Vector2) end, {
+const _secOpts: FluxPrimitives.SecondaryOptions = {
+	onSecondary = function(_pos: Vector2) end,
 	longPress = true,
-})
+}
+const _stopSecondary: () -> () = FluxPrimitives.Pressable.secondary(_frame, _secOpts)
 const _dragging: Flux.Node<boolean>, _stopAdjustDrag: () -> () = FluxPrimitives.Adjust.drag({
 	targets = { _frame },
 	area = _frame,
@@ -197,6 +183,7 @@ const _placement: FluxPrimitives.PopperPlacement = FluxPrimitives.Popper.compute
 	viewport = { x = 0, y = 0, width = 1000, height = 600 },
 })
 const _attachedPopper: FluxPrimitives.PopperAttached = FluxPrimitives.Popper.attach(_frame, _frame)
+const _anchorVis: Flux.Node<boolean> = _attachedPopper.anchorVisible
 const _foremostModal: Flux.Node<GuiObject?> = FluxPrimitives.Overlay.foremostModal
 const _group: FluxPrimitives.OverlayGroup = FluxPrimitives.Overlay.group()
 const _stamp: number = FluxPrimitives.Overlay.openStamp()
@@ -211,13 +198,13 @@ FluxPrimitives.Overlay.holdModal(Flux.signal(false), _frame, _holdModalOpts)
 const _dimLayer: FluxPrimitives.DismissableLayer = FluxPrimitives.DismissableLayer.new(_frame, {
 	onDismiss = function(_reason: FluxPrimitives.DismissReason) end,
 })
-const _roving: FluxPrimitives.RovingFocus = FluxPrimitives.RovingFocus.new(_frame, {
+const _roving: FluxPrimitives.RovingFocus = FluxPrimitives.Focus.roving(_frame, {
 	items = function(): { any }
 		return {}
 	end,
 })
-const _focusWithin: FluxPrimitives.FocusWithin = FluxPrimitives.FocusWithin.new(_frame)
-const _focusScope: FluxPrimitives.FocusScope = FluxPrimitives.FocusScope.new(_frame)
+const _focusWithin: FluxPrimitives.FocusWithin = FluxPrimitives.Focus.within(_frame)
+const _focusScope: FluxPrimitives.FocusScope = FluxPrimitives.Focus.scope(_frame, { restore = true })
 const _drag: FluxPrimitives.Drag = FluxPrimitives.Drag.new({
 	size = function(): Vector2
 		return Vector2.new(10, 10)
@@ -226,8 +213,28 @@ const _drag: FluxPrimitives.Drag = FluxPrimitives.Drag.new({
 		return Vector2.new(100, 100)
 	end,
 })
+const _dragModelPos: Flux.State<Vector2> = Flux.signal(Vector2.zero)
+const _dragModel: FluxPrimitives.Drag = FluxPrimitives.Drag.new({
+	size = function(): Vector2
+		return Vector2.new(10, 10)
+	end,
+	area = function(): Vector2
+		return Vector2.new(100, 100)
+	end,
+	position = Flux.model(_dragModelPos),
+})
+const _ = _dragModel
 const _swipe: FluxPrimitives.Swipe = FluxPrimitives.Swipe.new(_frame, { axis = "x", onSwipe = function() end })
 const _hotkey: FluxPrimitives.Hotkey = FluxPrimitives.Hotkeys.bind("Ctrl+K", function() end)
+const _bindingLike: FluxPrimitives.InputBindingLike = {
+	KeyCode = Enum.KeyCode.K,
+	PrimaryModifier = Enum.KeyCode.LeftControl,
+	SecondaryModifier = Enum.KeyCode.LeftShift,
+}
+const _fromBind: FluxPrimitives.HotkeyCombo? = FluxPrimitives.Hotkeys.fromBinding(_bindingLike)
+const _fmtBind: string? = FluxPrimitives.Hotkeys.formatBinding(_bindingLike)
+const _appliedBind: boolean = FluxPrimitives.Hotkeys.applyBinding(_bindingLike, "Ctrl+Shift+K")
+
 const _winMgr: FluxPrimitives.WindowManagerInstance = FluxPrimitives.WindowManager.new()
 const _winCfg: FluxPrimitives.WindowManagerConfig = {
 	load = function(_id: string): FluxPrimitives.WindowGeometry?
@@ -243,9 +250,29 @@ const _curMgr: FluxPrimitives.WindowManagerInstance = FluxPrimitives.WindowManag
 	end
 )
 const _ceiling: number = FluxPrimitives.WindowManager.ceiling()
+const _winFocused: Flux.Node<unknown> = FluxPrimitives.WindowManager.focused
+const _winVersion: Flux.Node<number> = FluxPrimitives.WindowManager.version
+const _winClearing: Flux.Node<{ FluxPrimitives.WindowClear }> = FluxPrimitives.WindowManager.clearing
 const _bounds: Vector2 = FluxPrimitives.TextMeasure.bounds("hi", { size = 16 })
+const _tmEntries: { FluxPrimitives.TextMeasureEntry } = {
+	{ text = "One", options = { size = 14 } },
+	{ text = "Two" },
+}
+const _maxWEntries: Flux.Node<number> = FluxPrimitives.TextMeasure.maxWidth(_tmEntries)
+const _scroller = Instance.new("ScrollingFrame")
 const _vlayout: FluxPrimitives.VirtualizerLayout = FluxPrimitives.Virtualizer.layout({ count = 10, size = 20 })
+const _virtMounted: FluxPrimitives.Virtualizer = FluxPrimitives.Virtualizer.mount(_scroller, {
+	count = 10,
+	size = 20,
+	maxPool = 32,
+	render = function(_index: Flux.Node<number?>): GuiObject
+		return _frame
+	end,
+})
 const _onScreen: boolean = FluxPrimitives.Visible.now(_frame)
+const _clipMin: Vector2?, _clipMax: Vector2? = FluxPrimitives.Visible.clipRect(_frame)
+const _inClip: boolean = FluxPrimitives.Visible.inClip(_frame, Vector2.new(5, 5))
+const _clipped: Flux.Node<boolean> = FluxPrimitives.Visible.clipped(_frame)
 const _touchAreas: Flux.Node<{ FluxPrimitives.TouchArea }> = FluxPrimitives.TouchControls.areas()
 const _touchOrigin: Vector2 = FluxPrimitives.TouchControls.origin()
 const _touchKeyboard: Flux.Node<FluxPrimitives.TouchArea?> = FluxPrimitives.TouchControls.keyboard()
@@ -255,13 +282,6 @@ const _coreRelease: () -> () = FluxPrimitives.CoreGui.hide({ chat = true })
 const _tickerStop: FluxPrimitives.TickerStop = FluxPrimitives.Ticker.frame(nil, function() end)
 
 -- Exported option & helper type checks
-const _durUnit: FluxPrimitives.DurationUnit = "second"
-const _durOpts: FluxPrimitives.DurationFormatOptions = { units = 2 }
-const _relOpts: FluxPrimitives.RelativeOptions = { style = "short" }
-const _todOpts: FluxPrimitives.TimeOfDayOptions = { hour12 = true, words = true }
-const _fuzzyOpts: FluxPrimitives.FuzzyOptions<string> = { limit = 5, maxDistance = 2 }
-const _fuzzyOptsAny: FluxPrimitives.FuzzyOptions = { limit = 3 }
-const _fbOpts: FluxPrimitives.FrameBudgetOptions = { budget = 0.004 }
 const _dimOpts: FluxPrimitives.DismissableLayerOptions = {
 	onDismiss = function() end,
 	focus = { ready = Flux.signal(true) },
@@ -282,8 +302,7 @@ const _dragOpts: FluxPrimitives.DragOptions = {
 	end,
 }
 const _swipeOpts: FluxPrimitives.SwipeOptions = { axis = "x", onSwipe = function() end }
-const _hkOpts: FluxPrimitives.HotkeysOptions = { description = "Open" }
-const _secOpts: FluxPrimitives.SecondaryOptions = { longPress = true }
+const _hkOpts: FluxPrimitives.HotkeyOptions = { description = "Open" }
 const _popSize: FluxPrimitives.PopperSize = { width = 100, height = 40 }
 const _popOpts: FluxPrimitives.PopperOptions = {
 	anchor = { x = 0, y = 0, width = 10, height = 10 },
@@ -297,22 +316,23 @@ const _vOpts: FluxPrimitives.VirtualizerOptions = {
 	size = function(): number
 		return 20
 	end,
+	maxPool = 24,
 	render = function(_index: Flux.Node<number?>): GuiObject
 		return _frame
 	end,
 }
 const _vVarOpts: FluxPrimitives.VirtualizerOptions = {
 	count = 10,
-	rowSize = function(row: number): number
+	rowSize = function(row)
 		return 20 + row
 	end,
-	render = function(_index: Flux.Node<number?>): GuiObject
+	render = function(index)
+		const _current: number? = index()
 		return _frame
 	end,
 }
 const _cleanHandles: { Flux.Cleanable } = {
 	_draft,
-	_job,
 	_press,
 	_attachedPopper,
 	_dimLayer,
@@ -323,9 +343,9 @@ const _cleanHandles: { Flux.Cleanable } = {
 	_swipe,
 	_hotkey,
 	_winMgr,
+	_virtMounted,
 }
 _draft:Destroy()
-_job:Destroy()
 _press:Destroy()
 _attachedPopper:Destroy()
 _dimLayer:Destroy()
@@ -336,48 +356,49 @@ _drag:Destroy()
 _swipe:Destroy()
 _hotkey:Destroy()
 _winMgr:Destroy()
-const _varStyle: FluxPrimitives.VariantStyle = { TextColor3 = Color3.new(1, 1, 1) }
-const _extStyled = FluxPrimitives.Variants
-	.new({
-		base = { height = 40 },
-		variants = { variant = { filled = { height = 44 }, tonal = { height = 42 } } },
-	})
-	:extend({
-		variants = { size = { sm = { height = 32 } } },
-	})
-const _extSelection = _extStyled({ variant = "filled", size = "sm" })
+_virtMounted:Destroy()
 FluxPrimitives.Overlay.hold(Flux.signal(true), function()
 	return function() end
 end)
 
+const _typingNode: Flux.Node<boolean> = FluxPrimitives.Input.typing
+const _chatNow: boolean = FluxPrimitives.Input.chatFocusedNow()
+const _maxW: Flux.Node<number> = FluxPrimitives.TextMeasure.maxWidth({ "One", "Two" }, { size = 14 })
+const _maxWMixed: Flux.Node<number> = FluxPrimitives.TextMeasure.maxWidth(
+	{ "One", { text = "<b>Two</b>", options = { rich = true } } },
+	{ size = 14 }
+)
+const _virtMountOpts: FluxPrimitives.VirtualizerMountOptions<number, nil> = {
+	count = 10,
+	size = 32,
+	rowSize = nil,
+	render = function()
+		return Instance.new("Frame")
+	end,
+}
+const _visOnceStop: () -> () = FluxPrimitives.Visible.once(Instance.new("Frame"), function() end)
+const _coreState: Flux.Node<FluxPrimitives.CoreGuiSnapshot> = FluxPrimitives.CoreGui.state
+const _coreHidden: Flux.Node<boolean> = FluxPrimitives.CoreGui.hidden
+
 const _ = {
+	_ns,
 	_dat,
 	_slot,
 	_here,
 	_taken,
 	_takenRest,
-	_sec,
-	_durFmt,
-	_hr,
-	_tod,
-	_num,
-	_rel,
-	_rich,
 	_checked,
 	_open,
 	_listVal,
-	_dayState,
+	_listOf,
+	_listHas,
+	_listOrder,
+	_listRem,
 	_draft,
 	_handles,
 	_cache,
-	_fuzzy,
-	_job,
 	_selImg,
 	_sigVal,
-	_userInfo,
-	_userByQuery,
-	_userPeek,
-	_userUnwatch,
 	_stopBegan,
 	_stopEnded,
 	_stopSelected,
@@ -406,15 +427,6 @@ const _ = {
 	_base,
 	_provideOpts,
 	_providedVal,
-	_variants,
-	_resolvedVariant,
-	_literalVariants,
-	_literalDirect,
-	_literalNode,
-	_extendedVariants,
-	_extendedStyle,
-	_wideVariants,
-	_wideExtended,
 	_press,
 	_stopSecondary,
 	_dragging,
@@ -424,6 +436,7 @@ const _ = {
 	_ready,
 	_placement,
 	_attachedPopper,
+	_anchorVis,
 	_foremostModal,
 	_group,
 	_stamp,
@@ -435,11 +448,20 @@ const _ = {
 	_drag,
 	_swipe,
 	_hotkey,
+	_fromBind,
+	_fmtBind,
+	_appliedBind,
 	_curMgr,
 	_ceiling,
 	_bounds,
+	_maxWEntries,
 	_vlayout,
+	_virtMounted,
 	_onScreen,
+	_clipMin,
+	_clipMax,
+	_inClip,
+	_clipped,
 	_touchAreas,
 	_touchOrigin,
 	_touchKeyboard,
@@ -447,13 +469,6 @@ const _ = {
 	_touchKeyboardNow,
 	_coreRelease,
 	_tickerStop,
-	_durUnit,
-	_durOpts,
-	_relOpts,
-	_todOpts,
-	_fuzzyOpts,
-	_fuzzyOptsAny,
-	_fbOpts,
 	_dimOpts,
 	_rovingOpts,
 	_fwOpts,
@@ -469,20 +484,17 @@ const _ = {
 	_vOpts,
 	_vVarOpts,
 	_cleanHandles,
-	_varStyle,
-	_extSelection,
+	_typingNode,
+	_chatNow,
+	_maxW,
+	_maxWMixed,
+	_virtMountOpts,
+	_visOnceStop,
+	_coreState,
+	_coreHidden,
+	_winFocused,
+	_winVersion,
+	_winClearing,
 }
-
-const _typingNode: Flux.Node<boolean> = FluxPrimitives.Input.typing
-const _chatNow: boolean = FluxPrimitives.Input.chatFocusedNow()
-const _maxW: Flux.Node<number> = FluxPrimitives.TextMeasure.maxWidth({ "One", "Two" }, { size = 14 })
-const _batchUsers: { [number]: FluxPrimitives.UserInfo } = FluxPrimitives.UserLookup.byIds({ 1, 2 })
-const _visOnceStop: () -> () = FluxPrimitives.Visible.once(Instance.new("Frame"), function() end)
-const _coreState: Flux.Node<FluxPrimitives.CoreGuiSnapshot> = FluxPrimitives.CoreGui.state
-const _coreHidden: Flux.Node<boolean> = FluxPrimitives.CoreGui.hidden
-const _lookupBackend: FluxPrimitives.UserLookupBackend = {}
-const _varCompound: FluxPrimitives.VariantCompound = {}
-local _ =
-	{ _typingNode, _chatNow, _maxW, _batchUsers, _visOnceStop, _coreState, _coreHidden, _lookupBackend, _varCompound }
 
 return nil

@@ -152,3 +152,133 @@ test("instance handles · onDestroying isolates throwing callbacks so remaining 
 	obj:Destroy()
 	expect.eq(secondRan, 1, "remaining onDestroying callback still executes after another throws")
 end)
+
+test("handles · falls back cleanly to :Connect when Destroying.Once is nil", function()
+	const h = Handles.new()
+	local connectCb: (() -> ())? = nil
+	const connectObj: any = {
+		Destroying = {
+			Connect = function(_, fn)
+				connectCb = fn
+				return { Disconnect = function() end }
+			end,
+		},
+	}
+	h[connectObj] = "tag"
+	expect.eq(h[connectObj], "tag");
+	(connectCb :: () -> ())()
+	expect.eq(h[connectObj], nil, "Handles falls back cleanly to :Connect when .Once is nil")
+end)
+
+test("instance handles · unwatch during fireDestroy cancels later callbacks without clobbering new watcher", function()
+	const cbs: { [() -> ()]: boolean } = {}
+	const obj = {
+		Destroying = {
+			Connect = function(_, fn: () -> ())
+				cbs[fn] = true
+				return {
+					Disconnect = function()
+						cbs[fn] = nil
+					end,
+				}
+			end,
+		},
+		Destroy = function()
+			for fn in table.clone(cbs) do
+				fn()
+			end
+		end,
+	}
+
+	local ran = 0
+	local newWatcherRan = 0
+	local unwatchA: () -> () = function() end
+	local unwatchB: () -> () = function() end
+	local unwatchNew: () -> () = function() end
+
+	unwatchA = Handles.onDestroying(obj, function()
+		ran += 1
+		unwatchNew = Handles.onDestroying(obj, function()
+			newWatcherRan += 1
+		end)
+		unwatchB()
+	end)
+	unwatchB = Handles.onDestroying(obj, function()
+		ran += 1
+		unwatchNew = Handles.onDestroying(obj, function()
+			newWatcherRan += 1
+		end)
+		unwatchA()
+	end)
+
+	obj:Destroy()
+	expect.eq(ran, 1, "unwatch from earlier Destroying callback removes remaining callback during fireDestroy")
+
+	obj:Destroy()
+	expect.eq(newWatcherRan, 1, "unwatching old targetWatcher does not clobber a newly registered watcher")
+	unwatchNew()
+end)
+
+test(
+	"instance handles · onDestroying preserves deterministic registration order past singleCb and handles removals",
+	function()
+		const function makeObj()
+			const cbs: { [() -> ()]: boolean } = {}
+			return {
+				Destroying = {
+					Connect = function(_, fn: () -> ())
+						cbs[fn] = true
+						return {
+							Disconnect = function()
+								cbs[fn] = nil
+							end,
+						}
+					end,
+				},
+				Destroy = function()
+					for fn in table.clone(cbs) do
+						fn()
+					end
+				end,
+			}
+		end
+
+		for _trial = 1, 10 do
+			const obj = makeObj()
+			const order: { string } = {}
+			local unwatch4: () -> () = function() end
+			local c2Count = 0
+
+			const function c2()
+				c2Count += 1
+				table.insert(order, `c2:{c2Count}`)
+				if c2Count == 1 then
+					unwatch4()
+				end
+			end
+
+			Handles.onDestroying(obj, function()
+				table.insert(order, "c1")
+			end)
+			Handles.onDestroying(obj, c2)
+			const unwatch3 = Handles.onDestroying(obj, function()
+				table.insert(order, "c3")
+			end)
+			Handles.onDestroying(obj, c2)
+			unwatch4 = Handles.onDestroying(obj, function()
+				table.insert(order, "c4")
+			end)
+			Handles.onDestroying(obj, function()
+				table.insert(order, "c5")
+			end)
+
+			unwatch3()
+			obj:Destroy()
+			expect.eq(
+				order,
+				{ "c1", "c2:1", "c2:2", "c5" },
+				"onDestroying fires in exact registration order while honoring pre- and mid-fire removals"
+			)
+		end
+	end
+)

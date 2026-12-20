@@ -216,3 +216,49 @@ ctest("pluginHost · canSelectHost and canSelect evaluate mounted Roblox GuiObje
 		error(err, 0)
 	end
 end)
+
+test("pluginHost · isPluginGui, isDescendantOrSelf, and watchAncestry reparenting", function()
+	Testing.reset()
+	const dockA = makeMockPluginGui()
+	const dockB = makeMockPluginGui()
+	expect.eq(PluginHost.isPluginGui(nil), false)
+	expect.eq(PluginHost.isPluginGui(42), false)
+	expect.eq(PluginHost.isPluginGui({}), false)
+	expect.eq(PluginHost.isPluginGui(dockA), true)
+
+	const anc = { Name = "Anc" } :: any
+	const desc = {
+		IsDescendantOf = function(_, target: any)
+			return target == anc
+		end,
+	} :: any
+	expect.eq(PluginHost.isDescendantOrSelf(anc, anc), true)
+	expect.eq(PluginHost.isDescendantOrSelf(desc, anc), true)
+	expect.eq(PluginHost.isDescendantOrSelf({} :: any, anc), false)
+
+	local host: any = dockA
+	const ancestry = Helpers.fakeSignal()
+	const node = {
+		AncestryChanged = ancestry,
+		IsA = function()
+			return false
+		end,
+		FindFirstAncestorWhichIsA = function(_, cls: string)
+			return if cls == "PluginGui" then host else nil
+		end,
+	}
+	const stop = PluginHost.watchAncestry(node)
+	expect.eq(dockA.WindowFocusReleased:listeners(), 1)
+	expect.eq(ancestry:listeners(), 1)
+
+	host = dockB
+	ancestry:Fire()
+	expect.eq(dockA.WindowFocusReleased:listeners(), 0)
+	expect.eq(dockB.WindowFocusReleased:listeners(), 1)
+
+	stop()
+	stop()
+	expect.eq(dockB.WindowFocusReleased:listeners(), 0)
+	expect.eq(ancestry:listeners(), 0)
+	Testing.reset()
+end)

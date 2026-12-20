@@ -16,23 +16,10 @@ const Testing = require("./Testing")
 
 const Enum = Flux.Compat.Enum
 
---[[
-Engine services `press` and `selected` listen to; specs inject stand-ins via `Testing.seam("Interact")`.
-
-[Open Documentation](https://flux.kohl.gg/api/Interact#services)
-]]
-export type Services = {
-	--[[
-	`GuiService` instance providing `SelectedObject`, `MenuIsOpen`, and `GetGuiInset`.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#services)
-	]]
+-- Engine services `press` and `selected` listen to; specs inject stand-ins via `Testing.seam("Interact")`.
+--- @ignore
+type Services = {
 	GuiService: GuiService,
-	--[[
-	`UserInputService` instance providing pointer, touch, and keyboard state.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#services)
-	]]
 	UserInputService: UserInputService,
 }
 
@@ -51,36 +38,12 @@ export type HoverOptions = {
 	within: boolean?,
 }
 
---[[
-Service container passed to `Interact.hover` (or mocked in specs), where `events` supplies an object's own pointer
-signals.
-
-[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-]]
-export type HoverServices = {
-	--[[
-	`GuiService` instance or test stand-in.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
+-- Service container passed to `Interact.hover` (or mocked in specs), where `events` supplies an object's own pointer signals.
+--- @ignore
+type HoverServices = {
 	GuiService: any,
-	--[[
-	`UserInputService` instance or test stand-in.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
 	UserInputService: any,
-	--[[
-	`RunService` instance or test stand-in.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
 	RunService: any,
-	--[[
-	Optional provider returning an object's input signal surface in place of the instance itself.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
 	events: ((object: any) -> any)?,
 }
 
@@ -153,32 +116,34 @@ Returns `true` when `object` renders in 2D viewport or `PluginGui` space rather 
 
 [Open Documentation](https://flux.kohl.gg/api/Interact#isviewport2d)
 ]]
-const function isViewport2D(object: any): boolean
+const function isViewport2D(object: unknown): boolean
 	return InteractHit.isViewport2D(object)
 end
 
 --[[
 Returns `true` when input at `(x, y)` is claimed by an `Active` or input-sinking GUI rendered above `object`, or while
-the Roblox core menu is open outside a `PluginGui`.
+the Roblox core menu is open outside a `PluginGui`. Pass an optional `token` (such as the triggering `InputObject`) to
+memoize the hit-test list across sibling checks for the same event.
 
 [Open Documentation](https://flux.kohl.gg/api/Interact#sunk)
 ]]
-const function sunk(x: number, y: number, object: GuiObject, token: any?): boolean
+const function sunk(x: number, y: number, object: GuiObject, token: unknown?): boolean
 	return claimedAt(hoverOverride or engineServices(), x, y, object, token, false)
 end
 
 --[[
 Returns `true` when input at `(x, y)` is claimed by an `Active` or input-sinking GUI rendered above and outside
-`object` (allowing descendants of `object` through).
+`object` (allowing descendants of `object` through). Pass an optional `token` (such as the triggering `InputObject`) to
+memoize the hit-test list across sibling checks for the same event.
 
 [Open Documentation](https://flux.kohl.gg/api/Interact#covered)
 ]]
-const function covered(x: number, y: number, object: GuiObject, token: any?): boolean
+const function covered(x: number, y: number, object: GuiObject, token: unknown?): boolean
 	return claimedAt(hoverOverride or engineServices(), x, y, object, token, true)
 end
 
 --- @ignore
-type CleanFn = { Disconnect: (self: any) -> () } | () -> ()
+type CleanFn = RBXScriptConnection | { read Disconnect: (self: never) -> () } | () -> ()
 
 --- @ignore
 type Listener = {
@@ -192,7 +157,7 @@ const function disposeStop(item: CleanFn)
 	if type(item) == "function" then
 		item()
 	else
-		item:Disconnect()
+		(item :: any):Disconnect()
 	end
 end
 
@@ -1306,8 +1271,12 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 	const entry: Entry = { object = object, state = hovering, within = within }
 	const reg = if env ~= nil then registryFor(env) else nil
 	const tracker = if reg ~= nil then reg.hover else nil
+	local disposed = false
 
 	const function track(input: InputObject)
+		if disposed then
+			return
+		end
 		const kind = input.UserInputType
 		if kind ~= MOUSE_MOVEMENT and kind ~= TOUCH then
 			return
@@ -1322,6 +1291,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 		const vis3d = collector3d == nil or is3DVisible(object, collector3d)
 		const on = not blocked and vis3d and not isClaimedOnRoot(hit, pos.X, pos.Y, object, input, within)
 		hovering:set(on)
+		if disposed then
+			return
+		end
 		if kind == MOUSE_MOVEMENT then
 			if tracker ~= nil then
 				if hit ~= nil or on then
@@ -1351,6 +1323,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 	muxAddBegan(events, mux, track)
 	const onChanged: RBXScriptConnection = events.InputChanged:Connect(track)
 	const onEnded: RBXScriptConnection = events.InputEnded:Connect(function(input: InputObject)
+		if disposed then
+			return
+		end
 		const kind = input.UserInputType
 		if kind == MOUSE_MOVEMENT then
 			if tracker ~= nil then
@@ -1386,6 +1361,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 		const mouseLeave: any = events.MouseLeave
 		if mouseEnter ~= nil then
 			onEnter = mouseEnter:Connect(function(mx: number?, my: number?)
+				if disposed then
+					return
+				end
 				const curEnv = tracking.envRef.env
 				if curEnv ~= nil and not leavesMouse(curEnv.UserInputService:GetLastInputType()) then
 					if entryHitRoot(entry) == nil then
@@ -1402,6 +1380,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 		end
 		if mouseLeave ~= nil then
 			onLeave = mouseLeave:Connect(function()
+				if disposed then
+					return
+				end
 				leave(tracking, entry)
 				leave3D(tracking, entry)
 			end) :: RBXScriptConnection
@@ -1409,6 +1390,7 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 	end
 
 	return expose(hovering, object, function()
+		disposed = true
 		muxRemoveBegan(mux, track)
 		if hasHoverAncestry then
 			muxRemoveAncestry(mux, onHoverAncestry)
@@ -1544,6 +1526,9 @@ const function _pressWith(object: GuiObject, env: Services?): Flux.Node<boolean>
 		end
 		const activePe = pe :: PressEntry
 		pressed:set(true)
+		if activePe.held ~= input then
+			return
+		end
 		if pressHub ~= nil then
 			pressHubAdd(pressHub, activePe)
 		elseif pluginRoot ~= nil then

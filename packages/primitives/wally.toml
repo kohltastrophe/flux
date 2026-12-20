@@ -1,6 +1,6 @@
 [package]
 name = "kohltastrophe/flux-primitives"
-description = "Headless UI primitives, global coordinators, and formatters for Flux."
+description = "Headless UI primitives and global coordinators for Flux."
 authors = ["Kohl <hi@kohl.gg>"]
 version = "0.6.0"
 license = "MIT"

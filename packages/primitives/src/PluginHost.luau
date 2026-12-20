@@ -1,7 +1,8 @@
 --!strict
+--!optimize 2
 --[[
-	Internal helper for discovering an element's hosting `PluginGui` and syncing `Input.watchPluginGui` across
-	reparenting.
+	Internal helper for discovering an element's hosting `PluginGui`, syncing `Input.watchPluginGui` across
+	reparenting, and checking Roblox gamepad selection eligibility.
 ]]
 
 const Flux = require("./Flux")
@@ -25,6 +26,11 @@ const function isPluginGui(object: any): boolean
 	return ok and result == true
 end
 
+-- Returns whether `object` is a `PluginGui` instance or mock table.
+function PluginHost.isPluginGui(object: unknown): boolean
+	return isPluginGui(object)
+end
+
 -- Returns `object` if it is a `PluginGui`, or its nearest ancestor `PluginGui`, or `nil`.
 function PluginHost.of(object: unknown): PluginGui?
 	if not isInstanceLike(object) then
@@ -41,6 +47,21 @@ function PluginHost.of(object: unknown): PluginGui?
 		end
 	end
 	return nil
+end
+
+-- Returns `true` if `object == ancestor` or `object` is a descendant of `ancestor` (mock-safe).
+function PluginHost.isDescendantOrSelf(object: Instance, ancestor: Instance): boolean
+	if object == ancestor then
+		return true
+	end
+	const isDesc: any = (object :: any).IsDescendantOf
+	if type(isDesc) == "function" then
+		if typeof(object) == "Instance" and typeof(ancestor) ~= "Instance" then
+			return false
+		end
+		return (isDesc :: (any, any) -> boolean)(object, ancestor) == true
+	end
+	return false
 end
 
 -- Returns `object.SelectionChanged` for a `GuiBase2d` instance or mock table, or `nil`.
@@ -92,6 +113,32 @@ function PluginHost.watch(target: unknown): (() -> (), () -> ())
 	end
 	sync()
 	return sync, stop
+end
+
+-- Watches `target`'s `PluginGui` host and automatically resyncs on `target.AncestryChanged`, returning an idempotent
+-- stop callback.
+function PluginHost.watchAncestry(target: unknown): () -> ()
+	const sync, stopWatch = PluginHost.watch(target)
+	local ancestryConn: RBXScriptConnection? = nil
+	if isInstanceLike(target) then
+		const sig = (target :: any).AncestryChanged
+		if sig ~= nil then
+			ancestryConn = sig:Connect(sync) :: RBXScriptConnection
+		end
+	end
+	local stopped = false
+	return function()
+		if stopped then
+			return
+		end
+		stopped = true
+		const conn = ancestryConn
+		if conn ~= nil then
+			ancestryConn = nil
+			conn:Disconnect()
+		end
+		stopWatch()
+	end
 end
 
 -- Returns whether `object` sits inside a `LayerCollector` that `GuiService.SelectedObject` accepts

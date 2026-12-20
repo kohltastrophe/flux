@@ -124,6 +124,9 @@ test("hotkeys · a binding fires on its combo with exactly its modifiers", funct
 	const search = Hotkeys.bind("Ctrl+K", note("search"))
 	const delete = Hotkeys.bind({ "Delete", "Backspace" }, note("delete"))
 	const any = Hotkeys.bind("Mod+S", note("save"))
+	expect(table.isfrozen(search.combos))
+	expect(table.isfrozen(search.combos[1]))
+	expect(table.isfrozen(search.combos[1].held))
 	expect.eq(Hotkeys.count(), 3)
 
 	press("Ctrl+K")
@@ -811,4 +814,273 @@ test("hotkeys · matches bare modifier keys cleanly", function()
 		"bare LeftShift matches itself without self-modifier conflict"
 	)
 	expect.eq(Hotkeys.matches("Ctrl+LeftShift", shiftInput), false, "Ctrl+LeftShift still requires Ctrl")
+end)
+
+test("hotkeys · InputBinding bridge (fromBinding, formatBinding, applyBinding)", function()
+	const binding: any = {
+		KeyCode = Enum.KeyCode.K,
+		PrimaryModifier = Enum.KeyCode.LeftControl,
+		SecondaryModifier = Enum.KeyCode.LeftShift,
+	}
+	const combo = Hotkeys.fromBinding(binding)
+	expect(combo ~= nil, "fromBinding parses KeyCode and two modifiers")
+	expect.eq(combo.key, "K")
+	expect.eq(combo.ctrl, true)
+	expect.eq(combo.shift, true)
+	expect.eq(combo.alt, false)
+	expect.eq(Hotkeys.formatBinding(binding), "Ctrl+Shift+K")
+
+	expect.eq(Hotkeys.fromBinding(nil), nil, "fromBinding returns nil for nil")
+	expect.eq(Hotkeys.formatBinding(nil), nil, "formatBinding returns nil for nil")
+	expect.eq(
+		Hotkeys.fromBinding({ KeyCode = Enum.KeyCode.Unknown }),
+		nil,
+		"fromBinding returns nil for Enum.KeyCode.Unknown"
+	)
+
+	-- applyBinding mutates KeyCode/PrimaryModifier/SecondaryModifier from string or Combo
+	const target: any = {
+		KeyCode = Enum.KeyCode.A,
+		PrimaryModifier = Enum.KeyCode.Unknown,
+		SecondaryModifier = Enum.KeyCode.Unknown,
+	}
+	expect.eq(Hotkeys.applyBinding(target, "Ctrl+Alt+S"), true)
+	expect.eq(target.KeyCode, Enum.KeyCode.S)
+	expect.eq(target.PrimaryModifier, Enum.KeyCode.LeftControl)
+	expect.eq(target.SecondaryModifier, Enum.KeyCode.LeftAlt)
+	expect.eq(Hotkeys.formatBinding(target), "Ctrl+Alt+S")
+
+	-- Rejects >2 modifiers or invalid combos without mutating target
+	expect.eq(Hotkeys.applyBinding(target, "Ctrl+Shift+Alt+S"), false, ">2 modifiers rejected cleanly")
+	expect.eq(target.KeyCode, Enum.KeyCode.S, "target unchanged on >2 modifiers")
+	expect.eq(Hotkeys.applyBinding(target, "NotAKeyCombo"), false, "malformed combo rejected cleanly")
+	expect.eq(target.KeyCode, Enum.KeyCode.S, "target unchanged on malformed combo")
+
+	-- Clearing with nil resets KeyCode and modifiers to Unknown
+	expect.eq(Hotkeys.applyBinding(target, nil), true)
+	expect.eq(target.KeyCode, Enum.KeyCode.Unknown)
+	expect.eq(target.PrimaryModifier, Enum.KeyCode.Unknown)
+	expect.eq(target.SecondaryModifier, Enum.KeyCode.Unknown)
+	expect.eq(Hotkeys.formatBinding(target), nil)
+end)
+
+test("hotkeys · fromBinding/applyBinding cover Right modifiers, Super/Meta, and Combo struct input", function()
+	const rightMod: any = {
+		KeyCode = Enum.KeyCode.S,
+		PrimaryModifier = Enum.KeyCode.RightControl,
+		SecondaryModifier = Enum.KeyCode.RightAlt,
+	}
+	const c1 = Hotkeys.fromBinding(rightMod)
+	expect(c1 ~= nil)
+	expect.eq(c1.ctrl, true)
+	expect.eq(c1.alt, true)
+	expect.eq(c1.key, "S")
+
+	const superMod: any = {
+		KeyCode = Enum.KeyCode.P,
+		PrimaryModifier = Enum.KeyCode.LeftMeta,
+		SecondaryModifier = Enum.KeyCode.RightShift,
+	}
+	const c2 = Hotkeys.fromBinding(superMod)
+	expect(c2 ~= nil)
+	expect.eq(c2.meta, true)
+	expect.eq(c2.shift, true)
+
+	const target: any = {
+		KeyCode = Enum.KeyCode.Unknown,
+		PrimaryModifier = Enum.KeyCode.Unknown,
+		SecondaryModifier = Enum.KeyCode.Unknown,
+	}
+	expect.eq(Hotkeys.applyBinding(target, { key = "F", shift = true, mod = true }), true)
+	expect.eq(target.KeyCode, Enum.KeyCode.F)
+	expect.eq(Hotkeys.applyBinding(nil, "Ctrl+K"), false)
+end)
+
+test(
+	"hotkeys · parse/fromBinding freeze Combo, trim is linear O(N), and bind inside effect ignores LayerHost.root",
+	function()
+		Testing.reset()
+
+		-- parse and fromBinding return frozen Combo and frozen held tables.
+		const parsed = Hotkeys.parse(" \t Ctrl \r + \n ButtonL1 +  K \t ")
+		expect.eq(parsed.ctrl, true)
+		expect.eq(parsed.held, { "ButtonL1" })
+		expect.eq(parsed.key, "K")
+		expect.eq(table.isfrozen(parsed), true, "Hotkeys.parse freezes returned Combo")
+		expect.eq(table.isfrozen(parsed.held), true, "Hotkeys.parse freezes Combo.held")
+
+		const fromBind = Hotkeys.fromBinding({
+			KeyCode = Enum.KeyCode.A,
+			PrimaryModifier = Enum.KeyCode.ButtonL1,
+			SecondaryModifier = Enum.KeyCode.LeftShift,
+		})
+		assert(fromBind ~= nil)
+		expect.eq(table.isfrozen(fromBind), true, "Hotkeys.fromBinding freezes returned Combo")
+		expect.eq(table.isfrozen(fromBind.held), true, "Hotkeys.fromBinding freezes Combo.held")
+
+		-- Linear O(N) whitespace trimming handles long whitespace inputs without catastrophic backtracking.
+		const spaces = string.rep(" ", 20000)
+		const padded = Hotkeys.parse(`{spaces}Ctrl{spaces}+{spaces}K{spaces}`)
+		expect.eq(padded.ctrl, true)
+		expect.eq(padded.key, "K")
+
+		const targetBinding: any = {
+			KeyCode = Enum.KeyCode.A,
+			PrimaryModifier = Enum.KeyCode.LeftControl,
+			SecondaryModifier = Enum.KeyCode.Unknown,
+		}
+		expect.eq(Hotkeys.applyBinding(targetBinding, spaces), true, "whitespace-only string clears binding in O(N)")
+		expect.eq(targetBinding.KeyCode, Enum.KeyCode.Unknown)
+		expect.eq(Hotkeys.applyBinding(targetBinding, `{spaces}Alt+G{spaces}`), true)
+		expect.eq(targetBinding.KeyCode, Enum.KeyCode.G)
+		expect.eq(targetBinding.PrimaryModifier, Enum.KeyCode.LeftAlt)
+
+		-- Calling Hotkeys.bind inside a Flux.effect must not track LayerHost.root.
+		const LayerHost = FluxPrimitives.LayerHost
+		local effectRuns = 0
+		const scope = Flux.scope(function()
+			Flux.effect(function()
+				effectRuns += 1
+				Hotkeys.bind("Ctrl+Shift+U", function() end)
+			end)
+		end)
+		Flux.flush()
+		expect.eq(effectRuns, 1)
+
+		LayerHost.root:set({ Name = "RootA" } :: any)
+		Flux.flush()
+		LayerHost.root:set({ Name = "RootB" } :: any)
+		Flux.flush()
+		expect.eq(effectRuns, 1, "Hotkeys.bind inside Flux.effect does not track LayerHost.root")
+
+		scope:Destroy()
+		LayerHost.root:set(nil)
+		Testing.reset()
+	end
+)
+
+test(
+	"hotkeys · gamepad inputs reject keyboard-modifier combos and errors blame caller with [FluxPrimitives] prefix",
+	function()
+		Testing.reset()
+		const InputSeam = Testing.seam("Input")
+		const gamepadA = {
+			UserInputType = Enum.UserInputType.Gamepad1,
+			KeyCode = Enum.KeyCode.ButtonA,
+		}
+
+		expect.eq(Hotkeys.matches("ButtonA", gamepadA), true, "plain gamepad combo matches gamepad input")
+		expect.eq(Hotkeys.matches("Ctrl+ButtonA", gamepadA), false, "Ctrl+gamepad combo rejected on gamepad input")
+		expect.eq(Hotkeys.matches("Shift+ButtonA", gamepadA), false, "Shift+gamepad combo rejected on gamepad input")
+		expect.eq(Hotkeys.matches("Alt+ButtonA", gamepadA), false, "Alt+gamepad combo rejected on gamepad input")
+		expect.eq(Hotkeys.matches("Meta+ButtonA", gamepadA), false, "Meta+gamepad combo rejected on gamepad input")
+		expect.eq(Hotkeys.matches("Mod+ButtonA", gamepadA), false, "Mod+gamepad combo rejected on gamepad input")
+
+		local modHits, plainHits = 0, 0
+		const scope = Flux.scope(function()
+			Hotkeys.bind("Ctrl+ButtonA", function()
+				modHits += 1
+			end)
+			Hotkeys.bind("Shift+ButtonA", function()
+				modHits += 1
+			end)
+			Hotkeys.bind("Mod+ButtonA", function()
+				modHits += 1
+			end)
+			Hotkeys.bind("ButtonA", function()
+				plainHits += 1
+			end)
+		end)
+
+		InputSeam.dispatchBegan(gamepadA, false, nil)
+		expect.eq(modHits, 0, "selectBest rejects modifier-flagged combos on gamepad dispatch")
+		expect.eq(plainHits, 1, "selectBest dispatches plain gamepad binding")
+		scope:Destroy()
+
+		-- Normalized error prefix and caller stack level across public entry points.
+		const okParse, errParse = pcall(Hotkeys.parse, "")
+		expect.eq(okParse, false)
+		expect(
+			string.find(tostring(errParse), "[FluxPrimitives] Hotkeys: empty key", 1, true) ~= nil,
+			tostring(errParse)
+		)
+		expect(
+			string.find(tostring(errParse), "Hotkeys.luau", 1, true) == nil,
+			`error should blame caller: {tostring(errParse)}`
+		)
+
+		const okBind, errBind = pcall(Hotkeys.bind, "", function() end)
+		expect.eq(okBind, false)
+		expect(string.find(tostring(errBind), "[FluxPrimitives] Hotkeys: empty key", 1, true) ~= nil, tostring(errBind))
+		expect(
+			string.find(tostring(errBind), "Hotkeys.luau", 1, true) == nil,
+			`bind error should blame caller: {tostring(errBind)}`
+		)
+
+		Testing.reset()
+	end
+)
+
+test("hotkeys · blocks main-screen dispatch while GuiService.MenuIsOpen is true but allows PluginGui", function()
+	Testing.reset()
+	const InputSeam = Testing.seam("Input")
+	const HotkeysSeam = Testing.seam("Hotkeys")
+	local mainHits = 0
+	local pluginHits = 0
+
+	const pluginGui: any = {
+		WindowFocusReleased = Helpers.fakeSignal(),
+		DescendantAdded = Helpers.fakeSignal(),
+		DescendantRemoving = Helpers.fakeSignal(),
+		AncestryChanged = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "PluginGui" or cls == "LayerCollector"
+		end,
+		GetDescendants = function()
+			return {}
+		end,
+	}
+	const pluginHost: any = {
+		Parent = pluginGui,
+		AncestryChanged = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end,
+		FindFirstAncestorWhichIsA = function(_, cls: string)
+			return if cls == "PluginGui" or cls == "LayerCollector" then pluginGui else nil
+		end,
+	}
+
+	const scope = Flux.scope(function()
+		Hotkeys.bind("K", function()
+			mainHits += 1
+		end)
+		Hotkeys.bind("K", function()
+			pluginHits += 1
+		end, { target = pluginHost })
+	end)
+
+	const pressK: any = {
+		UserInputType = Enum.UserInputType.Keyboard,
+		KeyCode = Enum.KeyCode.K,
+	}
+
+	HotkeysSeam.setMenuOpen(true)
+	InputSeam.dispatchBegan(pressK, false, nil)
+	expect.eq(mainHits, 0, "main-screen hotkey is suppressed while MenuIsOpen is true")
+
+	Helpers.drain()
+	InputSeam.dispatchBegan(pressK, false, pluginGui)
+	expect.eq(pluginHits, 1, "PluginGui hotkey still fires while MenuIsOpen is true")
+
+	HotkeysSeam.setMenuOpen(false)
+	Helpers.drain()
+	InputSeam.dispatchBegan(pressK, false, nil)
+	expect.eq(mainHits, 1, "main-screen hotkey resumes once MenuIsOpen is false")
+
+	scope:Destroy()
+	pluginGui.Destroying:Fire()
+	Testing.reset()
 end)
