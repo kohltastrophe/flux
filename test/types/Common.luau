@@ -314,6 +314,36 @@ const _strokeOffset = Flux.stroke({ color = color, thickness = 1, offset = _lenS
 const _emptyAttr = Flux.attr({})
 const _voidMount: () -> () = Flux.mount(function() end)
 
+-- 7. batch, watch, bind, template, and 2-arg model(get, set)
+const _batchNum, _batchStr = Flux.batch(function(): (number, string)
+	setCount(2)
+	return 1, "ok"
+end)
+const _stopWatch: () -> () = Flux.watch(getCount, function(nextV: number, prevV: number?)
+	const _n: number = nextV
+	const _p: number? = prevV
+end, { immediate = true })
+_stopWatch()
+const _rowTpl: Flux.Template<Frame> = Flux.template "Frame" {
+	Size = UDim2.new(1, 0, 0, 28),
+	Flux.new "TextLabel" { Name = "Title", Text = "" },
+}
+const _tplInst: Frame = _rowTpl({ LayoutOrder = 1 }, { Title = { Text = "Hi" } })
+const _tplClone: Frame = _rowTpl:clone()
+const _stopBind: () -> () = Flux.bind(_tplClone, "LayoutOrder", getCount)
+const _stopBindAttr: () -> () = Flux.bind.attr(_tplClone, "Kind", "Row")
+_stopBind()
+_stopBindAttr()
+const _prefabTpl: Flux.Template<Frame> = Flux.template(_tplClone)
+const _prefabClone: Frame = _prefabTpl:clone()
+_prefabTpl:Destroy()
+_rowTpl:Destroy()
+const _strGet, _strSet = Flux.createSignal("hi")
+const _pairModel: Flux.Model<string> = Flux.model(_strGet, _strSet)
+const _modelBox = Flux.new "TextBox" { Text = _pairModel }
+const _selFromTuple: Flux.Selector<number> = Flux.selector(getCount)
+const _selHit: boolean = _selFromTuple(1)
+
 return {
 	card,
 	_absPos,
@@ -345,4 +375,10 @@ return {
 	_strokeOffset,
 	_emptyAttr,
 	_voidMount,
+	_batchNum,
+	_batchStr,
+	_tplInst,
+	_prefabClone,
+	_modelBox,
+	_selHit,
 }

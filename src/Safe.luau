@@ -8,7 +8,7 @@ synchronously while `fallback` is executing.
 type GraphHooks = {
 	read computed: ((any) -> any, any) -> any,
 	read signal: (any) -> any,
-	read onDestroy: (any, (any) -> ()) -> (),
+	read isDisposed: (any) -> boolean,
 	read currentOwner: () -> any,
 	read retainSources: (any) -> (),
 	read runProtected: (() -> any, (unknown) -> boolean) -> (boolean, any, any),
@@ -19,31 +19,45 @@ type GraphHooks = {
 const function noop() end
 const function create(hooks: GraphHooks)
 	return function(tryFn: () -> any, fallback: any, equals: any): any
-		local retries: any, effectErrSig: any, resetFn: (() -> ())?, destroyed, recovering = nil, nil, nil, false, false
+		local ownerRef: any, retries: any, effectErrSig: any, resetFn: (() -> ())?, recovering =
+			nil, nil, nil, nil, false
 		local hasEffectErr, effectErr: unknown = false, nil
-		const function ensureSignals(owner: any)
-			if effectErrSig ~= nil or destroyed or owner == nil then
-				return
-			end
-			const errSig = hooks.signal(0)
-			effectErrSig = errSig
-			hooks.onDestroy(owner, function()
-				destroyed = true
+		const function checkDisposed(owner: any): boolean
+			if owner == nil or hooks.isDisposed(owner) then
+				ownerRef = nil
 				hasEffectErr, effectErr = false, nil
-				errSig:Destroy()
+				if effectErrSig ~= nil then
+					effectErrSig:Destroy()
+					effectErrSig = nil
+				end
 				if retries ~= nil then
 					retries:Destroy()
+					retries = nil
 				end
-			end)
+				return true
+			end
+			return false
 		end
-		const function ensureRetry()
-			if retries ~= nil or destroyed then
+		const function ensureSignals(owner: any)
+			if owner ~= nil then
+				ownerRef = owner
+			end
+			if effectErrSig ~= nil or checkDisposed(owner) then
+				return
+			end
+			effectErrSig = hooks.signal(0)
+		end
+		const function ensureRetry(owner: any)
+			if owner ~= nil then
+				ownerRef = owner
+			end
+			if retries ~= nil or checkDisposed(owner) then
 				return
 			end
 			const retryNode = hooks.signal(0)
 			retries = retryNode
 			resetFn = function()
-				if destroyed then
+				if checkDisposed(ownerRef) then
 					return
 				elseif recovering then
 					hooks.warn(
@@ -56,7 +70,7 @@ const function create(hooks: GraphHooks)
 			end
 		end
 		const function onEffectError(err: unknown): boolean
-			if destroyed or recovering or effectErrSig == nil then
+			if checkDisposed(ownerRef) or recovering or effectErrSig == nil then
 				return false
 			end
 			hasEffectErr, effectErr = true, err
@@ -69,7 +83,7 @@ const function create(hooks: GraphHooks)
 			elseif type(fallback) ~= "function" then
 				return fallback
 			end
-			ensureRetry()
+			ensureRetry(owner)
 			if retries ~= nil then
 				retries:get()
 			end

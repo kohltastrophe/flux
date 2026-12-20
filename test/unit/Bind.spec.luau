@@ -4734,3 +4734,410 @@ test(
 		s2:Destroy()
 	end
 )
+
+test("bind, model(get, set), & createSignal/createMemo direct bindings", function()
+	expectError(function()
+		Flux.bind(123 :: any, "Text", "x")
+	end, "Flux.bind expects an Instance")
+	expectError(function()
+		Flux.bind.attr(Instance.new("Folder"), "", "x")
+	end, "Flux.bind.attr expects a non-empty attribute name")
+	expectError(function()
+		Flux.model(function()
+			return 1
+		end, function() end)
+	end, "Flux.model(get, set) expects a writable Flux.createSignal")
+
+	-- Direct createSignal & createMemo binding via Flux.bind and Flux.bind.attr
+	const title, setTitle = Flux.createSignal("Alpha")
+	const upper = Flux.createMemo(function()
+		return string.upper(title())
+	end)
+	const countSig = Flux.signal(1)
+	const label = Instance.new("TextLabel")
+
+	const sc = Flux.scope(function()
+		Flux.bind(label, "Text", upper)
+		Flux.bind.attr(label, "RawTitle", title)
+		Flux.bind(label, "LayoutOrder", countSig)
+	end)
+	expect.eq(label.Text, "ALPHA", "Flux.bind writes initial createMemo value immediately")
+	expect.eq(label:GetAttribute("RawTitle"), "Alpha", "Flux.bind.attr writes initial createSignal value")
+	expect.eq(label.LayoutOrder, 1, "Flux.bind writes initial signal node value")
+
+	setTitle("Beta")
+	countSig:set(5)
+	flush()
+	expect.eq(label.Text, "BETA", "createMemo prop binding updates on flush")
+	expect.eq(label:GetAttribute("RawTitle"), "Beta", "createSignal attr binding updates on flush")
+	expect.eq(label.LayoutOrder, 5, "Node prop binding updates on flush")
+
+	-- Overwriting an existing Flux.bind releases the previous binding
+	const other, setOther = Flux.createSignal("Gamma")
+	const unbindOther = Flux.bind(label, "Text", other)
+	expect.eq(label.Text, "Gamma")
+	setTitle("Ignored")
+	flush()
+	expect.eq(label.Text, "Gamma", "overwritten Flux.bind no longer reacts to old source")
+	setOther("Delta")
+	flush()
+	expect.eq(label.Text, "Delta")
+	unbindOther()
+	setOther("AfterUnbind")
+	flush()
+	expect.eq(label.Text, "Delta", "returned unbind function detaches binding")
+
+	-- Scope teardown cleans up bindings without destroying borrowed instance
+	sc:Destroy()
+	setTitle("AfterScope")
+	countSig:set(99)
+	flush()
+	expect.eq(label:GetAttribute("RawTitle"), "Ignored", "scope destroy detaches borrowed Flux.bind.attr")
+	expect.eq(label.LayoutOrder, 5, "scope destroy detaches borrowed Flux.bind")
+
+	-- Unowned Flux.bind cleans up on instance.Destroying
+	const tempLbl = Instance.new("TextLabel")
+	const g, setG = Flux.createSignal("Start")
+	Flux.bind(tempLbl, "Text", g)
+	expect.eq(tempLbl.Text, "Start")
+	setG("Next")
+	flush()
+	expect.eq(tempLbl.Text, "Next")
+	tempLbl:Destroy()
+	setG("Gone")
+	flush()
+
+	-- 2-arg Flux.model(get, set) works with TextBox, custom setter, and Flux.modelNode
+	const tb = Instance.new("TextBox")
+	const text, setText = Flux.createSignal("hello")
+	const m = Flux.model(text, setText)
+	expect(Flux.isModel(m), "2-arg Flux.model produces a valid Model")
+	expect(Flux.modelNode(m) ~= nil, "Flux.modelNode unwraps createSignal model")
+	const mScope = Flux.scope(function()
+		Flux.edit(tb)({ Text = m })
+	end)
+	expect.eq(tb.Text, "hello")
+	tb.Text = "typed"
+	expect.eq(text(), "typed", "instance change writes back to createSignal")
+	setText("pushed")
+	flush()
+	expect.eq(tb.Text, "pushed", "createSignal write updates bound instance")
+	mScope:Destroy()
+
+	-- Custom setter on Flux.model(get, customSet)
+	const rawName, setRawName = Flux.createSignal("ok")
+	const tb2 = Instance.new("TextBox")
+	const m2Scope = Flux.scope(function()
+		Flux.bind(
+			tb2,
+			"Text",
+			Flux.model(rawName, function(v: string)
+				setRawName(string.upper(v))
+			end)
+		)
+	end)
+	tb2.Text = "abc"
+	expect.eq(rawName(), "ABC", "custom setter transforms writeback from instance")
+	m2Scope:Destroy()
+
+	label:Destroy()
+	tb:Destroy()
+	tb2:Destroy()
+	countSig:Destroy()
+end)
+
+test("bind · canFastBind & toFnNew tear down upstream observer hooks immediately on Instance:Destroy()", function()
+	local obsCount, unobsCount = 0, 0
+	const src = Flux.signal(1)
+	src:onObserved(function()
+		obsCount += 1
+	end)
+	src:onUnobserved(function()
+		unobsCount += 1
+	end)
+	const derived = Flux.computed(function()
+		return src() * 2
+	end)
+	const memo = Flux.createMemo(function()
+		return src() * 3
+	end)
+
+	-- 1. Scoped Flux.new direct Computed bind (e.g. Flux.Responsive.scale) destroys subscription on early Inst:Destroy()
+	const s1, ui1 = Flux.scope(function()
+		return Flux.new("UIScale")({ Scale = derived })
+	end)
+	flush()
+	expect.eq(ui1.Scale, 2, "scoped Computed bind applies initial value")
+	expect.eq(obsCount, 1, "scoped Computed bind activates upstream onObserved")
+	expect.eq(unobsCount, 0, "upstream remains observed while UIScale is alive")
+	ui1:Destroy()
+	expect.eq(unobsCount, 1, "early UIScale:Destroy() disconnects upstream hook before scope ends")
+	s1:Destroy()
+
+	-- 2. Unscoped Flux.new direct Computed bind
+	const ui2 = Flux.new("UIScale")({ Scale = derived })
+	flush()
+	expect.eq(obsCount, 2, "unscoped Computed bind activates upstream onObserved")
+	ui2:Destroy()
+	expect.eq(unobsCount, 2, "unscoped UIScale:Destroy() fires upstream onUnobserved immediately")
+
+	-- 3. Scoped Flux.new attribute Computed bind (applyVal -> bindToNew)
+	const s3, f3 = Flux.scope(function()
+		return Flux.new("Frame")({ Flux.attr("Scaled", derived) })
+	end)
+	flush()
+	expect.eq(f3:GetAttribute("Scaled"), 2, "attr Computed bind applies initial value")
+	expect.eq(obsCount, 3, "attr Computed bind activates upstream onObserved")
+	f3:Destroy()
+	expect.eq(unobsCount, 3, "early Frame:Destroy() disconnects attr Computed upstream hook")
+	s3:Destroy()
+
+	-- 4. Sibling: scoped Flux.new direct createMemo getter bind (applyDynProp / Bind.toFnNew)
+	const s4, ui4 = Flux.scope(function()
+		return Flux.new("UIScale")({ Scale = memo })
+	end)
+	flush()
+	expect.eq(ui4.Scale, 3, "createMemo bind applies initial value")
+	expect.eq(obsCount, 4, "createMemo bind activates upstream onObserved")
+	ui4:Destroy()
+	expect.eq(unobsCount, 4, "early UIScale:Destroy() disconnects createMemo upstream hook")
+	s4:Destroy()
+
+	derived:Destroy()
+	src:Destroy()
+end)
+
+test(
+	"bind · applyChildren flat-array fast path rejects sparse, zero, negative, and fractional numeric keys",
+	function()
+		const parent = Instance.new("Folder")
+		const c0 = Instance.new("Frame")
+		c0.Name = "C0"
+		const c1 = Instance.new("Frame")
+		c1.Name = "C1"
+		const c2 = Instance.new("Frame")
+		c2.Name = "C2"
+		const c3 = Instance.new("Frame")
+		c3.Name = "C3"
+		const cFrac = Instance.new("Frame")
+		cFrac.Name = "CFrac"
+
+		const kids = Flux.signal({} :: any)
+		const stop = Flux.edit(parent)({ kids })
+
+		-- Case A: key 0 + hole at index 2 where #t == 3 and total key count == 3
+		const zeroHole: any = { c1, c2, c3 }
+		zeroHole[2] = nil
+		zeroHole[0] = c0
+		kids:set(zeroHole)
+		flush()
+		expect(
+			c0.Parent == parent and c1.Parent == parent and c3.Parent == parent,
+			"zero-key sparse table mounts all instances"
+		)
+		expect(c2.Parent == nil, "removed hole instance stays unparented")
+
+		-- Case B: fractional key 1.5 + hole at index 2 where #t == 3 and total key count == 3
+		const fracHole: any = { c1, c2, c3 }
+		fracHole[2] = nil
+		fracHole[1.5] = cFrac
+		kids:set(fracHole)
+		flush()
+		expect(
+			c1.Parent == parent and c3.Parent == parent and cFrac.Parent == parent,
+			"fractional-key sparse table falls back to collectChildren and mounts all instances"
+		)
+		expect(c0.Parent == nil, "previous child detached on update")
+
+		-- Case C: negative key + out-of-range key > #t
+		const negSparse: any = { c1, c2, c3 }
+		negSparse[2] = nil
+		negSparse[-1] = c0
+		kids:set(negSparse)
+		flush()
+		expect(
+			c0.Parent == parent and c1.Parent == parent and c3.Parent == parent,
+			"negative-key sparse table mounts all instances"
+		)
+
+		const _ = stop
+		kids:Destroy()
+		parent:Destroy()
+		c0:Destroy()
+		c1:Destroy()
+		c2:Destroy()
+		c3:Destroy()
+		cFrac:Destroy()
+	end
+)
+
+test(
+	"bind · Flux.collection handles CreateCollection signal API, failed Beta wiring fallback, and QueryDescendants warn-once",
+	function()
+		if env.IS_ROBLOX then
+			return
+		end
+		const services = (env.Compat :: any).services
+		const prevCS = services.CollectionService
+		const ok, testErr = pcall(function()
+			const function makeMockSignal()
+				local listeners: { (any) -> () } = {}
+				local disconnects = 0
+				return {
+					Connect = function(_self: any, cb: (any) -> ())
+						listeners[#listeners + 1] = cb
+						local active = true
+						return {
+							Disconnect = function()
+								if active then
+									active = false
+									disconnects += 1
+								end
+							end,
+						}
+					end,
+					Fire = function(_self: any, v: any)
+						for _, cb in listeners do
+							cb(v)
+						end
+					end,
+					disconnectCount = function()
+						return disconnects
+					end,
+				}
+			end
+
+			-- 1. CreateCollection handle with RBXScriptSignal-style OnAdded/OnRemoved (:Connect)
+			const addSig, remSig = makeMockSignal(), makeMockSignal()
+			const itemA, itemB = Instance.new("Frame"), Instance.new("Frame")
+			local destroyedSigHandle = 0
+			services.CollectionService = {
+				CreateCollection = function()
+					return table.freeze({
+						OnAdded = addSig,
+						OnRemoved = remSig,
+						ForEach = function(_col: any, cb: (Instance) -> ())
+							cb(itemA)
+						end,
+						Destroy = function()
+							destroyedSigHandle += 1
+						end,
+					})
+				end,
+			}
+			const sigCol = Flux.collection("Frame.SigApi", nil)
+			expect(#sigCol() == 1 and sigCol()[1] == itemA, "signal-API CreateCollection seeds via ForEach")
+			addSig:Fire(itemB)
+			expect(#sigCol() == 2 and sigCol()[2] == itemB, "signal-API OnAdded:Connect appends item")
+			remSig:Fire(itemA)
+			expect(#sigCol() == 1 and sigCol()[1] == itemB, "signal-API OnRemoved:Connect removes item")
+			sigCol:Destroy()
+			expect.eq(destroyedSigHandle, 1, "signal-API handle destroyed on node Destroy")
+			expect.eq(addSig.disconnectCount(), 1, "OnAdded connection disconnected on Destroy")
+			expect.eq(remSig.disconnectCount(), 1, "OnRemoved connection disconnected on Destroy")
+
+			-- 2. Frozen/incompatible CreateCollection handle (OnAdded/OnRemoved write throws) destroys handle and falls back to GA QueryDescendants
+			local failedHandleDestroyed = 0
+			const fbRoot = Instance.new("Folder")
+			const btn = Instance.new("TextButton")
+			btn.Parent = fbRoot
+			services.CollectionService = {
+				CreateCollection = function()
+					return table.freeze({
+						Destroy = function()
+							failedHandleDestroyed += 1
+						end,
+					})
+				end,
+			}
+			const fbCol = Flux.collection("TextButton", fbRoot)
+			expect.eq(failedHandleDestroyed, 1, "failed Beta CreateCollection handle is destroyed before fallback")
+			expect(
+				#fbCol() == 1 and fbCol()[1] == btn,
+				"fallback QueryDescendants runs when Beta CreateCollection wiring fails"
+			)
+			fbCol:Destroy()
+
+			-- 3. Partial signal-API failure (OnRemoved:Connect throws) cleans up c1, destroys handle, and falls back to GetTagged
+			const partialAdd = makeMockSignal()
+			local partialDestroyed = 0
+			const taggedInst = Instance.new("Frame")
+			const tagAddSig, tagRemSig = makeMockSignal(), makeMockSignal()
+			services.CollectionService = {
+				CreateCollection = function()
+					return table.freeze({
+						OnAdded = partialAdd,
+						OnRemoved = {
+							Connect = function()
+								error("OnRemoved connect boom", 0)
+							end,
+						},
+						Destroy = function()
+							partialDestroyed += 1
+						end,
+					})
+				end,
+				GetTagged = function(_self: any, tag: string)
+					return if tag == "BetaFallback" then { taggedInst } else {}
+				end,
+				GetInstanceAddedSignal = function()
+					return tagAddSig
+				end,
+				GetInstanceRemovedSignal = function()
+					return tagRemSig
+				end,
+			}
+			const tagCol = Flux.collection(".BetaFallback", nil)
+			expect.eq(
+				partialAdd.disconnectCount(),
+				1,
+				"partial OnAdded connection disconnected when OnRemoved:Connect fails"
+			)
+			expect.eq(partialDestroyed, 1, "partial CreateCollection handle destroyed on failure")
+			expect(
+				#tagCol() == 1 and tagCol()[1] == taggedInst,
+				"falls back to GA GetTagged after partial CreateCollection failure"
+			)
+			tagCol:Destroy()
+
+			-- 4. QueryDescendants throwing an actual query error warns ONCE per collection across refreshes
+			const badRoot = Instance.new("Folder")
+			const badChild = Instance.new("Frame")
+			const rawBadRoot: any = badRoot
+			const origQD = rawget(rawBadRoot, "QueryDescendants")
+			rawset(rawBadRoot, "QueryDescendants", function()
+				error("invalid selector syntax", 0)
+			end)
+			services.CollectionService = {
+				CreateCollection = function()
+					error("CreateCollection unsupported", 0)
+				end,
+			}
+			local badCol: any = nil
+			const warned = env.warnings(function()
+				badCol = Flux.collection(">>bad", badRoot)
+				badChild.Parent = badRoot
+			end)
+			expect.eq(#warned, 1, "QueryDescendants error warns exactly once per collection across refreshes")
+			expect(
+				string.find(warned[1], 'QueryDescendants error for ">>bad"', 1, true) ~= nil
+					and string.find(warned[1], "invalid selector syntax", 1, true) ~= nil,
+				`QueryDescendants warning includes query and error: {warned[1]}`
+			)
+			badCol:Destroy()
+			rawset(rawBadRoot, "QueryDescendants", origQD)
+
+			itemA:Destroy()
+			itemB:Destroy()
+			btn:Destroy()
+			fbRoot:Destroy()
+			taggedInst:Destroy()
+			badChild:Destroy()
+			badRoot:Destroy()
+		end)
+		services.CollectionService = prevCS
+		if not ok then
+			error(testErr, 0)
+		end
+	end
+)

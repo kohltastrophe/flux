@@ -81,7 +81,13 @@ type TaskLib = {
 type Subscriber = { fn: (dt: number) -> (), active: boolean, live: boolean, conn: RBXScriptConnection? }
 
 const engineTask: TaskLib? = task :: any
-const RunService: any = if IS_ROBLOX then (select(2, pcall(game.GetService :: any, game, "RunService"))) else nil
+local RunService: any = nil
+if IS_ROBLOX then
+	const okRs, rs = pcall(game.GetService :: any, game, "RunService")
+	if okRs then
+		RunService = rs
+	end
+end
 local manual, virtualNow, heapSize, seq, qHead, qTail, stepping, resetGen = not IS_ROBLOX, 0, 0, 0, 1, 0, false, 0
 local resetTimeHook: (() -> ())? = nil
 local manualHook: ((boolean) -> ())?, frameHook: ((number) -> ())?, getOwnerHook: (() -> any)?, cleanupHook: ((any) -> ())? =
@@ -368,6 +374,9 @@ function Clock.slot(): Slot
 		fn(...)
 	end
 	const function schedule(isDelay: boolean, seconds: number?, fn: (...any) -> ...any, ...: any)
+		if type(fn) ~= "function" then
+			error("Clock.slot: callback must be a function (use colon syntax slot:defer / slot:delay)", 3)
+		end
 		cancel()
 		const myGen = gen
 		const s = if isDelay

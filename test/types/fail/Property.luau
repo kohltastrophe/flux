@@ -81,4 +81,12 @@ const _badAttrAssign: number = Flux.attr(box, "Health"):get() -- expect-error: F
 const _badPortalSel = Flux.portal(box, Flux.Find.Child("A")({})) -- expect-error: Flux.portal rejects Find Selection
 const _badPortalAction = Flux.portal(box, function(_inst: Instance) end) -- expect-error: Flux.portal rejects (Instance) -> () action
 
+-- Union instance targets only expose properties shared by every arm
+const unionInst: TextButton | Frame = Instance.new("TextButton")
+const _badUnionProp = Flux.property(unionInst, "Text") -- expect-error: Text does not exist on Frame arm of TextButton | Frame
+const _badUnionCall = Flux(unionInst, "Text") -- expect-error: Text does not exist on Frame arm of TextButton | Frame
+const _badUnionListener: Flux.Listeners<TextButton | Frame> = {
+	Text = function(_v: string) end, -- expect-error: Text does not exist on Frame arm of TextButton | Frame
+}
+
 return nil

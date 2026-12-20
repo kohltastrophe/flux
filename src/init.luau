@@ -104,7 +104,7 @@ Property table accepted by `Flux.new` / `Flux.edit` for a Roblox class name (`"F
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components)
 ]]
-export type Props<ClassName, Extra = {}> = Type.MergeType<Type.Properties<Type.ResolvePropsTarget<ClassName>>, Extra>
+export type Props<ClassName, Extra = {}> = Type.MergeProps<Type.Properties<Type.ResolvePropsTarget<ClassName>>, Extra>
 --[[
 Property listeners for `Flux.changed`. Use `Flux.Listeners<"Frame">` to check property names and infer callback values,
 including read-only properties such as `AbsoluteSize`.
@@ -149,6 +149,12 @@ Portal handle returned by `Flux.portal(target, children)`.
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal)
 ]]
 export type Portal = Type.Portal
+--[[
+Reusable static instance template returned by `Flux.template`.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
+]]
+export type Template<T = Instance> = Type.Template<T>
 --[[
 Value accepted as `children` by `Flux.portal` (`Instance`, reactive node, nested `Portal`, reactive getter, or nested array).
 
@@ -462,6 +468,8 @@ const Flux = table.freeze(setmetatable({
 	scope = Graph.scope,
 	here = Graph.here,
 	flush = Graph.flush,
+	batch = Graph.batch,
+	watch = Graph.watch,
 	cleanup = Graph.cleanup,
 	dispose = Graph.dispose,
 	getOwner = Graph.getOwner,
@@ -487,6 +495,7 @@ const Flux = table.freeze(setmetatable({
 	merge = Edit.merge,
 	safe = Graph.safe,
 	property = Bind.property,
+	bind = Bind.bind,
 	collection = Bind.collection,
 	fromSignal = Bind.fromSignal,
 	model = Bind.model,
@@ -525,6 +534,7 @@ const Flux = table.freeze(setmetatable({
 	mount = Edit.mount,
 	edit = Edit.edit,
 	new = Edit.new,
+	template = Edit.template,
 }, FluxMT))
 
 return Flux

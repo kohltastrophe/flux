@@ -1,7 +1,7 @@
 --!strict
 --[[
 Type-level machinery for property tables and component props (`Props`, `Listeners`, `Child`, `Children`, `Portal`,
-`PortalChild`, `Selection`, `Directive`, `Model`, `PropValue`).
+`PortalChild`, `Template`, `Selection`, `Directive`, `Model`, `PropValue`).
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
 ]]
@@ -15,6 +15,14 @@ type RobloxInstance = Instance
 type NonWritable = Instances.NonWritable
 --- @ignore
 type Unreadable = Instances.Unreadable
+--- @ignore
+type NonProperty = Instances.NonProperty
+--- @ignore
+type Callbacks = Instances.Callbacks
+--- @ignore
+type ScopedMembers = Instances.ScopedMembers
+--- @ignore
+type ClassScopes = Instances.ClassScopes
 
 --- @within Flux
 --- @private
@@ -36,7 +44,98 @@ Result type returned by `Flux.Find` selectors when placed as children inside `Fl
 export type Selection = setmetatable<{ read __fluxSelection: true }, {}>
 
 --- @ignore
-type DirectiveToken = { read __fluxDirective: true }
+type function classPotential(x: type): type?
+	if x:is("nil") or x:is("never") then
+		return types.never
+	elseif x:is("union") then
+		const parts: { type } = {}
+		local anyExtern = false
+		for _, p in flattenUnion(x) do
+			const sub = classPotential(p)
+			if sub ~= nil then
+				anyExtern = true
+				if not sub:is("never") and not table.find(parts, sub) then
+					table.insert(parts, sub)
+				end
+			end
+		end
+		return if anyExtern then combineList(parts, false) else nil
+	elseif x:is("intersection") then
+		for _, p in x:components() do
+			const sub = classPotential(p)
+			if sub ~= nil then
+				return sub
+			end
+		end
+		return nil
+	elseif x:is("extern") then
+		if x == RobloxInstance then
+			return types.string
+		end
+		const found = ClassScopes:readproperty(types.singleton(tostring(x)))
+		return found or types.never
+	end
+	return nil
+end
+--- @ignore
+type function classDirectiveToken(t: type): type
+	const tok = types.newtable()
+	tok:setreadproperty(types.singleton("__fluxDirective"), types.singleton(true))
+	const pot = if t:is("extern")
+		then (if t == RobloxInstance
+			then types.string
+			else ClassScopes:readproperty(types.singleton(tostring(t))) or types.never)
+		elseif t:is("never") then types.never
+		else (classPotential(t) or types.string)
+	tok:setreadproperty(types.singleton("__fluxClass"), pot)
+	return tok
+end
+--- @ignore
+type function directiveToken(t: type): type
+	const tok = types.newtable()
+	tok:setreadproperty(types.singleton("__fluxDirective"), types.singleton(true))
+	if t:is("never") then
+		tok:setreadproperty(types.singleton("__fluxClass"), types.never)
+		return tok
+	end
+	const pot = classPotential(t)
+	if pot ~= nil then
+		tok:setreadproperty(types.singleton("__fluxClass"), pot)
+		return tok
+	end
+	if t:is("table") then
+		const negs: { type } = {}
+		const seen: { [string]: boolean } = {}
+		for k in t:properties() do
+			const name = if k:is("singleton") then k:value() else nil
+			if name == nil or name == true or name == false then
+				continue
+			end
+			if readProp(RobloxInstance, k, name :: string) ~= nil then
+				continue
+			end
+			const entry = ScopedMembers:readproperty(k)
+			if entry ~= nil then
+				for _, part in flattenUnion(entry) do
+					if part:is("singleton") then
+						const v = part:value()
+						if v ~= nil and v ~= true and v ~= false and not seen[v :: string] then
+							seen[v :: string] = true
+							table.insert(negs, types.negationof(part))
+						end
+					end
+				end
+			end
+		end
+		tok:setreadproperty(
+			types.singleton("__fluxClass"),
+			if #negs == 0 then types.string elseif #negs == 1 then negs[1] else types.intersectionof(table.unpack(negs))
+		)
+		return tok
+	end
+	tok:setreadproperty(types.singleton("__fluxClass"), types.string)
+	return tok
+end
 
 --[[
 Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean` for placement in
@@ -45,7 +144,7 @@ a `Flux.new` or `Flux.edit` table. Parameterized contravariantly by host type `T
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
 ]]
-export type Directive<T = Instance> = (host: T, __fluxDirective: DirectiveToken) -> ()
+export type Directive<T = Instance> = (host: T, __fluxDirective: directiveToken<T>) -> ()
 
 --[[
 Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and
@@ -78,7 +177,7 @@ export type function ModelValue(t: type): type
 		return direct
 	elseif t:is("union") then
 		const parts: { type } = {}
-		for _, arm in t:components() do
+		for _, arm in flattenUnion(t) do
 			const m = extract(arm)
 			if m and not table.find(parts, m) then
 				table.insert(parts, m)
@@ -105,7 +204,7 @@ export type DefaultProp<T> = { read __fluxDefault: T }
 --[[
 Anything a property table accepts at a numeric index: a child Instance, a node yielding children, a portal, a
 directive (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), a `Flux.Find` selection, an init action
-run with the instance, or a nested property table flattened into its parent.
+run with the instance, or a nested child array flattened into its parent.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#creating-hierarchies-children)
 ]]
@@ -211,10 +310,25 @@ type function combineList(list: { type }, intersect: boolean): type
 	return if intersect then types.intersectionof(table.unpack(unique)) else types.unionof(table.unpack(unique))
 end
 --- @ignore
+type function flattenUnion(src: type): { type }
+	const out: { type } = {}
+	const function collect(t: type)
+		if t:is("union") then
+			for _, part in t:components() do
+				collect(part)
+			end
+		elseif not t:is("never") and not table.find(out, t) then
+			table.insert(out, t)
+		end
+	end
+	collect(src)
+	return out
+end
+--- @ignore
 type function splitUnion(src: type): ({ type }, boolean)
 	const nonNil: { type } = {}
 	local hasNil = false
-	for _, part in src:components() do
+	for _, part in flattenUnion(src) do
 		if part:is("nil") then
 			hasNil = true
 		else
@@ -231,7 +345,7 @@ type function unwrapDefault(src: type): type?
 	elseif src:is("union") then
 		const parts: { type } = {}
 		local found, hasNil = false, false
-		for _, part in src:components() do
+		for _, part in flattenUnion(src) do
 			if part:is("nil") then
 				hasNil = true
 			else
@@ -312,15 +426,20 @@ type function applyDefaultType(propType: type, def: type, wasOpt: boolean): type
 		elseif canBeNil(def) then (if wasOpt then types.optional(nonNil) else propType)
 		else nonNil
 end
--- Shared table-type merger for Merge (MODE_MERGE), MergeOwn (MODE_OWN), and MergeTables (MODE_TABLES).
+-- Shared table-type merger for Merge (MODE_MERGE), MergeOwn (MODE_OWN), MergeTables (MODE_TABLES), and MergeProps (MODE_PROPS).
 --- @ignore
 type function setMergedProp(t: type, key: type, val: type, isOpt: boolean, mode: number)
-	const MODE_MERGE, MODE_OWN = 0, 1
+	const MODE_MERGE, MODE_OWN, MODE_PROPS = 0, 1, 3
 	if mode == MODE_OWN then
 		t:setreadproperty(key, val)
-	elseif mode == MODE_MERGE then
+	elseif mode == MODE_MERGE or mode == MODE_PROPS then
 		const def = unwrapDefault(val)
-		t:setproperty(key, if def or isOpt then types.optional(def or val) else val)
+		const propType = if def or isOpt then types.optional(def or val) else val
+		if mode == MODE_PROPS then
+			t:setreadproperty(key, propType)
+		else
+			t:setproperty(key, propType)
+		end
 	else
 		const prev = t:readproperty(key)
 		t:setreadproperty(
@@ -428,7 +547,7 @@ type function isRestricted(map: type?, key: type, className: string): boolean
 		const v = entry:value()
 		return v == true or v == className
 	elseif entry:is("union") then
-		for _, part in entry:components() do
+		for _, part in flattenUnion(entry) do
 			if part:is("singleton") and part:value() == className then
 				return true
 			end
@@ -445,7 +564,7 @@ export type function Properties(instance: type?)
 	const propKey = types.singleton("__fluxProp")
 	const emptyMt = types.newtable()
 	const refType = if instance then instance else RobloxInstance
-	const dirFn = types.newfunction({ head = { refType, DirectiveToken } }, {})
+	const dirFn = types.newfunction({ head = { refType, classDirectiveToken(refType) } }, {})
 	const childTable = types.intersectionof(types.newtable(), types.negationof(types.string))
 	const childLeaf =
 		types.optional(types.unionof(RobloxInstance, dirFn, types.newfunction({ head = { refType } }, {}), childTable))
@@ -530,7 +649,16 @@ export type function Properties(instance: type?)
 					continue
 				end
 				const nameStr = name :: string
-				if seen[nameStr] or isMethod(v.read) then
+				if seen[nameStr] then
+					continue
+				end
+				if isMethod(v.read) then
+					if isRestricted(Callbacks, i, className) then
+						seen[nameStr] = true
+						if v.write ~= nil then
+							result:setreadproperty(i, types.optional(v.write))
+						end
+					end
 					continue
 				end
 				seen[nameStr] = true
@@ -552,7 +680,7 @@ export type function Properties(instance: type?)
 			class = class:readparent()
 		end
 	else
-		type MemberInfo = { key: type, signal: type?, read: type?, write: type? }
+		type MemberInfo = { key: type, signal: type?, callback: type?, read: type?, write: type? }
 		const function collectBranch(root: type?): { [string]: MemberInfo }
 			const merged: { [string]: MemberInfo } = {}
 			const function walk(comp: type?)
@@ -574,9 +702,26 @@ export type function Properties(instance: type?)
 							or name == true
 							or name == false
 							or seen[name :: string]
-							or (isExt and isMethod(v.read))
 							or (prev ~= nil and class ~= comp)
 						then
+							continue
+						end
+						if isExt and isMethod(v.read) then
+							if isRestricted(Callbacks, i, className) then
+								seen[name :: string] = true
+								if v.write ~= nil then
+									const info: MemberInfo = { key = i, callback = v.write }
+									merged[name] = if prev == nil
+										then info
+										else {
+											key = prev.key,
+											signal = prev.signal,
+											callback = info.callback or prev.callback,
+											read = prev.read,
+											write = prev.write,
+										}
+								end
+							end
 							continue
 						end
 						seen[name :: string] = true
@@ -592,6 +737,7 @@ export type function Properties(instance: type?)
 							else {
 								key = prev.key,
 								signal = info.signal or prev.signal,
+								callback = prev.callback,
 								read = info.read or prev.read,
 								write = info.write or prev.write,
 							}
@@ -603,6 +749,10 @@ export type function Properties(instance: type?)
 			return merged
 		end
 		const function emitMember(info: MemberInfo)
+			if info.callback then
+				result:setreadproperty(info.key, types.optional(info.callback))
+				return
+			end
 			if info.signal then
 				result:setreadproperty(info.key, types.optional(info.signal))
 				return
@@ -615,8 +765,8 @@ export type function Properties(instance: type?)
 			end
 		end
 		const branchMaps: { { [string]: MemberInfo } } = {}
-		for _, part in if instance and instance:is("union") then instance:components() else { instance } do
-			if part == nil or not part:is("nil") then
+		for _, part in if instance then flattenUnion(instance) else {} do
+			if not part:is("nil") then
 				table.insert(branchMaps, collectBranch(part))
 			end
 		end
@@ -626,28 +776,37 @@ export type function Properties(instance: type?)
 			end
 		elseif #branchMaps > 1 then
 			for propName, firstInfo in branchMaps[1] do
-				local allPresent, allSig, allWrite = true, firstInfo.signal ~= nil, firstInfo.write ~= nil
-				const sigs, reads, writes = {}, {}, {}
+				local allPresent, allSig, allCb, allWrite =
+					true, firstInfo.signal ~= nil, firstInfo.callback ~= nil, firstInfo.write ~= nil
+				const sigs, cbs, reads, writes = {}, {}, {}, {}
 				for _, map in branchMaps do
 					const m = map[propName]
 					if m == nil then
 						allPresent = false
 						break
 					end
-					allSig, allWrite = allSig and m.signal ~= nil, allWrite and m.write ~= nil
+					allSig = allSig and m.signal ~= nil
+					allCb = allCb and m.callback ~= nil
+					allWrite = allWrite and m.write ~= nil
 					if m.signal then
 						table.insert(sigs, m.signal)
+					end
+					if m.callback then
+						table.insert(cbs, m.callback)
 					end
 					if m.read then
 						table.insert(reads, m.read)
 					end
 					if m.write then
-						table.insert(writes, m.write)
+						const wt = if isExternDerived(m.write, RobloxInstance) then types.optional(m.write) else m.write
+						table.insert(writes, wt)
 					end
 				end
-				if allPresent and allSig and #sigs > 0 then
+				if allPresent and allCb and #cbs > 0 then
+					emitMember({ key = firstInfo.key, callback = combineList(cbs, true) })
+				elseif allPresent and allSig and #sigs > 0 then
 					emitMember({ key = firstInfo.key, signal = combineList(sigs, true) })
-				elseif allPresent and not allSig then
+				elseif allPresent and not allSig and not allCb then
 					emitMember({
 						key = firstInfo.key,
 						read = if #reads == #branchMaps then combineList(reads, false) else nil,
@@ -664,16 +823,16 @@ end
 type function resolveWalk(src: type, onLeaf: (type) -> type?, strictUnion: boolean): type
 	const function walk(t: type): type?
 		if t:is("any") or t:is("unknown") then
-			return types.any
+			return types.unknown
 		elseif t:is("nil") then
 			return nil
 		elseif t:is("union") then
 			const parts: { type } = {}
-			for _, part in t:components() do
+			for _, part in flattenUnion(t) do
 				if not part:is("nil") then
 					const f = walk(part)
-					if strictUnion and (f == nil or f:is("any")) then
-						return types.any
+					if strictUnion and (f == nil or f:is("unknown")) then
+						return types.unknown
 					elseif f ~= nil and not table.find(parts, f) then
 						table.insert(parts, f)
 					end
@@ -682,6 +841,9 @@ type function resolveWalk(src: type, onLeaf: (type) -> type?, strictUnion: boole
 			return if #parts == 0 then nil else combineList(parts, false)
 		elseif t:is("intersection") then
 			for _, part in t:components() do
+				if part:is("any") or part:is("unknown") then
+					continue
+				end
 				const f = walk(part)
 				if f ~= nil then
 					return f
@@ -699,7 +861,7 @@ type function resolveWalk(src: type, onLeaf: (type) -> type?, strictUnion: boole
 		end
 		return nil
 	end
-	return walk(src) or types.any
+	return walk(src) or types.unknown
 end
 --- @within Flux
 --- @private
@@ -718,7 +880,7 @@ export type function PropertyType(instance: type, key: type)
 	end
 	if key:is("union") then
 		const parts: { type } = {}
-		for _, part in key:components() do
+		for _, part in flattenUnion(key) do
 			const t = lookupOne(part)
 			if t:is("unknown") then
 				return types.unknown
@@ -739,22 +901,35 @@ export type Editable = Instances.Editable
 --- @private
 export type Resolve<Name> = index<Creatable & { [string]: Instance }, Name>
 --- @ignore
-type function asClassKey(target: type): type
-	if target:is("singleton") then
-		const name = target:value()
-		if name ~= nil and name ~= true and name ~= false then
-			return target
+type function isStringClassKey(t: type): boolean
+	if t:is("singleton") then
+		const name = t:value()
+		return name ~= nil and name ~= true and name ~= false
+	elseif t:is("union") then
+		const parts = flattenUnion(t)
+		if #parts == 0 then
+			return false
 		end
+		for _, part in parts do
+			if not isStringClassKey(part) then
+				return false
+			end
+		end
+		return true
 	end
-	return types.singleton("Instance")
+	return false
+end
+--- @ignore
+type function asClassKey(target: type): type
+	if not isStringClassKey(target) then
+		return types.singleton("Instance")
+	end
+	return if target:is("union") then combineList(flattenUnion(target), false) else target
 end
 --- @ignore
 type function pickTarget(target: type, resolved: type): type
-	if target:is("singleton") then
-		const name = target:value()
-		if name ~= nil and name ~= true and name ~= false then
-			return resolved
-		end
+	if isStringClassKey(target) then
+		return resolved
 	elseif target:is("string") then
 		return RobloxInstance
 	end
@@ -774,7 +949,7 @@ type function filterUnion(t: type, dropFalse: boolean): type
 		return t
 	end
 	const parts: { type } = {}
-	for _, part in t:components() do
+	for _, part in flattenUnion(t) do
 		if not drop(part) then
 			table.insert(parts, part)
 		end
@@ -794,6 +969,12 @@ end
 export type function MergeType(base: type, extra: type)
 	const MODE_MERGE = 0
 	return mergeAll({ base, extra }, MODE_MERGE)
+end
+--- @within Flux
+--- @private
+export type function MergeProps(base: type, extra: type)
+	const MODE_PROPS = 3
+	return mergeAll({ base, extra }, MODE_PROPS)
 end
 --- @within Flux
 --- @private
@@ -875,7 +1056,7 @@ type function groupKeys(group: type): type
 	const idx = group:indexer()
 	if idx then
 		const r = idx.readresult
-		for _, part in if r:is("union") then r:components() else { r } do
+		for _, part in flattenUnion(r) do
 			const name = if part:is("singleton") then part:value() else nil
 			if name ~= nil and name ~= true and name ~= false then
 				keys:setproperty(part, part)
@@ -913,7 +1094,7 @@ type function pickWhere(t: type, group: type, prior: type, inGroup: type): type
 	if flat == nil then
 		if t:is("union") and not t:is("nil") then
 			const parts, sKeys = {}, if wasOpt and not wantAll and schemaGroup then groupKeys(group) else nil
-			for _, part in t:components() do
+			for _, part in flattenUnion(t) do
 				if not part:is("nil") then
 					const sub = pickWhere(part, group, prior, inGroup)
 					const entry = if wasOpt then Partial(sub) else sub
@@ -971,9 +1152,13 @@ type function pickWhere(t: type, group: type, prior: type, inGroup: type): type
 end
 
 --- @ignore
-export type Pick<T, G> = pickWhere<T, G, nil, true>
+export type function Pick(t: type, g: type): type
+	return pickWhere(t, g, types.singleton(nil), types.singleton(true))
+end
 --- @ignore
-export type Omit<T, G> = pickWhere<T, nil, G, false>
+export type function Omit(t: type, g: type): type
+	return pickWhere(t, types.singleton(nil), g, types.singleton(false))
+end
 --- @within Flux
 --- @private
 export type function SignalPayload(sig: type): type
@@ -1067,8 +1252,8 @@ end
 --- @private
 export type function PropKeys(instance: type): type
 	const connectKey = types.singleton("Connect")
-	const seen: { [string]: boolean }, keys: { type } = {}, {}
 	const sigCache: { [type]: boolean } = {}
+	local hasOpen = false
 	const function hasConnectProp(readType: type): boolean
 		if readType:is("table") then
 			return readType:readproperty(connectKey) ~= nil
@@ -1083,47 +1268,101 @@ export type function PropKeys(instance: type): type
 		end
 		return false
 	end
-	const function collect(src: type)
-		if src:is("union") or src:is("intersection") then
-			for _, part in src:components() do
-				if not part:is("nil") then
-					collect(part)
+	local collectUnion: (type) -> { [string]: type }
+	const function collectBranch(src: type): { [string]: type }
+		const map: { [string]: type } = {}
+		const function walk(t: type)
+			if t:is("any") or t:is("unknown") then
+				hasOpen = true
+				return
+			elseif t:is("intersection") then
+				for _, part in t:components() do
+					walk(part)
 				end
+				return
+			elseif t:is("union") then
+				for name, k in collectUnion(t) do
+					if map[name] == nil then
+						map[name] = k
+					end
+				end
+				return
 			end
-			return
-		end
-		local cur: type? = src
-		while cur and (cur:is("extern") or cur:is("table")) do
-			const isExt = cur:is("extern")
-			const className = if isExt then tostring(cur) else ""
-			for k, v in cur:properties() do
-				const name = if k:is("singleton") then k:value() else nil
-				if name == nil or name == true or name == false or seen[name :: string] or v.read == nil then
-					continue
+			local cur: type? = t
+			const seen: { [string]: boolean } = {}
+			while cur and (cur:is("extern") or cur:is("table")) do
+				const isExt = cur:is("extern")
+				const className = if isExt then tostring(cur) else ""
+				if not isExt then
+					const idx = cur:indexer()
+					if idx and idx.index:issubtypeof(types.string) then
+						hasOpen = true
+					end
 				end
-				if isExt and (v.read:is("function") or (v.read:is("intersection") and isFunctionType(v.read))) then
-					continue
+				for k, v in cur:properties() do
+					const name = if k:is("singleton") then k:value() else nil
+					if name == nil or name == true or name == false or seen[name :: string] or v.read == nil then
+						continue
+					end
+					if isExt and (v.read:is("function") or (v.read:is("intersection") and isFunctionType(v.read))) then
+						continue
+					end
+					if hasConnectProp(v.read) then
+						continue
+					end
+					seen[name :: string] = true
+					if isExt and isRestricted(Unreadable, k, className) then
+						continue
+					end
+					if map[name :: string] == nil then
+						map[name :: string] = k
+					end
 				end
-				if hasConnectProp(v.read) then
-					continue
-				end
-				seen[name :: string] = true
-				if isExt and isRestricted(Unreadable, k, className) then
-					continue
-				end
-				table.insert(keys, k)
+				cur = if isExt then cur:readparent() else nil
 			end
-			cur = if isExt then cur:readparent() else nil
 		end
+		walk(src)
+		return map
 	end
-	collect(instance)
-	return unionOrSingle(keys, types.string)
+	collectUnion = function(u: type): { [string]: type }
+		const branchMaps: { { [string]: type } } = {}
+		for _, part in flattenUnion(u) do
+			if not part:is("nil") then
+				table.insert(branchMaps, collectBranch(part))
+			end
+		end
+		if #branchMaps == 0 then
+			return {}
+		elseif #branchMaps == 1 then
+			return branchMaps[1]
+		end
+		const common: { [string]: type } = {}
+		for name, k in branchMaps[1] do
+			local allHave = true
+			for i = 2, #branchMaps do
+				if branchMaps[i][name] == nil then
+					allHave = false
+					break
+				end
+			end
+			if allHave then
+				common[name] = k
+			end
+		end
+		return common
+	end
+	const found = if instance:is("union") then collectUnion(instance) else collectBranch(instance)
+	const keys: { type } = {}
+	for _, k in found do
+		table.insert(keys, k)
+	end
+	return unionOrSingle(keys, if hasOpen then types.string else types.never)
 end
 --- @within Flux
 --- @private
 export type function ListenerMap(instance: type, keys: type)
-	const map = types.newtable()
-	for _, key in (if keys:is("union") then keys:components() else { keys }) do
+	const map = types.newtable(nil, { index = types.never, readresult = types.never, writeresult = types.never })
+	for _, key in flattenUnion(keys) do
 		if key:is("singleton") then
 			const value = PropertyType(instance, key)
 			const listener = types.newfunction({ head = { value } }, {})
@@ -1197,32 +1436,56 @@ end
 export type function FluxPlainValue(obj: type): type
 	if obj:is("any") or obj:is("unknown") or obj:is("function") or isInstance(obj) or hasConnect(obj) then
 		return types.never
-	elseif obj:is("union") or obj:is("intersection") then
-		for _, part in obj:components() do
-			if part:is("function") or isInstance(part) or hasConnect(part) or nodeValue(part) ~= nil then
-				return types.never
-			end
-		end
 	elseif nodeValue(obj) ~= nil then
 		return types.never
 	end
-	return types.unknown
+	const function hasNonPlain(t: type): boolean
+		if t:is("union") then
+			for _, part in flattenUnion(t) do
+				if hasNonPlain(part) then
+					return true
+				end
+			end
+		elseif t:is("intersection") then
+			for _, part in t:components() do
+				if hasNonPlain(part) then
+					return true
+				end
+			end
+		else
+			return t:is("function") or isInstance(t) or hasConnect(t) or nodeValue(t) ~= nil
+		end
+		return false
+	end
+	return if hasNonPlain(obj) then types.never else types.unknown
 end
 --- @within Flux
 --- @private
 export type function FluxNonPlainValue(obj: type): type
 	if isInstance(obj) then
 		return types.never
-	elseif obj:is("any") or obj:is("unknown") or obj:is("function") or hasConnect(obj) or nodeValue(obj) ~= nil then
+	elseif obj:is("any") or obj:is("unknown") or hasConnect(obj) then
 		return types.unknown
-	elseif obj:is("union") or obj:is("intersection") then
-		for _, part in obj:components() do
-			if part:is("function") or hasConnect(part) or nodeValue(part) ~= nil then
-				return types.unknown
-			end
-		end
 	end
-	return types.never
+	const function hasCallable(t: type): boolean
+		if t:is("union") then
+			for _, part in flattenUnion(t) do
+				if hasCallable(part) then
+					return true
+				end
+			end
+		elseif t:is("intersection") then
+			for _, part in t:components() do
+				if hasCallable(part) then
+					return true
+				end
+			end
+		else
+			return t:is("function") or hasConnect(t) or nodeValue(t) ~= nil
+		end
+		return false
+	end
+	return if hasCallable(obj) then types.unknown else types.never
 end
 --- @within Flux
 --- @private
@@ -1272,21 +1535,34 @@ export type function PlainTable(obj: type): type
 		end
 		return false
 	end
-	if isRejectedTable(obj) then
-		return types.never
-	elseif obj:is("union") or obj:is("intersection") then
-		for _, part in obj:components() do
-			if isRejectedTable(part) then
-				return types.never
+	const function hasRejected(t: type): boolean
+		if isRejectedTable(t) then
+			return true
+		elseif t:is("union") then
+			for _, part in flattenUnion(t) do
+				if hasRejected(part) then
+					return true
+				end
+			end
+		elseif t:is("intersection") then
+			for _, part in t:components() do
+				if hasRejected(part) then
+					return true
+				end
 			end
 		end
+		return false
 	end
-	return types.unknown
+	return if hasRejected(obj) then types.never else types.unknown
 end
 --- @ignore
 type function isInstanceNonProp(key: type, name: string): boolean
 	const un = Unreadable:readproperty(key)
-	if un ~= nil and un:is("singleton") and un:value() == true then
+	const np = NonProperty:readproperty(key)
+	if
+		(un ~= nil and un:is("singleton") and un:value() == true)
+		or (np ~= nil and np:is("singleton") and np:value() == true)
+	then
 		return true
 	end
 	local cur: type? = RobloxInstance
@@ -1328,7 +1604,7 @@ export type function ChangedMapHost(listeners: type)
 			end
 			local fn: type? = prop.read
 			if fn and fn:is("union") then
-				for _, part in fn:components() do
+				for _, part in flattenUnion(fn) do
 					if part:is("function") then
 						fn = part
 						break
@@ -1373,5 +1649,62 @@ end
 export type function PropertyArgument(key: type, keys: type): type
 	return if key:is("string") or key:issubtypeof(keys) then types.unknown else types.never
 end
+
+--- @within Flux
+--- @private
+export type ResolveTemplateTarget<T> = pickTarget<T, index<Creatable & { [string]: Instance }, asClassKey<T>>>
+
+--- @within Flux
+--- @private
+export type function TemplateArgument(key: type, keys: type): type
+	return if key:is("string")
+			or key:issubtypeof(keys)
+			or key:issubtypeof(RobloxInstance)
+		then types.unknown
+		else types.never
+end
+
+--- @within Flux
+--- @private
+export type function TemplateReturn(target: type, resolvedBuilder: type, directTemplate: type): type
+	if isStringClassKey(target) or target:is("string") then
+		return resolvedBuilder
+	end
+	return directTemplate
+end
+
+--- @ignore
+type TemplateSelf<T> = { read __fluxTemplate: true, read __fluxInstance: T }
+
+--[[
+Reusable static instance template returned by
+[`Flux.template`](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template). Call `template(props?,
+slots?)` to clone and hydrate declaratively, `template:clone()` for zero-table cloning paired with `Flux.bind`, or
+`template:Destroy()` to dispose the internal prototype.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
+]]
+export type Template<T = Instance> =
+	((props: Properties<T>?, slots: { [string]: { [string | number]: any } }?) -> T)
+	& {
+		--- @ignore
+		read __fluxTemplate: true,
+		--- @ignore
+		read __fluxInstance: T,
+		--[[
+	Clones the template prototype in a single `Clone()` call and registers scope ownership on the active
+	[scope](https://flux.kohl.gg/guide/concepts/scopes) so subsequent `Flux.bind` calls attach directly to the
+	cloned root.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
+	]]
+		read clone: (self: TemplateSelf<T>) -> T,
+		--[[
+	Destroys the template's internal prototype instance. Existing clones are unaffected.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
+	]]
+		read Destroy: (self: TemplateSelf<T>) -> (),
+	}
 
 return nil

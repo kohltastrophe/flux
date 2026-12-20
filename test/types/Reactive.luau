@@ -526,6 +526,30 @@ const _frozenRespCfg: Flux.ResponsivePartialConfig = table.freeze({
 	viewport = nil,
 })
 
+-- Nested unions flatten recursively through Truthy/NonNil in show, switch, and fallback
+type MaybeTextOrFalse = string | false
+const nestedCond = Flux.signal(nil :: MaybeTextOrFalse?)
+const _nestedShow: Node<string?> = Flux.show(nestedCond, function(v)
+	const _s: string = v()
+	return _s
+end)
+type NestedInner = string | number
+const nestedOpt = Flux.signal(nil :: NestedInner?)
+const _nestedFallback: Node<string | number> = Flux.fallback(nestedOpt, "none")
+type ModePair = "a" | "b"
+const nestedMode = Flux.signal("a" :: ModePair | "c")
+const _nestedSwitch: Node<Frame | TextLabel> = Flux.switch(nestedMode)({
+	a = function(): Frame
+		return Flux.new("Frame")({})
+	end,
+	b = function(): TextLabel
+		return Flux.new("TextLabel")({})
+	end,
+	c = function(): Frame
+		return Flux.new("Frame")({})
+	end,
+})
+
 return {
 	_fastVal,
 	_defaultNode,
@@ -627,4 +651,7 @@ return {
 	_onDeferFalse,
 	_frozenTweenCfg,
 	_frozenRespCfg,
+	_nestedShow,
+	_nestedFallback,
+	_nestedSwitch,
 }

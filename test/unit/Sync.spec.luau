@@ -790,7 +790,7 @@ const syncModelSpec = {
 				srvPlayer = srvPlayer,
 				sync = cSync,
 				inst = cInst,
-				pub = cSync("Public", 0, true),
+				pub = cSync("Public", 0),
 				map = cSync("Map", { a = 0, b = 0 }),
 				priv = cSync("Private", 0),
 				aim = cSync("Aim", 0),
@@ -1094,8 +1094,8 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 	const c2Sync, c2Inst = bindClient(c2Env)
 	const c1Score = c1Sync("Score", 0)
 	const c2Score = c2Sync("Score", 0)
-	const c1Bid = c1Sync("Bid", 0, true)
-	const c2Bid = c2Sync("Bid", 0, true)
+	const c1Bid = c1Sync("Bid", 0)
+	const c2Bid = c2Sync("Bid", 0)
 	const c1Aim = c1Sync("Aim", 0)
 
 	local sendAim = false
@@ -2715,3 +2715,79 @@ test(
 		w.destroy()
 	end
 )
+
+test("sync · flushPlayer avoids unreliable scoped double-send on rollback and validates validators eagerly", function()
+	const w = world(2)
+	const c1, c2 = w.clients[1], w.clients[2]
+
+	-- 1. Unreliable scoped signal with simultaneous rollback + global change sends ONCE reliably (no unreliable duplicate)
+	const scopedUnrel = w.server("ScopedUnrel", 0, function()
+		return false
+	end):unreliable(true)
+	scopedUnrel:of(c2):set(100)
+	w.joinAll()
+	w.settle()
+
+	const logBefore = #w.log
+	-- Same tick: c1 triggers a rejected write (queued in rollbackDirty) AND global value updates (goes to scopedBuf)
+	w.serverInst:receive(c1, (scopedUnrel :: any)._id, 999)
+	scopedUnrel:set(42)
+	w.step()
+
+	local c1RelPairs, c1UnrelPackets = 0, 0
+	for i = logBefore + 1, #w.log do
+		const pkt = w.log[i]
+		if pkt.to == c1 then
+			if pkt.unreliable then
+				c1UnrelPackets += 1
+			else
+				c1RelPairs += math.floor((pkt.n - 1) / 2)
+			end
+		end
+	end
+	expect.eq(c1RelPairs, 1, "c1 receives exactly one reliable rollback pair")
+	expect.eq(c1UnrelPackets, 0, "c1 receives zero duplicate unreliable packets from scopedBuf")
+	w.settle()
+	expect.eq(c1.sync("ScopedUnrel")(), 42, "c1 converges to new global value")
+	expect.eq(c2.sync("ScopedUnrel")(), 100, "c2 retains per-player override")
+
+	-- 2. Eager validator type validation in Sync.signal and SyncSignal:validate
+	expect.throws(function()
+		w.server("BadValidatorStr", 0, "not-a-function" :: any)
+	end, "validator must be a function or nil", "Sync.signal rejects string validator eagerly")
+	expect(w.server.get("BadValidatorStr") == nil, "rejected Sync.signal does not leak signal entry")
+	expect.throws(function()
+		w.server("BadValidatorFalse", 0, false :: any)
+	end, "validator must be a function or nil", "Sync.signal rejects boolean validator eagerly")
+
+	local calls = 0
+	const validSig = w.server("ValidSig", 1, function(_p: any, v: unknown)
+		calls += 1
+		return type(v) == "number"
+	end)
+	expect.throws(function()
+		(validSig :: any):validate(123)
+	end, "validator must be a function or nil", "SyncSignal:validate rejects non-function eagerly")
+	w.settle()
+	w.serverInst:receive(c1, (validSig :: any)._id, 7)
+	w.settle()
+	expect.eq(calls, 1, "existing validator stays intact after rejected :validate() call")
+	expect.eq(validSig:of(c1)(), 7, "existing validator still accepts valid writes")
+	validSig:validate(nil)
+
+	-- 3. Yielding validator rejects write, warns once, and closes yielded runner cleanly
+	const yieldSig = w.server("YieldVal", 5, function()
+		coroutine.yield()
+		return true
+	end)
+	w.settle()
+	const warned = env.warnings(function()
+		w.serverInst:receive(c1, (yieldSig :: any)._id, 99)
+		w.settle()
+	end)
+	expect.eq(#warned, 1, "yielding validator warns once")
+	expect(string.find(warned[1], "yielded", 1, true) ~= nil, "warning explains validator yielded")
+	expect.eq(c1.sync("YieldVal")(), 5, "yielding validator write is rejected and rolled back")
+
+	w.destroy()
+end)

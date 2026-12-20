@@ -191,7 +191,7 @@ test("edit · Flux.changed rejects a node, a non-function value, empty names, or
 	end, "expects a tag name")
 	expectError(function()
 		Flux.ref(123 :: any)
-	end, "expects a writable state node or callback")
+	end, "expects a writable signal node or callback")
 	expectError(function()
 		Flux.edit(label)({ Flux.attr({ [""] = 1 }) })
 	end, "attribute name cannot be empty")
@@ -4716,5 +4716,556 @@ test(
 		s2:Destroy()
 		tagA:Destroy()
 		tagB:Destroy()
+	end
+)
+
+test(
+	"template & mount · static blueprint, Studio prefab, declarative slots, clone + bind, and fast unmount",
+	function()
+		expectError(function()
+			Flux.template(123 :: any)
+		end, "Flux.template expects a class name string or Instance prefab")
+
+		-- Rejects reactive bindings in static blueprint
+		const dynSig = Flux.signal("nope")
+		expectError(function()
+			Flux.template("Frame")({
+				Flux.new("TextLabel")({ Name = "Bad", Text = dynSig }),
+			})
+		end, "blueprint must be static")
+		dynSig:Destroy()
+
+		-- 1. Declarative class blueprint + hydration with rootProps & slotProps
+		const RowTemplate = Flux.template("Frame")({
+			Size = UDim2.new(1, 0, 0, 28),
+			Flux.new("TextLabel")({ Name = "Title", Text = "Default" }),
+			Flux.new("TextButton")({ Name = "Action", Text = "Select" }),
+		})
+
+		const labelGet, setLabel = Flux.createSignal("Row 1")
+		const selected, setSelected = Flux.createSignal(false)
+		local clicks = 0
+
+		const scope1, row1 = Flux.scope(function()
+			return RowTemplate({
+				LayoutOrder = 3,
+				BackgroundColor3 = function()
+					return if selected() then Color3.new(0, 1, 0) else Color3.new(1, 1, 1)
+				end,
+			}, {
+				Title = { Text = labelGet },
+				Action = {
+					Text = function()
+						return if selected() then "Selected" else "Select"
+					end,
+					Activated = function()
+						clicks += 1
+					end,
+				},
+			})
+		end)
+
+		const titleLbl1 = row1:FindFirstChild("Title") :: TextLabel
+		const actionBtn1 = row1:FindFirstChild("Action") :: TextButton
+		expect.eq(row1.LayoutOrder, 3)
+		expect.eq(titleLbl1.Text, "Row 1", "template slot binds createSignal getter")
+		expect.eq(actionBtn1.Text, "Select")
+		expect.eq(row1.BackgroundColor3, Color3.new(1, 1, 1))
+
+		setLabel("Row 1 Edited")
+		setSelected(true)
+		flush()
+		expect.eq(titleLbl1.Text, "Row 1 Edited", "template slot updates on flush")
+		expect.eq(actionBtn1.Text, "Selected")
+		expect.eq(row1.BackgroundColor3, Color3.new(0, 1, 0))
+
+		-- Unknown slot errors cleanly and destroys partial clone
+		expectError(function()
+			RowTemplate(nil, { MissingSlot = { Text = "x" } })
+		end, 'slot "MissingSlot" not found')
+
+		-- Scope destroy disposes bindings and destroys cloned row
+		scope1:Destroy()
+		setLabel("AfterDestroy")
+		flush()
+		expect.eq(titleLbl1.Text, "Row 1 Edited", "template bindings stop after scope destroy")
+
+		-- 2. Zero-table Template:clone() + Flux.bind inside scope
+		const rowTitle, setRowTitle = Flux.createSignal("FastRow")
+		const scope2, row2 = Flux.scope(function()
+			const r = RowTemplate:clone()
+			Flux.bind(r:FindFirstChild("Title") :: TextLabel, "Text", rowTitle)
+			return r
+		end)
+		const titleLbl2 = row2:FindFirstChild("Title") :: TextLabel
+		expect.eq(titleLbl2.Text, "FastRow")
+		setRowTitle("FastRow2")
+		flush()
+		expect.eq(titleLbl2.Text, "FastRow2")
+		scope2:Destroy()
+		setRowTitle("FastRow3")
+		flush()
+		expect.eq(titleLbl2.Text, "FastRow2", "clone + bind detaches cleanly on scope destroy")
+
+		-- 3. Studio prefab Instance overload snapshots prefab cleanly
+		-- Also verify Flux.template built inside a transient scope survives that scope's teardown
+		local scopedTpl: any = nil
+		const transient = Flux.scope(function()
+			scopedTpl = Flux.template("Frame")({
+				Flux.new("TextLabel")({ Name = "Title", Text = "StillAlive" }),
+			})
+		end)
+		transient:Destroy()
+		const survived = scopedTpl(nil, { Title = { Text = "HydratedAfterScope" } })
+		expect.eq((survived:FindFirstChild("Title") :: TextLabel).Text, "HydratedAfterScope")
+		survived:Destroy()
+		scopedTpl:Destroy()
+		const prefab = Instance.new("Frame")
+		prefab.Name = "Card"
+		const header = Instance.new("Frame")
+		header.Name = "Header"
+		header.Parent = prefab
+		const nestedLbl = Instance.new("TextLabel")
+		nestedLbl.Name = "Heading"
+		nestedLbl.Text = "Original"
+		nestedLbl.Parent = header
+
+		const CardTemplate = Flux.template(prefab)
+		nestedLbl.Text = "MutatedPrefab"
+		const cardInst = CardTemplate(nil, {
+			["Header/Heading"] = { Text = "Hydrated" },
+		})
+		expect.eq((cardInst:FindFirstChild("Header") :: Frame):FindFirstChild("Heading").Text, "Hydrated")
+		const rawCard = CardTemplate:clone()
+		expect.eq(
+			(rawCard:FindFirstChild("Header") :: Frame):FindFirstChild("Heading").Text,
+			"Original",
+			"prefab template snapshots prefab so external mutations do not leak"
+		)
+		cardInst:Destroy()
+		rawCard:Destroy()
+		prefab:Destroy()
+		CardTemplate:Destroy()
+		expectError(function()
+			CardTemplate:clone()
+		end, "destroyed Flux.template")
+
+		-- 4. Flux.mount with forValue + borrowed child unmounts owned rows and preserves borrowed child
+		const mountTarget = Instance.new("Folder")
+		const borrowed = Instance.new("Frame")
+		borrowed.Name = "Borrowed"
+		const items, setItems = Flux.createSignal({ { id = 1 }, { id = 2 } })
+		const unmount = Flux.mount(function()
+			return {
+				borrowed,
+				Flux.forValue(items, function(idx, item)
+					const r = RowTemplate:clone()
+					r.Name = `Item_{item.id}`
+					Flux.bind(r, "LayoutOrder", idx)
+					return r
+				end),
+			}
+		end, mountTarget)
+		flush()
+		expect(mountTarget:FindFirstChild("Item_1") ~= nil and mountTarget:FindFirstChild("Item_2") ~= nil)
+		expect(borrowed.Parent == mountTarget)
+		unmount()
+		expect(mountTarget:FindFirstChild("Item_1") == nil and mountTarget:FindFirstChild("Item_2") == nil)
+		expect(borrowed.Parent == nil, "mount unmount unparents borrowed child without destroying it")
+		setItems({ { id = 3 } })
+		flush()
+		expect(mountTarget:FindFirstChild("Item_3") == nil, "unmounted forValue does not remount after unmount")
+
+		borrowed:Destroy()
+		mountTarget:Destroy()
+		RowTemplate:Destroy()
+	end
+)
+
+test("edit · rollbackRefs warns on unexpected failure and suppresses disposed/destroyed errors", function()
+	const destroyedParent = Flux.new("Frame")({})
+	destroyedParent:Destroy()
+
+	-- 1. Ref whose rollback set throws an unexpected error emits a warning while propagating the parent error
+	local calls = 0
+	const flaky = Flux.signal(nil :: Frame?, function(a: Frame?, b: Frame?): boolean
+		calls += 1
+		if calls == 2 then
+			error("unexpected rollback boom", 0)
+		end
+		return a == b
+	end)
+
+	const warned = env.warnings(function()
+		expectError(function()
+			Flux.new("Frame")({
+				Flux.ref(flaky),
+				Parent = destroyedParent,
+			})
+		end, "locked", "invalid parent error still propagates when rollbackRefs fails")
+	end)
+	expect.eq(calls, 2, "flaky ref signal ran both initial set and rollback set")
+	expect.eq(#warned, 1, "unexpected rollbackRefs error emits one warning")
+	expect(
+		string.find(warned[1], "Flux.ref rollback failed", 1, true) ~= nil
+			and string.find(warned[1], "unexpected rollback boom", 1, true) ~= nil,
+		`warning reports rollback failure details: {warned[1]}`
+	)
+	flaky:Destroy()
+
+	-- 2. Ref whose rollback set throws an expected destroyed/disposed error does NOT warn
+	local deadCalls = 0
+	const deadRef = Flux.signal(nil :: Frame?, function(a: Frame?, b: Frame?): boolean
+		deadCalls += 1
+		if deadCalls == 2 then
+			error("target node was destroyed", 0)
+		end
+		return a == b
+	end)
+
+	const quietWarned = env.warnings(function()
+		expectError(function()
+			Flux.new("Frame")({
+				Flux.ref(deadRef),
+				Parent = destroyedParent,
+			})
+		end, "locked", "parent error propagates when ref reports destroyed")
+	end)
+	expect.eq(deadCalls, 2, "dead ref signal ran both initial set and rollback set")
+	expect.eq(#quietWarned, 0, "expected destroyed/disposed rollback error is suppressed silently")
+	deadRef:Destroy()
+
+	-- 3. Flux.clean accepts direct Flux handle expressions (spring, Clock.slot, scope) and tears them down
+	const sp = Flux.spring(0)
+	const sl = Flux.Clock.slot()
+	local innerCleaned = 0
+	const subScope = Flux.scope(function()
+		Flux.cleanup(function()
+			innerCleaned += 1
+		end)
+	end)
+	const holder = Flux.new("Frame")({
+		Flux.clean(sp, sl, subScope),
+	})
+	holder:Destroy()
+	expect.eq(innerCleaned, 1, "Flux.clean disposes Flux handles on instance destroy")
+end)
+
+test(
+	"UICorner · CornerRadius expands only to unset individual corners across new, edit, Find, template, and Defaults",
+	function()
+		const UDim = env.UDim
+		const function px(offset: number): UDim
+			return UDim.new(0, offset)
+		end
+
+		-- 1. Flux.new static, reactive signal, getter (evaluated once), single-target getter, and all-4 override
+		const rSig = Flux.signal(px(12))
+		local getterCalls = 0
+		const rFn = function()
+			getterCalls += 1
+			return rSig()
+		end
+		local skippedCalls = 0
+		const skippedFn = function()
+			skippedCalls += 1
+			return px(99)
+		end
+
+		const s = Flux.scope(function()
+			const cStatic = Flux.new("UICorner")({
+				CornerRadius = px(10),
+				BottomLeftRadius = px(2),
+			})
+			expect.eq(cStatic.TopLeftRadius, px(10), "static new sets TopLeftRadius")
+			expect.eq(cStatic.TopRightRadius, px(10), "static new sets TopRightRadius")
+			expect.eq(cStatic.BottomRightRadius, px(10), "static new sets BottomRightRadius")
+			expect.eq(cStatic.BottomLeftRadius, px(2), "static new preserves BottomLeftRadius")
+
+			const cSig = Flux.new("UICorner")({
+				CornerRadius = rSig,
+				BottomLeftRadius = px(3),
+			})
+			const cFn = Flux.new("UICorner")({
+				CornerRadius = rFn,
+				BottomLeftRadius = px(4),
+			})
+			const cOne = Flux.new("UICorner")({
+				CornerRadius = rSig,
+				TopLeftRadius = px(1),
+				TopRightRadius = px(2),
+				BottomLeftRadius = px(3),
+			})
+			const cAll = Flux.new("UICorner")({
+				CornerRadius = skippedFn,
+				TopLeftRadius = px(1),
+				TopRightRadius = px(2),
+				BottomLeftRadius = px(3),
+				BottomRightRadius = px(4),
+			})
+			flush()
+
+			expect.eq(getterCalls, 1, "multi-corner getter evaluates once on init")
+			expect.eq(skippedCalls, 0, "getter skipped when all 4 corners are explicit")
+			expect.eq(cSig.TopLeftRadius, px(12), "signal new initializes TopLeftRadius")
+			expect.eq(cSig.BottomLeftRadius, px(3), "signal new keeps BottomLeftRadius")
+			expect.eq(cFn.TopRightRadius, px(12), "getter new initializes TopRightRadius")
+			expect.eq(cFn.BottomLeftRadius, px(4), "getter new keeps BottomLeftRadius")
+			expect.eq(cOne.BottomRightRadius, px(12), "single unset corner tracks signal")
+			expect.eq(cOne.TopLeftRadius, px(1), "single-unset preserves TopLeftRadius")
+			expect.eq(cAll.BottomRightRadius, px(4), "all-4 override keeps BottomRightRadius")
+
+			rSig:set(px(20))
+			flush()
+			expect.eq(getterCalls, 2, "multi-corner getter evaluates once per update")
+			expect.eq(cSig.TopLeftRadius, px(20), "signal update writes TopLeftRadius")
+			expect.eq(cSig.TopRightRadius, px(20), "signal update writes TopRightRadius")
+			expect.eq(cSig.BottomRightRadius, px(20), "signal update writes BottomRightRadius")
+			expect.eq(cSig.BottomLeftRadius, px(3), "signal update never overwrites BottomLeftRadius")
+			expect.eq(cFn.TopLeftRadius, px(20), "getter update writes TopLeftRadius")
+			expect.eq(cFn.BottomLeftRadius, px(4), "getter update never overwrites BottomLeftRadius")
+			expect.eq(cOne.BottomRightRadius, px(20), "single unset corner updates")
+			expect.eq(cOne.BottomLeftRadius, px(3), "single-unset keeps BottomLeftRadius")
+
+			-- 2. Nested prop tables in all merge positions
+			const n1 = Flux.new("UICorner")({ { CornerRadius = px(14) }, BottomLeftRadius = px(1) })
+			const n2 = Flux.new("UICorner")({ CornerRadius = px(14), { BottomLeftRadius = px(1) } })
+			const n3 =
+				Flux.new("UICorner")({ { TopLeftRadius = px(5) }, { BottomLeftRadius = px(6) }, CornerRadius = px(14) })
+			expect.eq(n1.TopLeftRadius, px(14), "nested inner CornerRadius applies to unset TL")
+			expect.eq(n1.BottomLeftRadius, px(1), "nested outer BottomLeftRadius wins")
+			expect.eq(n2.TopRightRadius, px(14), "nested outer CornerRadius applies to unset TR")
+			expect.eq(n2.BottomLeftRadius, px(1), "nested inner BottomLeftRadius wins")
+			expect.eq(n3.TopLeftRadius, px(5), "nested leftmost TopLeftRadius preserved")
+			expect.eq(n3.BottomLeftRadius, px(6), "nested inner BottomLeftRadius preserved")
+			expect.eq(n3.TopRightRadius, px(14), "nested outer CornerRadius fills TR")
+			expect.eq(n3.BottomRightRadius, px(14), "nested outer CornerRadius fills BR")
+
+			-- 3. Flux.model reverse-syncs from TopLeftRadius when unset, else first unset corner
+			const m1 = Flux.signal(px(8))
+			const cm1 = Flux.new("UICorner")({ CornerRadius = Flux.model(m1), BottomLeftRadius = px(2) })
+			expect.eq(cm1.TopLeftRadius, px(8), "model writes unset TopLeftRadius")
+			expect.eq(cm1.BottomLeftRadius, px(2), "model keeps BottomLeftRadius")
+			cm1.TopLeftRadius = px(18)
+			settle()
+			flush()
+			expect.eq(m1(), px(18), "model reverse-syncs from TopLeftRadius")
+			expect.eq(cm1.TopRightRadius, px(18), "model propagates to unset TopRightRadius")
+			expect.eq(cm1.BottomLeftRadius, px(2), "model reverse-sync preserves BottomLeftRadius")
+
+			const m2 = Flux.signal(px(9))
+			const cm2 = Flux.new("UICorner")({ CornerRadius = Flux.model(m2), TopLeftRadius = px(1) })
+			cm2.TopRightRadius = px(15)
+			settle()
+			flush()
+			expect.eq(m2(), px(15), "model falls back to first unset corner (TopRightRadius)")
+			expect.eq(cm2.BottomRightRadius, px(15), "model fallback propagates to BottomRightRadius")
+			expect.eq(cm2.TopLeftRadius, px(1), "model fallback keeps TopLeftRadius")
+
+			-- 4. Flux.edit releases prior CornerRadius / individual corner bindings cleanly
+			const prevR = Flux.signal(px(6))
+			const blSig = Flux.signal(px(2))
+			const nextR = Flux.signal(px(10))
+			const edited = Flux.new("UICorner")({})
+			Flux.edit(edited)({ CornerRadius = prevR })
+			flush()
+			Flux.edit(edited)({ CornerRadius = nextR, BottomLeftRadius = blSig })
+			flush()
+			expect.eq(edited.TopLeftRadius, px(10), "edit replaces CornerRadius binding with expanded binding")
+			expect.eq(edited.BottomLeftRadius, px(2), "edit binds BottomLeftRadius")
+			prevR:set(px(30))
+			flush()
+			expect.eq(edited.TopLeftRadius, px(10), "previous CornerRadius binding was released")
+			expect.eq(edited.BottomLeftRadius, px(2), "previous CornerRadius binding cannot clobber BottomLeftRadius")
+
+			Flux.edit(edited)({ CornerRadius = px(4) })
+			flush()
+			expect.eq(edited.CornerRadius, px(4), "direct CornerRadius edit sets CornerRadius")
+			if env.IS_ROBLOX then
+				expect.eq(edited.TopLeftRadius, px(4), "direct CornerRadius edit sets TopLeftRadius")
+				expect.eq(edited.BottomLeftRadius, px(4), "direct CornerRadius edit sets BottomLeftRadius")
+			end
+			const tlAfterReset, blAfterReset = edited.TopLeftRadius, edited.BottomLeftRadius
+			nextR:set(px(25))
+			blSig:set(px(26))
+			flush()
+			expect.eq(
+				edited.TopLeftRadius,
+				tlAfterReset,
+				"direct CornerRadius edit released expanded TopLeftRadius binding"
+			)
+			expect.eq(
+				edited.BottomLeftRadius,
+				blAfterReset,
+				"direct CornerRadius edit released BottomLeftRadius binding"
+			)
+
+			-- 5. Flux.Find selector goes through Flux.edit
+			const host = Flux.new("Frame")({ Flux.new("UICorner")({}) })
+			Flux.edit(host)({
+				Find.ChildClass("UICorner")({
+					CornerRadius = rSig,
+					BottomLeftRadius = px(5),
+				}),
+			})
+			flush()
+			const foundCorner = host:FindFirstChildOfClass("UICorner") :: UICorner
+			expect.eq(foundCorner.TopLeftRadius, px(20), "Find.ChildClass applies expanded CornerRadius")
+			expect.eq(foundCorner.BottomLeftRadius, px(5), "Find.ChildClass keeps BottomLeftRadius")
+
+			-- 6. Flux.template root (asymmetric prototype reset + mixed static/reactive) and child slot
+			const rootTpl = Flux.template("UICorner")({
+				CornerRadius = px(8),
+				BottomLeftRadius = px(0),
+			})
+			const tplReset = rootTpl({ CornerRadius = px(8) })
+			expect.eq(tplReset.CornerRadius, px(8), "template reset writes CornerRadius")
+			if env.IS_ROBLOX then
+				expect.eq(tplReset.TopLeftRadius, px(8), "template reset keeps TopLeftRadius at 8")
+				expect.eq(
+					tplReset.BottomLeftRadius,
+					px(8),
+					"template reset does not skip CornerRadius equal to TopLeftRadius"
+				)
+			end
+
+			const tplMix = rootTpl({ CornerRadius = rSig, BottomLeftRadius = px(2) })
+			flush()
+			expect.eq(tplMix.TopLeftRadius, px(20), "template expanded signal writes TopLeftRadius")
+			expect.eq(tplMix.BottomLeftRadius, px(2), "template expanded signal keeps BottomLeftRadius")
+
+			const frameTpl = Flux.template("Frame")({
+				Flux.new("UICorner")({ Name = "Corner", CornerRadius = px(8) }),
+			})
+			const fInst = frameTpl(nil, {
+				Corner = { CornerRadius = rSig, BottomLeftRadius = px(3) },
+			})
+			flush()
+			const slotCorner = fInst:FindFirstChild("Corner") :: UICorner
+			expect.eq(slotCorner.TopRightRadius, px(20), "template slot expanded signal writes TopRightRadius")
+			expect.eq(slotCorner.BottomLeftRadius, px(3), "template slot keeps BottomLeftRadius")
+			rSig:set(px(16))
+			flush()
+			expect.eq(tplMix.TopRightRadius, px(16), "template root expanded signal updates")
+			expect.eq(tplMix.BottomLeftRadius, px(2), "template root update keeps BottomLeftRadius")
+			expect.eq(slotCorner.TopRightRadius, px(16), "template slot expanded signal updates")
+			expect.eq(slotCorner.BottomLeftRadius, px(3), "template slot update keeps BottomLeftRadius")
+
+			rootTpl:Destroy()
+			frameTpl:Destroy()
+		end)
+
+		-- 7. Custom Flux.Defaults.UICorner.CornerRadius respects explicit and default individual corners
+		const prevDefault = Flux.Defaults.UICorner
+		const okDef, errDef = pcall(function()
+			Flux.Defaults.UICorner = { CornerRadius = px(12) }
+			const d1 = Flux.new("UICorner")({ BottomLeftRadius = px(0) })
+			expect.eq(d1.TopLeftRadius, px(12), "default CornerRadius applies to unset TopLeftRadius")
+			expect.eq(d1.TopRightRadius, px(12), "default CornerRadius applies to unset TopRightRadius")
+			expect.eq(d1.BottomRightRadius, px(12), "default CornerRadius applies to unset BottomRightRadius")
+			expect.eq(d1.BottomLeftRadius, px(0), "default CornerRadius preserves explicit BottomLeftRadius")
+
+			const dNested = Flux.new("UICorner")({ { BottomLeftRadius = px(0) } })
+			expect.eq(dNested.TopLeftRadius, px(12), "default CornerRadius applies with nested BottomLeftRadius")
+			expect.eq(dNested.BottomLeftRadius, px(0), "default CornerRadius preserves nested BottomLeftRadius")
+
+			Flux.Defaults.UICorner = { CornerRadius = px(12), TopLeftRadius = px(4) }
+			const dBoth = Flux.new("UICorner")({})
+			expect.eq(dBoth.TopLeftRadius, px(4), "default CornerRadius preserves default TopLeftRadius")
+			expect.eq(dBoth.TopRightRadius, px(12), "default CornerRadius fills default TopRightRadius")
+		end)
+		Flux.Defaults.UICorner = prevDefault
+		s:Destroy()
+		if not okDef then
+			error(errDef, 0)
+		end
+
+		-- 8. In headless mode, simulate Roblox's exact UICorner.CornerRadius coupling (writes all 4, reads TopLeftRadius)
+		if not env.IS_ROBLOX then
+			const Compat = require("../../src/Compat") :: any
+			const origInst = Compat.Instance
+			const function makeCoupledCorner()
+				const backing = origInst.new("UICorner")
+				return setmetatable({}, {
+					__type = "Instance",
+					__index = function(_self: any, key: any)
+						if key == "CornerRadius" then
+							return backing.TopLeftRadius
+						elseif key == "Clone" then
+							return function(_s: any)
+								const copy = makeCoupledCorner()
+								copy.TopLeftRadius = backing.TopLeftRadius
+								copy.TopRightRadius = backing.TopRightRadius
+								copy.BottomLeftRadius = backing.BottomLeftRadius
+								copy.BottomRightRadius = backing.BottomRightRadius
+								return copy
+							end
+						elseif key == "Destroy" then
+							return function(_s: any)
+								backing:Destroy()
+							end
+						elseif key == "IsA" then
+							return function(_s: any, cls: string)
+								return backing:IsA(cls)
+							end
+						end
+						return backing[key]
+					end,
+					__newindex = function(_self: any, key: any, val: any)
+						if key == "CornerRadius" then
+							backing.TopLeftRadius = val
+							backing.TopRightRadius = val
+							backing.BottomLeftRadius = val
+							backing.BottomRightRadius = val
+							return
+						end
+						backing[key] = val
+					end,
+				})
+			end
+			Compat.Instance = {
+				new = function(cls: string)
+					if cls == "UICorner" then
+						return makeCoupledCorner()
+					end
+					return origInst.new(cls)
+				end,
+			}
+			const okSim, errSim = pcall(function()
+				const sc = Flux.scope(function()
+					const cr = Flux.signal(px(10))
+					const c = Flux.new("UICorner")({
+						CornerRadius = cr,
+						BottomLeftRadius = px(2),
+					})
+					flush()
+					expect.eq(c.TopLeftRadius, px(10), "coupled new sets TL")
+					expect.eq(c.BottomLeftRadius, px(2), "coupled new preserves BL")
+					cr:set(px(18))
+					flush()
+					expect.eq(c.TopRightRadius, px(18), "coupled reactive update sets TR")
+					expect.eq(c.BottomLeftRadius, px(2), "coupled reactive update preserves BL")
+
+					Flux.edit(c)({ CornerRadius = px(4) })
+					flush()
+					expect.eq(c.TopLeftRadius, px(4), "coupled direct edit resets TL")
+					expect.eq(c.BottomLeftRadius, px(4), "coupled direct edit resets BL")
+					cr:set(px(30))
+					flush()
+					expect.eq(c.TopLeftRadius, px(4), "coupled direct edit released old expanded binding")
+
+					const tpl = Flux.template("UICorner")({ CornerRadius = px(8), BottomLeftRadius = px(0) })
+					const reset = tpl({ CornerRadius = px(8) })
+					expect.eq(reset.TopLeftRadius, px(8), "coupled template reset keeps TL=8")
+					expect.eq(reset.BottomLeftRadius, px(8), "coupled template reset overwrites BL=0 to 8")
+					tpl:Destroy()
+				end)
+				sc:Destroy()
+			end)
+			Compat.Instance = origInst
+			if not okSim then
+				error(errSim, 0)
+			end
+		end
 	end
 )

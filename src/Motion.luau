@@ -20,9 +20,17 @@ const ClockModule, ColorModule, Compat, Flags, Graph, Responsive =
 const Enum, typeof, warn = Compat.Enum, Compat.typeof, Compat.warn
 const rgbToOklab, Oklab_toRGB, isHDRColor3 =
 	ColorModule._internal.rgbToOklab, ColorModule._internal.Oklab_toRGB, ColorModule._internal.isHDRColor3
-const clock, effect, isTracking, raw, read, untrack, gi =
-	ClockModule.Clock.now, Graph.effect, Graph.isTracking, Graph.raw, Graph.read, Graph.untrack, Graph._internal
-const isolate, isDynamic, graphRegister, SignalMT: any = gi.isolate, gi.isDynamic, gi.register, gi.SignalMT
+const clock, effect, isNode, isTracking, raw, read, untrack, gi =
+	ClockModule.Clock.now,
+	Graph.effect,
+	Graph.isNode,
+	Graph.isTracking,
+	Graph.raw,
+	Graph.read,
+	Graph.untrack,
+	Graph._internal
+const isolate, isDynamic, resolveGetter, graphRegister, SignalMT: any =
+	gi.isolate, gi.isDynamic, gi.resolveGetter, gi.register, gi.SignalMT
 const setNode = gi.rawSet
 
 --- @ignore
@@ -1337,9 +1345,14 @@ const function createMotion(target: any, spec: PendingSpec): any
 		Graph.cleanup(stateNode)
 	end
 	if isDynamic(target) then
+		const targetIsSingle = isNode(target)
+			or (type(target) == "function" and select(2, resolveGetter(target)) == true)
 		local seenFirst = false
+		local prevGoal: any = nil
 		attachEffect(stateNode, function()
 			const goal: any, m = read(target), NodeToMotion[stateNode]
+			const forcedSame = seenFirst and targetIsSingle and goal == prevGoal
+			prevGoal = goal
 			if m == nil then
 				const skip = not seenFirst and goal == nil
 				seenFirst = true
@@ -1352,7 +1365,7 @@ const function createMotion(target: any, spec: PendingSpec): any
 				if goal == m.lastGoal then
 					return
 				end
-			elseif spec.kind == TYPE_TWEEN and goal == m.lastGoal then
+			elseif spec.kind == TYPE_TWEEN and goal == m.lastGoal and not forcedSame then
 				return
 			end
 			if typeof(goal) == m.typeString then

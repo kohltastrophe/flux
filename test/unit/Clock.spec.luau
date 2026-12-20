@@ -1817,3 +1817,41 @@ test("clock · Clock.step clears frameScratch on subscriber error and Clock.rese
 		Clock.reset()
 	end)
 end)
+
+test("clock · Clock.slot validates callbacks eagerly before cancelling pending timers", function()
+	manual(function()
+		const slot = Clock.slot()
+		local fired = 0
+		slot:delay(1, function()
+			fired += 1
+		end)
+		expect(slot:active(), "initial delay is active")
+
+		-- Dot-syntax misuse throws eagerly with colon hint without cancelling pending timer
+		fails(function()
+			(slot.defer :: any)(function()
+				fired += 100
+			end)
+		end, "Clock.slot: callback must be a function", "dot-syntax slot.defer throws eagerly")
+		expect(slot:active(), "failed slot.defer preserves existing pending timer")
+
+		fails(function()
+			(slot.delay :: any)(0.5, function()
+				fired += 100
+			end)
+		end, "Clock.slot: callback must be a function", "dot-syntax slot.delay throws eagerly")
+		expect(slot:active(), "failed slot.delay preserves existing pending timer")
+
+		fails(function()
+			slot:defer("not-a-fn" :: any)
+		end, "Clock.slot: callback must be a function", "non-function callback to slot:defer throws eagerly")
+		fails(function()
+			slot:delay(0.5, 42 :: any)
+		end, "Clock.slot: callback must be a function", "non-function callback to slot:delay throws eagerly")
+		expect(slot:active(), "failed non-function calls still preserve existing pending timer")
+
+		Clock.step(1)
+		eq(fired, 1, "original pending delay still fires after rejected calls")
+		slot:Destroy()
+	end)
+end)

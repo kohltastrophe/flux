@@ -217,5 +217,8 @@ Flux.store(badCtx) -- expect-error: Flux.store rejects Flux Context handle
 Flux.store(clockSlot) -- expect-error: Flux.store rejects ClockSlot handle
 Flux.store(table.freeze({ a = 1 })) -- expect-error: Flux.store rejects frozen tables
 Flux.store(setmetatable({ a = 1 }, {})) -- expect-error: Flux.store rejects metatabled tables
+type NestedStoreUnion = { hp: number } | Flux.Scope | { mp: number }
+const nestedStoreVal: NestedStoreUnion = { hp = 100 }
+Flux.store(nestedStoreVal) -- expect-error: Flux.store rejects nested unions containing Flux.Scope
 
 return nil

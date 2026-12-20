@@ -7,11 +7,9 @@ import argparse
 import json
 import os
 import pathlib
-import re
 import statistics
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -62,6 +60,16 @@ coins:set(1)
 const _updated: Flux.SyncSignal<number> = coins:update(increment)
 const _okChanged = Flux.changed("Text", function(_v: string) end)
 const _okStore = Flux.store({ hp = 100 })
+const _okFromSig = Flux.fromSignal(box.FocusLost)
+const _okPortal = Flux.portal(box, Flux.new("Frame")({}))
+const _ownSchema = Flux.own({ label = Flux.prop("Hi") })
+const _okSplitOwn, _okSplitRest = Flux.splitOwn({ label = "Ok" } :: Flux.Props<"Frame", typeof(_ownSchema)>, _ownSchema)
+const _okForKey = Flux.forKey(
+	Flux.signal({ { id = 1 } }),
+	function(r) return r.id end,
+	function(_i, v) return v().id end
+)
+const _okOn = Flux.on(_sig, function(v: number) return v end)
 const makeButton = Flux.new("TextButton")
 const _first: TextButton = makeButton({ Text = "First" })
 const _second: TextButton = makeButton({ Text = "Second" })
@@ -127,9 +135,9 @@ const _audioEdit = Flux.edit(echo) {{
 
 
 class LspClient:
-	def __init__(self) -> None:
+	def __init__(self, extra_args: list[str] | None = None) -> None:
 		self.proc = subprocess.Popen(
-			["luau-lsp", "lsp", f"--definitions={DEFS}", "--flag:LuauSolverV2=true"],
+			["luau-lsp", "lsp", f"--definitions={DEFS}", "--flag:LuauSolverV2=true", *(extra_args or [])],
 			stdin=subprocess.PIPE,
 			stdout=subprocess.PIPE,
 			cwd=ROOT,
@@ -280,10 +288,10 @@ def run_bench(runs: int, reuse: bool = False) -> int:
 
 
 def main() -> int:
-	parser = argparse.ArgumentParser(description="Flux luau-lsp autocomplete, hover, and latency check.")
+	parser = argparse.ArgumentParser(description="Flux luau-lsp autocomplete, hover, solver-complexity, and latency check.")
 	parser.add_argument("--bench", action="store_true", help="Run repeatable keystroke latency benchmarks")
 	parser.add_argument("--reuse", action="store_true", help="Benchmark reused constructors with --bench")
-	parser.add_argument("--runs", type=int, default=5, help="Keystroke samples per benchmark tier (default: 5)")
+	parser.add_argument("--runs", type=int, default=5, help="Keystroke samples per benchmark tier (1-7, default: 5)")
 	args = parser.parse_args()
 	if args.bench:
 		return run_bench(args.runs, args.reuse)
@@ -516,6 +524,36 @@ def main() -> int:
 				("store", "PlainTable"),
 				("Namespace.",),
 			),
+			(
+				"Flux.fromSignal",
+				"_okFromSig = Flux.",
+				("SignalPayload<", "read Connect:"),
+				("Namespace.",),
+			),
+			(
+				"Flux.portal",
+				"_okPortal = Flux.",
+				("function Flux.portal", "Portal", "Creates a portal"),
+				("Namespace.",),
+			),
+			(
+				"Flux.splitOwn",
+				"_okSplitOwn, _okSplitRest = Flux.",
+				("function Flux.splitOwn", "Pick<", "Omit<"),
+				("pickWhere", "Namespace."),
+			),
+			(
+				"Flux.forKey",
+				"_okForKey = Flux.",
+				("function Flux.forKey", "keyOf", "mapFn"),
+				("Namespace.",),
+			),
+			(
+				"Flux.on",
+				"_okOn = Flux.",
+				("OnInput<", "prevInput", "defer"),
+				("Namespace.",),
+			),
 		]:
 			ln, col = pos_after(needle)
 			hover_resp = client.request(
@@ -536,7 +574,7 @@ def main() -> int:
 			if missing_terms:
 				failures.append(f"{hover_label} hover missing {missing_terms}: {hover_txt[:200]}")
 
-		# 6. Pull diagnostics on the valid probe lines (before _acNew) — zero complexity errors or type errors!
+		# 6. Pull diagnostics on the valid probe lines (before _acNew): zero complexity or type errors.
 		ac_start_line = pos_after("_acNew =")[0]
 		probe_diags = pull_diagnostics(client, uri)
 		valid_diags = [
@@ -639,13 +677,14 @@ const _badRead: string = memo()
 
 	# 8. Roblox production FFlag parity (LuauSubtypingMissingPropertiesAsNil=false, matching Studio & Zed/VS Code)
 	clean_probes = sorted(str(p) for p in (ROOT / "test/types").glob("*.luau") if not p.name.startswith("_"))
+	prod_targets = ["src", "packages/primitives/src", "packages/inspect/src", *clean_probes]
 	prod_cmd = [
 		"luau-lsp",
 		"analyze",
 		f"--definitions={DEFS}",
 		"--flag:LuauSolverV2=true",
 		"--flag:LuauSubtypingMissingPropertiesAsNil=false",
-		*clean_probes,
+		*prod_targets,
 	]
 	prod = subprocess.run(prod_cmd, cwd=ROOT, capture_output=True, text=True)
 	prod_errs = [ln for ln in (prod.stdout + "\n" + prod.stderr).splitlines() if "TypeError:" in ln]
@@ -655,43 +694,50 @@ const _badRead: string = memo()
 		if not prod_errs:
 			failures.append(f"Roblox-prod FFlag probe exited with code {prod.returncode}")
 	else:
-		print(f"Roblox-prod FFlag parity: {len(clean_probes)} clean probes ok")
+		print(f"Roblox-prod FFlag parity: src + packages + {len(clean_probes)} clean probes ok")
 
-	# 8b. Roblox-prod FFlag write rejection for omitted read-only & CoreScript-only properties in Flux.new / Flux.edit
-	with tempfile.NamedTemporaryFile(dir=ROOT / "test/types", prefix="_lsp_ux_", suffix=".luau", delete=False) as probe:
-		ro_probe = pathlib.Path(probe.name)
+	# 8b. Roblox-prod FFlag write rejection for omitted read-only, CoreScript-only, & unknown props in Flux.new / Flux.edit / Flux.Props
+	ro_code = (
+		"--!strict\n"
+		'const Flux = require("../../src")\n'
+		'const box = Instance.new("TextBox")\n'
+		'const _f = Flux.new("Frame")({ AbsolutePosition = Vector2.new(1, 2) })\n'
+		"const _e = Flux.edit(box)({ TextBounds = Vector2.zero })\n"
+		'const _w = Flux.new("WeldConstraint")({ Active = true })\n'
+		'const function _Btn(_p: Flux.Props<"TextButton", { label: string }>) end\n'
+		'_Btn({ label = "Save", nonexistent = 1 })\n'
+		'_Btn({ label = "Save", __EVENT = { Text = 123 } })\n'
+	)
+	prod_client = LspClient(["--flag:LuauSubtypingMissingPropertiesAsNil=false"])
 	try:
-		ro_probe.write_text(
-			"--!strict\n"
-			'const Flux = require("../../src")\n'
-			'const box = Instance.new("TextBox")\n'
-			'const _f = Flux.new("Frame")({ AbsolutePosition = Vector2.new(1, 2) })\n'
-			"const _e = Flux.edit(box)({ TextBounds = Vector2.zero })\n"
-			'const _w = Flux.new("WeldConstraint")({ Active = true })\n',
-			encoding="utf-8",
+		prod_client.request(
+			"initialize",
+			{
+				"processId": os.getpid(),
+				"rootUri": ROOT.as_uri(),
+				"capabilities": {},
+				"initializationOptions": {"fflags": {"enableNewSolver": True}},
+			},
 		)
-		ro_res = subprocess.run(
-			[
-				"luau-lsp",
-				"analyze",
-				f"--definitions={DEFS}",
-				"--flag:LuauSolverV2=true",
-				"--flag:LuauSubtypingMissingPropertiesAsNil=false",
-				str(ro_probe),
-			],
-			cwd=ROOT,
-			capture_output=True,
-			text=True,
+		prod_client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+		ro_uri = (ROOT / "test/types/_lsp_ux_ro_virtual.luau").as_uri()
+		prod_client.send(
+			{
+				"jsonrpc": "2.0",
+				"method": "textDocument/didOpen",
+				"params": {"textDocument": {"uri": ro_uri, "languageId": "luau", "version": 1, "text": ro_code}},
+			}
 		)
-		ro_errs = [ln for ln in (ro_res.stdout + "\n" + ro_res.stderr).splitlines() if "TypeError:" in ln]
-		ro_location = re.compile(re.escape(ro_probe.name) + r"\((\d+),")
-		ro_lines = {int(m.group(1)) for ln in ro_errs if (m := ro_location.search(ln))}
-		if ro_lines != {4, 5, 6}:
-			failures.append(f"Roblox-prod read-only write check expected errors on lines {{4, 5, 6}}, got {sorted(ro_lines)}")
+		ro_diags = pull_diagnostics(prod_client, ro_uri)
+		ro_lines = {d["range"]["start"]["line"] + 1 for d in ro_diags if d.get("severity") == 1}
+		if ro_lines != {4, 5, 6, 8, 9}:
+			failures.append(
+				f"Roblox-prod read-only/unknown prop check expected errors on lines {{4, 5, 6, 8, 9}}, got {sorted(ro_lines)}"
+			)
 		else:
-			print("Roblox-prod read-only write errors: 3/3 ok")
+			print("Roblox-prod read-only/unknown prop errors: 5/5 ok")
 	finally:
-		ro_probe.unlink(missing_ok=True)
+		prod_client.close()
 
 	if failures:
 		for f in failures:

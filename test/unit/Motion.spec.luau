@@ -3711,3 +3711,61 @@ test(
 		expect(Color.readable(black) == white, "readable on black picks white")
 	end
 )
+
+test(
+	"motion · reversing tween resets lastGoal on completion and reduced-motion snap so peak retrigger replays",
+	function()
+		-- 1. Normal reversing tween completion resets lastGoal so force-retrigger to peak goal replays
+		const goal = Flux.signal(0)
+		const tw = Flux.tween(goal, { Time = 0.2, EasingStyle = "Linear", Reverses = true })
+		goal:set(10)
+		flush()
+		advance(0.1)
+		near(tw:peek(), 5, 1e-3, "first run reaches midpoint forward")
+		advance(0.1)
+		near(tw:peek(), 10, 1e-3, "first run reaches peak")
+		advance(0.25)
+		near(tw:peek(), 0, 1e-4, "first run reverses back to start and completes")
+
+		-- Retriggering the same peak goal with force = true replays cleanly
+		goal:set(10, true)
+		flush()
+		advance(0.1)
+		near(tw:peek(), 5, 1e-3, "retriggered reversing tween replays forward after completion")
+		advance(0.1)
+		near(tw:peek(), 10, 1e-3, "retriggered reversing tween reaches peak again")
+		advance(0.25)
+		near(tw:peek(), 0, 1e-4, "retriggered reversing tween reverses back to 0")
+
+		-- Setting goal back to start value after completion does not start a spurious 0->0 tween
+		goal:set(0)
+		flush()
+		expect(not Motion.Engine.isActive(Motion.NodeToMotion[tw]), "setting goal back to start stays idle")
+		near(tw:peek(), 0, 1e-4, "value remains 0")
+
+		tw:Destroy()
+		goal:Destroy()
+
+		-- 2. Reduced-motion snap of a reversing tween also clears lastGoal so disabling reduced motion replays cleanly
+		const rmGoal = Flux.signal(0)
+		const infoSig =
+			Flux.signal({ Time = 0.2, EasingStyle = "Linear", Reverses = true, reducedMotion = true } :: any)
+		const rmTw = Flux.tween(rmGoal, infoSig)
+		rmGoal:set(10)
+		flush()
+		near(rmTw:peek(), 0, 1e-4, "reduced-motion reversing tween snaps to start")
+
+		infoSig:set({ Time = 0.2, EasingStyle = "Linear", Reverses = true, reducedMotion = false })
+		flush()
+		rmGoal:set(10, true)
+		flush()
+		advance(0.1)
+		near(rmTw:peek(), 5, 1e-3, "force-retrigger replays after reduced-motion reversing snap")
+		advance(0.35)
+		near(rmTw:peek(), 0, 1e-4, "retriggered tween completes back to 0")
+
+		rmTw:Destroy()
+		infoSig:Destroy()
+		rmGoal:Destroy()
+	end
+)

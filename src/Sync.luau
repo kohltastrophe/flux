@@ -388,6 +388,9 @@ function PlayerMT.Destroy(self: Synced)
 	end
 end
 function SyncMT.validate(self: Synced, fn: Validator<any>?, scope: SyncWriteScope?): any
+	if fn ~= nil and type(fn) ~= "function" then
+		error(`Flux.Sync: validator must be a function or nil, got {compatTypeof(fn)}`, 2)
+	end
 	self._validator, self._writeScope = fn, checkWriteScope(scope, 3) or "player"
 	return self
 end
@@ -436,6 +439,8 @@ const function signal(
 		error(`Flux.Sync: key must be a string, got {compatTypeof(key)}`, 3)
 	elseif isReservedKey(key) then
 		error(`Flux.Sync: "{key}" is a reserved namespace key`, 3)
+	elseif validate ~= nil and type(validate) ~= "function" then
+		error(`Flux.Sync: validator must be a function or nil, got {compatTypeof(validate)}`, 3)
 	end
 	const checkedScope = checkWriteScope(scope, 4)
 	local entry = sync.signals[key]
@@ -535,8 +540,8 @@ const function runValidator(
 		unpackResume(coroutine.resume(thread :: thread, validator, player, value))
 	sync.validating, sync.validatingPlayer = nil, nil
 	if yielded then
-		pcall(compatTask.cancel, thread :: thread)
-		if coroutine.status(thread :: thread) == "suspended" then
+		const okCancel = pcall(compatTask.cancel, thread :: thread)
+		if not okCancel or coroutine.status(thread :: thread) == "suspended" then
 			coroutine.close(thread :: thread)
 		end
 		if not entry._yieldWarned then
@@ -844,7 +849,6 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 				dirty[entry] = nil
 			end
 		end
-		table.clear(rollback)
 	end
 	if hasDirty and dirty ~= nil then
 		for entry in dirty do
@@ -853,9 +857,16 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 	end
 	for i = 1, sn do
 		const entry = scopedBuf[i]
-		if (entry._own == nil or entry._own[player] == nil) and not (dirty ~= nil and dirty[entry]) then
+		if
+			(entry._own == nil or entry._own[player] == nil)
+			and not (dirty ~= nil and dirty[entry])
+			and not (hasRollback and rollback ~= nil and rollback[entry])
+		then
 			rn, un = pushEntry(rn, un, entry, nodeValue(entry))
 		end
+	end
+	if hasRollback and rollback ~= nil then
+		table.clear(rollback)
 	end
 	if hasDirty and dirty ~= nil then
 		table.clear(dirty)

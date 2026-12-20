@@ -23,6 +23,311 @@ const new = Flux
 const flush = Flux.flush
 const untrack = Flux.untrack
 
+test("drainEffects · fast loop hands off to drainEffectsSlow when disposeChildren sets checkHeap", function()
+	-- Runs at file start while hasFastBinds / hasEffContext / checkHeap are false (exercising the fast drain loop).
+	-- 1. Effect stays alive after disposeChildren mutates a signal dirtying a computed at E_SRC1.
+	const s = Flux.signal(1)
+	const trigger = Flux.signal(0)
+	const c = Flux.computed(function()
+		return s() * 10
+	end)
+	const seen: { number } = {}
+	const e1 = Flux.effect(function()
+		const v = c()
+		const t = trigger()
+		seen[#seen + 1] = v
+		Flux.cleanup(function()
+			if t == 0 and trigger:peek() == 1 then
+				s:set(2)
+			end
+		end)
+	end)
+	flush()
+	expect.eq(#seen, 1)
+	expect.eq(seen[1], 10)
+
+	trigger:set(1)
+	flush()
+	expect.eq(seen[2], 20, "e1 must pull fresh computed c via drainEffectsSlow instead of stale orderedReader")
+	expect.eq(seen[#seen], 20)
+
+	-- 2. Effect self-disposes inside disposeChildren while setting checkHeap with heapMin == INF; sibling e2 follows.
+	const gate = Flux.signal(0)
+	const s2 = Flux.signal(1)
+	const c2 = Flux.computed(function()
+		return s2() * 100
+	end)
+	local s2Keep = 0
+	const defSrc = Flux.signal(1)
+	local defChild: any = nil
+	local defRuns = 0
+	const defParent = Flux.computed(function()
+		const v = defSrc()
+		if v == 1 then
+			return defChild()
+		end
+		return v
+	end)
+	defChild = Flux.computed(function()
+		defRuns += 1
+		return defSrc() * 3
+	end)
+	local defParentVal = 0
+	const defEff = Flux.effect(function()
+		defParentVal = defParent()
+	end)
+	flush()
+	expect.eq(defParentVal, 3)
+
+	local eSelf: any = nil
+	local e2Seen = 0
+	eSelf = Flux.effect(function()
+		const g = gate()
+		Flux.cleanup(function()
+			if g == 0 and gate:peek() == 1 then
+				-- Dispose eSelf and push defParent/defChild through deferred/heap transitions while e2 is queued.
+				eSelf:Destroy()
+				s2:set(2)
+			end
+		end)
+	end)
+	const e2 = Flux.effect(function()
+		const v = c2()
+		const _ = gate()
+		e2Seen = v
+		s2Keep += 1
+	end)
+	flush()
+	expect.eq(e2Seen, 100)
+
+	gate:set(1)
+	flush()
+	expect.eq(e2Seen, 200, "e2 must not read stale c2 after eSelf disposed itself and set checkHeap")
+
+	-- 3. Self-dispose with checkHeap = true while heapMin stays INF (via disposing a queued child computed):
+	const gate3 = Flux.signal(0)
+	const sig3 = Flux.signal(5)
+	const comp3 = Flux.computed(function()
+		return sig3() + 1
+	end)
+	local e3a: any = nil
+	local e3bSeen = 0
+	e3a = Flux.effect(function()
+		const g = gate3()
+		Flux.cleanup(function()
+			if g == 0 and gate3:peek() == 1 then
+				e3a:Destroy()
+				-- Deferring a live computed sets checkHeap = true while keeping heapMin == INF after pull/defer.
+				defSrc:set(2)
+			end
+		end)
+	end)
+	const e3b = Flux.effect(function()
+		const v = comp3()
+		const _ = gate3()
+		e3bSeen = v
+	end)
+	flush()
+	expect.eq(e3bSeen, 6)
+
+	gate3:set(1)
+	flush()
+	expect.eq(e3bSeen, 6)
+	expect.eq(defParentVal, 2)
+
+	e1:Destroy()
+	e2:Destroy()
+	e3b:Destroy()
+	defEff:Destroy()
+	defParent:Destroy()
+	defChild:Destroy()
+	c:Destroy()
+	c2:Destroy()
+	comp3:Destroy()
+	s:Destroy()
+	s2:Destroy()
+	sig3:Destroy()
+	trigger:Destroy()
+	gate:Destroy()
+	gate3:Destroy()
+	defSrc:Destroy()
+	flush()
+end)
+
+test("safe · avoids global hasDestroys/slowPost and lazily guards reset and effect errors after destroy", function()
+	-- Runs at file start while hasDestroys / slowPost are false.
+	local shouldThrow = false
+	local capturedReset: (() -> ())? = nil
+	const src = Flux.signal(1)
+	const boundary = Flux.safe(function()
+		const v = src()
+		if shouldThrow then
+			error("safe fail")
+		end
+		return v * 2
+	end, function(_err: unknown, reset: () -> ())
+		capturedReset = reset
+		return -1
+	end)
+	local observed = 0
+	const eff = Flux.effect(function()
+		observed = boundary()
+	end)
+	flush()
+	expect.eq(observed, 2)
+	-- Safe must not attach an onDestroy callback table onto the computed node.
+	const rawBoundary: any = rawget(boundary :: any, 1)
+	expect.eq(rawBoundary.destroys, nil, "Flux.safe must not register onDestroy on its computed node")
+
+	shouldThrow = true
+	src:set(2)
+	flush()
+	expect.eq(observed, -1)
+	expect(capturedReset ~= nil, "fallback should receive reset")
+
+	-- Verify reset() works while alive.
+	shouldThrow = false
+	if capturedReset ~= nil then
+		capturedReset()
+	end
+	flush()
+	expect.eq(observed, 4)
+
+	-- Re-enter fallback so capturedReset is fresh, then destroy boundary and ensure reset() is a silent no-op.
+	shouldThrow = true
+	src:set(3)
+	flush()
+	expect.eq(observed, -1)
+	boundary:Destroy()
+	eff:Destroy()
+	flush()
+	shouldThrow = false
+	if capturedReset ~= nil then
+		capturedReset()
+	end
+	flush()
+	expect.eq(observed, -1, "reset() after destroy must be a no-op")
+
+	-- Effect running under a captured Flux.safe owner context after boundary destroy must not be swallowed by onEffectError.
+	local savedOwner: any = nil
+	const boundary2 = Flux.safe(function()
+		savedOwner = Flux.getOwner()
+		return 1
+	end, -2)
+	const keep2 = Flux.effect(function()
+		const _ = boundary2()
+	end)
+	flush()
+	expect.eq(rawget(boundary2 :: any, 1).destroys, nil, "second Flux.safe also avoids onDestroy")
+	expect(savedOwner ~= nil, "captured safe owner handle")
+	boundary2:Destroy()
+	keep2:Destroy()
+	flush()
+	const warnings = env.warnings(function()
+		Flux.withOwner(savedOwner, function()
+			Flux.effect(function()
+				error("after destroy boom")
+			end)
+			flush()
+		end)
+	end)
+	expect(#warnings > 0, "effect error after Flux.safe destroy must not be swallowed by dead onEffectError")
+	expect(
+		string.find(warnings[1], "after destroy boom", 1, true) ~= nil,
+		"uncaught warning should include effect error"
+	)
+	src:Destroy()
+	flush()
+end)
+
+test(
+	"prune & disposeChildList · firePrune respects pruneDefer across disposeChildren and checks NEXT without stale hasHeap",
+	function()
+		-- 1. weak.firePrune must defer until disposeChildren finishes tearing down all sibling children and cleanups.
+		const order: { string } = {}
+		const pSig = Flux.signal(1)
+		const trig = Flux.signal(0)
+		const s = Flux.signal(1)
+		const c = Flux.computed(function()
+			return s() * 2
+		end)
+		local cSeen = 0
+		const cEff = Flux.effect(function()
+			cSeen = c()
+		end)
+		flush()
+		expect.eq(cSeen, 2)
+
+		local parentEff: any = nil
+		parentEff = Flux.effect(function()
+			const t = trig()
+			if t == 0 then
+				Flux.cleanup(function()
+					order[#order + 1] = "parentCleanup"
+				end)
+				Flux.effect(function()
+					const _ = pSig()
+				end)
+			end
+		end)
+		flush()
+		Graph._internal.pruneRawSignal(rawget(pSig :: any, 1), function()
+			order[#order + 1] = "prune"
+			s:set(2)
+		end, nil)
+
+		trig:set(1)
+		flush()
+		expect.eq(#order, 2, "both parentCleanup and prune should fire")
+		expect.eq(order[1], "parentCleanup", "prune must be deferred until disposeChildren finishes cleanups")
+		expect.eq(order[2], "prune")
+		expect.eq(cSeen, 2, "prune ran after flush drain ended, queueing s:set(2) for the next flush")
+		flush()
+		expect.eq(cSeen, 4)
+
+		-- 2. Scope disposeChildList fast path with prune firing s:set() and sibling computed on heap never crashes.
+		const pSig2 = Flux.signal(1)
+		const s2 = Flux.signal(10)
+		const order2: { string } = {}
+		const sc = Flux.scope(function()
+			Flux.cleanup(function()
+				order2[#order2 + 1] = "scopeCleanup"
+			end)
+			const c1 = Flux.computed(function()
+				return s2() * 3
+			end)
+			Flux.effect(function()
+				const _ = c1()
+			end)
+			Flux.effect(function()
+				const _ = pSig2()
+			end)
+		end)
+		flush()
+		Graph._internal.pruneRawSignal(rawget(pSig2 :: any, 1), function()
+			order2[#order2 + 1] = "scopePrune"
+			s2:set(20)
+		end, nil)
+		-- Queue c1 on heap, then destroy scope while heap is non-empty and prune is deferred.
+		s2:set(15)
+		sc:Destroy()
+		flush()
+		expect.eq(#order2, 2)
+		expect.eq(order2[1], "scopeCleanup", "scope prune must run after scope cleanup finishes")
+		expect.eq(order2[2], "scopePrune")
+
+		parentEff:Destroy()
+		cEff:Destroy()
+		c:Destroy()
+		pSig:Destroy()
+		pSig2:Destroy()
+		trig:Destroy()
+		s:Destroy()
+		s2:Destroy()
+		flush()
+	end
+)
+
 test("scope · disposeChildList fast path (clean & flagged) and detachChild compaction", function()
 	-- 1. Clean-flags disposeChildList fast path (hasHooks=false, hasDestroys=false, no holes/ctx/heap/prunes)
 	const ext1 = Flux.signal(1)
@@ -14514,4 +14819,794 @@ test("graph · abortBindFn cleans up probe state, child effects, and prunes on u
 	selKey:Destroy()
 	s1:Destroy()
 	s2:Destroy()
+end)
+
+test(
+	"batch & watch · synchronous atomic batching, nesting, error recovery, and untracked change observation",
+	function()
+		expectError(function()
+			Flux.batch("nope" :: any)
+		end, "Flux.batch expects a function")
+		expectError(function()
+			Flux.watch(Flux.signal(1), "nope" :: any)
+		end, "Flux.watch expects a callback function")
+
+		-- Flux.batch coalesces multiple writes and flushes synchronously on outermost exit
+		const a = Flux.signal(1)
+		const b = Flux.signal(2)
+		const cGet, cSet = Flux.createSignal(10)
+		local runs = 0
+		local observedSum = 0
+		const eff = Flux.effect(function()
+			runs += 1
+			observedSum = a() + b() + cGet()
+		end)
+		flush()
+		expect.eq(runs, 1)
+		expect.eq(observedSum, 13)
+
+		const r1, r2 = Flux.batch(function()
+			a:set(10)
+			b:set(20)
+			-- Nested batch does not flush early
+			Flux.batch(function()
+				cSet(30)
+			end)
+			expect.eq(runs, 1, "nested batch does not flush before outermost batch exits")
+			return "ok", 42
+		end)
+		expect.eq(r1, "ok", "batch forwards first return value")
+		expect.eq(r2, 42, "batch forwards multiple return values")
+		expect.eq(runs, 2, "batch flushes synchronously once on exit")
+		expect.eq(observedSum, 60, "batched effect sees all settled values")
+
+		-- Error inside batch restores wakeHook, flushes committed writes, and rethrows
+		expectError(function()
+			Flux.batch(function()
+				a:set(100)
+				error("batch boom")
+			end)
+		end, "batch boom")
+		expect.eq(observedSum, 150, "error inside batch still flushes committed writes and cleans up")
+
+		-- Flux.watch observes changes untracked with (nextVal, prevVal) and optional immediate
+		const src = Flux.signal("a")
+		const extra = Flux.signal(0)
+		const log: { string } = {}
+		local scopeStop: (() -> ())? = nil
+		const s = Flux.scope(function()
+			scopeStop = Flux.watch(src, function(nextV: string, prevV: string?)
+				-- Reading extra inside watch callback must NOT subscribe
+				const _ = extra()
+				log[#log + 1] = `{tostring(prevV)}->{nextV}`
+			end)
+		end)
+		flush()
+		expect.eq(#log, 0, "watch skips initial run by default")
+		extra:set(99)
+		flush()
+		expect.eq(#log, 0, "watch callback runs untracked")
+		src:set("b")
+		flush()
+		expect.eq(#log, 1)
+		expect.eq(log[1], "a->b")
+		src:set("b")
+		flush()
+		expect.eq(#log, 1, "watch skips equal values")
+		src:set("c")
+		flush()
+		expect.eq(#log, 2)
+		expect.eq(log[2], "b->c")
+
+		-- Stopping manually or destroying owning scope stops watch
+		if scopeStop ~= nil then
+			scopeStop()
+		end
+		src:set("d")
+		flush()
+		expect.eq(#log, 2, "returned stop function halts watch")
+		s:Destroy()
+
+		-- immediate = true fires on initial flush with prev = nil and supports createSignal/createMemo
+		const g, setG = Flux.createSignal(5)
+		const m = Flux.createMemo(function()
+			return g() * 2
+		end)
+		const immLog: { string } = {}
+		const s2 = Flux.scope(function()
+			Flux.watch(m, function(nextV: number, prevV: number?)
+				immLog[#immLog + 1] = `{tostring(prevV)}->{nextV}`
+			end, { immediate = true })
+		end)
+		flush()
+		expect.eq(#immLog, 1)
+		expect.eq(immLog[1], "nil->10")
+		setG(7)
+		flush()
+		expect.eq(#immLog, 2)
+		expect.eq(immLog[2], "10->14")
+		s2:Destroy()
+		setG(9)
+		flush()
+		expect.eq(#immLog, 2, "watch cleans up when owning scope is destroyed")
+
+		-- Flux.raw peeks createSignal getters without tracking
+		local rawReads = 0
+		const rawEff = Flux.effect(function()
+			rawReads += 1
+			expect.eq(Flux.raw(g), 9)
+		end)
+		flush()
+		setG(11)
+		flush()
+		expect.eq(rawReads, 1, "Flux.raw on createSignal getter does not track")
+
+		rawEff:Destroy()
+		eff:Destroy()
+		a:Destroy()
+		b:Destroy()
+		src:Destroy()
+		extra:Destroy()
+	end
+)
+
+test(
+	"computed · selfDirty during __eq, indirect dep epAfterFn stamping, and unfail/safe non-spurious goLive",
+	function()
+		-- 1. runComputedSlow: selfDirty set inside __eq must trigger rerun (both live and dormant).
+		do
+			const s = Flux.signal(1)
+			local eqWrites = 0
+			const boxMT = {
+				__eq = function(a: any, b: any)
+					if eqWrites == 0 and s:peek() == 1 then
+						eqWrites += 1
+						s:set(2)
+					end
+					return a.v == b.v
+				end,
+			}
+			const function box(v: number)
+				return setmetatable({ v = v }, boxMT)
+			end
+
+			-- Dormant computed forced onto runComputedSlow (owns a cleanup).
+			const trig = Flux.signal(0)
+			local runs = 0
+			const cDormant = Flux.computed(function()
+				runs += 1
+				const _ = trig()
+				Flux.cleanup(function() end)
+				return box(s())
+			end)
+			expect.eq(cDormant().v, 1)
+			expect.eq(runs, 1)
+
+			trig:set(1)
+			const res = cDormant()
+			expect.eq(res.v, 2, "dormant runComputedSlow must rerun when __eq writes own source")
+			expect.eq(runs, 3)
+
+			-- Live computed pulled while dirty (runComputedSlow with obs truthy).
+			const sLive = Flux.signal(1)
+			const trigLive = Flux.signal(0)
+			local liveEqWrites = 0
+			const liveMT = {
+				__eq = function(a: any, b: any)
+					if liveEqWrites == 0 and sLive:peek() == 1 then
+						liveEqWrites += 1
+						sLive:set(2)
+					end
+					return a.v == b.v
+				end,
+			}
+			local liveRuns = 0
+			const cLive = Flux.computed(function()
+				liveRuns += 1
+				const _ = trigLive()
+				return setmetatable({ v = sLive() }, liveMT)
+			end)
+			local effVal = 0
+			const eff = Flux.effect(function()
+				effVal = cLive().v
+			end)
+			flush()
+			expect.eq(effVal, 1)
+
+			trigLive:set(1)
+			-- Pull live dirty computed directly before flush.
+			expect.eq(cLive().v, 2, "live runComputedSlow must rerun when __eq writes own source")
+			flush()
+			expect.eq(effVal, 2)
+
+			eff:Destroy()
+			cLive:Destroy()
+			cDormant:Destroy()
+			s:Destroy()
+			trig:Destroy()
+			sLive:Destroy()
+			trigLive:Destroy()
+		end
+
+		-- 2. Indirect dependency (s -> b -> c) mutated inside c's __eq must not strand dormant c
+		--    on either runComputed fast path or runComputedSlow path.
+		for _, slowPath in { false, true } do
+			const s = Flux.signal(1)
+			const trig = Flux.signal(0)
+			const b = Flux.computed(function()
+				return s() * 10
+			end)
+			local mutated = false
+			const mt = {
+				__eq = function(x: any, y: any)
+					if not mutated then
+						mutated = true
+						s:set(2)
+					end
+					return x.v == y.v
+				end,
+			}
+			const c = Flux.computed(function()
+				const _ = trig()
+				if slowPath then
+					Flux.cleanup(function() end)
+				end
+				return setmetatable({ v = b() }, mt)
+			end)
+			expect.eq(c().v, 10)
+
+			-- Trigger re-eval of c while s is still 1; __eq mutates s -> 2 (advancing epoch > epAfterFn).
+			trig:set(1)
+			const first = c()
+			expect.eq(first.v, 10)
+			expect.eq(mutated, true)
+
+			-- Next read of c with NO further writes must see epAfterFn < epoch and pull fresh b -> s (20).
+			const second = c()
+			expect.eq(second.v, 20, `indirect dep mutated in __eq must not strand c (slowPath={slowPath})`)
+
+			c:Destroy()
+			b:Destroy()
+			s:Destroy()
+			trig:Destroy()
+		end
+
+		-- 3. Seed 2977773409 regressions:
+		--    (a) Flux.safe catching a throwing dormant computed and going live must not spuriously re-run.
+		do
+			const s = Flux.signal(0)
+			local fail = true
+			local c3Runs, f4Runs = 0, 0
+			const c3 = Flux.computed(function()
+				c3Runs += 1
+				const v = s()
+				if fail then
+					error("boom")
+				end
+				return v
+			end)
+			const f4 = Flux.safe(function()
+				f4Runs += 1
+				return c3()
+			end, 7)
+			local e5Val = 0
+			const e5 = Flux.effect(function()
+				e5Val = f4()
+			end)
+			flush()
+			expect.eq(e5Val, 7)
+			expect.eq(f4Runs, 1, "Flux.safe catching dormant throwing c3 must not spuriously re-run on goLive")
+			expect.eq(c3Runs, 1)
+
+			e5:Destroy()
+			f4:Destroy()
+			c3:Destroy()
+			s:Destroy()
+			flush()
+		end
+
+		--    (b) Dormant computed healing to its previous value via unfail() must stamp epoch so parent does not
+		--        spuriously re-run on goLive.
+		do
+			const s = Flux.signal(10)
+			const fault = Flux.signal(0)
+			local c3Runs, c4Runs = 0, 0
+			const c3 = Flux.computed(function()
+				c3Runs += 1
+				const v = s()
+				if fault() ~= 0 then
+					error("fault")
+				end
+				return v
+			end)
+			expect.eq(c3(), 10)
+			fault:set(1)
+			expectError(function()
+				c3()
+			end, "fault")
+
+			const c4 = Flux.computed(function()
+				c4Runs += 1
+				return c3()
+			end)
+			local e6Val = 0
+			const e6 = Flux.effect(function()
+				e6Val = c4()
+			end)
+			fault:set(0)
+			flush()
+			expect.eq(e6Val, 10)
+			expect.eq(c4Runs, 1, "parent computed reading a healed computed must not spuriously re-run on goLive")
+
+			e6:Destroy()
+			c4:Destroy()
+			c3:Destroy()
+			s:Destroy()
+			fault:Destroy()
+			flush()
+		end
+	end
+)
+
+test("compareComputed · isolates caller owner and context on normal and throwing __eq", function()
+	const ctx = Flux.context("default")
+
+	for _, throwEq in { false, true } do
+		for _, slowPath in { false, true } do
+			const trig = Flux.signal(0)
+			local seenOwner: any = "unset"
+			local seenCtx: any = "unset"
+			local cleanupAllowed = true
+			const mt = {
+				__eq = function(a: any, b: any)
+					seenOwner = Flux.getOwner()
+					seenCtx = ctx:get()
+					cleanupAllowed = pcall(Flux.cleanup, function() end)
+					if throwEq then
+						error("eq boom")
+					end
+					return a.v == b.v
+				end,
+			}
+			const c = Flux.computed(function()
+				const t = trig()
+				if slowPath then
+					Flux.cleanup(function() end)
+				end
+				return setmetatable({ v = t }, mt)
+			end)
+			-- Prime initial value outside any scope/context.
+			expect.eq(c().v, 0)
+
+			trig:set(1)
+			local ownerBefore: any = nil
+			local ownerAfter: any = nil
+			local ctxAfter: any = nil
+			local postEqCleaned = false
+			const outerScope = Flux.scope(function()
+				ctx:provide("outer", function()
+					ownerBefore = Flux.getOwner()
+					const ok, err = pcall(c.get, c)
+					if throwEq then
+						expect.eq(ok, false)
+						expect(string.find(tostring(err), "eq boom", 1, true) ~= nil)
+					else
+						expect.eq(ok, true)
+					end
+					ownerAfter = Flux.getOwner()
+					ctxAfter = ctx:get()
+					Flux.cleanup(function()
+						postEqCleaned = true
+					end)
+				end)
+			end)
+			expect.eq(seenOwner, nil, `__eq must not inherit caller owner (throw={throwEq}, slow={slowPath})`)
+			expect.eq(seenCtx, "default", `__eq must not inherit caller context (throw={throwEq}, slow={slowPath})`)
+			expect.eq(cleanupAllowed, false, `__eq must not register cleanup on caller owner`)
+			expect(
+				ownerAfter ~= nil and ownerAfter.owner == ownerBefore.owner,
+				`caller owner must be restored after __eq (throw={throwEq})`
+			)
+			expect.eq(ctxAfter, "outer", `caller context must be restored after __eq (throw={throwEq})`)
+
+			outerScope:Destroy()
+			expect.eq(postEqCleaned, true, `cleanup registered after __eq attaches to restored caller owner`)
+			c:Destroy()
+			trig:Destroy()
+		end
+	end
+	flush()
+end)
+
+test(
+	"setSignalSlow · 1-dep computed appending 2nd signal and writing it in untrack during flush marks self",
+	function()
+		const a = Flux.signal(1)
+		const b = Flux.signal(10)
+		-- Keep exactly 1 live observer on b so setSignalSlow enters the n == 1 fast path during flush.
+		local bOther = 0
+		const otherEff = Flux.effect(function()
+			bOther = b()
+		end)
+		local cRuns = 0
+		const c = Flux.computed(function()
+			cRuns += 1
+			const av = a()
+			if av == 1 then
+				return av
+			end
+			-- Previously 1-dep (a); now appends b as 2nd dep via track's append fast path, then writes b in untrack.
+			const bv = b()
+			untrack(function()
+				if b:peek() == 10 then
+					b:set(20)
+				end
+			end)
+			return av + bv
+		end)
+		local seen = 0
+		const eff = Flux.effect(function()
+			seen = c()
+		end)
+		flush()
+		expect.eq(seen, 1)
+		expect.eq(bOther, 10)
+
+		a:set(2)
+		flush()
+		expect.eq(seen, 22, "c must rerun after writing its newly appended 2nd signal inside untrack during flush")
+		expect.eq(bOther, 20)
+		expect(cRuns >= 3)
+
+		eff:Destroy()
+		otherEff:Destroy()
+		c:Destroy()
+		a:Destroy()
+		b:Destroy()
+		flush()
+	end
+)
+
+test("checkEquals & safe recover · preserve evalNode during stabilize so self-writes re-run computed", function()
+	-- 1. checkEquals: signal custom equals mutating a signal read by the currently stabilizing computed.
+	do
+		const gate = Flux.signal(0)
+		const a = Flux.signal(1)
+		const other = Flux.signal(0, function(_prev: number, _next: number)
+			if a:peek() == 1 then
+				a:set(2)
+			end
+			return false
+		end)
+		const c = Flux.computed(function()
+			const g = gate()
+			const av = a()
+			if g == 1 and av == 1 then
+				other:set(1)
+			end
+			return g + av
+		end)
+		local seen = 0
+		const eff = Flux.effect(function()
+			seen = c()
+		end)
+		flush()
+		expect.eq(seen, 1)
+
+		gate:set(1)
+		flush()
+		expect.eq(seen, 3, "checkEquals must preserve evalNode so writing a inside signal equals marks c dirty")
+
+		eff:Destroy()
+		c:Destroy()
+		gate:Destroy()
+		a:Destroy()
+		other:Destroy()
+		flush()
+	end
+
+	-- 2. Safe recover hook: fallback mutating a newly-read signal during stabilize marks the safe computed dirty.
+	do
+		const gate = Flux.signal(false)
+		const a = Flux.signal(1)
+		const s = Flux.safe(function()
+			if not gate() then
+				return 0
+			end
+			const v = a()
+			if v == 1 then
+				error("needs fix")
+			end
+			return v * 10
+		end, function(_err: unknown, _reset: () -> ())
+			if a:peek() == 1 then
+				a:set(2)
+			end
+			return -1
+		end)
+		local seen = 0
+		const eff = Flux.effect(function()
+			seen = s()
+		end)
+		flush()
+		expect.eq(seen, 0)
+
+		gate:set(true)
+		flush()
+		expect.eq(seen, 20, "Safe recover must preserve evalNode so writing newly-tracked a inside fallback reruns s")
+
+		eff:Destroy()
+		s:Destroy()
+		gate:Destroy()
+		a:Destroy()
+		flush()
+	end
+end)
+
+test("deferredList · deduplicates repeated deferrals under Flux.safe and shrinks after >256 spike", function()
+	-- 1. Repeated deferrals of two alternating deferred computeds under Flux.safe stay bounded and settle cleanly.
+	const src = Flux.signal(0)
+	const readBoth = Flux.signal(true)
+	const errTrig = Flux.signal(0)
+	local d1Runs, d2Runs = 0, 0
+	const d1 = Flux.computed(function()
+		d1Runs += 1
+		return src() + 1
+	end)
+	const d2 = Flux.computed(function()
+		d2Runs += 1
+		return src() + 2
+	end)
+	local capturedReset: (() -> ())? = nil
+	local safeOwner: any = nil
+	local lastErr = 0
+	const safeParent = Flux.safe(function()
+		safeOwner = Flux.getOwner()
+		const base = src()
+		if readBoth() then
+			Flux.effect(function()
+				const v = errTrig()
+				if v > lastErr then
+					lastErr = v
+					src:set(v)
+					error("keep deferred")
+				end
+			end)
+			return d1() + d2()
+		end
+		return base
+	end, function(_err: unknown, reset: () -> ())
+		capturedReset = reset
+		if safeOwner ~= nil then
+			Flux.withOwner(safeOwner, function()
+				Flux.effect(function()
+					const v = errTrig()
+					if v > lastErr then
+						lastErr = v
+						src:set(v)
+						error("keep deferred")
+					end
+				end)
+			end)
+		end
+		return -1
+	end)
+	local observed = 0
+	const eff = Flux.effect(function()
+		observed = safeParent()
+	end)
+	flush()
+	expect.eq(observed, 3)
+
+	-- Drop d1/d2 once and re-attach so their CHILDREN slot becomes nil (enabling deferral checks).
+	readBoth:set(false)
+	flush()
+	readBoth:set(true)
+	flush()
+	expect.eq(observed, 3)
+
+	-- Pump 300 flushes where the child effect dirties src (d1, d2, safeParent) then throws so safeParent
+	-- enters hasEffectErr -> retainSources(), keeping d1 and d2 live AND DEFERRED across every flush.
+	const d1Before, d2Before = d1Runs, d2Runs
+	for i = 1, 300 do
+		errTrig:set(i)
+		flush()
+	end
+	expect.eq(observed, -1)
+	expect.eq(src:peek(), 300, "all 300 deferring flushes wrote src")
+	expect.eq(d1Runs, d1Before, "deferred d1 stays skipped across 300 flushes while safe boundary retains sources")
+	expect.eq(d2Runs, d2Before, "deferred d2 stays skipped across 300 flushes while safe boundary retains sources")
+
+	errTrig:set(0)
+	if capturedReset ~= nil then
+		capturedReset()
+	end
+	flush()
+	expect.eq(observed, 603, "d1 and d2 settle cleanly after 300 deferred flushes under Flux.safe")
+
+	eff:Destroy()
+	safeParent:Destroy()
+	d1:Destroy()
+	d2:Destroy()
+	src:Destroy()
+	readBoth:Destroy()
+	errTrig:Destroy()
+	flush()
+
+	-- 2. Spike > 256 distinct deferred nodes under Flux.safe, compact to 1 deferred node, then resolve to 0 (shrink).
+	const spikeSrc = Flux.signal(0)
+	const active = Flux.signal(true)
+	const spikeErr = Flux.signal(0)
+	const COUNT = 270
+	const nodes: { any } = {}
+	local nodeRuns = 0
+	for i = 1, COUNT do
+		nodes[i] = Flux.computed(function()
+			nodeRuns += 1
+			return spikeSrc() + i
+		end)
+	end
+	local spikeOwner: any = nil
+	local spikeReset: (() -> ())? = nil
+	const parent = Flux.safe(function()
+		spikeOwner = Flux.getOwner()
+		const base = spikeSrc()
+		if active() then
+			local sum = 0
+			for i = 1, COUNT do
+				sum += nodes[i]()
+			end
+			return sum
+		end
+		return base
+	end, function(_err: unknown, reset: () -> ())
+		spikeReset = reset
+		return -1
+	end)
+	local parentVal = 0
+	const parentEff = Flux.effect(function()
+		parentVal = parent()
+	end)
+	flush()
+	expect.eq(parentVal, COUNT * (COUNT + 1) / 2)
+
+	-- Drop all 270 nodes once and re-attach so their CHILDREN slot becomes nil (enabling deferral checks).
+	active:set(false)
+	flush()
+	active:set(true)
+	flush()
+	expect.eq(parentVal, COUNT * (COUNT + 1) / 2)
+
+	local spikeErrEff: any = nil
+	Flux.withOwner(spikeOwner, function()
+		spikeErrEff = Flux.effect(function()
+			const v = spikeErr()
+			if v > 0 then
+				spikeSrc:set(v)
+				error("defer all 270")
+			end
+		end)
+	end)
+	flush()
+
+	-- Defer all 270 nodes simultaneously (> 256 shrink threshold) while parent retains them via Flux.safe.
+	const runsBeforeSpike = nodeRuns
+	spikeErr:set(1)
+	flush()
+	expect.eq(parentVal, -1)
+	expect.eq(nodeRuns, runsBeforeSpike, "all 270 nodes deferred without running")
+
+	-- Resolve first 269 via direct pull (leaving only nodes[COUNT] deferred -> compacts deferredN 270 -> 1).
+	for i = 1, COUNT - 1 do
+		expect.eq(nodes[i](), 1 + i)
+	end
+	-- Trigger one empty prune pass so deferredN compacts to 1 while deferredCap remains > 256, then resolve last.
+	spikeErr:set(0)
+	if spikeReset ~= nil then
+		spikeReset()
+	end
+	flush()
+	expect.eq(parentVal, COUNT + COUNT * (COUNT + 1) / 2, "all 270 nodes settle and deferredList shrinks cleanly")
+
+	if spikeErrEff ~= nil then
+		spikeErrEff:Destroy()
+	end
+	parentEff:Destroy()
+	parent:Destroy()
+	for i = 1, COUNT do
+		nodes[i]:Destroy()
+	end
+	spikeSrc:Destroy()
+	active:Destroy()
+	spikeErr:Destroy()
+	flush()
+end)
+
+test("bindPropFnNew & bindFnNew · report hookedSrc=true when getter registers Flux.cleanup", function()
+	const gi = Graph._internal
+
+	-- 1. bindPropFnNew with 0 signals + Flux.cleanup -> hookedSrc must be true.
+	local cleaned1 = 0
+	const target1 = { Text = "" }
+	const e1, hooked1 = gi.bindPropFnNew(function()
+		Flux.cleanup(function()
+			cleaned1 += 1
+		end)
+		return "hello"
+	end, target1, "Text", true)
+	expect(e1 ~= nil, "bindPropFnNew keeps effect when getter registered cleanup")
+	expect.eq(hooked1, true, "bindPropFnNew must return hookedSrc=true when probeChildren ~= false")
+	expect.eq(target1.Text, "hello")
+	gi.disposeRaw(e1)
+	expect.eq(cleaned1, 1, "disposing bindPropFnNew effect runs registered cleanup")
+
+	-- 2. bindPropFnNew with 1 plain unhooked signal + Flux.cleanup -> hookedSrc must be true.
+	const sig1 = Flux.signal("a")
+	local cleaned2 = 0
+	const target2 = { Text = "" }
+	const e2, hooked2 = gi.bindPropFnNew(function()
+		Flux.cleanup(function()
+			cleaned2 += 1
+		end)
+		return sig1()
+	end, target2, "Text", true)
+	expect(e2 ~= nil)
+	expect.eq(hooked2, true, "bindPropFnNew with 1 signal + cleanup must return hookedSrc=true")
+	expect.eq(target2.Text, "a")
+	gi.disposeRaw(e2)
+	expect.eq(cleaned2, 1)
+
+	-- 3. bindFnNew with 0 signals + Flux.cleanup and 1 plain signal + Flux.cleanup -> hookedSrc must be true.
+	local cleaned3 = 0
+	const target3 = { Text = "" }
+	const ok3, e3, hooked3 = gi.bindFnNew(function()
+		Flux.cleanup(function()
+			cleaned3 += 1
+		end)
+		return "world"
+	end, target3, "Text", false, true)
+	expect.eq(ok3, true)
+	expect(e3 ~= nil)
+	expect.eq(hooked3, true, "bindFnNew must return hookedSrc=true when probeChildren ~= false")
+	expect.eq(target3.Text, "world")
+	gi.disposeRaw(e3)
+	expect.eq(cleaned3, 1)
+
+	local cleaned4 = 0
+	const target4 = { Text = "" }
+	const ok4, e4, hooked4 = gi.bindFnNew(function()
+		Flux.cleanup(function()
+			cleaned4 += 1
+		end)
+		return sig1() .. "!"
+	end, target4, "Text", false, true)
+	expect.eq(ok4, true)
+	expect(e4 ~= nil)
+	expect.eq(hooked4, true, "bindFnNew with 1 signal + cleanup must return hookedSrc=true")
+	expect.eq(target4.Text, "a!")
+	gi.disposeRaw(e4)
+	expect.eq(cleaned4, 1)
+
+	-- 4. End-to-end unscoped Flux.new property getter with Flux.cleanup fires cleanup on inst:Destroy().
+	local cleaned5 = 0
+	const unscopedLbl = Flux.new("TextLabel")({
+		Text = function()
+			Flux.cleanup(function()
+				cleaned5 += 1
+			end)
+			return sig1()
+		end,
+	})
+	expect.eq(unscopedLbl.Text, "a")
+	expect.eq(cleaned5, 0)
+	unscopedLbl:Destroy()
+	flush()
+	expect.eq(
+		cleaned5,
+		1,
+		"unscoped Flux.new instance must connect Destroying:Once when property getter registers cleanup"
+	)
+
+	sig1:Destroy()
+	flush()
 end)

@@ -489,6 +489,51 @@ const _frozenChildren: Flux.Children = table.freeze({
 	Flux.new("TextLabel")({}),
 })
 
+-- Scriptable Roblox callbacks, union Instance? Adornee normalization, scoped Flux.changed, and direct handle cleanups
+const _remoteFn: RemoteFunction = Flux.new("RemoteFunction")({
+	OnServerInvoke = function(_player: Player, ...: any): ...any
+		return true
+	end,
+})
+const _bindableFn: BindableFunction = Flux.new("BindableFunction")({
+	OnInvoke = function(...: any): ...any
+		return 42
+	end,
+})
+const _adornTarget: SelectionBox | BillboardGui = Instance.new("SelectionBox")
+const _adornNil = Flux.edit(_adornTarget)({ Adornee = nil })
+const _adornSig = Flux.edit(_adornTarget)({ Adornee = Flux.signal(nil :: Instance?) })
+const _frameChangedVis: Frame = Flux.new("Frame")({
+	Flux.changed("Visible", function(v: boolean)
+		const _b: boolean = v
+	end),
+})
+const _screenChangedEn: ScreenGui = Flux.new("ScreenGui")({
+	Flux.changed("Enabled", function(v: boolean)
+		const _b: boolean = v
+	end),
+})
+const function _chatChangedFocused(chatBar: ChatInputBarConfiguration)
+	return Flux.edit(chatBar)({
+		Flux.changed("IsFocused", function(v: boolean)
+			const _b: boolean = v
+		end),
+	})
+end
+const _anyInst: Instance = Instance.new("Folder")
+const _instChangedName = Flux.edit(_anyInst)({
+	Flux.changed("Name", function(v: string)
+		const _s: string = v
+	end),
+})
+const _cleanHandlesFrame: Frame = Flux.new("Frame")({
+	Flux.clean(Flux.spring(0)),
+	Flux.clean(Flux.tween(0)),
+	Flux.clean(Flux.Clock.slot()),
+	Flux.clean(Flux.scope(function() end)),
+	Flux.clean(Flux.signal(0)),
+})
+
 return {
 	text,
 	size,
@@ -557,4 +602,13 @@ return {
 	_reactiveCorner,
 	_strokeEnabled,
 	_frozenChildren,
+	_remoteFn,
+	_bindableFn,
+	_adornNil,
+	_adornSig,
+	_frameChangedVis,
+	_screenChangedEn,
+	_chatChangedFocused,
+	_instChangedName,
+	_cleanHandlesFrame,
 }

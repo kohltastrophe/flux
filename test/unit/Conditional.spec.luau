@@ -5356,3 +5356,49 @@ test("conditional · presence error clears output, re-entry cancels exit, and fa
 	p:Destroy()
 	cond:Destroy()
 end)
+
+test("selector & forValue · first-class createSignal fast path", function()
+	const selected, setSelected = Flux.createSignal(1)
+	const isSelected = Flux.selector(selected)
+	local runs1, runs2, runs3 = 0, 0, 0
+	local v1, v2, v3 = false, false, false
+
+	const s = Flux.scope(function()
+		Flux.createEffect(function()
+			runs1 += 1
+			v1 = isSelected(1)
+		end)
+		Flux.createEffect(function()
+			runs2 += 1
+			v2 = isSelected(2)
+		end)
+		Flux.createEffect(function()
+			runs3 += 1
+			v3 = isSelected(3)
+		end)
+	end)
+	flush()
+	expect(v1 == true and v2 == false and v3 == false)
+	expect(runs1 == 1 and runs2 == 1 and runs3 == 1)
+
+	setSelected(2)
+	flush()
+	expect(v1 == false and v2 == true and v3 == false)
+	expect(
+		runs1 == 2 and runs2 == 2 and runs3 == 1,
+		"selector(createSignal) updates O(1): untouched key 3 did not rerun"
+	)
+
+	-- forValue accepts a createSignal getter directly
+	const list, setList = Flux.createSignal({ "a", "b" })
+	const mapped = Flux.forValue(list, function(idx, item)
+		return `{item}:{idx()}`
+	end)
+	expect.eq(#mapped(), 2)
+	setList({ "b", "a", "c" })
+	expect.eq(#mapped(), 3)
+
+	mapped:Destroy()
+	isSelected:Destroy()
+	s:Destroy()
+end)

@@ -1,9 +1,9 @@
 --!strict
 --!optimize 2
 --[[
-Declarative Roblox instance creation (`new`), hydration (`edit`), root mounting (`mount`), portals (`portal`),
-directives (`attr`, `tag`, `changed`, `ref`, `clean`), per-class `Defaults`, global `Flags`, `Find` selectors, and
-component prop helpers (`own`, `prop`, `split`, `splitOwn`, `takeChildren`, `merge`).
+Declarative Roblox instance creation (`new`), hydration (`edit`), templates (`template`), root mounting (`mount`),
+portals (`portal`), directives (`attr`, `tag`, `changed`, `ref`, `clean`), per-class `Defaults`, global `Flags`, `Find`
+selectors, and component prop helpers (`own`, `prop`, `split`, `splitOwn`, `takeChildren`, `merge`).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation)
 ]]
@@ -58,7 +58,8 @@ const disposeFast, isFastBind, instClean, adoptedClean, orderState, staticOrder,
 	Bind.BIND_DATA_KEY,
 	Bind.getInstRef,
 	Bind.placeNewChildOrder
-const attachToBinding, isModel, onChanged, onTagChanged = Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged
+const attachToBinding, isModel, onChanged, onTagChanged, setActiveClean =
+	Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged, Bind.setActiveClean
 const setAttribute = Bind.setAttribute
 
 -- Defaults & Find -----------------------------------------------------------------------------------------------------
@@ -167,7 +168,8 @@ const function resolveFind(applied: { any }, inst: Instance, apply: (Instance, T
 end
 
 --[[
-Instance selectors (`Child`, `Descendant`, `Ancestor`, `Path`, `Query`) for hydrating trees inside
+Instance selectors (`Child`, `Descendant`, `Ancestor`, `Parent`, `Path`, `Query`, and class/`IsA` variants) for
+hydrating trees inside [`Flux.new`](https://flux.kohl.gg/guide/roblox/creation) or
 [`Flux.edit`](https://flux.kohl.gg/guide/roblox/hydration).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
@@ -589,6 +591,7 @@ const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any 
 	end
 	dropClaim(inst, tag, nil, true)
 	const modelNode: any = if isModel(val) then val[2] else nil
+	const modelSetter: ((any) -> unknown)? = if isModel(val) then val[3] else nil
 	const made: Graph.Node<any>? = if modelNode == nil and type(val) == "function" then isolate(newNode, val) else nil
 	if modelNode ~= nil then
 		val = modelNode
@@ -654,12 +657,20 @@ const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any 
 		if modelNode ~= nil and not disposed then
 			const initial = inst:HasTag(tag)
 			sync(initial, false)
-			modelNode:set(initial)
+			if modelSetter ~= nil then
+				modelSetter(initial)
+			else
+				modelNode:set(initial)
+			end
 			disconnect = Bind.bindDestroy(
 				modelNode,
 				onTagChanged(inst, tag, function(h)
 					sync(h, false)
-					modelNode:set(h)
+					if modelSetter ~= nil then
+						modelSetter(h)
+					else
+						modelNode:set(h)
+					end
 				end)
 			)
 			clean[#clean + 1] = disconnect
@@ -800,8 +811,20 @@ type function CheckAttrMap(map: type)
 	if not map:is("table") or map:metatable() ~= nil then
 		return types.never
 	end
-	if map:readproperty(types.singleton("__fluxNode")) or map:readproperty(types.singleton("__fluxModel")) then
-		return types.never
+	const brands = {
+		"__fluxNode",
+		"__fluxModel",
+		"__fluxScope",
+		"__fluxSlot",
+		"__fluxContext",
+		"__fluxAsync",
+		"__fluxOwner",
+		"__fluxOtherwise",
+	}
+	for _, brand in brands do
+		if map:readproperty(types.singleton(brand)) ~= nil then
+			return types.never
+		end
 	end
 	const idx = map:indexer()
 	if idx and not idx.index:is("string") then
@@ -939,11 +962,11 @@ const changed: Changed = (
 const function ref(target: any): any
 	if type(target) ~= "function" then
 		if not isNode(target) then
-			error(`Flux.ref expects a writable state node or callback, got {compatTypeof(target)}`, 2)
+			error(`Flux.ref expects a writable signal node or callback, got {compatTypeof(target)}`, 2)
 		end
 		const mt: any = getmetatable(target)
 		if isComputed(target) or (type(mt) == "table" and mt.__readOnly) then
-			error("[Flux] Flux.ref expects a writable signal node or callback, got a read-only node", 2)
+			error("Flux.ref expects a writable signal node or callback, got a read-only node", 2)
 		end
 	end
 	return table.freeze({ DIRECTIVE_SYMBOL, DIR_REF, target })
@@ -996,6 +1019,8 @@ type EditState = {
 	scoped: boolean?,
 	className: string?,
 	needsDestroy: boolean?,
+	hasCornerRadius: boolean?,
+	cornerRadius: any,
 }
 --- @ignore
 type ConstructorMap = { [any]: (properties: Type.Map<any>) -> Instance }
@@ -1026,8 +1051,14 @@ end
 const function rollbackRefs(assignedRefs: { any }?)
 	if assignedRefs ~= nil then
 		for i = #assignedRefs - 1, 1, -2 do
-			const prev = assignedRefs[i + 1]
-			pcall(assignedRefs[i].set, assignedRefs[i], if prev == REF_NIL then nil else prev)
+			const refNode, prev = assignedRefs[i], assignedRefs[i + 1]
+			const ok, err = pcall(refNode.set, refNode, if prev == REF_NIL then nil else prev)
+			if not ok then
+				const msg = tostring(err)
+				if string.find(msg, "disposed", 1, true) == nil and string.find(msg, "destroyed", 1, true) == nil then
+					warn(`[Flux] Flux.ref rollback failed:\n{msg}`)
+				end
+			end
 		end
 	end
 end
@@ -1209,12 +1240,47 @@ type MemberKind = "signal" | "callback" | "other"
 const classMemberKinds: { [string]: { [string]: MemberKind } } = {}
 const classMemberKindsByApi: { [any]: { [string]: { [string]: MemberKind } } } = setmetatable({}, { __mode = "k" }) :: any
 
-const function connectModel(node: any, inst: Instance, name: string, isAttr: boolean, clean: { any })
-	const _, disc = isolate(bindFrom, node, inst, name, isAttr)
+const function connectModel(
+	node: any,
+	inst: Instance,
+	name: string,
+	isAttr: boolean,
+	clean: { any },
+	customSetter: ((any) -> unknown)?
+)
+	const _, disc = isolate(bindFrom, node, inst, name, isAttr, false, customSetter)
 	clean[#clean + 1] = disc
 	attachToBinding(inst, name, isAttr, disc)
 end
 
+const CORNER_KEYS: { string } = table.freeze({
+	"TopLeftRadius",
+	"TopRightRadius",
+	"BottomLeftRadius",
+	"BottomRightRadius",
+})
+const function hasCornerSide(props: { [any]: any }): boolean
+	return props.TopLeftRadius ~= nil
+		or props.TopRightRadius ~= nil
+		or props.BottomLeftRadius ~= nil
+		or props.BottomRightRadius ~= nil
+end
+const function isUICorner(inst: Instance, state: EditState): boolean
+	local cls = state.className
+	if cls == nil then
+		cls = inst.ClassName
+		state.className = cls
+	end
+	return cls == "UICorner"
+end
+const function writeCornerDefaults(rawInst: any, val: any, seen: { [any]: any }, defaults: { [any]: any })
+	for i = 1, 4 do
+		const ck = CORNER_KEYS[i]
+		if seen[ck] == nil and defaults[ck] == nil then
+			rawInst[ck] = val
+		end
+	end
+end
 const function applyVal(
 	inst: Instance,
 	name: any,
@@ -1223,7 +1289,8 @@ const function applyVal(
 	seen: any,
 	clean: { any },
 	isNew: boolean?,
-	state: EditState?
+	state: EditState?,
+	scopedOverride: boolean?
 )
 	if seen then
 		if seen[name] then
@@ -1233,7 +1300,8 @@ const function applyVal(
 	end
 	if type(val) == "function" then
 		if isNew then
-			if bindToFnNew(val, inst, name, isAttr, clean, state ~= nil and state.scoped == true) and state then
+			const scoped = if scopedOverride ~= nil then scopedOverride else state ~= nil and state.scoped == true
+			if bindToFnNew(val, inst, name, isAttr, clean, scoped) and state then
 				state.needsDestroy = true
 			end
 		else
@@ -1243,16 +1311,17 @@ const function applyVal(
 		if state then
 			state.needsDestroy = true
 		end
-		const node = val[2]
+		const node, customSetter = val[2], val[3]
 		const unbind, claimed = bindTo(node, inst, name, isAttr)
 		-- The initial write can synchronously replace this binding.
 		if claimed then
 			clean[#clean + 1] = unbind
-			connectModel(node, inst, name, isAttr, clean)
+			connectModel(node, inst, name, isAttr, clean, customSetter)
 		end
 	elseif isNode(val) then
 		if isNew then
-			if not bindToNew(val, inst, name, isAttr, clean, state ~= nil and state.scoped == true) and state then
+			const scoped = if scopedOverride ~= nil then scopedOverride else state ~= nil and state.scoped == true
+			if not bindToNew(val, inst, name, isAttr, clean, scoped) and state then
 				state.needsDestroy = true
 			end
 		else
@@ -1276,6 +1345,68 @@ const function applyVal(
 	end
 	if not isAttr and name == "LayoutOrder" then
 		Bind.pinOrder(inst)
+	end
+end
+const function applyCornerRadius(
+	inst: Instance,
+	val: any,
+	seen: { [any]: any },
+	clean: { any },
+	isNew: boolean?,
+	state: EditState?,
+	scoped: boolean
+)
+	if not hasCornerSide(seen) then
+		if not isNew then
+			for i = 1, 4 do
+				releaseBinding(inst, CORNER_KEYS[i], false)
+			end
+		end
+		applyVal(inst, "CornerRadius", val, false, nil, clean, isNew, state, scoped)
+		return
+	end
+	if not isNew then
+		releaseBinding(inst, "CornerRadius", false)
+	end
+	local targets: { string }? = nil
+	for i = 1, 4 do
+		const ck = CORNER_KEYS[i]
+		if seen[ck] == nil then
+			if targets == nil then
+				targets = { ck }
+			else
+				(targets :: { string })[#(targets :: { string }) + 1] = ck
+			end
+		end
+	end
+	if targets == nil then
+		return
+	end
+	const t = targets :: { string }
+	const n = #t
+	if isModel(val) then
+		-- TopLeftRadius is first in CORNER_KEYS, so t[1] is TopLeftRadius when unset, else the first unset corner.
+		applyVal(inst, t[1], val, false, nil, clean, isNew, state, scoped)
+		if n > 1 then
+			const node = val[2]
+			for i = 2, n do
+				applyVal(inst, t[i], node, false, nil, clean, isNew, state, scoped)
+			end
+		end
+		return
+	elseif n > 1 and type(val) == "function" then
+		const src = isolate(newNode, if hooksFlag.hasContexts then bindContext(val) else val)
+		clean[#clean + 1] = src
+		if state ~= nil then
+			state.needsDestroy = true
+		end
+		for i = 1, n do
+			applyVal(inst, t[i], src, false, nil, clean, isNew, state, scoped)
+		end
+		return
+	end
+	for i = 1, n do
+		applyVal(inst, t[i], val, false, nil, clean, isNew, state, scoped)
 	end
 end
 const function readRawProp(obj: any, prop: string): any
@@ -1450,6 +1581,17 @@ const function collectProps(
 			end
 			continue
 		elseif pt == "string" and key == "Parent" then
+			continue
+		elseif pt == "string" and key == "CornerRadius" and isUICorner(inst, state) then
+			if seenProps == nil or not seenProps.CornerRadius then
+				if seenProps then
+					seenProps.CornerRadius = true
+				end
+				if not state.hasCornerRadius then
+					state.hasCornerRadius = true
+					state.cornerRadius = val
+				end
+			end
 			continue
 		end
 		const vt = type(val)
@@ -1677,18 +1819,27 @@ const function runEdit(
 		else { parent = nil, clean = clean, isNew = isNew, scoped = scoped, className = cls } :: EditState
 	if usingPool then
 		stateInUse = true
-		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.scoped, state.className, state.needsDestroy =
-			nil, nil, nil, nil, clean, nil, nil, isNew, scoped, cls, nil
+		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.scoped, state.className, state.needsDestroy, state.hasCornerRadius, state.cornerRadius =
+			nil, nil, nil, nil, clean, nil, nil, isNew, scoped, cls, nil, nil, nil
 	end
 	const plan = collectProps(inst, props, state)
+	const seenAfter = state.seenProps or props
+	if state.hasCornerRadius then
+		const cornerVal = state.cornerRadius
+		state.hasCornerRadius, state.cornerRadius = nil, nil
+		applyCornerRadius(inst, cornerVal, seenAfter, clean, isNew, state, scoped)
+	end
 	local registeredClean = false
 	if isNew and clean[3] ~= nil then
 		instClean[inst] = clean
 		registeredClean = true
 	end
 	if defaults ~= nil and type(props) == "table" then
-		const seen = state.seenProps or props
+		const seen = seenAfter
 		const rawInst: any = inst
+		const expandDefaultCorner = defaults.CornerRadius ~= nil
+			and isUICorner(inst, state)
+			and (hasCornerSide(seen) or hasCornerSide(defaults))
 		if isNew then
 			for k, v in defaults do
 				if
@@ -1696,7 +1847,11 @@ const function runEdit(
 					and not (k == "Font" and seen.FontFace ~= nil)
 					and not (k == "FontFace" and seen.Font ~= nil)
 				then
-					rawInst[k] = v
+					if expandDefaultCorner and k == "CornerRadius" then
+						writeCornerDefaults(rawInst, v, seen, defaults)
+					else
+						rawInst[k] = v
+					end
 				end
 			end
 		else
@@ -1707,7 +1862,11 @@ const function runEdit(
 					and not (k == "Font" and seen.FontFace ~= nil)
 					and not (k == "FontFace" and seen.Font ~= nil)
 				then
-					rawInst[k] = v
+					if expandDefaultCorner and k == "CornerRadius" then
+						writeCornerDefaults(rawInst, v, seen, defaults)
+					else
+						rawInst[k] = v
+					end
 				end
 			end
 			restore(sa, s1, s2, s3, s4, s5, s6)
@@ -1731,8 +1890,8 @@ const function runEdit(
 	end
 	const refs, parent, actions, needsDestroy = state.refs, state.parent, state.actions, state.needsDestroy == true
 	if usingPool then
-		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.scoped, state.className, state.needsDestroy =
-			nil, nil, nil, nil, nil :: any, nil, nil, nil, nil, nil, nil
+		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.scoped, state.className, state.needsDestroy, state.hasCornerRadius, state.cornerRadius =
+			nil, nil, nil, nil, nil :: any, nil, nil, nil, nil, nil, nil, nil, nil
 		stateInUse = false
 	end
 	local refHasClean = false
@@ -1799,13 +1958,13 @@ const function runEdit(
 	end
 	if parent ~= nil then
 		if parentIsModel then
-			const node = parent[2]
+			const node, customSetter = parent[2], parent[3]
 			const unbind, claimed = bindTo(node, inst, "Parent", false)
 			if cleaned then
 				unbind()
 			elseif claimed then
 				clean[#clean + 1] = unbind
-				connectModel(node, inst, "Parent", false, clean)
+				connectModel(node, inst, "Parent", false, clean, customSetter)
 			end
 		elseif parentIsDyn then
 			const unbind = if parentIsFn
@@ -2007,13 +2166,13 @@ const function finishNewSlow(
 	end
 	if parent ~= nil then
 		if parentIsModel then
-			const node = parent[2]
+			const node, customSetter = parent[2], parent[3]
 			const unbind, claimed = bindTo(node, inst, "Parent", false)
 			if cleaned then
 				unbind()
 			elseif claimed then
 				clean[#clean + 1] = unbind
-				connectModel(node, inst, "Parent", false, clean)
+				connectModel(node, inst, "Parent", false, clean, customSetter)
 			end
 		elseif parentIsDyn then
 			const unbind = if parentIsFn
@@ -2085,12 +2244,12 @@ const function bindSignalSlow(
 end
 
 const function bindModelProp(val: any, inst: Instance, key: string, clean: { any }, cleanLen: number): number
-	const node = val[2]
+	const node, customSetter = val[2], val[3]
 	const unbind, claimed = bindTo(node, inst, key, false)
 	if claimed then
 		cleanLen += 1
 		clean[cleanLen] = unbind
-		connectModel(node, inst, key, false, clean)
+		connectModel(node, inst, key, false, clean, customSetter)
 		return #clean
 	end
 	return cleanLen
@@ -2341,6 +2500,14 @@ const function runNew(
 ): boolean
 	if type(props) ~= "table" then
 		return runEditFallback(inst, props, clean, defaults, cls)
+	elseif
+		cls == "UICorner"
+		and (
+			(props.CornerRadius ~= nil and hasCornerSide(props))
+			or (defaults ~= nil and defaults.CornerRadius ~= nil and (hasCornerSide(props) or hasCornerSide(defaults)))
+		)
+	then
+		return fallbackNew(inst, props, clean, defaults, cls, nil, nil, nil)
 	end
 	const owner = rawOwner()
 	const scoped = owner ~= nil
@@ -2849,11 +3016,12 @@ const function mount(fn: () -> ...unknown, target: Graph.Reactive<Instance?>?): 
 	elseif target ~= nil and kindOf(target) ~= "Instance" and not gi.isDynamic(target) then
 		error(`Flux.mount expects an Instance target, reactive target, or nil, got {compatTypeof(target)}`, 2)
 	end
-	local portalStop: (() -> ())? = nil
+	local portalStop: ((beforeClear: () -> ()) -> ())? = nil
 	const root = Graph.scope(function()
 		const result = fn()
 		if target ~= nil then
-			portalStop = Bind.mountPortal(Bind.portal(target, result :: any))
+			const _, stopBefore = Bind.mountPortal(Bind.portal(target, result :: any))
+			portalStop = stopBefore
 		elseif result ~= nil then
 			walkPortals(result, nil, nil)
 		end
@@ -2865,6 +3033,9 @@ const function mount(fn: () -> ...unknown, target: Graph.Reactive<Instance?>?): 
 			targetConn = nil
 		end
 	end
+	const function destroyRoot()
+		root:Destroy()
+	end
 	const function unmount()
 		if not done then
 			done = true
@@ -2872,9 +3043,10 @@ const function mount(fn: () -> ...unknown, target: Graph.Reactive<Instance?>?): 
 			if portalStop ~= nil then
 				const stop = portalStop
 				portalStop = nil
-				stop()
+				stop(destroyRoot)
+			else
+				root:Destroy()
 			end
-			root:Destroy()
 		end
 	end
 	root:onDestroy(dropTarget)
@@ -2883,6 +3055,452 @@ const function mount(fn: () -> ...unknown, target: Graph.Reactive<Instance?>?): 
 	end
 	return unmount
 end
+
+const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
+	type SlotEntry = {
+		steps: { string },
+		direct: { boolean },
+		direct1: string?,
+		kinds: { [string]: MemberKind },
+		protoInst: Instance,
+		defaults: { [string]: any },
+		isCorner: boolean,
+	}
+	const NO_DEF: any = table.freeze({})
+	const function buildSlotMap(root: Instance): ({ [string]: SlotEntry }, { [string]: MemberKind }, { [string]: any })
+		const slots: { [string]: SlotEntry } = {}
+		const rootKinds: { [string]: MemberKind } = {}
+		const rootDefaults: { [string]: any } = {}
+		const qInst: { Instance } = { root }
+		const qSteps: { { string } } = { {} }
+		const qDirect: { { boolean } } = { {} }
+		const qPath: { string } = { "" }
+		local head = 1
+		while head <= #qInst do
+			const cur, curSteps, curDirect, curPath = qInst[head], qSteps[head], qDirect[head], qPath[head]
+			head += 1
+			for _, child in cur:GetChildren() do
+				const name = child.Name
+				const okDirect, directVal = pcall(readRawProp, cur, name)
+				const isDirect = okDirect and directVal == child
+				const nextSteps = table.clone(curSteps)
+				nextSteps[#nextSteps + 1] = name
+				const nextDirect = table.clone(curDirect)
+				nextDirect[#nextDirect + 1] = isDirect
+				const relPath = if curPath == "" then name else `{curPath}/{name}`
+				const entry: SlotEntry = {
+					steps = nextSteps,
+					direct = nextDirect,
+					direct1 = if #nextSteps == 1 and isDirect then name else nil,
+					kinds = {},
+					protoInst = child,
+					defaults = {},
+					isCorner = child.ClassName == "UICorner",
+				}
+				if slots[relPath] == nil then
+					slots[relPath] = entry
+				end
+				if slots[name] == nil then
+					slots[name] = entry
+				end
+				const n = #qInst + 1
+				qInst[n], qSteps[n], qDirect[n], qPath[n] = child, nextSteps, nextDirect, relPath
+			end
+		end
+		return slots, rootKinds, rootDefaults
+	end
+	@native
+	const function resolveSlot(root: Instance, entry: SlotEntry): Instance?
+		local cur: any = root
+		const steps, direct = entry.steps, entry.direct
+		const n = #steps
+		if n == 1 then
+			return if direct[1] then cur[steps[1]] else cur:FindFirstChild(steps[1])
+		end
+		for i = 1, n do
+			cur = if direct[i] then cur[steps[i]] else cur:FindFirstChild(steps[i])
+			if cur == nil then
+				return nil
+			end
+		end
+		return cur
+	end
+	const function cacheDefault(protoInst: Instance, defaults: { [string]: any }, key: string): any
+		const ok, cur = pcall(readRawProp, protoInst, key)
+		const v = if ok and cur ~= nil then cur else NO_DEF
+		defaults[key] = v
+		return v
+	end
+	@native
+	const function applyTemplateProps(
+		target: Instance,
+		props: { [any]: any },
+		kinds: { [string]: MemberKind },
+		protoInst: Instance,
+		defaults: { [string]: any },
+		clean: { any },
+		scoped: boolean,
+		isRoot: boolean,
+		isCorner: boolean
+	): any
+		if type(props) ~= "table" then
+			error(`Flux.template props must be a table, got {compatTypeof(props)}`, 0)
+		end
+		if props[1] ~= nil then
+			editInstance(target, props)
+			return nil
+		end
+		const rawTarget: any = target
+		const expandCorner = isCorner and props.CornerRadius ~= nil and hasCornerSide(props)
+		local parentVal: any = nil
+		local extraNonString: { [any]: any }? = nil
+		const useCtx = hooksFlag.hasContexts
+		local cleanLen = #clean
+		for k, v in props do
+			if type(k) ~= "string" then
+				if extraNonString == nil then
+					extraNonString = {}
+				end
+				(extraNonString :: { [any]: any })[k] = v
+				continue
+			end
+			if k == "Parent" then
+				if isRoot then
+					parentVal = v
+					continue
+				end
+			elseif expandCorner and k == "CornerRadius" then
+				continue
+			elseif k == "LayoutOrder" then
+				orderState[target] = false
+			end
+			const vt = type(v)
+			if vt == "function" then
+				local mk = kinds[k]
+				if mk == nil then
+					mk = probeMemberKind(rawTarget, k)
+					kinds[k] = mk
+				end
+				if mk == "signal" then
+					cleanLen += 1
+					clean[cleanLen] = rawTarget[k]:Connect(if useCtx then bindContext(v) else v)
+				elseif mk == "callback" then
+					setCallbackProp(rawTarget, k, v)
+				else
+					-- UICorner.CornerRadius reads TopLeftRadius, so never skip writing it against the cached default.
+					const forceCorner = isCorner and k == "CornerRadius"
+					local defVal: any = NO_DEF
+					if not forceCorner then
+						defVal = defaults[k]
+						if defVal == nil then
+							defVal = cacheDefault(protoInst, defaults, k)
+						end
+					end
+					const effInner = bindPropFnNew(
+						v,
+						if scoped then target else getInstRef(target),
+						k,
+						scoped,
+						not forceCorner and defVal ~= NO_DEF,
+						if not forceCorner and defVal ~= NO_DEF then defVal else nil
+					)
+					if effInner ~= nil then
+						cleanLen += 1
+						clean[cleanLen] = effInner
+					end
+				end
+			elseif vt == "table" then
+				const mt = getmetatable(v)
+				if mt == SignalMT then
+					const s: any = v[1]
+					const n0 = if s ~= nil then s[4] else nil
+					if
+						s ~= nil
+						and n0 ~= nil
+						and (not hooksFlag.hasHooks or s.hooks == nil)
+						and (not hasFrozenBind.v or not table.isfrozen(v))
+						and rawget(v, BIND_DATA_KEY) == nil
+					then
+						if not fastBindsEnabled then
+							fastBindsEnabled = true
+							enableFastBinds()
+						end
+						const initVal = s[1]
+						const forceCorner = isCorner and k == "CornerRadius"
+						local defVal: any = NO_DEF
+						if not forceCorner then
+							defVal = defaults[k]
+							if defVal == nil then
+								defVal = cacheDefault(protoInst, defaults, k)
+							end
+						end
+						if forceCorner or defVal == NO_DEF or defVal ~= initVal then
+							rawTarget[k] = initVal
+						end
+						const n = n0 + 1
+						const e: any = {
+							if scoped then PROP_BIND_TAG else WEAK_PROP_BIND_TAG,
+							INF,
+							INF,
+							8,
+							k,
+							s,
+							n,
+							if scoped then target else getInstRef(target),
+						}
+						s[4], s[n + 5] = n, e
+						cleanLen += 1
+						clean[cleanLen] = e
+					else
+						cleanLen = bindSignalSlow(v, target, rawTarget, k, clean, cleanLen, scoped)
+					end
+				elseif isNode(v) then
+					bindToNew(v, target, k, false, clean, scoped)
+					cleanLen = #clean
+				elseif isModel(v) then
+					cleanLen = bindModelProp(v, target, k, clean, cleanLen)
+				else
+					rawTarget[k] = v
+				end
+			else
+				const forceCorner = isCorner and k == "CornerRadius"
+				local defVal: any = NO_DEF
+				if not forceCorner then
+					defVal = defaults[k]
+					if defVal == nil then
+						defVal = cacheDefault(protoInst, defaults, k)
+					end
+				end
+				if forceCorner or defVal == NO_DEF or defVal ~= v then
+					rawTarget[k] = v
+				end
+			end
+		end
+		if expandCorner then
+			applyCornerRadius(target, props.CornerRadius, props, clean, true, nil, scoped)
+		end
+		if extraNonString ~= nil then
+			editInstance(target, extraNonString)
+		end
+		return parentVal
+	end
+	@native
+	const function runTemplateHydrate(
+		inst: Instance,
+		proto: Instance,
+		rootProps: any?,
+		slotProps: { [string]: any }?,
+		rootKinds: { [string]: MemberKind },
+		rootDefaults: { [string]: any },
+		rootIsCorner: boolean,
+		slotMap: { [string]: SlotEntry },
+		clean: { any },
+		scoped: boolean
+	): any
+		local rootParent: any = nil
+		if rootProps ~= nil then
+			rootParent =
+				applyTemplateProps(inst, rootProps, rootKinds, proto, rootDefaults, clean, scoped, true, rootIsCorner)
+		end
+		if slotProps ~= nil then
+			if type(slotProps) ~= "table" then
+				error(`Flux.template slots must be a table, got {compatTypeof(slotProps)}`, 0)
+			end
+			const rawInst: any = inst
+			for slotName, sp in slotProps do
+				const entry = slotMap[slotName]
+				if entry == nil then
+					error(`Flux.template slot "{tostring(slotName)}" not found`, 0)
+				end
+				const d1 = entry.direct1
+				const slotInst = if d1 ~= nil then rawInst[d1] else resolveSlot(inst, entry)
+				if slotInst == nil then
+					error(`Flux.template slot "{tostring(slotName)}" could not be resolved`, 0)
+				end
+				applyTemplateProps(
+					slotInst,
+					sp,
+					entry.kinds,
+					entry.protoInst,
+					entry.defaults,
+					clean,
+					scoped,
+					false,
+					entry.isCorner
+				)
+			end
+		end
+		if rootParent ~= nil then
+			if isModel(rootParent) then
+				const node, customSetter = rootParent[2], rootParent[3]
+				const unbind, claimed = bindTo(node, inst, "Parent", false)
+				if claimed then
+					clean[#clean + 1] = unbind
+					connectModel(node, inst, "Parent", false, clean, customSetter)
+				end
+			elseif type(rootParent) == "function" then
+				clean[#clean + 1] = bindToFn(rootParent, inst, "Parent", false, true)
+			elseif isNode(rootParent) then
+				clean[#clean + 1] = bindTo(rootParent, inst, "Parent", false, true)
+			else
+				(inst :: any).Parent = rootParent
+			end
+		end
+		return rootParent
+	end
+	const function hasDynamicClean(root: Instance): boolean
+		if instClean[root] ~= nil then
+			return true
+		end
+		for _, desc in root:GetDescendants() do
+			if instClean[desc] ~= nil then
+				return true
+			end
+		end
+		return false
+	end
+	const function finishTemplate(proto: Instance): any
+		const slotMap, rootKinds, rootDefaults = buildSlotMap(proto)
+		const rootIsCorner = proto.ClassName == "UICorner"
+		local liveProto: Instance? = proto
+		@native
+		const function cloneOnly(): Instance
+			const p = liveProto
+			if p == nil then
+				error("Cannot instantiate a destroyed Flux.template", 3)
+			end
+			const inst = p:Clone()
+			const owner = rawOwner()
+			if owner ~= nil then
+				const clean = allocClean()
+				clean[2] = inst
+				instClean[inst] = clean
+				commitInstClean(owner, clean, true)
+				lastScopedInst[1] = inst
+				setActiveClean(owner, inst, clean)
+			end
+			return inst
+		end
+		@native
+		const function instantiate(_: any, rootProps: any?, slotProps: { [string]: any }?): Instance
+			if rootProps == nil and slotProps == nil then
+				return cloneOnly()
+			end
+			const p = liveProto
+			if p == nil then
+				error("Cannot instantiate a destroyed Flux.template", 2)
+			end
+			const inst = p:Clone()
+			const owner = rawOwner()
+			const scoped = owner ~= nil
+			const clean = allocClean()
+			const probeBefore = hooksFlag.fnProbeBusy
+			const ok, parentVal: any = (pcall :: (...any) -> (boolean, any))(
+				runTemplateHydrate,
+				inst,
+				p,
+				rootProps,
+				slotProps,
+				rootKinds,
+				rootDefaults,
+				rootIsCorner,
+				slotMap,
+				clean,
+				scoped
+			)
+			if not ok then
+				if not probeBefore and hooksFlag.fnProbeBusy then
+					abortBindFn()
+				end
+				disposeCleanList(clean)
+				inst:Destroy()
+				error(withMigrationHint(parentVal), 0)
+			end
+			if scoped then
+				clean[2] = inst
+				instClean[inst] = clean
+				commitInstClean(owner, clean, true)
+				lastScopedInst[1] = inst
+				setActiveClean(owner, inst, clean)
+			elseif clean[3] ~= nil then
+				instClean[inst] = clean
+				local cleaned = false
+				clean[#clean + 1] = inst.Destroying:Once(function()
+					if not cleaned then
+						cleaned = true
+						if instClean[inst] == clean then
+							instClean[inst] = nil
+						end
+						disposeCleanList(clean)
+					end
+				end)
+			else
+				recycleClean(clean)
+			end
+			return inst
+		end
+		const function destroyTemplate()
+			const p = liveProto
+			if p ~= nil then
+				liveProto = nil
+				p:Destroy()
+			end
+		end
+		return table.freeze(setmetatable(
+			{
+				clone = function(): Instance
+					return cloneOnly()
+				end,
+				Destroy = destroyTemplate,
+			},
+			table.freeze({
+				__call = instantiate,
+			})
+		))
+	end
+	const function buildFromClass(className: string, props: any?): any
+		if props ~= nil and type(props) ~= "table" then
+			error(`Flux.template props must be a table or nil, got {compatTypeof(props)}`, 2)
+		end
+		const ok, built = isolate(pcall, Constructors[className], props or {})
+		if not ok then
+			error(built, 2)
+		end
+		if hasDynamicClean(built) then
+			built:Destroy()
+			error("Flux.template blueprint must be static; pass reactive bindings when instantiating the template", 2)
+		end
+		if rawOwner() ~= nil then
+			const detached = built:Clone()
+			built:Destroy()
+			if detached == nil then
+				error("Flux.template could not clone blueprint Instance (check Archivable)", 2)
+			end
+			return finishTemplate(detached)
+		end
+		return finishTemplate(built)
+	end
+	return function(classOrPrefab: any, props: any?): any
+		if type(classOrPrefab) == "string" then
+			if props ~= nil then
+				return buildFromClass(classOrPrefab, props)
+			end
+			return function(blueprintProps: any?): any
+				return buildFromClass(classOrPrefab, blueprintProps)
+			end
+		elseif kindOf(classOrPrefab) == "Instance" then
+			if props ~= nil then
+				error("Flux.template(prefab) does not accept a second props argument; pass props when instantiating", 2)
+			end
+			const cloned = (classOrPrefab :: Instance):Clone()
+			if cloned == nil then
+				error("Flux.template could not clone prefab Instance (check Archivable)", 2)
+			end
+			return finishTemplate(cloned)
+		end
+		error(`Flux.template expects a class name string or Instance prefab, got {compatTypeof(classOrPrefab)}`, 2)
+	end
+end)() :: any
 
 return table.freeze({
 	--[[
@@ -2906,6 +3524,23 @@ return table.freeze({
 	]]
 	new = function<T>(className: (T | keyof<Type.Creatable>) & Type.PropertyArgument<T, keyof<Type.Creatable>>)
 		return Constructors[className] :: (Type.Properties<Type.Resolve<T>>) -> Type.Resolve<T>
+	end,
+	--[[
+	Builds a reusable static instance template from a class name and static property table (applying
+	[`Flux.Defaults`](https://flux.kohl.gg/guide/roblox/defaults) once at definition time) or from an existing Studio
+	prefab [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance). Call `template(props?,
+	slots?)` for declarative hydration or `template:clone()` for zero-table cloning paired with `Flux.bind`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
+	]]
+	template = function<T>(
+		target: (T | keyof<Type.Creatable> | Instance) & Type.TemplateArgument<T, keyof<Type.Creatable>>
+	): Type.TemplateReturn<
+		T,
+		(props: Type.Properties<Type.ResolveTemplateTarget<T>>?) -> Type.Template<Type.ResolveTemplateTarget<T>>,
+		Type.Template<T>
+	>
+		return createTemplate(target) :: any
 	end,
 	--- @ignore
 	_internal = table.freeze({ construct = construct }),
@@ -2947,7 +3582,7 @@ return table.freeze({
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#references-flux-ref)
 	]]
 	ref = ref :: <T>(
-		target: { read get: (never) -> Instance?, read set: (never, T, boolean?) -> unknown }
+		target: { read __fluxState: true, read get: (never) -> Instance?, read set: (never, T, boolean?) -> unknown }
 			| ((instance: T) -> ())
 			| ((instance: T) -> Clean.Cleanable?)
 	) -> Type.Directive<T>,
@@ -2979,8 +3614,8 @@ return table.freeze({
 	Defaults = Defaults,
 	Find = Find,
 	--[[
-	Partitions `props` into one table per `keys` group plus a final table holding every remaining key, leaving `props`
-	untouched (returns a single shallow clone when no `keys` group is passed). Pass a `Flux.prop()` / `Flux.own()`
+	Partitions `props` into one table per key group plus a final table holding every remaining key, leaving `props`
+	untouched (returns a single shallow clone when no key group is passed). Pass a `Flux.prop()` / `Flux.own()`
 	schema or an annotated key-literal array (`{ "label" | "onClick" }`) to preserve exact `Pick` and `Omit` types on a
 	single group.
 

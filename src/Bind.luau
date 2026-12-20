@@ -1,9 +1,9 @@
 --!strict
 --!optimize 2
 --[[
-Instance property, attribute, tag, child, event, and two-way `model` bindings (`property`, `collection`, `fromSignal`,
-`on`, `listen`, `model`, `isModel`, `modelNode`, `portal`). Reactive child collection guards against cyclic child
-tables to prevent stack overflow.
+Instance property, attribute, tag, child, event, and two-way `model` bindings (`bind`, `property`, `collection`,
+`fromSignal`, `on`, `listen`, `model`, `isModel`, `modelNode`, `portal`). Reactive child collection guards against cyclic
+child tables to prevent stack overflow.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation)
 ]]
@@ -25,7 +25,7 @@ const bindContext, cleanup, dispose, effect, getOwner, signal, raw, read, untrac
 	Graph.isNode
 const get, nodePeek, isolate, suspend, restore, kindOf, new =
 	gi.Node.get, gi.Node.peek, gi.isolate, gi.suspend, gi.restore, gi.kindOf, gi.new
-const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, disposeRaw, offDestroy, nodeVersion, wrapReadOnlySignal =
+const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, disposeRaw, offDestroy, onDestroyLast, nodeVersion, wrapReadOnlySignal =
 	gi.isSignal,
 	gi.isComputed,
 	gi.isStale,
@@ -34,14 +34,22 @@ const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, dispose
 	gi.syncEffect,
 	gi.disposeRaw,
 	gi.offDestroy,
+	gi.onDestroyLast,
 	gi.version,
 	gi.wrapReadOnlySignal
-const bindPropSub, bindFnNew, hasNodeHooks, takeFastBinds, flatArrays, PROP_BIND_TAG, WEAK_PROP_BIND_TAG, ATTR_BIND_TAG, FN_PROP_BIND_TAG, FN_ATTR_BIND_TAG, FN1_PROP_BIND_TAG, FN1_ATTR_BIND_TAG =
+const bindPropSub, bindRawPropSub, bindFnNew, resolveGetter, isRawSignalSetter, wrapRawSignal, rawOwner, hasNodeHooks, hooksFlag, takeFastBinds, flatArrays, isOwnedClean, PROP_BIND_TAG, WEAK_PROP_BIND_TAG, ATTR_BIND_TAG, FN_PROP_BIND_TAG, FN_ATTR_BIND_TAG, FN1_PROP_BIND_TAG, FN1_ATTR_BIND_TAG =
 	gi.bindPropSub,
+	gi.bindRawPropSub,
 	gi.bindFnNew,
+	gi.resolveGetter,
+	gi.isRawSignalSetter,
+	gi.wrapRawSignal,
+	gi.rawOwner,
 	gi.hasNodeHooks,
+	gi.hooksFlag,
 	gi.takeFastBinds,
 	gi.flatArrays,
+	gi.isOwnedClean,
 	gi.propBindTag,
 	gi.weakPropBindTag,
 	gi.attrBindTag,
@@ -92,13 +100,14 @@ end
 const bindDataFallback: { [Graph.Node<any>]: BindData }, claims: { [Instance]: { [string]: Claim } } = wk(), wk()
 const instRefs: { [Instance]: { Instance? } }, instClean: { [Instance]: { any } }, adoptedClean: { [any]: { any } } =
 	wk(), wk(), wk()
+const activeCleanState: { any } = setmetatable({}, WEAK_V) :: any
 const orderState: { [Instance]: number | boolean }, autoOrderFloor: { [Instance]: number }, staticOrder: { [Instance]: number } =
 	wk(), wk(), wk()
 const parentSlots: { [Instance]: ParentSlotList }, childSlotParent: { [Instance]: Instance }, watchedParents: { [Instance]: boolean } =
 	wk(), wk("kv"), wk()
 const hasAutoFloors, hasFrozenBind = { v = false }, { v = false }
-local bindGeneration, writeIdx = 0, 0
-local mountPortal: (portal: any) -> () -> ()
+local bindGeneration, writeIdx, anyClaims = 0, 0, false
+local mountPortal: (portal: any) -> (() -> (), (beforeClear: () -> ()) -> ())
 local recentCleanLookup: ((Instance) -> { any }?)? = nil
 
 const function getInstRef(inst: Instance): { Instance? }
@@ -291,9 +300,15 @@ const function setParent(child: Instance, parent: Instance?): boolean
 	end
 	return ok
 end
+const function readProp(obj: any, key: string): any
+	return obj[key]
+end
 const function tryMethod(obj: any, name: string, ...: any): (boolean, any)
-	const fn = if obj ~= nil then obj[name] else nil
-	if type(fn) == "function" then
+	if obj == nil then
+		return false, nil
+	end
+	const okFn, fn = pcall(readProp, obj, name)
+	if okFn and type(fn) == "function" then
 		return isolate(pcall, fn, obj, ...)
 	end
 	return false, nil
@@ -966,7 +981,14 @@ const function applyChildren(bind: BindData, value: any)
 			local count = 0
 			for k, child in value do
 				count += 1
-				if count > n or type(k) ~= "number" or kindOf(child) ~= "Instance" then
+				if
+					count > n
+					or type(k) ~= "number"
+					or k < 1
+					or k > n
+					or k ~= math.floor(k)
+					or kindOf(child) ~= "Instance"
+				then
 					flat = false
 					break
 				end
@@ -1124,7 +1146,9 @@ const function cleanupChildrenBind<T>(node: Graph.Node<T>, parent: Instance?)
 	updateChildrenSlot(boundParent, ch, nil)
 	syncPortals(ch, EMPTY_PORTALS, 0)
 	if boundParent ~= nil then
-		for _, child in ch.list do
+		const list = ch.list
+		for i = #list, 1, -1 do
+			const child = list[i]
 			if child and child.Parent == boundParent then
 				setParent(child, nil)
 			end
@@ -1264,7 +1288,7 @@ const function ensureBindData<T>(node: Graph.Node<T>): BindData
 		setBindData(node, nil)
 	end
 	data.destroyCleanup = onNodeDestroy
-	node:onDestroy(onNodeDestroy)
+	onDestroyLast(node, onNodeDestroy)
 	if promotedList ~= nil then
 		const binds: { BindEntry } = {}
 		const ver = nodeVersion(node)
@@ -1368,31 +1392,62 @@ const Bind = {
 	setRecentCleanLookup = function(fn: ((Instance) -> { any }?)?)
 		recentCleanLookup = fn
 	end,
+	--- @ignore
+	setActiveClean = function(owner: any, inst: Instance?, clean: { any }?)
+		activeCleanState[1], activeCleanState[2], activeCleanState[3] = owner, inst, clean
+	end,
 }
 
+--- @ignore
+type ModelFn =
+	(<T>(
+		node: {
+			read get: (never) -> T,
+			read peek: (never) -> T,
+			read set: (never, T, boolean?) -> unknown,
+			read __fluxProp: T,
+		}
+	) -> Type.Model<T>)
+	& (<T>(get: () -> T, set: (value: T, force: boolean?) -> unknown) -> Type.Model<T>)
+
 --[[
-Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) for two-way binding on an
-[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, `Flux.attr` attribute, or
-`Flux.tag` entry. Updates the instance from `node` and writes changes back to `node` when the instance fires its changed
-signal.
+Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) or a
+[`Flux.createSignal`](https://flux.kohl.gg/guide/tips/optimization#zero-wrapper-primitives) `(get, set)` pair for
+two-way binding on an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property,
+`Flux.attr` attribute, or `Flux.tag` entry. Updates the instance from the signal and writes changes back when the
+instance fires its changed signal.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
-function Bind.model<T>(node: {
-	read get: (never) -> T,
-	read peek: (never) -> T,
-	read set: (never, T, boolean?) -> unknown,
-	read __fluxProp: T,
-}): Type.Model<T>
-	if not isNode(node) then
-		error(`Flux.model expects a reactive node, got {compatTypeof(node)}`, 2)
+Bind.model = (
+	function(nodeOrGet: any, setter: any?): any
+		if type(nodeOrGet) == "function" then
+			if type(setter) ~= "function" then
+				error(
+					`Flux.model(get, set) expects a setter function as the second argument, got {compatTypeof(setter)}`,
+					2
+				)
+			end
+			const rawNode, isSig = resolveGetter(nodeOrGet)
+			if rawNode == nil or not isSig then
+				error("Flux.model(get, set) expects a writable Flux.createSignal getter and setter pair", 2)
+			end
+			const wrapped = wrapRawSignal(rawNode)
+			if isRawSignalSetter(setter) then
+				return table.freeze({ MODEL_SYMBOL, wrapped })
+			end
+			return table.freeze({ MODEL_SYMBOL, wrapped, setter })
+		end
+		if not isNode(nodeOrGet) then
+			error(`Flux.model expects a reactive node, got {compatTypeof(nodeOrGet)}`, 2)
+		end
+		const mt: any = getmetatable(nodeOrGet :: any)
+		if isComputed(nodeOrGet) or (type(mt) == "table" and mt.__readOnly) then
+			error("Flux.model expects a writable signal node, got a read-only node", 2)
+		end
+		return table.freeze({ MODEL_SYMBOL, nodeOrGet })
 	end
-	const mt: any = getmetatable(node :: any)
-	if isComputed(node) or (type(mt) == "table" and mt.__readOnly) then
-		error("[Flux] Flux.model expects a writable signal node, got a read-only node", 2)
-	end
-	return table.freeze({ MODEL_SYMBOL, node }) :: any
-end
+) :: ModelFn
 
 --[[
 Returns `true` when `v` is a [`Flux.model`](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
@@ -1425,13 +1480,19 @@ Bind.modelNode = (
 ) :: <T>(v: T) -> Graph.State<Type.ModelValue<T>>?
 
 --- @ignore
-function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: number?): () -> ()
+function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: number?): (() -> (), () -> ())
 	bindGeneration += 1
 	const data, token = ensureBindData(node), bindGeneration
 	const parentRef: { Instance? } = setmetatable({ parent }, WEAK_V) :: any
 	const function disconnectBind()
 		if data.children ~= nil and data.children.token == token then
 			cleanupChildrenBind(node, parentRef[1])
+		end
+	end
+	const function stopEff()
+		const cur = data.children
+		if cur ~= nil and cur.token == token then
+			cur.cleanupConnection, cur.eff = dropWeakConn(cur.cleanupConnection), dropNode(cur.eff)
 		end
 	end
 	const ch: ChildrenState = data.children or { list = {} }
@@ -1475,7 +1536,7 @@ function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: nu
 		end
 		error(err, 0)
 	end
-	return disconnectBind
+	return disconnectBind, stopEff
 end
 
 --[[
@@ -1525,18 +1586,29 @@ function Bind.listen<T>(node: Graph.Node<T>, fn: (value: T) -> ()): () -> ()
 end
 
 --- @ignore
-function Bind.from<T>(node: Graph.Node<T>, instance: Instance, name: string, isAttribute: boolean?, isTag: boolean?)
+function Bind.from<T>(
+	node: Graph.Node<T>,
+	instance: Instance,
+	name: string,
+	isAttribute: boolean?,
+	isTag: boolean?,
+	customSetter: ((value: any) -> unknown)?
+)
 	const attribute = isAttribute == true
 	const rawNode: any, rawInst: any = node, instance
 	const function applyValue(v: any)
-		rawNode:set(v)
+		if customSetter ~= nil then
+			customSetter(v)
+		else
+			rawNode:set(v)
+		end
 	end
 	local disconnect: () -> ()
 	if isTag then
-		rawNode:set(instance:HasTag(name))
+		applyValue(instance:HasTag(name))
 		disconnect = onTagChanged(instance, name, applyValue)
 	else
-		rawNode:set(if attribute then instance:GetAttribute(name) else rawInst[name])
+		applyValue(if attribute then instance:GetAttribute(name) else rawInst[name])
 		const conn = onChanged(instance, name, attribute, applyValue)
 		if IS_ROBLOX and not attribute and (name == "AbsoluteSize" or name == "AbsolutePosition") then
 			const rs, geoSync = Compat.getService("RunService"), makeGeoSync(instance, name, applyValue)
@@ -1645,9 +1717,9 @@ node or its owning scope is destroyed.
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals#bridging-signals)
 ]]
 Bind.fromSignal = fromSignal :: (<S>(
-	signal: S & (RBXScriptSignal | { read Connect: unknown } | { read connect: unknown })
+	signal: S & (RBXScriptSignal<...any> | { read Connect: unknown } | { read connect: unknown })
 ) -> Graph.Node<Type.SignalPayload<S>?>) & (<S, I>(
-	signal: S & (RBXScriptSignal | { read Connect: unknown } | { read connect: unknown }),
+	signal: S & (RBXScriptSignal<...any> | { read Connect: unknown } | { read connect: unknown }),
 	initial: I
 ) -> Graph.Node<Type.SignalPayload<S> | I>)
 
@@ -1773,7 +1845,10 @@ function Bind.collection(query: string, root: Instance?): Graph.Node<{ Instance 
 		const a = collection
 		destroyed, collection = true, nil
 		if a ~= nil then
-			const _okDestroy = pcall(a.Destroy, a)
+			const okD, destroyFn = pcall(readProp, a, "Destroy")
+			if okD and type(destroyFn) == "function" then
+				const _okDestroy = pcall(destroyFn, a)
+			end
 		end
 		for i = 1, #conns do
 			dispose(conns[i])
@@ -1789,16 +1864,81 @@ function Bind.collection(query: string, root: Instance?): Graph.Node<{ Instance 
 	const okCol, created = tryMethod(cs, "CreateCollection", query, targetRoot)
 	local attached = okCol and created ~= nil
 	if attached and destroyed then
-		const _okDestroy = pcall(created.Destroy, created)
+		const okD, destroyFn = pcall(readProp, created, "Destroy")
+		if okD and type(destroyFn) == "function" then
+			const _okDestroy = pcall(destroyFn, created)
+		end
 	elseif attached then
-		collection, created.OnAdded, created.OnRemoved = created, onAdd, onRem
-		if type(created.ForEach) == "function" then
-			const okE, errE = pcall(created.ForEach, created, addItem)
-			if not okE then
-				warn(`[Flux] collection ForEach error:\n{errE}`)
+		const okAdded, addedVal = pcall(readProp, created, "OnAdded")
+		const okRemoved, removedVal = pcall(readProp, created, "OnRemoved")
+		local okAddConn, addConnect: any = false, nil
+		if okAdded and addedVal ~= nil then
+			okAddConn, addConnect = pcall(readProp, addedVal, "Connect")
+		end
+		local okRemConn, remConnect: any = false, nil
+		if okRemoved and removedVal ~= nil then
+			okRemConn, remConnect = pcall(readProp, removedVal, "Connect")
+		end
+		local wired = false
+		if okAddConn and type(addConnect) == "function" and okRemConn and type(remConnect) == "function" then
+			collection = created
+			const okC1, c1 = pcall(addConnect, addedVal, onAdd)
+			if okC1 and c1 ~= nil then
+				if destroyed then
+					dispose(c1)
+				else
+					conns[#conns + 1] = c1
+				end
 			end
-			if #items > 0 then
-				publish()
+			local okC2, c2: any = false, nil
+			if okC1 and c1 ~= nil and not destroyed then
+				okC2, c2 = pcall(remConnect, removedVal, onRem)
+				if okC2 and c2 ~= nil then
+					if destroyed then
+						dispose(c2)
+					else
+						conns[#conns + 1] = c2
+					end
+				end
+			end
+			if okC1 and c1 ~= nil and okC2 and c2 ~= nil then
+				wired = true
+			elseif not destroyed then
+				if okC1 and c1 ~= nil then
+					removeFrom(conns, c1)
+					dispose(c1)
+				end
+				if okC2 and c2 ~= nil then
+					removeFrom(conns, c2)
+					dispose(c2)
+				end
+			end
+		else
+			const okAssign = pcall(function()
+				created.OnAdded = onAdd
+				created.OnRemoved = onRem
+			end)
+			if okAssign then
+				collection = created
+				wired = true
+			end
+		end
+		if wired and not destroyed then
+			const okForEach, forEachFn = pcall(readProp, created, "ForEach")
+			if okForEach and type(forEachFn) == "function" then
+				const okE, errE = pcall(forEachFn, created, addItem)
+				if not okE then
+					warn(`[Flux] collection ForEach error:\n{errE}`)
+				end
+				if #items > 0 then
+					publish()
+				end
+			end
+		elseif not wired and not destroyed then
+			collection, attached = nil, false
+			const okD, destroyFn = pcall(readProp, created, "Destroy")
+			if okD and type(destroyFn) == "function" then
+				const _okDestroy = pcall(destroyFn, created)
 			end
 		end
 	end
@@ -1846,18 +1986,34 @@ function Bind.collection(query: string, root: Instance?): Graph.Node<{ Instance 
 			end
 		end
 	end
-	if not attached and not destroyed and targetRoot ~= nil and type(targetRoot.QueryDescendants) == "function" then
+	local hasQuery = false
+	if not attached and not destroyed and targetRoot ~= nil then
+		const okQFn, qFn = pcall(readProp, targetRoot, "QueryDescendants")
+		hasQuery = okQFn and type(qFn) == "function"
+	end
+	if hasQuery then
 		const canPrune = not (
 			string.find(query, ":not", 1, true)
 			or string.find(query, ":has", 1, true)
 			or string.find(query, ":empty", 1, true)
 		)
+		local queryWarned = false
 		const function refresh(ignoreInst: Instance?)
 			if destroyed then
 				return
 			end
-			const okQ, found = tryMethod(targetRoot, "QueryDescendants", query)
-			if not okQ or type(found) ~= "table" then
+			const okQFn, qFn = pcall(readProp, targetRoot, "QueryDescendants")
+			if not okQFn or type(qFn) ~= "function" then
+				return
+			end
+			const okQ, found = isolate(pcall, qFn, targetRoot, query)
+			if not okQ then
+				if not queryWarned then
+					queryWarned = true
+					warn(`[Flux] collection QueryDescendants error for "{query}":\n{found}`)
+				end
+				return
+			elseif type(found) ~= "table" then
 				return
 			end
 			const nextItems: { Instance }, nextSet: { [Instance]: true } = {}, {}
@@ -1954,7 +2110,7 @@ Bind.call = (
 	second: B & (Type.PropKeys<A> | "Name")
 ) -> Graph.Node<Type.PropertyType<A, B>>) & (<A, B>(
 	self: unknown,
-	obj: A & (RBXScriptSignal | { read Connect: unknown } | { read connect: unknown }),
+	obj: A & (RBXScriptSignal<...any> | { read Connect: unknown } | { read connect: unknown }),
 	second: B
 ) -> Graph.Node<Type.SignalPayload<A> | B>)
 
@@ -2030,6 +2186,7 @@ const function reserveClaim(inst: Instance, key: string, pending: number, skipRe
 	end
 	const owned: { [string]: Claim } = claims[inst] or {}
 	const prev: any = owned[key]
+	anyClaims = true
 	claims[inst], owned[key] = owned, pending
 	if not skipRelease and prev ~= nil then
 		const ok, err = pcall(function()
@@ -2076,7 +2233,12 @@ const function bindToInit(
 	return initVer
 end
 const function canFastBind(node: Graph.Node<any>): boolean
-	if not (isSignal(node) or isComputed(node)) or table.isfrozen(node :: any) or hasNodeHooks(node) then
+	if
+		not (isSignal(node) or isComputed(node))
+		or table.isfrozen(node :: any)
+		or hasNodeHooks(node)
+		or (hooksFlag.hasHooks and isComputed(node))
+	then
 		return false
 	end
 	const cur = rawget(node :: any, BIND_DATA_KEY)
@@ -2104,7 +2266,6 @@ function Bind.toNew<T>(
 			end
 			const e = bindPropSub(node, if scoped then instance else getInstRef(instance), property, attribute)
 			if e ~= nil then
-				rawset(node :: any, BIND_DATA_KEY, e)
 				clean[#clean + 1] = e
 			end
 			return true
@@ -2223,6 +2384,21 @@ function Bind.toFnNew(
 	clean: { any },
 	scoped: boolean?
 ): boolean
+	const rawNode, isSig = resolveGetter(fn)
+	if rawNode ~= nil then
+		const attribute = isAttribute == true
+		const initVal = if isSig then rawNode[1] else untrack(fn)
+		if attribute then
+			setAttribute(instance, property, initVal)
+		else
+			(instance :: any)[property] = initVal
+		end
+		const e = bindRawPropSub(rawNode, if scoped then instance else getInstRef(instance), property, attribute)
+		if e ~= nil then
+			clean[#clean + 1] = e
+		end
+		return hooksFlag.hasHooks and (not isSig or rawNode.hooks ~= nil)
+	end
 	const ok, effInner, hookedSrc =
 		bindFnNew(fn, if scoped then instance else getInstRef(instance), property, isAttribute == true)
 	if not ok then
@@ -2241,6 +2417,33 @@ function Bind.toFn(
 	isAttribute: boolean?,
 	skipRelease: boolean?
 ): () -> ()
+	const rawNode, isSig = resolveGetter(fn)
+	if rawNode ~= nil then
+		bindGeneration += 1
+		const attribute, pendingToken = isAttribute == true, bindGeneration
+		const key = claimKey(property, attribute)
+		const owned = reserveClaim(instance, key, pendingToken, skipRelease)
+		if owned == nil then
+			return NOOP
+		end
+		const initVal = if isSig then rawNode[1] else untrack(fn)
+		if claims[instance] ~= owned or owned[key] ~= pendingToken then
+			return NOOP
+		end
+		writeOneSafe(instance, property, attribute, initVal, false)
+		const afterOwned = claims[instance]
+		if afterOwned == nil or afterOwned[key] ~= pendingToken then
+			return NOOP
+		end
+		const e = bindRawPropSub(rawNode, getInstRef(instance), property, attribute)
+		if e == nil then
+			clearClaim(instance, key, pendingToken)
+			return NOOP
+		end
+		return commitClaim(afterOwned, instance, key, function()
+			disposeFast(e)
+		end)
+	end
 	bindGeneration += 1
 	const attribute, pendingToken = isAttribute == true, bindGeneration
 	const key = claimKey(property, attribute)
@@ -2305,6 +2508,273 @@ function Bind.attach(instance: Instance, property: string, isAttribute: boolean?
 		table.insert(claim :: { any }, releaser)
 	end
 end
+
+--- @ignore
+type BindApi = setmetatable<
+	{
+		--[[
+		Reactively binds a [`Reactive`](https://flux.kohl.gg/guide/concepts/components#_2-reading-node-or-value-props-with-flux-read)
+		or [`Model`](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key) source to an
+		[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) attribute and returns an unbind
+		function. Automatically cleans up with the active [scope](https://flux.kohl.gg/guide/concepts/scopes) or when
+		`instance` is destroyed.
+
+		[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#direct-bindings-flux-bind)
+		]]
+		read attr: (instance: Instance, name: string, source: unknown) -> () -> (),
+	},
+	{
+		read __call: <I, K>(
+			self: unknown,
+			instance: I & Instance,
+			property: (K | Type.PropKeys<I> | "Name") & Type.PropertyArgument<K, Type.PropKeys<I>>,
+			source: Type.PropValue<Type.PropertyType<I, K>>
+		) -> () -> (),
+	}
+>
+
+const bindImpl = (function(): (inst: Instance, prop: string, source: any, isAttr: boolean) -> () -> ()
+	@native
+	const function releaseInList(list: { any }, inst: Instance, prop: string, isAttr: boolean)
+		const tag = if isAttr then ATTR_BIND_TAG else PROP_BIND_TAG
+		const fnTag = if isAttr then FN_ATTR_BIND_TAG else FN_PROP_BIND_TAG
+		const fn1Tag = if isAttr then FN1_ATTR_BIND_TAG else FN1_PROP_BIND_TAG
+		for i = 3, #list do
+			const item = list[i]
+			if type(item) == "table" and item[2] == INF then
+				const t = item[1]
+				if t == tag then
+					if item[5] == prop then
+						const ref = item[8]
+						if
+							ref == inst
+							or (isAttr and type(ref) == "table" and getmetatable(ref) == WEAK_V and ref[1] == inst)
+						then
+							list[i] = false
+							disposeFast(item)
+						end
+					end
+				elseif t == fn1Tag then
+					if item[10] == prop then
+						const ref = item[9]
+						if ref == inst or (type(ref) == "table" and getmetatable(ref) == WEAK_V and ref[1] == inst) then
+							list[i] = false
+							disposeRaw(item)
+						end
+					end
+				elseif t == fnTag then
+					if item.prop == prop then
+						const ref = item.ref
+						if ref == inst or (type(ref) == "table" and getmetatable(ref) == WEAK_V and ref[1] == inst) then
+							list[i] = false
+							disposeRaw(item)
+						end
+					end
+				elseif not isAttr and (t == WEAK_PROP_BIND_TAG or (t == nil and item.origTag == tag)) then
+					if item[5] == prop then
+						const ref = item[8]
+						if (if type(ref) == "table" and getmetatable(ref) == WEAK_V then ref[1] else ref) == inst then
+							list[i] = false
+							disposeFast(item)
+						end
+					end
+				end
+			end
+		end
+	end
+	const function findOwnedCleanSlow(owner: any, inst: Instance): { any }?
+		local found: { any }? = instClean[inst]
+		if found == nil and recentCleanLookup ~= nil then
+			found = recentCleanLookup(inst)
+		end
+		if found == nil then
+			local cur: Instance? = inst.Parent
+			while cur ~= nil do
+				found = instClean[cur]
+				if found ~= nil then
+					break
+				end
+				if recentCleanLookup ~= nil then
+					found = recentCleanLookup(cur)
+					if found ~= nil then
+						break
+					end
+				end
+				cur = cur.Parent
+			end
+		end
+		if found ~= nil and isOwnedClean(owner, found) then
+			return found
+		end
+		return nil
+	end
+	const function wrapStandaloneCleanup(inst: Instance, owner: any, unbind: () -> ()): () -> ()
+		if owner ~= nil then
+			cleanup(unbind)
+			return unbind
+		end
+		local stopped = false
+		local conn: RBXScriptConnection? = nil
+		const function stop()
+			if not stopped then
+				stopped = true
+				conn = dropConn(conn)
+				unbind()
+			end
+		end
+		conn = inst.Destroying:Once(stop)
+		return stop
+	end
+	@native
+	const function bindImpl(inst: Instance, prop: string, source: any, isAttr: boolean): () -> ()
+		if not isInstance(inst) then
+			error(`{if isAttr then "Flux.bind.attr" else "Flux.bind"} expects an Instance, got {compatTypeof(inst)}`, 3)
+		elseif type(prop) ~= "string" then
+			error(
+				`{if isAttr then "Flux.bind.attr" else "Flux.bind"} expects {if isAttr
+					then "a non-empty attribute"
+					else "a property"} name string, got {compatTypeof(prop)}`,
+				3
+			)
+		elseif isAttr and prop == "" then
+			error("Flux.bind.attr expects a non-empty attribute name", 3)
+		end
+		if not isAttr and prop == "LayoutOrder" then
+			orderState[inst], autoOrderFloor[inst] = false, nil
+		end
+		const owner = rawOwner()
+		local clean: { any }? = nil
+		if owner ~= nil then
+			if activeCleanState[1] == owner then
+				const acInst = activeCleanState[2]
+				if inst == acInst or inst.Parent == acInst then
+					clean = activeCleanState[3]
+				end
+			end
+			if clean == nil then
+				clean = findOwnedCleanSlow(owner, inst)
+			end
+		end
+		if clean ~= nil then
+			if anyClaims and claims[inst] ~= nil then
+				release(inst, prop, isAttr)
+			elseif #clean > 2 then
+				releaseInList(clean, inst, prop, isAttr)
+			end
+		else
+			release(inst, prop, isAttr)
+		end
+		const st = type(source)
+		if st == "function" then
+			const rawNode, isSig = resolveGetter(source)
+			if rawNode ~= nil then
+				if clean ~= nil then
+					const initVal = if isSig then rawNode[1] else untrack(source)
+					if isAttr then
+						setAttribute(inst, prop, initVal)
+					else
+						(inst :: any)[prop] = initVal
+					end
+					const e = bindRawPropSub(rawNode, inst, prop, isAttr)
+					if e == nil then
+						return NOOP
+					end
+					clean[#clean + 1] = e
+					return function()
+						disposeFast(e)
+					end
+				end
+				return wrapStandaloneCleanup(inst, owner, Bind.toFn(source, inst, prop, isAttr, true))
+			end
+			if clean ~= nil then
+				const ok, effInner = bindFnNew(source, inst, prop, isAttr, true)
+				if not ok then
+					error(effInner, 0)
+				elseif effInner == nil then
+					return NOOP
+				end
+				clean[#clean + 1] = effInner
+				return function()
+					disposeRaw(effInner)
+				end
+			end
+			return wrapStandaloneCleanup(inst, owner, Bind.toFn(source, inst, prop, isAttr, true))
+		elseif Bind.isModel(source) then
+			const node = (source :: any)[2]
+			const customSet = (source :: any)[3]
+			const unbind, claimed = Bind.to(node, inst, prop, isAttr, true)
+			if not claimed then
+				return NOOP
+			end
+			const _, disc = isolate(Bind.from, node, inst, prop, isAttr, false, customSet)
+			Bind.attach(inst, prop, isAttr, disc)
+			const function stopBoth()
+				disc()
+				unbind()
+			end
+			if clean ~= nil then
+				clean[#clean + 1] = stopBoth
+				return stopBoth
+			end
+			return wrapStandaloneCleanup(inst, owner, stopBoth)
+		elseif isNode(source) then
+			if clean ~= nil then
+				if Bind.toNew(source, inst, prop, isAttr, clean, true) then
+					const e = clean[#clean]
+					if isFastBind(e) then
+						return function()
+							disposeFast(e)
+						end
+					end
+					return NOOP
+				end
+				const unbind = clean[#clean]
+				return if type(unbind) == "function" then unbind else NOOP
+			end
+			return wrapStandaloneCleanup(inst, owner, Bind.to(source, inst, prop, isAttr, true))
+		else
+			if isAttr then
+				setAttribute(inst, prop, source)
+			else
+				(inst :: any)[prop] = source
+			end
+			return NOOP
+		end
+	end
+	return bindImpl
+end)()
+const bindApi: BindApi = (
+	table.freeze(setmetatable(
+		{
+			--[[
+	Reactively binds a reactive node, `Flux.createSignal` / `Flux.createMemo` getter, derived function, `Flux.model`, or
+	static value directly to an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) attribute,
+	returning an unbind function. Automatically attaches to the owning [scope](https://flux.kohl.gg/guide/concepts/scopes)
+	(or template clone) and cleans up on `Destroying` when called outside a scope.
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#direct-bindings-flux-bind)
+	]]
+			attr = function(instance: Instance, name: string, source: unknown): () -> ()
+				return bindImpl(instance, name, source, true)
+			end,
+		},
+		table.freeze({
+			__call = function(_: any, instance: Instance, property: string, source: any): () -> ()
+				return bindImpl(instance, property, source, false)
+			end,
+		})
+	)) :: any
+) :: BindApi
+--[[
+Reactively binds a reactive node, `Flux.createSignal` / `Flux.createMemo` getter, derived function, `Flux.model`, or
+static value directly to an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property with
+zero props-table allocation, returning an unbind function. Use `Flux.bind.attr(instance, name, source)` for attributes.
+Automatically attaches to the owning [scope](https://flux.kohl.gg/guide/concepts/scopes) (or template clone) and cleans
+up on `Destroying` when called outside a scope.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#direct-bindings-flux-bind)
+]]
+Bind.bind = bindApi
 --[[
 Creates a portal that mounts `children` into `target` (an
 [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance), reactive node/getter, or `nil`) without
@@ -2322,6 +2792,7 @@ function Bind.portal(target: Graph.Reactive<Instance?>, children: PortalChild?):
 end
 const function clearPortalMounted(state: { [string]: any })
 	state.targetConn = dropConn(state.targetConn)
+	table.clear(state.preStops)
 	for _, s in state.subCleanups do
 		s()
 	end
@@ -2329,7 +2800,9 @@ const function clearPortalMounted(state: { [string]: any })
 	const target = state.currentTarget
 	state.currentTarget = nil
 	if target ~= nil then
-		for _, inst in state.mountedInstances do
+		const mounted = state.mountedInstances
+		for i = #mounted, 1, -1 do
+			const inst = mounted[i]
 			if inst.Parent == target then
 				setParent(inst, nil)
 			end
@@ -2346,14 +2819,17 @@ const function mountPortalItem(state: { [string]: any }, target: Instance, item:
 			state.mountedInstances[#state.mountedInstances + 1] = item
 		end
 	elseif isNode(item) then
-		state.subCleanups[#state.subCleanups + 1] = Bind.children(item, target)
+		const disc, stopEff = Bind.children(item, target)
+		state.subCleanups[#state.subCleanups + 1] = disc
+		state.preStops[#state.preStops + 1] = stopEff
 	elseif type(item) == "function" then
 		const cn = Graph.computed(item)
-		const ok, res: any = pcall(Bind.children, cn, target)
+		const ok, res: any, stopEff: any = pcall(Bind.children, cn, target)
 		if not ok then
 			cn:Destroy()
 			error(res, 0)
 		end
+		state.preStops[#state.preStops + 1] = stopEff
 		state.subCleanups[#state.subCleanups + 1] = function()
 			res()
 			cn:Destroy()
@@ -2384,9 +2860,10 @@ const function mountPortalTarget(state: { [string]: any }, target: any)
 	end
 end
 --- @ignore
-function mountPortal(portal: any): () -> ()
+function mountPortal(portal: any): (() -> (), (beforeClear: () -> ()) -> ())
 	const targetSpec, runInCtx: ((fn: (...any) -> ...any, ...any) -> ...any)? = portal[2], portal[4]
-	const state: { [string]: any } = { content = portal[3], mountedInstances = {}, subCleanups = {}, stopped = false }
+	const state: { [string]: any } =
+		{ content = portal[3], mountedInstances = {}, subCleanups = {}, preStops = {}, stopped = false }
 	state.clearFn = function()
 		clearPortalMounted(state)
 	end
@@ -2395,6 +2872,21 @@ function mountPortal(portal: any): () -> ()
 		if not state.stopped then
 			state.stopped, eff = true, dropNode(eff)
 			isolate(clearPortalMounted, state)
+		end
+	end
+	const function stopBefore(beforeClear: () -> ())
+		if not state.stopped then
+			state.stopped, eff = true, dropNode(eff)
+			state.targetConn = dropConn(state.targetConn)
+			for _, pre in state.preStops do
+				pre()
+			end
+			table.clear(state.preStops)
+			const ok, err: any = pcall(beforeClear)
+			isolate(clearPortalMounted, state)
+			if not ok then
+				error(err, 0)
+			end
 		end
 	end
 	const function runCtx(fn: (...any) -> ...any, ...: any): any
@@ -2417,7 +2909,7 @@ function mountPortal(portal: any): () -> ()
 		runCtx(mountPortalTarget, state, targetSpec)
 	end
 	addCleanup(stop)
-	return stop
+	return stop, stopBefore
 end
 --- @ignore
 Bind.mountPortal = mountPortal

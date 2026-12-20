@@ -19,15 +19,15 @@ Button({ label = 5 }) -- expect-error: label is not a string
 Button({ label = "Save", variant = "ghost" }) -- expect-error: variant is not one of the options
 Button({ label = "Save", Size = "big" }) -- expect-error: Size is not a UDim2
 Button({ variant = "tonal" }) -- expect-error: label is required
-Button({ label = "Save", nonexistent = 1 }) -- expect-error: unknown prop
+const _badUnknown: ButtonProps = { label = "Save", nonexistent = 1 } -- expect-error: unknown prop
 type ReadOnlyHost = { read Locked: number, Name: string }
 const function idNum(v: number): number
 	return v
 end
 
-Button({ label = "Save", __EVENT = { Text = 123 } }) -- expect-error: removed __EVENT key is an unknown prop
-Button({ label = "Save", __ATTR = { Kind = "Btn" } }) -- expect-error: removed __ATTR key is an unknown prop
-Button({ label = "Save", __TAG = "Active" }) -- expect-error: removed __TAG key is an unknown prop
+const _badEventKey: ButtonProps = { label = "Save", __EVENT = { Text = 123 } } -- expect-error: removed __EVENT key is an unknown prop
+const _badAttrKey: ButtonProps = { label = "Save", __ATTR = { Kind = "Btn" } } -- expect-error: removed __ATTR key is an unknown prop
+const _badTagKey: ButtonProps = { label = "Save", __TAG = "Active" } -- expect-error: removed __TAG key is an unknown prop
 const _badTextNode = Flux.new("TextLabel")({ Text = Flux.signal(123) }) -- expect-error: Text expects string or Node<string>
 const _badReadOnly: Flux.Props<ReadOnlyHost> = { Locked = 1 } -- expect-error: read-only properties are omitted from Flux.Props
 const _badAbsPos: Flux.Props<"Frame"> = { AbsolutePosition = Vector2.new(1, 2) } -- expect-error: AbsolutePosition is read-only
@@ -38,7 +38,7 @@ const _badGuiObjRo: Flux.Props<"GuiObject"> = { AbsoluteSize = Vector2.zero } --
 const _badDirectFrameRo: Flux.Props<Frame> = { AbsolutePosition = Vector2.zero } -- expect-error: direct Frame target rejects read-only AbsolutePosition
 const _badDeferredOn: Flux.Node<number> = Flux.computed(Flux.on(Flux.signal(1), idNum, true)) -- expect-error: deferred Flux.on returns (number?) -> number?
 const _badFrame: Flux.Props<"Frame"> = { BackgroundTransparency = "opaque" } -- expect-error: BackgroundTransparency is a number
-Button({ label = "Save", __CLEAN = function() end }) -- expect-error: removed __CLEAN key is an unknown prop
+const _badCleanKey: ButtonProps = { label = "Save", __CLEAN = function() end } -- expect-error: removed __CLEAN key is an unknown prop
 
 -- Own props given as an intersection merge like a single table: every part's members are checked.
 type FieldProps = Flux.Props<"Frame", { label: string } & { help: string? }>
@@ -125,11 +125,28 @@ const _badFindClass = Flux.Find.ChildClass("NotAClass") -- expect-error: unknown
 const _badPropsClass: Flux.Props<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Props
 const _badListenersClass: Flux.Listeners<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Listeners
 
--- Flux.changed rejects methods, signals, and unreadable properties
+-- Flux.changed rejects methods, signals, and unreadable properties (including subclass & class-scoped entries)
 const _badChangedDestroy = Flux.new("Frame")({ Flux.changed("Destroy", function() end) }) -- expect-error: Destroy is a method, not a property
 const _badChangedSignal = Flux.new("Frame")({ Flux.changed("Changed", function() end) }) -- expect-error: Changed is an RBXScriptSignal
 const _badChangedUnreadable = Flux.new("Frame")({ Flux.changed("SourceAssetId", function() end) }) -- expect-error: SourceAssetId is unreadable
 const _badChangedMapDestroy = Flux.new("Frame")({ Flux.changed({ Destroy = function() end }) }) -- expect-error: map rejects Instance methods
 const _badChangedMapUnreadable = Flux.new("Frame")({ Flux.changed({ SourceAssetId = function() end }) }) -- expect-error: map rejects unreadable properties
+const _badChangedActivated = Flux.new("TextButton")({ Flux.changed("Activated", function() end) }) -- expect-error: Activated is a subclass event, not a property
+const _badChangedInputBegan = Flux.new("Frame")({ Flux.changed("InputBegan", function() end) }) -- expect-error: InputBegan is a subclass event, not a property
+const _badChangedTweenPos = Flux.new("Frame")({ Flux.changed("TweenPosition", function() end) }) -- expect-error: TweenPosition is a subclass method, not a property
+const _badChangedCapture = Flux.new("TextBox")({ Flux.changed("CaptureFocus", function() end) }) -- expect-error: CaptureFocus is a subclass method, not a property
+const _badChangedIsFocused = Flux.new("TextBox")({ Flux.changed("IsFocused", function() end) }) -- expect-error: IsFocused is a method on TextBox
+const _badChangedLoaded = Flux.new("Sound")({ Flux.changed("Loaded", function() end) }) -- expect-error: Loaded is an event on Sound
+const _badChangedPluginVis = Flux.new("PluginAction")({ Flux.changed("Visible", function(_v: boolean) end) }) -- expect-error: Visible is unreadable on PluginAction
+const _frameOrPlugin: Frame | PluginAction = Instance.new("Frame")
+Flux.edit(_frameOrPlugin)({ Flux.changed("Visible", function(_v: boolean) end) }) -- expect-error: Visible is unreadable on union arm PluginAction
+const _badChangedMapActivated = Flux.new("TextButton")({ Flux.changed({ Activated = function() end }) }) -- expect-error: map rejects subclass events
+const _badChangedMapPluginVis = Flux.new("PluginAction")({ Flux.changed({ Visible = function(_v: boolean) end }) }) -- expect-error: map rejects class-scoped unreadable properties
+
+-- Invalid props and listeners on class-name unions
+const _badUnionClassProp: Flux.Props<"Frame" | "TextLabel"> = { Text = "Hi" } -- expect-error: Text is not shared by Frame and TextLabel
+const _badUnionClassType: Flux.Props<"Frame" | "TextLabel"> = { BackgroundTransparency = "opaque" } -- expect-error: BackgroundTransparency expects number on Frame | TextLabel
+const _badUnionClassRo: Flux.Props<"Frame" | "TextLabel"> = { AbsoluteSize = Vector2.zero } -- expect-error: AbsoluteSize is read-only on Frame | TextLabel
+const _badUnionClassListener: Flux.Listeners<"Frame" | "TextLabel"> = { Text = function(_v: string) end } -- expect-error: Text is not shared by Frame and TextLabel
 
 return nil

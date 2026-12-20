@@ -24,10 +24,10 @@ export type Cleanable =
 	| thread
 	| Instance
 	| RBXScriptConnection
-	| { read Destroy: (self: any) -> () }
-	| { read destroy: (self: any) -> () }
-	| { read Disconnect: (self: any) -> () }
-	| { read disconnect: (self: any) -> () }
+	| { read Destroy: (self: never) -> () }
+	| { read destroy: (self: never) -> () }
+	| { read Disconnect: (self: never) -> () }
+	| { read disconnect: (self: never) -> () }
 	| { read [number]: Cleanable? }
 
 @native

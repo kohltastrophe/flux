@@ -183,6 +183,46 @@ const _sel: Flux.Selection = Flux.Find.Child("Label")({ Text = "Found" })
 const _untrackedSum: number = Flux.untrack(function(a: number, b: number): number
 	return a + b
 end, 2, 3)
-local _ = { _sel, _untrackedSum }
+
+-- Flux.merge assigns cleanly to read-only Flux.Props while Flux.Merge stays mutable.
+const mergedMutable: Merged = { a = 1, b = true, c = 2 }
+mergedMutable.a = 3
+const baseProps: Flux.Props<"Frame"> = { BackgroundTransparency = 1 }
+const _mergedProps: Flux.Props<"Frame"> = Flux.merge(baseProps, { ZIndex = 2 })
+const baseButtonProps: ButtonProps = { label = "Save" }
+const _mergedButtonProps: ButtonProps = Flux.merge(baseButtonProps, { variant = "tonal" :: "tonal", ZIndex = 3 })
+const _mergedButtonInst: TextButton = Button(_mergedButtonProps)
+const function _ForwardMerged(props: SchemaProps): Frame
+	const own, rest = Flux.splitOwn(props, SCHEMA_OWN)
+	const forwarded: Flux.Props<"Frame"> = Flux.merge(rest, { ZIndex = 2 })
+	return Flux.new("Frame")({ forwarded, Name = own.label })
+end
+
+-- Class-name unions resolve cleanly for Flux.Props and Flux.Listeners.
+type SharedUiProps = Flux.Props<"Frame" | "TextLabel">
+const _sharedUiProps: SharedUiProps = { Name = "Shared", Visible = true, BackgroundTransparency = 0.5 }
+type NestedUiProps = Flux.Props<("Frame" | "TextLabel") | "GuiObject">
+const _nestedUiProps: NestedUiProps = { Name = "Nested", ZIndex = 1 }
+type SharedUiListeners = Flux.Listeners<"Frame" | "TextLabel">
+const _sharedUiListeners: SharedUiListeners = {
+	Visible = function(v)
+		const _b: boolean = v
+	end,
+	AbsoluteSize = function(sz)
+		const _v: Vector2 = sz
+	end,
+}
+
+local _ = {
+	_sel,
+	_untrackedSum,
+	mergedMutable,
+	_mergedProps,
+	_mergedButtonInst,
+	_ForwardMerged,
+	_sharedUiProps,
+	_nestedUiProps,
+	_sharedUiListeners,
+}
 
 return nil
