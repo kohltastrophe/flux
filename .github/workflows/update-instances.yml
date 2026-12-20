@@ -6,18 +6,31 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: update-instances
+  cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.x"
-      - run: python .github/scripts/generate_instances.py
+      - uses: kohltastrophe/sert/actions/setup@v0.4.0
+      - run: python3 .github/scripts/generate_instances.py
+      - name: Format generated Instances.luau
+        run: stylua src/Type/Instances.luau
+      - name: sert lint
+        run: python3 tools/sert.py lint
+      - name: LSP UX regression check
+        run: python3 test/test_lsp_ux.py
       - uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0
         with:
           commit_message: "chore: update Instances.luau type definitions"

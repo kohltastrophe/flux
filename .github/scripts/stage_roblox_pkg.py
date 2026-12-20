@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -51,6 +52,19 @@ def check_shim_parity(repo_root: Path) -> None:
         )
 
 
+def _allowed_temp_symlink_ancestors() -> set[Path]:
+    """Return unresolved OS temp-dir prefixes that may legitimately be symlinks (e.g. macOS /tmp, /var, or $TMPDIR)."""
+    allowed: set[Path] = set()
+    candidates = [Path(tempfile.gettempdir())]
+    if os.name == "posix":
+        candidates.extend((Path("/tmp"), Path("/var/tmp")))
+    for candidate in candidates:
+        raw = Path(os.path.abspath(candidate))
+        allowed.add(raw)
+        allowed.update(raw.parents)
+    return allowed
+
+
 def stage_package(repo_root: Path, pkg_rel: str, out_dir: Path, *, smoke: bool = False) -> Path:
     pkg_dir = (repo_root / pkg_rel).resolve()
     if not pkg_dir.is_relative_to(repo_root):
@@ -58,9 +72,24 @@ def stage_package(repo_root: Path, pkg_rel: str, out_dir: Path, *, smoke: bool =
     for required in ("src", "default.project.json", "wally.toml", "LICENSE.md"):
         if not (pkg_dir / required).exists():
             raise RuntimeError(f"missing required path `{required}` in {pkg_rel}")
+    src_flux_shim = pkg_dir / "src" / "Flux.luau"
+    if not src_flux_shim.is_file():
+        raise RuntimeError(f"missing src/Flux.luau shim in {pkg_rel}")
+    updated_shim = rewrite_flux_shim(src_flux_shim.read_text(encoding="utf-8"), str(src_flux_shim))
 
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
+    # Check the original path before resolution so symlinks into a checkout cannot slip past,
+    # while still allowing standard OS temp-dir symlink ancestors (e.g. macOS /tmp -> private/tmp, /var -> private/var).
+    raw_out = out_dir if out_dir.is_absolute() else Path.cwd() / out_dir
+    allowed_symlink_parents = _allowed_temp_symlink_ancestors()
+    if raw_out.is_symlink() or any(
+        path.is_symlink() and path not in allowed_symlink_parents for path in raw_out.parents
+    ):
+        raise RuntimeError(f"staging output must not use a symlink: {out_dir}")
+    out_dir = out_dir.resolve()
+    if out_dir.is_relative_to(repo_root) or repo_root.is_relative_to(out_dir):
+        raise RuntimeError(f"staging output overlaps repository: {out_dir}")
+    if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
+        raise RuntimeError(f"staging output must be a new or empty directory: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     shutil.copytree(pkg_dir / "src", out_dir / "src")
@@ -72,12 +101,7 @@ def stage_package(repo_root: Path, pkg_rel: str, out_dir: Path, *, smoke: bool =
         # Rokit shims resolve rokit.toml from cwd when staging outside the repo.
         shutil.copy2(repo_root / "rokit.toml", out_dir / "rokit.toml")
 
-    flux_shim = out_dir / "src" / "Flux.luau"
-    if not flux_shim.is_file():
-        raise RuntimeError(f"missing src/Flux.luau shim in {pkg_rel}")
-
-    updated = rewrite_flux_shim(flux_shim.read_text(encoding="utf-8"), str(flux_shim))
-    flux_shim.write_text(updated, encoding="utf-8")
+    (out_dir / "src" / "Flux.luau").write_text(updated_shim, encoding="utf-8")
 
     if smoke:
         verify_staged_consumer(repo_root, out_dir, pkg_dir.name)
@@ -140,7 +164,7 @@ def verify_staged_consumer(repo_root: Path, staged_dir: Path, pkg_name: str) -> 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", help="Package path relative to repo root (e.g. packages/primitives)")
-    parser.add_argument("--out", type=Path, help="Output staging directory")
+    parser.add_argument("--out", type=Path, help="New or empty staging directory outside the repository")
     parser.add_argument("--smoke", action="store_true", help="Run a bare-Luau sibling ../Flux require smoke check")
     parser.add_argument(
         "--rewrite-shim",
@@ -165,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.package or args.out is None:
         parser.error("--package and --out are required unless --rewrite-shim or --check-shim-parity is passed")
 
-    stage_package(repo_root, args.package, args.out.resolve(), smoke=args.smoke)
+    stage_package(repo_root, args.package, args.out, smoke=args.smoke)
     print(f"staged {args.package} -> {args.out}")
     return 0
 
