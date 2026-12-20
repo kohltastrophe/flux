@@ -1,8 +1,7 @@
 --!strict
 --[[
 	Compile-time checks for the component authoring API. `luau-lsp analyze` type-checks this file during lint; it is
-	never run. A regression in Flux.Props, Component, Children, split, scope, or cleanup surfaces here as a lint
-	error.
+	never run. A regression in Flux.Props, Children, split, scope, or cleanup surfaces here as a lint error.
 ]]
 
 const Flux = require("../../src")
@@ -15,7 +14,7 @@ type ButtonProps = Flux.Props<"TextButton", {
 
 const OWN: { "label" | "variant" | "onClick" } = { "label", "variant", "onClick" }
 
-const Button: Flux.Component<ButtonProps, TextButton> = function(props: ButtonProps): TextButton
+const function Button(props: ButtonProps): TextButton
 	const own, rest = Flux.split(props, OWN)
 	return Flux.edit(Flux.new("TextButton")({
 		Text = own.label,
@@ -54,7 +53,10 @@ const unsubscribe: () -> () = function() end
 const _scope: Flux.Scope = Flux.scope(function()
 	Flux.cleanup(unsubscribe)
 end)
-const _hereFn: Flux.Here = Flux.here()
+const _hereFn = Flux.here()
+const _hereOut: number? = _hereFn(function(): number
+	return 1
+end)
 const _clockSlot: Flux.ClockSlot = Flux.Clock.slot()
 
 const function TakeComp(props: ButtonProps): Frame
@@ -68,8 +70,8 @@ const _hp: number = stats.hp
 stats.name = "Renamed"
 assert(stats.name == "Renamed")
 
--- Flux.Namespace supports dependency injection and frozen parent barrels (`table.freeze`) while keeping callability.
-const barrel: { read Flux: Flux.Namespace } = table.freeze({ Flux = Flux })
+-- `typeof(Flux)` supports dependency injection and frozen parent barrels (`table.freeze`) while keeping callability.
+const barrel: { read Flux: typeof(Flux) } = table.freeze({ Flux = Flux })
 const _nsCall: Flux.Node<any> = barrel.Flux(0)
 const _nsSync: Flux.SyncSignal<number> = barrel.Flux.Sync("Count", 0)
 const _nsFrame: Frame = barrel.Flux.new("Frame")({})
@@ -112,7 +114,6 @@ const function IntersectComp(props: IntersectedProps): Frame
 end
 const interInput: IntersectedProps = ({ label = "Hi", count = 2, Name = "Inter" } :: any) :: IntersectedProps
 const _interInst: Frame = IntersectComp(interInput)
-const _partialInter: Flux.Partial<IntersectedProps> = {}
 
 const clonedOpt = Flux.split(nil :: SchemaProps?)
 const _clonedName: Flux.PropValue<string>? = clonedOpt.Name

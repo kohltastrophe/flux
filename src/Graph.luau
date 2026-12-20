@@ -76,7 +76,8 @@ local pendingPrunes: { () -> () }? = nil
 local liveHooks, liveDestroys, liveSigEquals, liveCompEquals = 0, 0, 0, 0
 local hasHooks, hasDestroys, anyCleanups, hasSigEquals, slowCommit, ownExtra, hasEffContext =
 	false, false, false, false, false, false, false
-local forceCommitNode: any, curCtx: any = nil, nil
+local forceCommitNode: any, hasContexts = nil, false
+const currentContext = Context._internal.current
 
 @native
 const function hasPending(): boolean
@@ -90,8 +91,7 @@ const function wakeIfPending()
 end
 @native
 const function setCtx(frame: any)
-	if curCtx ~= frame then
-		curCtx = frame
+	if hasContexts or frame ~= nil then
 		Context._internal.setCurrent(frame)
 	end
 end
@@ -156,12 +156,8 @@ const function maybeFlushPrunes()
 		end
 	end
 end
-Context._internal.setHooks(function(n)
-	const p = ownExtra
-	curCtx, curChildren, ownExtra = n, nil, true
-	return p
-end, function(p)
-	curCtx, curChildren, ownExtra = p, nil, ownerSet or p ~= nil
+Context._internal.onChange(function(active)
+	hasContexts, curChildren = active, nil
 end)
 @native
 const function insert(node: any)
@@ -418,7 +414,7 @@ do
 	local hookHead, hookTail = 1, 0
 	const function withHookCtx(fn: (() -> ())?, kind: string?)
 		const pNode, pEval, pRun, pOwner, pSet, pCtx, pExtra, pCh =
-			curNode, evalNode, runningEffect, curOwner, ownerSet, curCtx, ownExtra, curChildren
+			curNode, evalNode, runningEffect, curOwner, ownerSet, currentContext(), ownExtra, curChildren
 		curNode, evalNode, runningEffect, curOwner, ownerSet, ownExtra, curChildren =
 			nil, nil, noEffect, nil, false, false, nil
 		setCtx(nil)
@@ -1033,6 +1029,46 @@ do
 	end
 end
 
+-- Keep the reverse link weak so retaining one child never retains its siblings.
+const parents: { [any]: any } = setmetatable({}, { __mode = "kv" })
+const function appendChild(list: any, child: any)
+	const index = list[1] + 1
+	list[1], list[index], list[child], parents[child] = index, child, index, list
+end
+const function detachChild(child: any)
+	const list = parents[child]
+	if not list then
+		return
+	end
+	parents[child] = nil
+	if list.disposing then
+		return
+	end
+	const index, last = list[child], list[1]
+	list[child] = nil
+	if index == last then
+		list[last], list[1] = nil, last - 1
+		return
+	end
+	-- Preserve reverse teardown order. Pack only when at least half the slots are empty.
+	list[index] = TOMB
+	const holes = (list.holes or 0) + 1
+	list.holes = holes
+	if holes * 2 >= last - 1 then
+		local write = 1
+		for i = 2, last do
+			const item = list[i]
+			if item ~= TOMB then
+				write += 1
+				list[write], list[item] = item, write
+			end
+		end
+		for i = write + 1, last do
+			list[i] = nil
+		end
+		list[1], list.holes = write, 0
+	end
+end
 local disposeOne: (any) -> ()
 local disposeChildList: (c: any, value: any, destroyed: boolean) -> ()
 local disposeChildren: (owner: any, slot: number, value: any, destroyed: boolean) -> ()
@@ -1048,16 +1084,25 @@ do
 	end
 	@native
 	function disposeChildList(c: any, value: any, destroyed: boolean)
-		curChildren = nil
+		curChildren, c.disposing = nil, true
 		if not hasHooks and not hasDestroys and nFailed == 0 then
 			const hasCompEq = liveCompEquals > 0
 			local k = c[1]
 			while k >= 2 do
 				const node = c[k]
+				if node == TOMB then
+					k -= 1
+					continue
+				end
+				parents[node] = nil
+				if node ~= curOwner and node ~= curNode then
+					node.ctx = nil
+				end
 				if not node[OBSERVERS] then
 					if node[FN] then
 						if not node[CHILDREN] then
 							if hasCompEq and node.equals then
+								node.equals = nil
 								liveCompEquals -= 1
 								slowCommit = liveCompEquals > 0
 							end
@@ -1077,7 +1122,9 @@ do
 						const s, j = node[E_SRC1], node[E_SRC1 + 1]
 						const obs = s[OBSERVERS]
 						if obs == node and c[k - 1] == s and not s[CHILDREN] and s[FN] then
+							parents[s], s.ctx = nil, nil
 							if hasCompEq and s.equals then
+								s.equals = nil
 								liveCompEquals -= 1
 								slowCommit = liveCompEquals > 0
 							end
@@ -1147,6 +1194,10 @@ do
 	end
 	@native
 	function disposeOne(node: any)
+		detachChild(node)
+		if node ~= curOwner and node ~= curNode then
+			node.ctx = nil
+		end
 		const h = node[HEIGHT]
 		local value: any, destroys: { any }?, unobs: (() -> ())? = nil, nil, nil
 		if h == nil then
@@ -1203,6 +1254,7 @@ do
 			if not isEff then
 				value = node[VALUE]
 				if liveCompEquals > 0 and node.equals then
+					node.equals = nil
 					liveCompEquals -= 1
 					slowCommit = liveCompEquals > 0 or nFailed > 0
 				end
@@ -1247,6 +1299,7 @@ end
 
 @native
 const function reap(o: any, ...: any)
+	o.ctx = nil
 	const h = o[HEIGHT]
 	if h == nil then
 		const owned = o.owned
@@ -1395,10 +1448,10 @@ const function runComputed(node: any)
 			end
 		end
 		const pNode, pIdx, pNew, pRun, pEval = curNode, curIdx, curNew, curRun, evalNode
-		const hadExtra, pRunning = ownExtra, runningEffect
+		const hadExtra, pRunning = ownExtra or hasContexts, runningEffect
 		local pCtx: any, pOwner: any, pSet: boolean = nil, nil, false
 		if hadExtra then
-			pCtx, pOwner, pSet = curCtx, curOwner, ownerSet
+			pCtx, pOwner, pSet = currentContext(), curOwner, ownerSet
 			ownerSet, ownExtra = false, false
 			if pCtx ~= nil then
 				setCtx(nil)
@@ -1414,7 +1467,7 @@ const function runComputed(node: any)
 		const idx, newList = curIdx, curNew
 		curNode, curIdx, curNew, curRun, curChildren, runningEffect = pNode, pIdx, pNew, pRun, nil, pRunning
 		if hadExtra then
-			if pCtx ~= nil or curCtx ~= nil then
+			if pCtx ~= nil or currentContext() ~= nil then
 				setCtx(pCtx)
 			end
 			curOwner, ownerSet, ownExtra = pOwner, pSet, pSet or pCtx ~= nil
@@ -1563,7 +1616,13 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 		curNode, curIdx, curNew, curRun, evalNode, runningEffect, outerEpoch
 	const hadEffFrame = pRunning ~= noEffect and nestedRunning > 0 and activeEffects[pRunning] ~= nil
 	const curPullSelf, curLivePull, hadExtra, pCtx, pOwner, pSet, wasPullBusy =
-		pullSelfNode, livePull, ownExtra, curCtx, curOwner, ownerSet, pullPoolBusy
+		pullSelfNode,
+		livePull,
+		ownExtra or hasContexts,
+		if hasContexts then currentContext() else nil,
+		curOwner,
+		ownerSet,
+		pullPoolBusy
 	local ok, err = pcall(f, node)
 	if ok then
 		return
@@ -1712,7 +1771,7 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 			return true, nil
 		end
 	end
-	const pNode, pIdx, pNew, pRun, pEval, pCtx = curNode, curIdx, curNew, curRun, evalNode, curCtx
+	const pNode, pIdx, pNew, pRun, pEval, pCtx = curNode, curIdx, curNew, curRun, evalNode, currentContext()
 	const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
 	const pRunning, pSelf, pEffEpoch = runningEffect, selfWritten, effEpoch
 	ownerSet = false
@@ -1737,7 +1796,7 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 		effEpoch = if heapMin == INF and not slowCommit then epoch else -1
 	end
 	ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
-		curCtx ~= nil, if isSync then noEffect else e, nil, e, E_SRC1, nil, -1, nil
+		currentContext() ~= nil, if isSync then noEffect else e, nil, e, E_SRC1, nil, -1, nil
 	const ok, err = pcall(e[E_FN])
 	const idx, newList, wasSelf = curIdx, curNew, selfWritten == e
 	setCtx(pCtx)
@@ -1804,8 +1863,8 @@ end
 @native
 const function syncEffect(fn: () -> ()): (boolean, any)
 	const n: any = { fn, INF, INF, E_SRC1, false, nil, nil }
-	if curCtx ~= nil then
-		n.ctx, hasEffContext = curCtx, true
+	if currentContext() ~= nil then
+		n.ctx, hasEffContext = currentContext(), true
 	end
 	return execEffect(n, true)
 end
@@ -2115,8 +2174,8 @@ do
 				end
 				const fn: () -> () = e[E_FN]
 				e[STAMP], curRun, runningEffect, curNode, curIdx = INF, -1, e, e, E_SRC1
-				if hasEffContext and e.ctx ~= curCtx then
-					const baseCtx = curCtx
+				if hasEffContext and e.ctx ~= currentContext() then
+					const baseCtx = currentContext()
 					setCtx(e.ctx)
 					ownExtra = e.ctx ~= nil
 					fn()
@@ -2193,7 +2252,7 @@ do
 		end
 	end
 	const function flushSlow()
-		const baseCtx, pNode, pIdx, pNew, pRun, pEval = curCtx, curNode, curIdx, curNew, curRun, evalNode
+		const baseCtx, pNode, pIdx, pNew, pRun, pEval = currentContext(), curNode, curIdx, curNew, curRun, evalNode
 		const pPullSelf, pLivePull, pRunning, pSelf, pEffEpoch, pSet =
 			pullSelfNode, livePull, runningEffect, selfWritten, effEpoch, ownerSet
 		const outerFrame = if pRunning ~= noEffect
@@ -2252,6 +2311,7 @@ do
 			and evalNode == nil
 			and runningEffect == nil
 			and not ownExtra
+			and not hasContexts
 			and not livePull
 			and pullSelfNode == nil
 		then
@@ -2293,21 +2353,20 @@ do
 		const o = if ownExtra then currentOwner() else (curNode or curOwner)
 		if o then
 			const c = childrenOf(o)
-			const n = c[1] + 1
-			c[1], c[n] = n, node
-			if not ownExtra and curNode == nil and not flushing and o[HEIGHT] == SCOPE then
+			appendChild(c, node)
+			if not ownExtra and not hasContexts and curNode == nil and not flushing and o[HEIGHT] == SCOPE then
 				curChildren = c
 			end
 		end
-		if ownExtra and curCtx ~= nil then
-			const ctx, h = curCtx, node[HEIGHT]
+		if hasContexts and currentContext() ~= nil then
+			const ctx, h = currentContext(), node[HEIGHT]
 			node.ctx = ctx
 			if h == INF then
 				hasEffContext = true
 			elseif h and h ~= SCOPE then
 				const fn = node[FN]
 				node[FN] = function(prev: any)
-					const p, pe = curCtx, ownExtra
+					const p, pe = currentContext(), ownExtra
 					setCtx(ctx)
 					ownExtra = true
 					const v = fn(prev)
@@ -2322,9 +2381,8 @@ do
 	function attachChild(node: any)
 		const c = curChildren
 		if c then
-			const n = c[1] + 1
-			c[1], c[n] = n, node
-		elseif ownExtra or curNode or curOwner then
+			appendChild(c, node)
+		elseif ownExtra or hasContexts or curNode or curOwner then
 			attachSlow(node)
 		end
 	end
@@ -2423,7 +2481,7 @@ end
 -- Reads, writes, lifecycle hooks & node wrappers ----------------------------------------------------------------------
 
 @native
-const function memoSlow(n: any, trackMode: number, ...: any): any
+const function memoSlow(n: any, trackMode: number): any
 	local forSelf = trackMode == 1
 	if trackMode == 2 then
 		const r, idx = curNode, curIdx
@@ -2433,7 +2491,22 @@ const function memoSlow(n: any, trackMode: number, ...: any): any
 			forSelf = track(n)
 		end
 	end
-	if n[STAMP] > liveMax and n[STAMP] ~= epoch then
+	const stamp = n[STAMP]
+	if stamp > liveMax and stamp ~= epoch then
+		-- A dormant leaf can validate its only signal without walking a dependency stack.
+		if stamp > 0 and n[OBSERVERS] == false and n[NSRC] == SRC1 + 2 then
+			const source = n[SRC1]
+			if source and source[HEIGHT] == nil then
+				const changed = source[SIG_CHANGED]
+				if changed and changed <= stamp then
+					n[STAMP] = epoch
+					return n[VALUE]
+				elseif not forSelf and not curNode and not evalNode and not livePull and not pullSelfNode then
+					guarded(runComputed, n)
+					return n[VALUE]
+				end
+			end
+		end
 		pull(n, forSelf)
 	end
 	return n[VALUE]
@@ -2531,10 +2604,11 @@ const function setSignal(node: any, value: any, force: boolean?): any
 		return value
 	end
 	const ep = epoch + 1
-	node[VALUE], epoch, node[SIG_CHANGED] = value, ep, ep
+	node[VALUE] = value
+	epoch = ep
+	node[SIG_CHANGED] = ep
 	if not curNode and not runningEffect then
 		if n > 0 then
-			const hp, q = heap, queue
 			if n == 1 then
 				const o = node[SIG_OBS1]
 				if o[STAMP] ~= 0 then
@@ -2542,9 +2616,9 @@ const function setSignal(node: any, value: any, force: boolean?): any
 					o[STAMP] = 0
 					if h == INF then
 						const qt = queueTail + 1
-						queueTail, q[qt] = qt, o
+						queueTail, queue[qt] = qt, o
 					elseif not o[NEXT] then
-						o[NEXT], hp[h] = hp[h] or true, o
+						o[NEXT], heap[h] = heap[h] or true, o
 						if h < heapMin then
 							heapMin, liveMax = h, h + LIVE_BASE
 						end
@@ -2554,6 +2628,7 @@ const function setSignal(node: any, value: any, force: boolean?): any
 					end
 				end
 			else
+				const hp, q = heap, queue
 				local qt, hMin, hMax = queueTail, heapMin, heapMax
 				for i = SIG_OBS1, n + SIG_OBS0 do
 					const o = node[i]
@@ -2699,9 +2774,11 @@ const Node: any, SignalMT: any, ComputedMT: any = (function(): (any, any, any)
 		return self
 	end
 	Node = {
-		__call = function(self: any, value: any?, force: boolean?): any
-			const n = rawget(self, 1)
-			return if value == nil and not force then getData(n) else setData(n, value, force)
+		__call = function(self: any, ...: any): any
+			if select("#", ...) ~= 0 then
+				error("Flux nodes only support reads via node(). Use :set(value) to write", 2)
+			end
+			return getData(rawget(self, 1))
 		end,
 		__tostring = function(a: any): string
 			return tostring(readMeta(a, false))
@@ -2757,7 +2834,7 @@ const Node: any, SignalMT: any, ComputedMT: any = (function(): (any, any, any)
 			return getData(rawget(self, 1))
 		end,
 		--[[
-		Writes `value` (`node(value)` does the same) and skips propagation when it equals the current value under
+		Writes `value` and skips propagation when it equals the current value under
 		SameValueZero (`NaN == NaN` does not re-propagate) or the node's `equals` comparator. Pass `force = true` to
 		notify dependents anyway.
 
@@ -2823,44 +2900,28 @@ const Node: any, SignalMT: any, ComputedMT: any = (function(): (any, any, any)
 	end
 	@native
 	const function signalSet(self: any, value: any, force: boolean?): any
-		return setSignal(rawget(self, 1), value, force)
+		return setSignal(self[1], value, force)
 	end
 	@native
 	const function signalPeek(self: any): any
 		return rawget(self, 1)[VALUE]
 	end
 	@native
-	const function signalGet(self: any): any
-		const node = rawget(self, 1)
+	const function signalCall(self: any, ...: any): any
+		if select("#", ...) ~= 0 then
+			error("Flux nodes only support reads via node(). Use :set(value) to write", 2)
+		end
+		const node = self[1]
 		const r = curNode
 		if r then
 			const i = curIdx
 			if r[i] == node then
 				curIdx = i + 2
-				return node[VALUE]
 			elseif node[SEEN] ~= curRun then
 				track(node)
 			end
 		end
 		return node[VALUE]
-	end
-	@native
-	const function signalCall(self: any, value: any?, force: boolean?): any
-		const node = rawget(self, 1)
-		if value == nil and not force then
-			const r = curNode
-			if r then
-				const i = curIdx
-				if r[i] == node then
-					curIdx = i + 2
-					return node[VALUE]
-				elseif node[SEEN] ~= curRun then
-					track(node)
-				end
-			end
-			return node[VALUE]
-		end
-		return setSignal(node, value, force)
 	end
 	@native
 	const function computedPeek(self: any): any
@@ -2871,28 +2932,11 @@ const Node: any, SignalMT: any, ComputedMT: any = (function(): (any, any, any)
 		return node[VALUE]
 	end
 	@native
-	const function computedGet(self: any): any
-		const node = rawget(self, 1)
-		const r = curNode
-		if r then
-			const i = curIdx
-			if r[i] == node then
-				curIdx = i + 2
-				const st = node[STAMP]
-				return if st <= liveMax or st == epoch then node[VALUE] else (memoSlow(node, 1))
-			elseif node[SEEN] ~= curRun then
-				return (memoSlow(node, 2))
-			end
-		end
-		const st = node[STAMP]
-		return if st <= liveMax or st == epoch then node[VALUE] else (memoSlow(node, 0))
-	end
-	@native
-	const function computedCall(self: any, value: any?, force: boolean?): any
-		if value ~= nil or force then
+	const function computedCall(self: any, ...: any): any
+		if select("#", ...) ~= 0 then
 			error("cannot write to a read-only computed node", 2)
 		end
-		const node = rawget(self, 1)
+		const node = self[1]
 		const r = curNode
 		if r then
 			const i = curIdx
@@ -2910,13 +2954,13 @@ const Node: any, SignalMT: any, ComputedMT: any = (function(): (any, any, any)
 	const SignalMT = deriveMT({
 		__call = signalCall,
 		peek = signalPeek,
-		get = signalGet,
+		get = signalCall,
 		set = signalSet,
 	}, false)
 	const ComputedMT = deriveMT({
 		__call = computedCall,
 		peek = computedPeek,
-		get = computedGet,
+		get = computedCall,
 	}, true)
 	register(Node, Node.Destroy)
 	register(SignalMT, Node.Destroy)
@@ -2977,7 +3021,7 @@ const function readValue(object: any, tracked: boolean): any
 		const n, pOwner, pSet, pEval = suspendTracking()
 		const ok, res = pcall(object :: () -> any)
 		curNode, curChildren, curOwner, ownerSet, evalNode, ownExtra =
-			n, nil, pOwner, pSet, pEval, pSet or curCtx ~= nil
+			n, nil, pOwner, pSet, pEval, pSet or currentContext() ~= nil
 		if not ok then
 			error(res, 0)
 		end
@@ -2986,7 +3030,7 @@ const function readValue(object: any, tracked: boolean): any
 	return object
 end
 @native
-const function cleanup<T>(obj: T & Clean.CheckCleanable<T, false>)
+const function cleanup(obj: Clean.Cleanable)
 	const owner = currentOwner()
 	if not owner then
 		error("cannot cleanup outside a reactive owner", 2)
@@ -3004,7 +3048,7 @@ end
 const rootOwnerTokens: { [any]: any } = setmetatable({}, { __mode = "kv" })
 @native
 const function getOwner(): Owner?
-	const o, ctx = currentOwner(), curCtx
+	const o, ctx = currentOwner(), currentContext()
 	if o ~= nil and o.ctx ~= ctx then
 		const tokens = if ctx ~= nil then (ctx.tokens or setmetatable({}, { __mode = "kv" })) else rootOwnerTokens
 		if ctx ~= nil then
@@ -3024,7 +3068,7 @@ const function suspend(): (boolean, any, any, boolean, any, any, any)
 	if pNode == nil and pOwner == nil and not pSet and pEval == nil and pCh == nil then
 		return false, nil, nil, false, nil, nil, nil
 	end
-	const pCtx = curCtx
+	const pCtx = currentContext()
 	curNode, curOwner, ownerSet, ownExtra, evalNode, curChildren = nil, nil, false, pCtx ~= nil, nil, nil
 	return true, pNode, pOwner, pSet, pCtx, pEval, pCh
 end
@@ -3061,11 +3105,33 @@ const function finishScoped(
 	end
 	return ...
 end
+-- Scope setup is synchronous. Reject a suspended callback before it can
+-- leave an owner installed across an unrelated task.
+const function finishSetup(thread: thread, ok: boolean, ...: any): (boolean, ...any)
+	if hasContexts then
+		Context._internal.setCurrent(nil, thread)
+	end
+	if coroutine.status(thread) ~= "dead" then
+		coroutine.close(thread)
+		return false, "Flux scope setup cannot yield"
+	end
+	return ok, ...
+end
+const function runSetup(fn: any, ...: any): (boolean, ...any)
+	if type(fn) ~= "function" then
+		return false, "Flux scope setup expects a function"
+	end
+	const thread = coroutine.create(fn)
+	if hasContexts then
+		Context._internal.setCurrent(currentContext(), thread)
+	end
+	return finishSetup(thread, coroutine.resume(thread, ...))
+end
 const function withOwner(node: any, fn: () -> ...any): ...any
 	const raw: any = if node == nil then nil elseif isNode(node) then rawget(node, 1) else node
 	const isTok = raw ~= nil and raw[HEIGHT] == OWNER_TOKEN
 	local owner: node? = if isTok then raw.owner else raw
-	const pNode, pOwner, pSet, pCtx, pEval = curNode, curOwner, ownerSet, curCtx, evalNode
+	const pNode, pOwner, pSet, pCtx, pEval = curNode, curOwner, ownerSet, currentContext(), evalNode
 	local root = nil
 	if owner then
 		setCtx(if isTok then raw.ctx else owner.ctx)
@@ -3077,7 +3143,7 @@ const function withOwner(node: any, fn: () -> ...any): ...any
 		setCtx(nil)
 	end
 	curOwner, ownerSet, ownExtra, curChildren = owner, true, true, nil
-	return finishScoped(pNode, pOwner, pSet, pCtx, pEval, nil, "withOwner", owner, root, xpcall(fn, traceback))
+	return finishScoped(pNode, pOwner, pSet, pCtx, pEval, nil, "withOwner", owner, root, runSetup(fn))
 end
 @native
 function untrack<A..., R...>(fn: (A...) -> R..., ...: A...): R...
@@ -3089,7 +3155,7 @@ function untrack<A..., R...>(fn: (A...) -> R..., ...: A...): R...
 		n,
 		o,
 		s,
-		curCtx,
+		currentContext(),
 		ev,
 		nil,
 		"untrack",
@@ -3113,12 +3179,19 @@ Bound scope handle returned by `Flux.here()` that runs functions inside the scop
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#capturing-the-active-scope)
 ]]
-export type Here = <R...>(fn: () -> R...) -> R...
+export type Here =
+	((fn: () -> ()) -> ())
+	& (<A>(fn: () -> A) -> A?)
+	& (<A, B>(fn: () -> (A, B)) -> (A?, B?))
+	& (<A, B, C>(fn: () -> (A, B, C)) -> (A?, B?, C?))
+	& (<A, B, C, D, R...>(fn: () -> (A, B, C, D, R...)) -> (A?, B?, C?, D?, ...unknown))
+type NodeSelf = { read __fluxNode: true }
+type ScopeSelf = { read __fluxScope: true }
 type Hooks = {
-	read onObserved: (self: unknown, fn: () -> ()) -> (),
-	read onUnobserved: (self: unknown, fn: () -> ()) -> (),
+	read onObserved: (self: NodeSelf, fn: () -> ()) -> (),
+	read onUnobserved: (self: NodeSelf, fn: () -> ()) -> (),
 }
-type OpReader<T> = { read get: (self: unknown) -> T }
+type OpReader<T> = { read get: (self: never) -> T }
 type OpNum = number | OpReader<number>
 type OpStr = string | OpReader<string>
 type OpCatArg = string | number | OpReader<string | number>
@@ -3167,7 +3240,7 @@ export type OpCmp =
 export type OpCat = (self: OpCatArg, rhs: OpCatArg) -> string
 --- @ignore
 export type Operators<T> = {
-	read __call: (self: unknown, _: nil) -> T,
+	read __call: (self: unknown) -> T,
 	read __concat: OpCat,
 	read __tostring: (self: unknown) -> string,
 	read __unm: OpUnm,
@@ -3183,22 +3256,7 @@ export type Operators<T> = {
 	read __index: Hooks,
 }
 --- @ignore
-export type StateOperators<T> = {
-	read __call: ((self: unknown, value: T?) -> T) & ((self: unknown, value: T, force: boolean) -> T),
-	read __concat: OpCat,
-	read __tostring: (self: unknown) -> string,
-	read __unm: OpUnm,
-	read __add: OpAdd,
-	read __sub: OpAdd,
-	read __mul: OpMul,
-	read __div: OpDiv,
-	read __idiv: OpDiv,
-	read __mod: OpMod,
-	read __pow: OpMod,
-	read __lt: OpCmp,
-	read __le: OpCmp,
-	read __index: Hooks,
-}
+export type StateOperators<T> = Operators<T>
 --[[
 Cleanup scope created by `Flux.scope` that tears down its children and `onDestroy` callbacks when destroyed.
 
@@ -3210,13 +3268,15 @@ export type Scope = {
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose)
 	]]
-	read Destroy: (self: unknown) -> (),
+	read Destroy: (self: ScopeSelf) -> (),
 	--[[
 	Registers `fn` to run when this scope is destroyed.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
 	]]
-	read onDestroy: (self: unknown, fn: (oldValue: unknown) -> ()) -> (),
+	read onDestroy: (self: ScopeSelf, fn: (oldValue: unknown) -> ()) -> (),
+	--- @ignore
+	read __fluxScope: true,
 }
 --[[
 Read-only reactive node holding `T` (a computed or effect). Covariant in `T` so `Node<"a">` is assignable to
@@ -3231,14 +3291,14 @@ export type Node<T = unknown> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read peek: (self: unknown) -> T,
+		read peek: (self: NodeSelf) -> T,
 		--[[
 	Reads the node's current value (`node()` does the same) and subscribes the active
 	[computed](https://flux.kohl.gg/guide/concepts/computeds) or [effect](https://flux.kohl.gg/guide/concepts/effects).
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read get: (self: unknown) -> T,
+		read get: (self: NodeSelf) -> T,
 		--[[
 	Disconnects the node from its sources and observers, then runs its pending
 	[`Flux.cleanup`](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup) values and `onDestroy`
@@ -3246,21 +3306,25 @@ export type Node<T = unknown> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
 	]]
-		read Destroy: (self: unknown) -> (),
+		read Destroy: (self: NodeSelf) -> (),
 		--[[
 	Registers `fn` to run with the node's last value when the node is destroyed. Unlike `Flux.cleanup`, `onDestroy`
 	callbacks run only on final teardown and survive re-runs.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
 	]]
-		read onDestroy: (self: unknown, fn: (oldValue: T) -> ()) -> (),
+		read onDestroy: (self: NodeSelf, fn: (oldValue: T) -> ()) -> (),
+		--- @ignore
+		read __fluxNode: true,
 		--- @ignore
 		read __fluxProp: T,
+		--- @ignore
+		read __fluxWrite: nil,
 	},
 	Operators<T>
 >
 --[[
-Writable signal node whose `:set(value)` and call-write arguments are type-checked against `T`. Assignable wherever
+Writable signal node whose `:set(value)` arguments are type-checked against `T`. Assignable wherever
 `Node<T>` or `Reactive<T>` is expected.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals)
@@ -3272,29 +3336,29 @@ export type State<T = unknown> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read peek: (self: unknown) -> T,
+		read peek: (self: NodeSelf) -> T,
 		--[[
 	Reads the node's current value (`node()` does the same) and subscribes the active
 	[computed](https://flux.kohl.gg/guide/concepts/computeds) or [effect](https://flux.kohl.gg/guide/concepts/effects).
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read get: (self: unknown) -> T,
+		read get: (self: NodeSelf) -> T,
 		--[[
-	Writes `value` (`node(value)` does the same) and skips propagation when it equals the current value under
+	Writes `value` and skips propagation when it equals the current value under
 	SameValueZero (`NaN == NaN` does not re-propagate) or the node's `equals` comparator. Pass `force = true` to notify
 	dependents anyway.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#updating-a-signal)
 	]]
-		read set: (self: unknown, value: T, force: boolean?) -> T,
+		read set: (self: { read __fluxProp: T, read set: any }, value: T, force: boolean?) -> T,
 		--[[
 	Notifies the node's dependents without changing its value, or updates it untracked via `fn(current)` when `fn` is
 	provided.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 	]]
-		read update: <N>(self: N, fn: ((current: T) -> T)?) -> N,
+		read update: (self: { read __fluxProp: T, read set: any }, fn: ((current: T) -> T)?) -> State<T>,
 		--[[
 	Disconnects the node from its sources and observers, then runs its pending
 	[`Flux.cleanup`](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup) values and `onDestroy`
@@ -3302,24 +3366,29 @@ export type State<T = unknown> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
 	]]
-		read Destroy: (self: unknown) -> (),
+		read Destroy: (self: NodeSelf) -> (),
 		--[[
 	Registers `fn` to run with the node's last value when the node is destroyed. Unlike `Flux.cleanup`, `onDestroy`
 	callbacks run only on final teardown and survive re-runs.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
 	]]
-		read onDestroy: (self: unknown, fn: (oldValue: T) -> ()) -> (),
+		read onDestroy: (self: NodeSelf, fn: (oldValue: T) -> ()) -> (),
+		--- @ignore
+		read __fluxNode: true,
 		--- @ignore
 		read __fluxProp: T,
+		--- @ignore
+		read __fluxWrite: nil,
 	},
 	StateOperators<T>
 >
 --- @ignore
 type NodeReader<T = unknown> = setmetatable<{
-	read peek: (self: unknown) -> T,
-	read get: (self: unknown) -> T,
+	read peek: (self: never) -> T,
+	read get: (self: never) -> T,
 	read __fluxProp: T,
+	read __fluxWrite: nil,
 }, {}>
 --[[
 Plain `T`, `Node<T>`, or `() -> T` getter function. Read it with `Flux.read` or `Flux.raw`.
@@ -3421,64 +3490,6 @@ const function wrapComputedEquals(node: any, fn: any, equals: any, ...: any)
 	end
 end
 @native
-const function makeSignalGetter(n: any): () -> any
-	@native
-	const function get(): any
-		const r = curNode
-		if r then
-			const i = curIdx
-			if r[i] == n then
-				curIdx = i + 2
-				return n[VALUE]
-			elseif n[SEEN] ~= curRun then
-				track(n)
-			end
-		end
-		return n[VALUE]
-	end
-	return get
-end
-@native
-const function makeMemoGetter(n: any): () -> any
-	@native
-	const function get(): any
-		const r = curNode
-		if r then
-			const i = curIdx
-			if r[i] == n then
-				curIdx = i + 2
-				const st = n[STAMP]
-				if st <= liveMax or st == epoch then
-					return n[VALUE]
-				end
-				return (memoSlow(n, 1))
-			elseif n[SEEN] ~= curRun then
-				return (memoSlow(n, 2))
-			end
-		end
-		const st = n[STAMP]
-		if st <= liveMax or st == epoch then
-			return n[VALUE]
-		end
-		return (memoSlow(n, 0))
-	end
-	return get
-end
-@native
-const function makeSignalSetter(node: any, equals: ((any, any) -> boolean)?): (value: any, force: boolean?) -> any
-	if equals then
-		return @native function(v: any, f: boolean?): any
-			if not node[OBSERVERS] then
-				return v
-			end
-			return if not f and checkEquals(equals, node[VALUE], v) then v else setSignal(node, v, true)
-		end
-	end
-	return @native function(v: any, f: boolean?): any
-		return setSignal(node, v, f)
-	end
-end
-@native
 const function createSignal<T>(initial: T, equals: ((a: T, b: T) -> boolean)?): (() -> T, (value: T, force: boolean?) -> T)
 	const node: any = { initial, nil, 0, 0, 0 }
 	@native
@@ -3514,9 +3525,8 @@ const function createMemo<T>(fn: (prev: NoInfer<T>?) -> T, equals: ((a: T, b: T)
 	end
 	const c = curChildren
 	if c then
-		const k = c[1] + 1
-		c[1], c[k] = k, node
-	elseif ownExtra or curNode or curOwner then
+		appendChild(c, node)
+	elseif ownExtra or hasContexts or curNode or curOwner then
 		attachChild(node)
 	end
 	@native
@@ -3548,9 +3558,8 @@ const function createEffect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)
 	const node: any = { fn, INF, 0, E_SRC1, false, nil, nil }
 	const c = curChildren
 	if c then
-		const k = c[1] + 1
-		c[1], c[k] = k, node
-	elseif ownExtra or curNode or curOwner then
+		appendChild(c, node)
+	elseif ownExtra or hasContexts or curNode or curOwner then
 		attachChild(node)
 	else
 		warn("[Flux] Flux.createEffect called outside an owning scope; it will run forever and cannot be disposed")
@@ -3572,9 +3581,9 @@ const function scopeImpl(fn: (scope: Scope) -> ...any): (Scope, any)
 		evalNode = pNode
 	end
 	curNode, curOwner, ownerSet, curChildren = nil, inner, false, nil
-	const ok, result = xpcall(fn, traceback, node)
+	const ok, result = runSetup(fn, node)
 	curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren, ownExtra =
-		pNode, pOwner, pSet, pIdx, pNew, pEval, nil, pSet or curCtx ~= nil
+		pNode, pOwner, pSet, pIdx, pNew, pEval, nil, pSet or currentContext() ~= nil
 	if inner[FN] == false then
 		reap(inner)
 	end
@@ -3621,46 +3630,6 @@ const function effectImpl(fn: (...any) -> ...any): any
 	return setmetatable({ makeEffectNode(fn) }, Node)
 end
 @native
-const function getterImpl(node: any): any
-	const mt = getmetatable(node)
-	if mt == SignalMT then
-		return makeSignalGetter(rawget(node, 1))
-	elseif mt == ComputedMT then
-		return makeMemoGetter(rawget(node, 1))
-	elseif isNodeMT(mt) then
-		const inner, rf: ((any) -> ())? = rawget(node, 1), if mt ~= Node then (mt :: any).__refresh else nil
-		return function(): any
-			if rf ~= nil then
-				rf(node)
-			end
-			return getData(inner)
-		end
-	end
-	error(`Flux.getter expects a node, got {compatTypeof(node)}`, 2)
-end
-@native
-const function setterImpl(node: any): any
-	const mt = getmetatable(node)
-	if mt == SignalMT then
-		const inner = rawget(node, 1)
-		return makeSignalSetter(inner, inner.equals)
-	elseif mt == ComputedMT then
-		error("Flux.setter expects a writable signal, got computed", 2)
-	elseif isNodeMT(mt) then
-		const setM: ((any, any, boolean?) -> any)? = if mt ~= Node and type((mt :: any).set) == "function"
-			then (mt :: any).set
-			else nil
-		const inner = rawget(node, 1)
-		if setM == nil and inner[HEIGHT] ~= nil then
-			error("Flux.setter expects a writable signal", 2)
-		end
-		return function(v: any, f: boolean?): any
-			return if setM ~= nil then setM(node, v, f) else setData(inner, v, f)
-		end
-	end
-	error(`Flux.setter expects a node, got {compatTypeof(node)}`, 2)
-end
-@native
 const function runDisposer(obj: any, isRaw: boolean)
 	const n, pEval = curNode, evalNode
 	if pEval == nil and n ~= nil and n ~= runningEffect then
@@ -3683,7 +3652,7 @@ const safeCreate = Safe.create({
 	onDestroy = onDestroy,
 	warn = warn,
 	runProtected = function(tryFn: () -> any): (boolean, any, any)
-		const self, pOwner, pSet, pCtx, pEval = curNode, curOwner, ownerSet, curCtx, evalNode
+		const self, pOwner, pSet, pCtx, pEval = curNode, curOwner, ownerSet, currentContext(), evalNode
 		const ok, result = pcall(tryFn)
 		if ok then
 			return true, result, self
@@ -3698,7 +3667,7 @@ const safeCreate = Safe.create({
 		const n, pOwner, pSet = curNode, curOwner, ownerSet
 		curNode, curChildren, curOwner, ownerSet, ownExtra = nil, nil, owner, true, true
 		const ok, result = pcall(handler, err, reset)
-		curNode, curChildren, curOwner, ownerSet, ownExtra = n, nil, pOwner, pSet, pSet or curCtx ~= nil
+		curNode, curChildren, curOwner, ownerSet, ownExtra = n, nil, pOwner, pSet, pSet or currentContext() ~= nil
 		if not ok then
 			error(result, 0)
 		end
@@ -3717,7 +3686,7 @@ const Graph = {
 
 	```luau
 	const count = Flux.signal(0)
-	count(count() + 1)
+	count:set(count() + 1)
 	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals)
@@ -3753,27 +3722,6 @@ const Graph = {
 	]]
 	effect = effectImpl :: (fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)) -> Node<nil>,
 	--[[
-	Returns a plain function that reads `node` with tracking and skips wrapper `__call` overhead in hot loops.
-
-	```luau
-	const count = Flux.signal(0)
-	const getCount = Flux.getter(count)
-	Flux.effect(function()
-		print(getCount())
-	end)
-	```
-
-	[Open Documentation](https://flux.kohl.gg/guide/tips/optimization#zero-wrapper-primitives)
-	]]
-	getter = getterImpl :: <T>(node: Node<T>) -> () -> T,
-	--[[
-	Returns a plain function that writes `node` (`setter(value, force)`) and skips wrapper `__call` overhead in hot
-	loops.
-
-	[Open Documentation](https://flux.kohl.gg/guide/tips/optimization#zero-wrapper-primitives)
-	]]
-	setter = setterImpl :: <T>(node: State<T>) -> (value: T, force: boolean?) -> T,
-	--[[
 	Creates a lightweight signal without a node wrapper and returns `(getter, setter)`. Uses SameValueZero equality
 	(`NaN == NaN` does not re-propagate) unless `equals` is given. Faster and smaller than `Flux.signal`, with no
 	methods (`Destroy`, `onObserved`, and so on).
@@ -3808,10 +3756,14 @@ const Graph = {
 	`Flux.effect`.
 
 	```luau
-	const count, setCount = Flux.createSignal(0)
-	Flux.createEffect(function()
-		print("count is", count())
+	const dispose = Flux.scope(function()
+		const count, setCount = Flux.createSignal(0)
+		Flux.createEffect(function()
+			print("count is", count())
+		end)
+		setCount(1)
 	end)
+	dispose:Destroy()
 	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/tips/optimization#zero-wrapper-primitives)
@@ -3850,9 +3802,14 @@ const Graph = {
 		end
 		const home = scopeImpl(noop)
 		const inner = rawget(home :: any, 1)
-		return function<R...>(fn: () -> R...): R...
-			return if inner[FN] ~= false then withOwner(home, fn) else nil :: any
-		end
+		return (
+			function(fn: () -> ...any): ...any
+				if inner[FN] ~= false then
+					return withOwner(home, fn)
+				end
+				return nil
+			end
+		) :: any
 	end,
 	--[[
 	Registers `obj` to be disposed via
@@ -3882,7 +3839,7 @@ const Graph = {
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose)
 	]]
-	dispose = function<T>(obj: T & Clean.CheckCleanable<T, true>)
+	dispose = function(obj: Clean.Cleanable?)
 		runDisposer(obj, false)
 	end,
 	--[[
@@ -4048,14 +4005,14 @@ const Graph = {
 		register = register,
 		watchUnobserved = watchUnobserved,
 		getCtx = function(): any
-			return curCtx
+			return currentContext()
 		end,
 		isolate = isolate,
 		suspend = suspend,
 		restore = restore,
 		hasPending = hasPending,
 		snapshot = function(): (any, any, boolean, any, any, any)
-			return curNode, curOwner, ownerSet, curCtx, evalNode, curChildren
+			return curNode, curOwner, ownerSet, currentContext(), evalNode, curChildren
 		end,
 		setWake = function(fn: (() -> ())?): (() -> ())?
 			const p = wakeHook

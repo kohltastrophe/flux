@@ -137,6 +137,29 @@ test("store · a raw table can be re-wrapped after its store's scope is destroye
 	Store.Destroy(s2)
 end)
 
+test("store.reconcile · aliased branches can diverge without losing either snapshot", function()
+	const shared = { amount = 0 }
+	const s = Flux.store({ buy = shared, sell = shared })
+	local total = 0
+	const sub = Flux.effect(function()
+		total = s.buy.amount + s.sell.amount
+	end)
+	Flux.flush()
+	Store.reconcile(s, { buy = { amount = 2 }, sell = { amount = 4 } })
+	Flux.flush()
+	expect(s.buy.amount == 2 and s.sell.amount == 4 and total == 6, "each edge matches its snapshot")
+	sub:Destroy()
+	Store.Destroy(s)
+end)
+
+test("store.reconcile · reordered keyed rows can split a shared nested record", function()
+	const shared = { value = 0 }
+	const s = Flux.store({ { id = 1, info = shared }, { id = 2, info = shared } })
+	Store.reconcile(s, { { id = 2, info = { value = 3 } }, { id = 1, info = { value = 7 } } }, "id")
+	expect(s[1].info.value == 3 and s[2].info.value == 7, "reordered rows retain independent values")
+	Store.Destroy(s)
+end)
+
 test("store.reconcile · duplicate keys alias one element, with a warning", function()
 	const s = Flux.store({ { id = 1, name = "a" } })
 	const warnings = env.warnings(function()

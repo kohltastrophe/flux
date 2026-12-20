@@ -9,6 +9,7 @@ global `Flags`, `Find` selectors, and component prop helpers (`own`, `prop`, `sp
 ]]
 
 const Bind = require("./Bind")
+const Clean = require("./Clean")
 const Compat = require("./Compat")
 const Flags = require("./Flags")
 const Graph = require("./Graph")
@@ -120,16 +121,14 @@ Result type returned by `Flux.Find` selectors when placed as children inside `Fl
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
 ]]
-export type Selection = { read __fluxSelection: true }
+export type Selection = Type.Selection
 
 --[[
 Class-matched `Flux.Find` selector accepting typed properties for `className`.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 ]]
-export type ClassSelector = <T>(
-	className: T | keyof<Type.Editable>
-) -> (properties: Type.Properties<Fallback<T>>) -> Selection
+export type ClassSelector = <T>(className: T | keyof<Type.Editable>) -> (Type.Properties<Fallback<T>>) -> Selection
 
 --[[
 Name, path, or query `Flux.Find` selector returning a property-table applier.
@@ -664,6 +663,12 @@ const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any 
 end
 const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [string]: boolean }?)
 	if type(val) == "string" then
+		if val == "" then
+			error("Flux.tag tag name cannot be empty", 0)
+		end
+		if seenTags and seenTags[val] then
+			return
+		end
 		holdStaticTag(inst, val, clean, false)
 		return
 	elseif isModel(val) then
@@ -725,10 +730,16 @@ const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [st
 		end
 	elseif type(val) == "table" then
 		for k, v in val do
+			if type(k) == "string" then
+				if k == "" then
+					error("Flux.tag tag name cannot be empty", 0)
+				end
+				bindNamedTag(inst, k, v, clean, seenTags)
+			end
+		end
+		for k, v in val do
 			if type(k) == "number" then
 				bindTag(inst, v, clean, seenTags)
-			elseif type(k) == "string" then
-				bindNamedTag(inst, k, v, clean, seenTags)
 			end
 		end
 	end
@@ -737,22 +748,7 @@ end
 -- Directives ----------------------------------------------------------------------------------------------------------
 
 --- @ignore
-type TagNode = setmetatable<
-	{ read get: (unknown) -> unknown, read peek: (unknown) -> unknown, read __fluxProp: unknown },
-	{}
->
---- @ignore
-type TagSource = setmetatable<{ read __fluxProp: unknown }, {}>
---- @ignore
-type TagAtom = string | TagNode | (() -> unknown)
---- @ignore
-type TagValue = boolean? | TagSource | (() -> unknown)
---- @ignore
-type TagSpec =
-	TagAtom
-	| { read [number]: TagAtom }
-	| { read [string]: TagValue }
-	| { read [number | string]: TagAtom | TagValue }
+type TagValue = Type.PropValue<boolean?>
 --- @ignore
 type ChangedListener = (value: any) -> ()
 --- @ignore
@@ -760,21 +756,42 @@ type TagChangedListener = (present: boolean) -> ()
 --- @ignore
 type AttrFn =
 	((instance: Instance, name: string) -> Graph.Node<any>)
-	& ((name: string, value: any) -> Type.Directive)
-	& ((attrs: { read [string]: any }) -> Type.Directive)
+	& (<V>(name: string, value: V) -> Type.Directive)
+	& ((attrs: { [string]: any } | { read [string]: any } | {}) -> Type.Directive)
+--- @ignore
+type function CheckMap(map: type, value: type, item: type)
+	if not map:is("table") then
+		return types.never
+	end
+	for _, prop in map:properties() do
+		if not prop.read or not prop.read:issubtypeof(value) then
+			return types.never
+		end
+	end
+	const idx = map:indexer()
+	if idx and not idx.readresult:issubtypeof(if idx.index:is("number") then item else value) then
+		return types.never
+	end
+	return types.unknown
+end
 --- @ignore
 type TagFn =
 	((instance: Instance, tag: string) -> Graph.Node<boolean>)
 	& ((name: string, value: TagValue) -> Type.Directive)
-	& ((tags: TagSpec) -> Type.Directive)
+	& ((
+		tags: string
+			| Graph.Node<string | { read [number]: string } | nil>
+			| (() -> string | { read [number]: string } | nil)
+	) -> Type.Directive)
+	& (<T>(tags: T & CheckMap<T, TagValue, string>) -> Type.Directive)
 --- @ignore
 type ChangedMapFn =
 	((name: string, listener: ChangedListener) -> Type.Directive)
-	& ((listeners: { read [string]: ChangedListener }) -> Type.Directive)
+	& (<T>(listeners: T & CheckMap<T, ((never) -> ())?, never>) -> Type.Directive)
 --- @ignore
 type TagChangedMapFn =
 	((tag: string, listener: TagChangedListener) -> Type.Directive)
-	& ((listeners: { read [string]: TagChangedListener }) -> Type.Directive)
+	& (<T>(listeners: T & CheckMap<T, TagChangedListener, never>) -> Type.Directive)
 --- @ignore
 type Changed = setmetatable<
 	{
@@ -783,18 +800,17 @@ type Changed = setmetatable<
 	},
 	{
 		__call: ((self: any, property: string, listener: ChangedListener) -> Type.Directive)
-			& ((self: any, listeners: { read [string]: ChangedListener }) -> Type.Directive),
+			& (<T>(self: any, listeners: T & CheckMap<T, ((never) -> ())?, never>) -> Type.Directive),
 	}
 >
 --- @ignore
-type RefState = {
-	read set: (unknown, never, boolean?) -> unknown,
-	read get: (unknown) -> Instance?,
-}
+type RefFn = (
+	target: { read get: (never) -> Instance?, read set: (never, never, boolean?) -> unknown }
+		| ((instance: any) -> ())
+		| ((instance: any) -> Clean.Cleanable?)
+) -> Type.Directive
 --- @ignore
-type RefFn = (target: RefState | ((instance: any) -> ...any)) -> Type.Directive
---- @ignore
-type CleanFn = (...Graph.Cleanable?) -> Type.Directive
+type CleanFn = (...Clean.Cleanable?) -> Type.Directive
 
 const function attr(a: any, b: any): any
 	if kindOf(a) == "Instance" then
@@ -819,7 +835,7 @@ const function tag(a: any, ...: any): any
 		elseif select("#", ...) >= 1 then
 			return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG_NAMED, a, (...) })
 		end
-		return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG, a })
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG_NAMED, a, true })
 	elseif isModel(a) then
 		error(
 			'Flux.tag does not accept Flux.model; use Flux.tag("TagName", Flux.model(node)) or Flux.tag({ TagName = Flux.model(node) })',
@@ -1172,6 +1188,9 @@ const function collectProps(
 			elseif kind == DIR_ATTR_MAP then
 				state.seenAttrs = state.seenAttrs or {}
 				for k, v in d[3] do
+					if k == "" then
+						error("Flux.attr attribute name cannot be empty", 0)
+					end
 					applyVal(inst, k, v, true, state.seenAttrs, clean, isNew)
 				end
 			elseif kind == DIR_TAG_NAMED then
@@ -1256,6 +1275,9 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 					elseif isTag then "Flux.changed.tag"
 					else "Flux.changed"
 				for k, v in d[5] do
+					if k == "" then
+						error(`{prefix} name cannot be empty`, 0)
+					end
 					connectChanged(inst, k, isAttr, isTag, v, `{prefix}.{k}`, clean)
 				end
 			end

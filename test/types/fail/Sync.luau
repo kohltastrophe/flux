@@ -6,6 +6,12 @@
 const Flux = require("../../../src")
 
 const coins = Flux.Sync("Coins", 0)
+coins(1) -- expect-error: writes require :set
+Flux.Sync("Coins"):set(0) -- expect-error: dynamic lookup is read-only
+const view = Flux.Sync.get("Coins")
+if view then
+	view:set(1) -- expect-error: lookup cannot update
+end
 coins:set("not a number") -- expect-error: a number signal takes numbers
 const _name: string = coins() -- expect-error: reads keep the value type
 const _player: Flux.State<string> = coins:of((nil :: any) :: Player) -- expect-error: per-player keeps the type
@@ -19,7 +25,7 @@ const _missing = Flux.Sync.Typo -- expect-error: __index auto-minting was remove
 coins:validate(function(_, _value)
 	return true
 end, "invalid") -- expect-error: write scope must be "player" or "global"
-const _dynNum: Flux.SyncSignal<number> = Flux.Sync("Dynamic") -- expect-error: 1-arg Flux.Sync returns SyncSignal<unknown>
-const _getNum: Flux.SyncSignal<number>? = Flux.Sync.get("Dynamic") -- expect-error: Flux.Sync.get returns SyncSignal<unknown>?
+const _dynNum: Flux.SyncSignal<number> = Flux.Sync("Dynamic") -- expect-error: 1-arg Flux.Sync returns Node<unknown>
+const _getNum: Flux.SyncSignal<number>? = Flux.Sync.get("Dynamic") -- expect-error: Flux.Sync.get returns Node<unknown>?
 
 return {}

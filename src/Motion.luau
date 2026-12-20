@@ -23,27 +23,29 @@ const rgbToOklab, Oklab_toRGB, isHDRColor3 =
 const clock, effect, isTracking, raw, read, untrack, gi =
 	Clock.now, Graph.effect, Graph.isTracking, Graph.raw, Graph.read, Graph.untrack, Graph._internal
 const isolate, isDynamic, graphRegister, SignalMT: any = gi.isolate, gi.isDynamic, gi.register, gi.SignalMT
-const getSignal, setNode = SignalMT.get, SignalMT.set
+const setNode = SignalMT.set
 
 --- @ignore
 type Reactive<T> = Graph.Reactive<T>
 --- @ignore
 type Unwrap<T> = Graph.Unwrap<T>
 --- @ignore
+type NodeSelf = { read __fluxNode: true }
+type SpringSelf = { read __fluxNode: true, read __fluxSpring: true }
+type TweenSelf = { read __fluxNode: true, read __fluxTween: true }
 type Hooks = {
-	read onObserved: (self: unknown, fn: () -> ()) -> (),
-	read onUnobserved: (self: unknown, fn: () -> ()) -> (),
+	read onObserved: (self: NodeSelf, fn: () -> ()) -> (),
+	read onUnobserved: (self: NodeSelf, fn: () -> ()) -> (),
 }
 --- @ignore
 type NodeLike<T> = {
-	read peek: (self: unknown) -> T,
-	read get: (self: unknown) -> T,
-	read Destroy: (self: unknown) -> (),
+	read peek: (self: any) -> T,
+	read get: (self: any) -> T,
+	read Destroy: (self: any) -> (),
 }
 --- @ignore
 export type MotionOperators<T> = {
-	read __call: ((self: unknown, value: (T | NodeLike<T>)?) -> T)
-		& ((self: unknown, value: T | NodeLike<T>, force: boolean) -> T),
+	read __call: (self: unknown) -> T,
 	read __concat: Graph.OpCat,
 	read __tostring: (self: unknown) -> string,
 	read __unm: Graph.OpUnm,
@@ -70,63 +72,69 @@ export type Spring<T> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read peek: (self: unknown) -> T,
+		read peek: (self: NodeSelf) -> T,
 		--[[
 	Reads the spring's current animated value (`spring()` does the same) and subscribes the running reaction.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read get: (self: unknown) -> T,
+		read get: (self: NodeSelf) -> T,
 		--[[
-	Retargets the spring toward `value` from its current position (`spring(value)` does the same).
+	Retargets the spring toward `value` from its current position.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#reactive-targets)
 	]]
-		read set: (self: unknown, value: T | NodeLike<T>, force: boolean?) -> T,
+		read set: (self: SpringSelf, value: T | NodeLike<T>, force: boolean?) -> T,
 		--[[
 	Retargets the spring relative to its current target by calling `fn(target)` untracked.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 	]]
-		read update: <N>(self: N, fn: ((current: T) -> T | NodeLike<T>)?) -> N,
+		read update: (self: SpringSelf, fn: ((current: T) -> T | NodeLike<T>)?) -> Spring<T>,
 		--[[
 	Stops the spring and destroys the underlying reactive node.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#lifecycle)
 	]]
-		read Destroy: (self: unknown) -> (),
+		read Destroy: (self: NodeSelf) -> (),
 		--[[
 	Registers `fn` to run with the spring's last value when destroyed.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#lifecycle)
 	]]
-		read onDestroy: (self: unknown, fn: (oldValue: T) -> ()) -> (),
+		read onDestroy: (self: NodeSelf, fn: (oldValue: T) -> ()) -> (),
 		--[[
 	Adds `delta` to the spring's current velocity without changing its target.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
 	]]
-		read impulse: (self: unknown, delta: T | NodeLike<T>) -> (),
+		read impulse: (self: SpringSelf, delta: T | NodeLike<T>) -> (),
 		--[[
 	Replaces the spring's velocity outright without changing its target.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#velocity-control-impulse-set-velocity)
 	]]
-		read setVelocity: (self: unknown, velocity: T | NodeLike<T>) -> (),
+		read setVelocity: (self: SpringSelf, velocity: T | NodeLike<T>) -> (),
 		--[[
 	Sets the spring's current animated value immediately without altering its target or velocity.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring)
 	]]
-		read setCurrent: (self: unknown, value: T | NodeLike<T>) -> (),
+		read setCurrent: (self: SpringSelf, value: T | NodeLike<T>) -> (),
 		--[[
 	Jumps both the target and current value to `value` (or the current target when omitted) and zeroes velocity.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/spring#snap)
 	]]
-		read snap: <N>(self: N, value: (T | NodeLike<T>)?) -> N,
+		read snap: (self: SpringSelf, value: (T | NodeLike<T>)?) -> Spring<T>,
+		--- @ignore
+		read __fluxNode: true,
+		--- @ignore
+		read __fluxSpring: true,
 		--- @ignore
 		read __fluxProp: T,
+		--- @ignore
+		read __fluxWrite: nil,
 	},
 	MotionOperators<T>
 >
@@ -143,45 +151,51 @@ export type Tween<T> = setmetatable<
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read peek: (self: unknown) -> T,
+		read peek: (self: NodeSelf) -> T,
 		--[[
 	Reads the tween's current animated value (`tween()` does the same) and subscribes the running reaction.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
 	]]
-		read get: (self: unknown) -> T,
+		read get: (self: NodeSelf) -> T,
 		--[[
-	Retargets the tween toward `value` from its current position (`tween(value)` does the same).
+	Retargets the tween toward `value` from its current position.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#reactive-targets)
 	]]
-		read set: (self: unknown, value: T | NodeLike<T>, force: boolean?) -> T,
+		read set: (self: TweenSelf, value: T | NodeLike<T>, force: boolean?) -> T,
 		--[[
 	Retargets the tween relative to its current target by calling `fn(target)` untracked.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
 	]]
-		read update: <N>(self: N, fn: ((current: T) -> T | NodeLike<T>)?) -> N,
+		read update: (self: TweenSelf, fn: ((current: T) -> T | NodeLike<T>)?) -> Tween<T>,
 		--[[
 	Stops the tween and destroys the underlying reactive node.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#lifecycle)
 	]]
-		read Destroy: (self: unknown) -> (),
+		read Destroy: (self: NodeSelf) -> (),
 		--[[
 	Registers `fn` to run with the tween's last value when destroyed.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#lifecycle)
 	]]
-		read onDestroy: (self: unknown, fn: (oldValue: T) -> ()) -> (),
+		read onDestroy: (self: NodeSelf, fn: (oldValue: T) -> ()) -> (),
 		--[[
 	Jumps both the target and current value to `value` (or the current target when omitted) and stops the tween.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/tween#snap)
 	]]
-		read snap: <N>(self: N, value: (T | NodeLike<T>)?) -> N,
+		read snap: (self: TweenSelf, value: (T | NodeLike<T>)?) -> Tween<T>,
+		--- @ignore
+		read __fluxNode: true,
+		--- @ignore
+		read __fluxTween: true,
 		--- @ignore
 		read __fluxProp: T,
+		--- @ignore
+		read __fluxWrite: nil,
 	},
 	MotionOperators<T>
 >
@@ -1064,16 +1078,7 @@ Metatable attached to `Spring<T>` and `Tween<T>` motion nodes. Exposes retargeti
 
 @class Spring
 ]]
-const MotionStateMetatable: { [string]: any } = {
-	__call = function(self: any, value: any?, force: boolean?): any?
-		return if value ~= nil or force then self:set(value, force) else getSignal(self)
-	end,
-}
-for key, method in SignalMT do
-	if MotionStateMetatable[key] == nil then
-		MotionStateMetatable[key] = method
-	end
-end
+const MotionStateMetatable: { [string]: any } = table.clone(SignalMT)
 MotionStateMetatable.__index = MotionStateMetatable
 
 --[[

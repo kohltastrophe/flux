@@ -211,7 +211,8 @@ Configuration table for `Flux.textSizeConstraint` (`UITextSizeConstraint`).
 export type TextSizeConstraintConfig = { min: Reactive<number>?, max: Reactive<number>? }
 
 --[[
-Configuration table for `Flux.shadow` (`UIShadow`).
+Configuration table for `Flux.shadow` (`UIShadow`). `showBehindParent` defaults to `false` (overriding Roblox's
+default `true`).
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#shadow)
 ]]
@@ -730,7 +731,7 @@ end
 --[[
 Creates a [`UIShadow`](https://create.roblox.com/docs/reference/engine/classes/UIShadow) with static or reactive
 `blurRadius`, `color`, `transparency`, `offset`, `spread`, `mode` (`"shape"` or `"text"`), `inset`,
-`showBehindParent`, `zIndex`, and `enabled`.
+`showBehindParent` (defaults to `false`, overriding Roblox's default `true`), `zIndex`, and `enabled`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#shadow)
 ]]

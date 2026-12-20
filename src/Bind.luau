@@ -789,9 +789,10 @@ signal.
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
 function Bind.model<T>(node: {
-	read get: (unknown) -> T,
-	read peek: (unknown) -> T,
-	read set: (unknown, T, boolean?) -> unknown,
+	read get: (never) -> T,
+	read peek: (never) -> T,
+	read set: (never, T, boolean?) -> unknown,
+	read __fluxProp: T,
 }): Type.Model<T>
 	if not isNode(node) then
 		error("Flux.model expects a reactive node", 2)
@@ -1332,20 +1333,24 @@ Bind.call = (
 	function(_: unknown, obj: any, second: any?): Graph.Node<any>
 		return Bind.node(obj, second)
 	end
-) :: (<A>(self: unknown, obj: A) -> Graph.Node<Type.FluxCall1<A>>) & (<A, B>(
+) :: (<A>(self: unknown, obj: A & Type.FluxPlainValue<A>) -> Graph.State<A>) & (<A>(self: unknown, obj: A & Type.FluxNonPlainValue<A>) -> Graph.Node<Type.FluxCall1<A>>) & (<A, B>(
 	self: unknown,
-	obj: A & (Instance | RBXScriptSignal | { read Connect: unknown } | { read connect: unknown }),
-	second: B | Type.PropKeys<A> | "Name"
-) -> Graph.Node<Type.FluxCallReturn<A, B>>)
+	obj: A & Instance,
+	second: B & (Type.PropKeys<A> | "Name")
+) -> Graph.Node<Type.PropertyType<A, B>>) & (<A, B>(
+	self: unknown,
+	obj: A & (RBXScriptSignal | { read Connect: unknown } | { read connect: unknown }),
+	second: B
+) -> Graph.Node<Type.SignalPayload<A> | B>)
 
 --- @ignore
 type OnFn =
 	(<D, R>(
-		deps: D & Type.CheckOnDeps<D>,
+		deps: D,
 		fn: (input: Type.OnInput<D>, prevInput: Type.OnInput<D>?, prevResult: R?) -> ...R
 	) -> (prevResult: R?) -> R)
 	& (<D, R>(
-		deps: D & Type.CheckOnDeps<D>,
+		deps: D,
 		fn: (input: Type.OnInput<D>, prevInput: Type.OnInput<D>?, prevResult: R?) -> ...R,
 		defer: boolean
 	) -> (prevResult: R?) -> R?)
@@ -1395,10 +1400,9 @@ end
 --[[
 Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or
 [effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)`
-untracked. Pass `defer = true` to skip the initial run and fire only when `deps` change. Under `--!strict`, `deps`
-accepts a single reactive node/getter or a numeric array `{ a, b }` and rejects dictionary tables. At runtime, array
-dependency tables accept only finite positive integer keys up to `0x1000000` (rejecting non-finite keys such as
-`math.huge`); other tables are read as a single reactive source.
+untracked. Pass `defer = true` to skip the initial run and fire only when `deps` change. Pass a single reactive
+node/getter or a numeric array `{ a, b }`; array dependency tables accept finite positive integer keys up to
+`0x1000000` (other tables are read as a single reactive source).
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 ]]

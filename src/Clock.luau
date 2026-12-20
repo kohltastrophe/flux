@@ -60,7 +60,9 @@ export type Slot = {
 
 	[Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 	]]
-	read Destroy: (self: unknown) -> (),
+	read Destroy: (self: { read __fluxSlot: true }) -> (),
+	--- @ignore
+	read __fluxSlot: true,
 }
 
 --- @ignore
@@ -82,8 +84,9 @@ local manualHook: ((boolean) -> ())?, frameHook: ((number) -> ())?, getOwnerHook
 	nil, nil, nil, nil
 local report: (...any) -> () = if IS_ROBLOX then warn else print
 const heapDue: { number }, heapSeq: { number }, heapItem: { any } = {}, {}, {}
-const timerOf: { [thread]: number }, deferredOf: { [thread]: number }, q: { any } = {}, {}, {}
-const render: { Subscriber }, heartbeat: { Subscriber }, frameScratch: { Subscriber } = {}, {}, {}
+const timerOf: { [thread]: { any } }, deferredOf: { [thread]: number }, q: { any } = {}, {}, {}
+const render: { Subscriber }, postSimulation: { Subscriber }, heartbeat: { Subscriber }, frameScratch: { Subscriber } =
+	{}, {}, {}, {}
 
 const function toThread(fnOrThread: any): thread
 	return if type(fnOrThread) == "thread" then fnOrThread else coroutine.create(fnOrThread)
@@ -151,14 +154,23 @@ const function resumeArgs(th: thread, args: any)
 		resume(th)
 	end
 end
+const function unschedule(th: thread)
+	const item = timerOf[th]
+	if item then
+		table.clear(item)
+		timerOf[th] = nil
+	end
+	const index = deferredOf[th]
+	if index then
+		q[index], q[index + 1], deferredOf[th] = nil, nil, nil
+	end
+end
 const function scheduleTimer(seconds: number?, thread: thread, start: number?, args: any)
-	deferredOf[thread], seq = nil, seq + 1
-	timerOf[thread] = seq
-	pushTimer(virtualNow + (if seconds ~= nil and seconds == seconds and seconds > 0 then seconds else 0), seq, {
-		thread,
-		start,
-		args,
-	})
+	unschedule(thread)
+	seq += 1
+	const item = { thread, start, args }
+	timerOf[thread] = item
+	pushTimer(virtualNow + (if seconds ~= nil and seconds == seconds and seconds > 0 then seconds else 0), seq, item)
 end
 const function canWait(): boolean
 	if not coroutine.isyieldable() then
@@ -264,10 +276,9 @@ function Clock.defer<A...>(fn: ((A...) -> ...unknown) | thread, ...: A...): thre
 		return th
 	end
 	const th = toThread(fn)
-	timerOf[th], seq = nil, seq + 1
-	deferredOf[th] = seq
-	q[qTail + 1], q[qTail + 2], q[qTail + 3], qTail =
-		seq, th, if select("#", ...) == 0 then nil else (table.pack :: any)(...), qTail + 3
+	unschedule(th)
+	deferredOf[th] = qTail + 1
+	q[qTail + 1], q[qTail + 2], qTail = th, if select("#", ...) == 0 then nil else (table.pack :: any)(...), qTail + 2
 	return th
 end
 
@@ -278,7 +289,7 @@ Cancels a pending thread from `delay`, `defer`, or `wait`, like `task.cancel`.
 ]]
 function Clock.cancel(thread: thread)
 	if manual then
-		timerOf[thread], deferredOf[thread] = nil, nil
+		unschedule(thread)
 	end
 	if (not manual or IS_ROBLOX) and engineTask ~= nil and engineTask.cancel ~= nil then
 		if not manual or coroutine.status(thread) == "suspended" then
@@ -296,8 +307,9 @@ returns a disconnect function. A manual clock invokes subscribers from `step` in
 [Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
 function Clock.connect(phase: Phase, fn: (dt: number) -> ()): () -> ()
-	const list = if phase == "Heartbeat" or phase == "PostSimulation"
+	const list = if phase == "Heartbeat"
 		then heartbeat
+		elseif phase == "PostSimulation" then postSimulation
 		elseif phase == "PreRender" or phase == "RenderStepped" then render
 		else error(
 			`Clock.connect: unknown phase "{phase}" (PreRender, RenderStepped, PostSimulation or Heartbeat)`,
@@ -306,11 +318,8 @@ function Clock.connect(phase: Phase, fn: (dt: number) -> ()): () -> ()
 	const live = not manual
 	assert(not live or RunService ~= nil, "Clock.connect requires Roblox RunService or Clock.manual(true)")
 	const entry: Subscriber = { fn = fn, active = true, live = live, conn = nil }
-	const engineSignal = if live
-		then (RunService[phase] or (if phase == "PostSimulation" then RunService.Heartbeat else nil))
-		else nil
 	entry.conn = if live
-		then engineSignal:Connect(function(dt: number)
+		then RunService[phase]:Connect(function(dt: number)
 			if not manual and entry.active then
 				fn(dt)
 			end
@@ -379,7 +388,7 @@ function Clock.slot(): Slot
 			current = if alive then current else nil
 			return alive
 		end,
-	})
+	}) :: any
 end
 --[[
 Toggles manual clock mode for deterministic tests (defaults to `false` live mode in Roblox and `true` outside Roblox).
@@ -419,6 +428,11 @@ Errors after 10,000 calls if deferred work never settles.
 function Clock.drain()
 	local count = 0
 	while qHead <= qTail do
+		const th, args = q[qHead], q[qHead + 1]
+		q[qHead], q[qHead + 1], qHead = nil, nil, qHead + 2
+		if th == nil then
+			continue
+		end
 		count += 1
 		if count > DRAIN_LIMIT then
 			table.clear(q)
@@ -426,12 +440,8 @@ function Clock.drain()
 			qHead, qTail = 1, 0
 			error(`Clock.drain: deferred work did not settle after {DRAIN_LIMIT} calls`, 2)
 		end
-		const s, th, args = q[qHead], q[qHead + 1], q[qHead + 2]
-		q[qHead + 1], q[qHead + 2], qHead = nil, nil, qHead + 3
-		if deferredOf[th] == s then
-			deferredOf[th] = nil
-			resumeArgs(th, args)
-		end
+		deferredOf[th] = nil
+		resumeArgs(th, args)
 	end
 	qHead, qTail = 1, 0
 end
@@ -463,7 +473,7 @@ const function runFrame(dt: number)
 	while heapSize > 0 and heapDue[1] <= virtualNow + tol do
 		const due, s, item = popTimer()
 		const th = item[1]
-		if timerOf[th] ~= s then
+		if th == nil then
 			continue
 		elseif s > last then
 			const buf = defBuf or {}
@@ -482,7 +492,7 @@ const function runFrame(dt: number)
 	end
 	if defBuf ~= nil then
 		for i = 1, defN, 3 do
-			if timerOf[defBuf[i + 2][1]] == defBuf[i + 1] then
+			if defBuf[i + 2][1] ~= nil then
 				pushTimer(defBuf[i], defBuf[i + 1], defBuf[i + 2])
 			end
 		end
@@ -496,6 +506,9 @@ const function runFrame(dt: number)
 			return
 		end
 		Clock.drain()
+	end
+	if resetGen ~= gen or not manual or not runSubscribers(postSimulation, dt, gen) then
+		return
 	end
 	if resetGen == gen and manual then
 		runSubscribers(heartbeat, dt, gen)
@@ -556,7 +569,7 @@ function Clock.reset()
 	end
 	heapSize, qHead, qTail = 0, 1, 0
 	table.clear(q)
-	for _, list in { render, heartbeat } do
+	for _, list in { render, postSimulation, heartbeat } do
 		local w = 1
 		for r = 1, #list do
 			const e = list[r]

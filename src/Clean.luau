@@ -10,20 +10,6 @@ Polymorphic resource teardown (`clean`, `isCleanable`, `register`, `kindOf`) sha
 const Compat = require("./Compat")
 const IS_ROBLOX, compatTypeof = Compat.isRoblox, Compat.typeof
 
---- @within Flux
---- @private
-export type CleanableAtom =
-	(() -> ())
-	| ((oldValue: any) -> ())
-	| ((oldValue: any, destroyed: boolean) -> ())
-	| thread
-	| Instance
-	| RBXScriptConnection
-	| { read Destroy: (self: any) -> () }
-	| { read destroy: (self: any) -> () }
-	| { read Disconnect: (self: any) -> () }
-	| { read disconnect: (self: any) -> () }
-
 --[[
 Value that `Flux.cleanup` or `Flux.dispose` can tear down: a callback, thread, `Instance`, `RBXScriptConnection`,
 `:Destroy()`/`:Disconnect()` object, or dense/sparse numeric array of cleanables. Plain non-numeric record tables are
@@ -42,73 +28,7 @@ export type Cleanable =
 	| { read destroy: (self: any) -> () }
 	| { read Disconnect: (self: any) -> () }
 	| { read disconnect: (self: any) -> () }
-	| { read [number]: Cleanable }
-
---- @within Flux
---- @private
-export type function CheckCleanable(t: type, allowNil: type): type
-	const okNil = allowNil:is("singleton") and allowNil:value() == true
-	const seen: { [type]: boolean } = {}
-	const function isClean(x: type, nilOk: boolean, depth: number): boolean
-		if seen[x] or depth > 12 then
-			return true
-		end
-		if x:is("any") or x:is("never") or x:is("function") or x:is("thread") or x:is("negation") then
-			return true
-		elseif x:is("nil") then
-			return nilOk
-		elseif x:is("extern") then
-			local cur: type? = x
-			while cur and cur:is("extern") do
-				for k in cur:properties() do
-					const n = k:value()
-					if n == "Destroy" or n == "Disconnect" then
-						return true
-					end
-				end
-				cur = cur:readparent()
-			end
-			return false
-		elseif x:is("union") then
-			seen[x] = true
-			for _, p in x:components() do
-				if not isClean(p, nilOk, depth + 1) then
-					return false
-				end
-			end
-			return true
-		elseif x:is("intersection") then
-			seen[x] = true
-			for _, p in x:components() do
-				if isClean(p, nilOk, depth + 1) then
-					return true
-				end
-			end
-			return false
-		elseif x:is("table") then
-			seen[x] = true
-			for _, k in { "Destroy", "destroy", "Disconnect", "disconnect" } do
-				const m = x:readproperty(types.singleton(k))
-				if m and m:is("function") then
-					return true
-				end
-			end
-			for _ in x:properties() do
-				return false
-			end
-			const idx = x:indexer()
-			if idx then
-				return idx.index:is("number") and isClean(idx.readresult, true, depth + 1)
-			end
-			return true
-		end
-		return false
-	end
-	if isClean(t, okNil, 0) then
-		return types.unknown
-	end
-	return if okNil then types.optional(CleanableAtom) else CleanableAtom
-end
+	| { read [number]: Cleanable? }
 
 @native
 const function kindOf(value: any): string

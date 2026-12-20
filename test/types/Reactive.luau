@@ -56,7 +56,8 @@ const _isReact: boolean = Flux.isReactive(_signalAlias)
 const _contentNone: Content = Flux.Compat.Content.none
 const _collected: Node<{ Instance }> = Flux.collection("Frame", nil)
 const _signalAsNode: Node<number> = _signal
-const _terse: number = Flux(5)()
+const _terseSig: Flux.State<number> = Flux(5)
+const _terse: number = _terseSig:set(6)
 const _terseAsNode: Node<any> = Flux(0)
 const _derived: Node<string> = Flux.computed(function()
 	return name() .. "!"
@@ -67,13 +68,16 @@ const fastMemo: () -> number = Flux.createMemo(function()
 	return getCount() * 2
 end)
 const _memoVal: number = fastMemo()
-Flux.createEffect(function()
-	const _ = fastMemo()
+const fastScope = Flux.scope(function()
+	Flux.createEffect(function()
+		const _ = fastMemo()
+	end)
 end)
-const nodeGetter: () -> number = Flux.getter(count)
-const nodeSetter: (value: number, force: boolean?) -> number = Flux.setter(count)
-const _nodeGetSet: number = nodeSetter(nodeGetter())
-const _hereFn: Flux.Here = Flux.here()
+fastScope:Destroy()
+const _hereFn = Flux.here()
+const _hereCheck: number? = _hereFn(function(): number
+	return 42
+end)
 const _clockSlot: Flux.ClockSlot = Flux.Clock.slot()
 const _singleSel: Flux.Selector<number> = Flux.selector(count)
 const _selHit: boolean = _singleSel(1)
@@ -87,7 +91,7 @@ const _either: Node<(Frame | TextLabel)?> = Flux.show(count, function()
 end, function()
 	return Flux.new("TextLabel")({})
 end)
-const _presence: Node<Frame?> = Flux.presence(count, function(_visible: Node<boolean>, done: () -> ())
+const _presence: Node<Frame?> = Flux.presence(count, function(_visible: () -> boolean, done: () -> ())
 	done()
 	return Flux.new("Frame")({})
 end)
@@ -98,13 +102,13 @@ const _mapped: Node<{ string }> = Flux.forValue(function()
 end, function(_index, value: string)
 	return string.upper(value)
 end)
-const _indexed: Node<{ number }> = Flux.forIndex(Flux.signal({ 1, 2 }), function(_index, item: Node<number>)
+const _indexed: Node<{ number }> = Flux.forIndex(Flux.signal({ 1, 2 }), function(_index, item: () -> number)
 	return item() * 2
 end)
 type KeyedRow = { id: number, label: string }
 const _keyed: Node<{ string }> = Flux.forKey(Flux.signal({ { id = 1, label = "A" } } :: { KeyedRow }), function(row)
 	return row.id
-end, function(index: Node<number>, row: Node<KeyedRow>)
+end, function(index, row)
 	return `{index()}:{row().label}`
 end)
 const spring = Flux.spring(count, 4)
@@ -202,7 +206,7 @@ const _b: string = b
 const updatedCount: Flux.State<number> = count:update(function(cur: number): number
 	return cur + 1
 end)
-const updatedSet: number = count(12)
+const updatedSet: number = count:set(12)
 const _updatedSpring: Flux.Spring<number> = spring:update(function(cur: number)
 	return cur + 5
 end)
@@ -262,7 +266,7 @@ end, function()
 end)
 const _indexedFallback: Node<{ number | string }> = Flux.forIndex(
 	Flux.signal({ 1, 2 }),
-	function(_index, item: Node<number>)
+	function(_index, item: () -> number)
 		return item() * 2
 	end,
 	function()
@@ -274,7 +278,7 @@ const _keyedFallback: Node<{ string | boolean }> = Flux.forKey(
 	function(row)
 		return row.id
 	end,
-	function(index: Node<number>, row: Node<KeyedRow>)
+	function(index, row)
 		return `{index()}:{row().label}`
 	end,
 	function()
@@ -290,18 +294,18 @@ const _compatColor: Color3 = Flux.Compat.Color3.new(1, 0, 0)
 const _anySignal: any = Flux.signal(false)
 const optStr = Flux.signal(nil :: string?)
 const _optRead: string? = optStr()
-const _optWrite: string? = optStr("a")
-const _optForce: string? = optStr(nil, true)
+const _optWrite: string? = optStr:set("a")
+const _optForce: string? = optStr:set(nil, true)
 const optNum = Flux.signal(nil :: number?)
 const _optNumRead: number? = optNum()
-const _optNumForce: number? = optNum(nil, true)
-const _countForce: number = count(5, true)
-const _springForce: number = spring(10, true)
-const _tweenForce: number = tweenObj(10, true)
+const _optNumForce: number? = optNum:set(nil, true)
+const _countForce: number = count:set(5, true)
+const _springForce: number = spring:set(10, true)
+const _tweenForce: number = tweenObj:set(10, true)
 const optSpring: Flux.Spring<number?> = Flux.spring(0 :: number?)
 const _optSpringRead: number? = optSpring()
-const _optSpringWrite: number? = optSpring(1)
-const _optSpringForce: number? = optSpring(nil, true)
+const _optSpringWrite: number? = optSpring:set(1)
+const _optSpringForce: number? = optSpring:set(nil, true)
 const prevFast: () -> number = Flux.createMemo(function(prev: number?): number
 	return (prev or 0) + 1
 end)
@@ -317,7 +321,7 @@ const _presVal: Node<string?> = Flux.presence(Flux.signal("hi" :: string?), func
 end)
 const _forKeyGeneric: Node<{ string }> = Flux.forKey(Flux.signal({ { id = "a" } }), function(item)
 	return item.id
-end, function(_idx, item: Node<{ id: string }>)
+end, function(_idx, item)
 	return item().id
 end)
 
@@ -350,9 +354,16 @@ const _effNode: Node<nil> = Flux.effect(function()
 	local _ = count()
 end)
 const _hereScope = Flux.here()
-const _hereNum: number, _hereStr: string = _hereScope(function(): (number, string)
+const _hereNum: number?, _hereStr: string? = _hereScope(function(): (number, string)
 	return 1, "ok"
 end)
+const _first, _second, _third, _fourth, _tail = _hereScope(function()
+	return 1, "ok", true, Vector2.zero, 5
+end)
+if _first and _second and _third and _fourth and type(_tail) == "number" then
+	const _sum: number = _first + #_second + _fourth.X + _tail
+end
+_hereScope(function() end)
 const _switchExhaustive: Node<Frame | TextLabel> = Flux.switch(litStrSig)({
 	a = function(): Frame
 		return Flux.new("Frame")({})
@@ -361,7 +372,7 @@ const _switchExhaustive: Node<Frame | TextLabel> = Flux.switch(litStrSig)({
 		return Flux.new("TextLabel")({})
 	end,
 })
-const _otherKey: Flux.Otherwise = Flux.otherwise
+const _otherKey = Flux.otherwise
 const _numStore = Flux.store({ 1, 2, 3 })
 Flux.Store.insert(_numStore, 4)
 const _removedNum: number? = Flux.Store.remove(_numStore, 1)
@@ -398,27 +409,27 @@ end)
 
 -- forKey / forIndex / forValue with dictionary tables and nullable lists
 const dictSig = Flux.signal({ a = 1, b = 2 } :: { [string]: number })
-const _dictForIndex: Node<{ [string]: number }> = Flux.forIndex(dictSig, function(k: string, item: Node<number>)
+const _dictForIndex: Node<{ [string]: number }> = Flux.forIndex(dictSig, function(k: string, item: () -> number)
 	return #k + item()
 end)
-const _dictForValue: Node<{ [string]: string }> = Flux.forValue(dictSig, function(k: Node<string>, v: number)
+const _dictForValue: Node<{ [string]: string }> = Flux.forValue(dictSig, function(k: () -> string, v: number)
 	return `{k()}:{v}`
 end)
 const _dictForKey: Node<{ [string]: string }> = Flux.forKey(dictSig, function(v: number)
 	return v
-end, function(k: Node<string>, item: Node<number>)
+end, function(k, item)
 	return `{k()}:{item()}`
 end)
 const nullableListSig = Flux.signal(nil :: { string }?)
-const _nullListForIndex: Node<{ number }> = Flux.forIndex(nullableListSig, function(i: number, item: Node<string>)
+const _nullListForIndex: Node<{ number }> = Flux.forIndex(nullableListSig, function(i: number, item: () -> string)
 	return i + #item()
 end)
-const _nullListForValue: Node<{ string }> = Flux.forValue(nullableListSig, function(_i: Node<number>, v: string)
+const _nullListForValue: Node<{ string }> = Flux.forValue(nullableListSig, function(_i, v: string)
 	return string.upper(v)
 end)
 const _nullListForKey: Node<{ string }> = Flux.forKey(nullableListSig, function(v: string)
 	return v
-end, function(i: Node<number>, item: Node<string>)
+end, function(i, item)
 	return `{i()}:{item()}`
 end)
 
@@ -434,6 +445,7 @@ const _switchClosedUnion: Node<Frame | TextLabel> = Flux.switch(modeSig)({
 		return Flux.new("TextLabel")({})
 	end,
 })
+const _syncAsState: Flux.State<number> = Flux.Sync("TypeSyncState", 0)
 const enumItemSig = Flux.signal(Enum.KeyCode.A :: EnumItem)
 const _switchExternSub: Node<number?> = Flux.switch(enumItemSig)({
 	[Enum.KeyCode.A] = function(): number
@@ -444,7 +456,7 @@ const _switchExternSub: Node<number?> = Flux.switch(enumItemSig)({
 return {
 	_fastVal,
 	_memoVal,
-	_nodeGetSet,
+	_terse,
 	prevFast,
 	updatedCount,
 	updatedSet,
@@ -519,4 +531,5 @@ return {
 	_nullListForKey,
 	_switchClosedUnion,
 	_switchExternSub,
+	_syncAsState,
 }

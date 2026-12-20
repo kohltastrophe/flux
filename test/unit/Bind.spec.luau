@@ -628,17 +628,17 @@ test("listen · fires only on updates after subscribing and stops when disconnec
 	flush()
 	expect(#received == 0, "listen does not fire on initial flush when value has not changed")
 
-	v(2)
+	v:set(2)
 	flush()
 	expect(#received == 1 and received[1] == 2, "listener receives first update")
 
-	v(3)
+	v:set(3)
 	flush()
 	expect(#received == 2 and received[2] == 3, "listener receives subsequent updates")
 
 	disconnect()
 	disconnect()
-	v(4)
+	v:set(4)
 	flush()
 	expect(#received == 2, "listener stops firing after disconnect")
 
@@ -647,7 +647,7 @@ test("listen · fires only on updates after subscribing and stops when disconnec
 		table.insert(received2, val)
 	end)
 	v:Destroy()
-	v(5)
+	v:set(5)
 	flush()
 	expect(#received2 == 0, "destroyed node clears listeners")
 end)
@@ -658,7 +658,7 @@ test("listen · hears immediate mutation before first flush and survives scope t
 	Flux.listen(v, function(val)
 		table.insert(seen, val)
 	end)
-	v("b")
+	v:set("b")
 	flush()
 	expect(#seen == 1 and seen[1] == "b", "mutation immediately after listen before first flush is observed")
 
@@ -701,18 +701,18 @@ test("listen · callbacks run untracked, ownerless, and safe across mid-flush ad
 		end)
 	end)
 
-	src(20)
+	src:set(20)
 	flush()
 	expect(
 		runs == 1 and ownerSeen == nil and reactiveSeen == false,
 		"listener ran untracked and ownerless on src update"
 	)
 
-	unrelated(200)
+	unrelated:set(200)
 	flush()
 	expect(runs == 1, "reading unrelated signal inside listener does not subscribe src's bind effect")
 
-	src(30)
+	src:set(30)
 	flush()
 	expect(runs == 2 and innerDisposed == 0, "listener runs ownerless without bind effect adopting created nodes")
 
@@ -737,10 +737,10 @@ test("listen · callbacks run untracked, ownerless, and safe across mid-flush ad
 		addC()
 	end)
 
-	multi(1)
+	multi:set(1)
 	flush()
 	expect(#log == 1, "disconnecting sibling listener mid-flush prevents it from firing, and newly added C waits")
-	multi(2)
+	multi:set(2)
 	flush()
 	expect(table.find(log, "C:2") ~= nil, "listener added mid-flush fires on subsequent update")
 
@@ -3436,7 +3436,7 @@ test("listen · throwing initial computed evaluation cleans up effect without le
 	expect(not ok, "Flux.listen propagates initial computed error")
 	const evalsAfterFail = evals
 	const warnings = env.warnings(function()
-		trigger(1)
+		trigger:set(1)
 		flush()
 	end)
 	expect(
@@ -3461,7 +3461,7 @@ test("listen · second Flux.listen on throwing computed propagates error without
 		firstCalls += 1
 	end)
 	local secondCalls = 0
-	trigger(1)
+	trigger:set(1)
 	const ok, err = pcall(function()
 		Flux.listen(comp, function()
 			secondCalls += 1
@@ -3472,7 +3472,7 @@ test("listen · second Flux.listen on throwing computed propagates error without
 		"second Flux.listen propagates error from throwing dirty computed"
 	)
 
-	trigger(-1)
+	trigger:set(-1)
 	flush()
 	settle()
 	expect(firstCalls == 1, "existing first listener remains functional after failed second listen")
@@ -3496,7 +3496,7 @@ test("listen · Flux.listen on already-bound throwing computed propagates error 
 	const unbind = Bind.to(comp, lbl, "Text")
 	expect.eq(lbl.Text, "val:0", "initial Bind.to applies computed value")
 
-	trigger(1)
+	trigger:set(1)
 	local listenerCalls = 0
 	const ok, err = pcall(function()
 		Flux.listen(comp, function()
@@ -3509,7 +3509,7 @@ test("listen · Flux.listen on already-bound throwing computed propagates error 
 	)
 	expect.eq(lbl.Text, "val:0", "Bind.to value unchanged after failed Flux.listen")
 
-	trigger(-1)
+	trigger:set(-1)
 	flush()
 	settle()
 	expect.eq(lbl.Text, "val:-1", "existing Bind.to continues updating after failed Flux.listen")

@@ -19,6 +19,7 @@ const Type = require("./Type")
 
 const effect, isolate, raw, read, signal = Graph.effect, Graph._internal.isolate, Graph.raw, Graph.read, Graph.signal
 const task = Compat.task
+const MUTATE = table.freeze({})
 
 --[[
 Lifecycle state of an [async](https://flux.kohl.gg/guide/concepts/async) node, derived from its `.error`, `.loading`,
@@ -33,6 +34,8 @@ and whether a fetch has resolved:
 ]]
 export type AsyncState = "unresolved" | "pending" | "ready" | "refreshing" | "errored"
 
+type AsyncSelf = { read __fluxAsync: true }
+
 --[[
 Async resource exposing progress nodes (`data`, `error`, `loading`, `state`) and control methods (`refetch`, `mutate`,
 `Destroy`).
@@ -44,25 +47,27 @@ export type Async<T> = {
 	error: Graph.Node<string?>,
 	loading: Graph.Node<boolean>,
 	state: Graph.Node<AsyncState>,
+	--- @ignore
+	read __fluxAsync: true,
 	--[[
 	Destroys the async node and disposes its internal signals and effect.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
 	]]
-	Destroy: (self: unknown) -> (),
+	Destroy: (self: AsyncSelf) -> (),
 	--[[
 	Re-runs the fetcher with the current source value without writing the source node. Forwards an optional `refetching`
 	payload to the fetcher (defaults to `true`).
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
 	]]
-	refetch: (self: unknown, refetching: unknown?) -> (),
+	refetch: (self: AsyncSelf, refetching: unknown?) -> (),
 	--[[
 	Writes `value` into `data` immediately, sets `state` to `"ready"`, and invalidates any in-flight fetch.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/async)
 	]]
-	mutate: (self: unknown, value: T) -> (),
+	mutate: (self: AsyncSelf, value: T) -> (),
 }
 
 type Data = {
@@ -75,9 +80,7 @@ type Data = {
 	_src: any,
 	_fetcher: any,
 	_fetchId: number,
-	_effectRan: boolean,
-	_preFlushHandled: boolean,
-	_preFlushInput: any,
+	_refetching: any,
 }
 const function gatedOff(src: any, input: any): boolean
 	return src ~= nil and (input == nil or input == false)
@@ -90,6 +93,11 @@ const function setStatus(self: Data, loading: boolean, err: string?, state: Asyn
 end
 const function runFetcher(self: Data, input: any, currentId: number, refetching: any)
 	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching)
+	-- A source write queues the effect before it can invalidate this fetch.
+	const watcher = self._effect
+	if currentId == self._fetchId and watcher and Graph._internal.isStale(watcher) then
+		raw(watcher)
+	end
 	if currentId ~= self._fetchId then
 		return
 	end
@@ -130,31 +138,19 @@ const function new(source: any, fetcher: any, initialValue: any): Async<any>
 		_src = src,
 		_fetcher = fetch,
 		_fetchId = 0,
-		_effectRan = false,
-		_preFlushHandled = false,
-		_preFlushInput = nil,
+		_refetching = nil,
 	}, Async)
 	self._effect = effect(function()
+		const refetching = self._refetching
+		self._refetching = nil
 		const input = read(src)
-		if not self._effectRan then
-			self._effectRan = true
-			const pre = self._preFlushInput
-			if
-				self._preFlushHandled
-				and (
-					src == nil
-					or input == pre
-					or (type(input) == "number" and input ~= input and type(pre) == "number" and pre ~= pre)
-				)
-			then
-				return
-			end
-		end
-		if gatedOff(src, input) then
+		if refetching == MUTATE then
+			return
+		elseif gatedOff(src, input) then
 			self._fetchId += 1
 			setStatus(self, false, nil, if self._resolved then "ready" else "unresolved")
 		else
-			trigger(self, input, false)
+			trigger(self, input, if refetching == nil then false else refetching)
 		end
 	end)
 	if Graph.getOwner() then
@@ -174,12 +170,25 @@ function Async.Destroy(self: Data)
 		return
 	end
 	self._resolved, self._effect, self._src, self._fetcher, self._fetchId = false, nil, nil, nil, self._fetchId + 1
-	self._effectRan, self._preFlushHandled, self._preFlushInput = false, false, nil
+	self._refetching = nil
 	self.state:Destroy()
 	self.data:Destroy()
 	self.error:Destroy()
 	self.loading:Destroy()
 	eff:Destroy()
+end
+
+-- Pull a queued source change now so a manual request runs exactly once,
+-- including before the first flush and for getters returning fresh tables.
+const function consumePending(self: Data, watcher: Graph.Node<any>, request: any): boolean
+	if not Graph._internal.isStale(watcher) then
+		return false
+	end
+	self._refetching = request
+	raw(watcher)
+	const consumed = self._refetching == nil
+	self._refetching = nil
+	return consumed
 end
 
 --[[
@@ -188,11 +197,11 @@ Writes `value` into `data` immediately, sets `state` to `"ready"`, and invalidat
 [Open Documentation](https://flux.kohl.gg/guide/concepts/async)
 ]]
 function Async.mutate(self: Data, value: any)
-	if self._effect == nil then
+	const watcher = self._effect
+	if watcher == nil then
 		return
-	elseif not self._effectRan then
-		self._preFlushHandled, self._preFlushInput = true, raw(self._src)
 	end
+	consumePending(self, watcher, MUTATE)
 	self._fetchId += 1
 	self._resolved = true
 	self.data:set(value)
@@ -206,17 +215,20 @@ payload to the fetcher (defaults to `true`).
 [Open Documentation](https://flux.kohl.gg/guide/concepts/async)
 ]]
 function Async.refetch(self: Data, refetching: any?)
-	if self._effect == nil then
+	const watcher = self._effect
+	if watcher == nil then
+		return
+	end
+	const payload = if refetching == nil then true else refetching
+	if consumePending(self, watcher, payload) then
 		return
 	end
 	const src = self._src
 	const input = raw(src)
 	if gatedOff(src, input) then
 		return
-	elseif not self._effectRan then
-		self._preFlushHandled, self._preFlushInput = true, input
 	end
-	trigger(self, input, if refetching == nil then true else refetching)
+	trigger(self, input, payload)
 end
 
 --[[

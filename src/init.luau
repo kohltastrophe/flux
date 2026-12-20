@@ -11,7 +11,7 @@ const button = Flux.new "TextButton" {
 		return `Clicks: {count()}`
 	end,
 	Activated = function()
-		count(count() + 1)
+		count:set(count() + 1)
 	end,
 }
 ```
@@ -63,12 +63,6 @@ Cleanup scope created by `Flux.scope`.
 ]]
 export type Scope = Graph.Scope
 --[[
-Captured scope runner returned by `Flux.here()`.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#capturing-the-active-scope)
-]]
-export type Here = Graph.Here
---[[
 Plain `T`, `Node<T>`, or `() -> T` getter function.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#_2-reading-node-or-value-props-with-flux-read)
@@ -93,12 +87,19 @@ Value that `Flux.cleanup` or `Flux.dispose` can tear down.
 ]]
 export type Cleanable = Graph.Cleanable
 --[[
-Property table accepted by `Flux.new(className)` (typed properties, events, directives, and numeric children), with a
-component's own props from `Extra` merged in.
+Property table accepted by `Flux.new` / `Flux.edit` for a Roblox class name (`"Frame"`, `"GuiObject"`, `"BasePart"`,
+...) or direct `Instance`/table type (`Frame`, `GuiObject`), with a component's own props from `Extra` merged in.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components)
 ]]
-export type Props<ClassName, Extra = {}> = Type.Merge<Type.Properties<Type.Resolve<ClassName>>, Extra>
+export type Props<ClassName, Extra = {}> = Type.Merge<Type.Properties<Type.ResolvePropsTarget<ClassName>>, Extra>
+--[[
+Property listeners for `Flux.changed`. Use `Flux.Listeners<"Frame">` to check property names and infer callback values,
+including read-only properties such as `AbsoluteSize`.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
+]]
+export type Listeners<ClassName> = Type.Listeners<Type.ResolvePropsTarget<ClassName>>
 --[[
 Merges component prop table types `Base` and `Extra` (`Extra` overrides matching keys in `Base`).
 
@@ -118,18 +119,6 @@ Array of `Child` entries accepted in component props or instance construction ta
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#accepting-children)
 ]]
 export type Children = Type.Children
---[[
-Component function that builds an instance from its props.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/components)
-]]
-export type Component<P, I = Instance> = (props: P) -> I
---[[
-`T` with every property optional.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
-]]
-export type Partial<T> = Edit.Partial<T>
 --[[
 Subset of properties from `T` extracted into a `Flux.split` group `G`.
 
@@ -173,18 +162,6 @@ Value accepted by a writable instance property in `Flux.new` / `Flux.edit` table
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
 export type PropValue<T> = Type.PropValue<T>
---[[
-Unique sentinel key type of `Flux.otherwise` used for catch-all branches in `Flux.switch`.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#a-catch-all-branch)
-]]
-export type Otherwise = Conditional.Otherwise
---[[
-Schema marker returned by `Flux.prop(default)` for optional defaulted component props.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
-]]
-export type DefaultProp<T> = Type.DefaultProp<T>
 --[[
 Async resource returned by `Flux.async`.
 
@@ -257,12 +234,6 @@ Server-side validation callback for client writes on a `SyncSignal<T>`.
 [Open Documentation](https://flux.kohl.gg/guide/concepts/sync#client-writes)
 ]]
 export type SyncValidator<T> = SyncModule.Validator<T>
---[[
-Namespace type of `Flux.Sync`.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/sync)
-]]
-export type SyncNamespace = SyncModule.SyncNamespace
 --[[
 Read-only cross-runtime datatypes table exposed as `Flux.Compat`.
 
@@ -434,13 +405,11 @@ export type ShadowConfig = Layout.ShadowConfig
 
 const FluxMT = table.freeze({
 	--[[
-	Creates a [signal](https://flux.kohl.gg/guide/concepts/signals) (`Flux(value)`),
-	[computed](https://flux.kohl.gg/guide/concepts/computeds) (`Flux(fn)`),
+	Creates a writable [signal](https://flux.kohl.gg/guide/concepts/signals) (`Flux(value)` -> `State<T>`),
+	[computed](https://flux.kohl.gg/guide/concepts/computeds) (`Flux(fn)` -> `Node<R>`),
 	[instance property node](https://flux.kohl.gg/guide/concepts/signals#binding-from-an-instance-property)
 	(`Flux(instance, key)`), or
 	[event signal node](https://flux.kohl.gg/guide/concepts/signals#bridging-signals) (`Flux(signal, initial?)`).
-	Returns a strictly typed read-only `Node<T>` under `--!strict`; use `Flux.signal(initial)` when you need a writable
-	signal.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#creating-a-signal)
 	]]
@@ -474,8 +443,6 @@ const Flux = table.freeze(setmetatable({
 	signal = Graph.signal,
 	computed = Graph.computed,
 	effect = Graph.effect,
-	getter = Graph.getter,
-	setter = Graph.setter,
 	createSignal = Graph.createSignal,
 	createMemo = Graph.createMemo,
 	createEffect = Graph.createEffect,
@@ -546,12 +513,5 @@ const Flux = table.freeze(setmetatable({
 	edit = Edit.edit,
 	new = Edit.new,
 }, FluxMT))
-
---[[
-Exact type of the `Flux` module table (`typeof(Flux)`), including its `__call` metatable.
-
-[Open Documentation](https://flux.kohl.gg/guide/introduction/getting-started)
-]]
-export type Namespace = typeof(Flux)
 
 return Flux

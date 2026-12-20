@@ -104,6 +104,43 @@ test("edit · a Flux.tag node bound without an owner stops when the instance is 
 	expect.eq(tagsOf(frame), "Running", "the binding ends with the instance")
 end)
 
+test("edit · single-arg Flux.tag shares override and claim semantics with named tags", function()
+	const f1 = Flux.new("Frame")({ Flux.tag("Active"), Flux.tag("Active", false) })
+	expect.eq(f1:HasTag("Active"), false, "later Flux.tag(name, false) overrides earlier single-arg Flux.tag(name)")
+
+	const f2 = Flux.new("Frame")({ { Flux.tag("Active") }, { Flux.tag("Active", false) } })
+	expect.eq(
+		f2:HasTag("Active"),
+		false,
+		"later nested Flux.tag(name, false) overrides earlier nested single-arg Flux.tag(name)"
+	)
+
+	const f3 = Flux.new("Frame")({ Flux.tag("Active"), Flux.tag("Active", Flux.signal(false)) })
+	expect.eq(
+		f3:HasTag("Active"),
+		false,
+		"later reactive Flux.tag(name, signal(false)) overrides earlier single-arg Flux.tag(name)"
+	)
+
+	const f4 = Flux.new("Frame")({ Flux.tag("Active") })
+	expect.eq(f4:HasTag("Active"), true, "single-arg Flux.tag(name) applies tag")
+	Flux.edit(f4)({ Flux.tag("Active", false) })
+	expect.eq(
+		f4:HasTag("Active"),
+		false,
+		"subsequent Flux.edit with Flux.tag(name, false) drops prior single-arg Flux.tag(name) claim"
+	)
+
+	const f5 = Flux.new("Frame")({ Flux.tag({ "Active", Active = false }) })
+	expect.eq(f5:HasTag("Active"), false, "explicit named key overrides numeric tag string in Flux.tag table")
+
+	f1:Destroy()
+	f2:Destroy()
+	f3:Destroy()
+	f4:Destroy()
+	f5:Destroy()
+end)
+
 test("edit · Flux.changed rejects a node, a non-function value, empty names, or an event key", function()
 	const label = Instance.new("TextButton")
 	const mirror = Flux.signal(nil)
@@ -155,6 +192,24 @@ test("edit · Flux.changed rejects a node, a non-function value, empty names, or
 	expectError(function()
 		Flux.ref(123 :: any)
 	end, "expects a writable state node or callback")
+	expectError(function()
+		Flux.edit(label)({ Flux.attr({ [""] = 1 }) })
+	end, "attribute name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.tag({ "" }) })
+	end, "tag name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.tag({ [""] = true }) })
+	end, "tag name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed.tag({ [""] = function() end }) })
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed.attr({ [""] = function() end }) })
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed({ [""] = function() end }) })
+	end, "name cannot be empty")
 	label:Destroy()
 end)
 
@@ -300,8 +355,8 @@ test("new · a node or a function value binds a property, and edit binds one on 
 	flush()
 	expect(label.Text == "hello" and counter.Text == "Count: 1", "bound to the initial values")
 	expect(existing.Name == "Edited" and existing.Text == "hello", "edit applies static props and bindings")
-	text("world")
-	count(2)
+	text:set("world")
+	count:set(2)
 	flush()
 	expect(label.Text == "world" and counter.Text == "Count: 2", "properties track their node and function")
 	expect(existing.Text == "world", "and so does the existing instance's")
@@ -590,8 +645,9 @@ test("new & edit · Flux.tag map sets static, node, function, and Flux.model tag
 	flush()
 	expect(not frame:HasTag("Stunned"), "Flux.model Flux.tag map entry removes tag when node is set to false")
 
-	-- Array refcount keeps tag alive even when sibling false map entry exists
+	-- Explicit named key wins over numeric tag string in the same table, while a separate managed array ref stays alive
 	const shared = Instance.new("Frame")
+	const separate = Instance.new("Frame")
 	const s2 = Flux.scope(function()
 		Flux.edit(shared)({
 			Flux.tag({
@@ -599,9 +655,13 @@ test("new & edit · Flux.tag map sets static, node, function, and Flux.model tag
 				Shared = false,
 			}),
 		})
+		Flux.edit(separate)({ Flux.tag({ "Shared" }) })
+		Flux.edit(separate)({ Flux.tag({ Shared = false }) })
 	end)
-	expect(shared:HasTag("Shared"), "managed array Flux.tag ref is preserved alongside map false")
+	expect(not shared:HasTag("Shared"), "explicit map false overrides numeric tag in the same Flux.tag table")
+	expect(separate:HasTag("Shared"), "separate managed array Flux.tag ref is preserved alongside map false")
 	shared:Destroy()
+	separate:Destroy()
 	s2:Destroy()
 	s:Destroy()
 end)
@@ -706,7 +766,7 @@ test("edit · Flux.tag(name, val) replaces prior static, reactive, and Flux.mode
 	const s = Flux.scope(function()
 		btn = Flux.new("TextButton")({
 			Parent = workspace,
-			Flux.tag("Kept"),
+			Flux.tag(Flux.signal("Kept")),
 			Flux.tag("Kept", true),
 			Flux.tag("Static", true),
 			Flux.tag("Reactive", sig1),
@@ -3638,7 +3698,7 @@ test("edit · Flux.ref callback runs untracked and nested Defaults are not doubl
 	end)
 	flush()
 	expect.eq(effRuns, 1, "initial effect run builds frame")
-	tracked(2)
+	tracked:set(2)
 	flush()
 	expect.eq(effRuns, 1, "Flux.ref callback reads must not subscribe outer effect")
 	eff:Destroy()

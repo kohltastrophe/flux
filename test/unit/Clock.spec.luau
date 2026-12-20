@@ -165,6 +165,39 @@ test("clock · cancel stops a delay, a deferred call and a wait", function()
 	end)
 end)
 
+test("clock · canceled defers do not consume the drain budget", function()
+	manual(function()
+		const slot = Clock.slot()
+		local last = 0
+		const function tick(i)
+			last = i
+		end
+		for i = 1, 10001 do
+			slot.defer(tick, i)
+		end
+		Clock.drain()
+		eq(last, 10001, "the last replacement runs")
+	end)
+end)
+
+test("clock · cancellation releases packed arguments before drain or deadline", function()
+	if IS_ROBLOX or not pcall(collectgarbage, "collect") then
+		return
+	end
+	manual(function()
+		const weak = setmetatable({}, { __mode = "v" })
+		const function cancelBoth()
+			const payload = {}
+			weak[1] = payload
+			Clock.cancel(Clock.defer(function() end, payload))
+			Clock.cancel(Clock.delay(3600, function() end, payload))
+		end
+		cancelBoth()
+		collectgarbage("collect")
+		expect(weak[1] == nil, "no queue or timer retains the canceled payload")
+	end)
+end)
+
 test("clock · defer queues until drain, in order, including work deferred while draining", function()
 	manual(function()
 		const order = {}
@@ -227,7 +260,7 @@ test("clock · a frame runs render subscribers, then Flux's step and flush, then
 		Clock.step(1 / 60)
 		eq(
 			order,
-			{ "timer", "timer-defer", "prerender", "renderstepped", "render-defer", "flush", "heartbeat", "postsim" }
+			{ "timer", "timer-defer", "prerender", "renderstepped", "render-defer", "flush", "postsim", "heartbeat" }
 		)
 		disconnect()
 		disconnectPostSim()
@@ -915,6 +948,49 @@ test(
 				Clock.manual(true)
 			end
 		end)
+	end
+)
+
+test(
+	'clock · live Clock.connect("PostSimulation", ...) connects directly, survives reset, and runs before Heartbeat',
+	function()
+		const wasManual = Clock.isManual()
+		const ok, err = pcall(function()
+			Clock.manual(false)
+			if IS_ROBLOX then
+				const order = {}
+				const liveHb = Clock.connect("Heartbeat", function()
+					table.insert(order, "heartbeat")
+				end)
+				const livePostSim = Clock.connect("PostSimulation", function()
+					table.insert(order, "postsim")
+				end)
+				Clock.manual(true)
+				Clock.reset()
+				Clock.step(1 / 60)
+				eq(
+					order,
+					{ "postsim", "heartbeat" },
+					"live PostSimulation survives Clock.reset() and runs before Heartbeat"
+				)
+				livePostSim()
+				liveHb()
+				table.clear(order)
+				Clock.step(1 / 60)
+				eq(order, {}, "disconnected live PostSimulation and Heartbeat listeners stop firing")
+			else
+				fails(function()
+					Clock.connect("PostSimulation", function() end)
+				end, "RunService")
+			end
+		end)
+		Clock.reset()
+		if wasManual then
+			Clock.manual(true)
+		end
+		if not ok then
+			error(err, 0)
+		end
 	end
 )
 

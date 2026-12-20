@@ -16,7 +16,7 @@ state.player.hp = 90
 [Open Documentation](https://flux.kohl.gg/guide/concepts/stores)
 ]]
 
-const Compat, Graph = require("./Compat"), require("./Graph")
+const Compat, Graph, _Type = require("./Compat"), require("./Graph"), require("./Type")
 const gi = Graph._internal
 const cleanup: (any) -> any = Graph.cleanup
 const newValue, isTracking, getOwner, warn = Graph.signal, Graph.isTracking, Graph.getOwner, Compat.warn
@@ -29,7 +29,7 @@ type Meta = { [string]: any }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
 const proxyCache: { [any]: any }, proxyToRaw: { [any]: { [any]: any } }, pruneHooked: { [any]: () -> () } =
 	setmetatable({}, WEAK_V), setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
-const seenPool: { { [any]: boolean } }, keyScratchPool: { any } = {}, {}
+const seenPool: { { [any]: any } }, keyScratchPool: { any } = {}, {}
 local seenDepth, keyScratchDepth = 0, 0
 local index: (any, any) -> any, newindex: (any, any, any) -> (), iter: (any) -> ...any, len: (any) -> number
 
@@ -471,7 +471,12 @@ function Store.move<T>(proxy: { T }, from: number, to: number)
 	end
 end
 
-local reconcileTable: (any?, { [any]: any }, { [any]: any }, string?, { [any]: boolean }) -> ()
+-- A shared target can only represent one incoming snapshot. Replace the
+-- second edge when its snapshot diverges, even in an unproxied subtree.
+const function canReuse(target: any, incoming: any, seen: { [any]: any }): boolean
+	return isPlainMutable(target) and (seen[target] == nil or seen[target] == incoming)
+end
+local reconcileTable: (any?, { [any]: any }, { [any]: any }, string?, { [any]: any }) -> ()
 @native
 const function reconcileLeaf(
 	proxy: any?,
@@ -480,12 +485,12 @@ const function reconcileLeaf(
 	key: any,
 	rawNew: any,
 	rk: string?,
-	seen: { [any]: boolean }
+	seen: { [any]: any }
 ): boolean
 	const oldValue = rawget(target, key)
 	if oldValue == rawNew or (oldValue ~= oldValue and rawNew ~= rawNew) then
 		return false
-	elseif isPlainMutable(oldValue) and isPlainMutable(rawNew) then
+	elseif canReuse(oldValue, rawNew, seen) and isPlainMutable(rawNew) then
 		reconcileTable(proxyCache[oldValue], oldValue, rawNew, rk, seen)
 		return false
 	end
@@ -508,12 +513,12 @@ const function reconcilePrefixInPlace(
 	rk: string,
 	span: number,
 	seenKeys: { [any]: boolean },
-	seen: { [any]: boolean }
+	seen: { [any]: any }
 ): number
 	for i = 1, span do
 		const oldEl, rawNew = rawget(target, i), toRaw(rawget(newData, i))
 		const sameRef = oldEl == rawNew
-		const canInPlace = not sameRef and isPlainMutable(oldEl) and isPlainMutable(rawNew)
+		const canInPlace = not sameRef and canReuse(oldEl, rawNew, seen) and isPlainMutable(rawNew)
 		const ko = if type(oldEl) == "table" then rawget(oldEl, rk) else nil
 		if not sameRef and not (canInPlace and ko ~= nil and ko == rawget(rawNew, rk)) then
 			return i
@@ -595,7 +600,7 @@ const function reconcileArrayKeyed(
 	target: { [any]: any },
 	newData: { [any]: any },
 	rk: string,
-	seen: { [any]: boolean }
+	seen: { [any]: any }
 ): (number, boolean)
 	const oldLen, newLen = #target, #newData
 	const span = if oldLen > newLen then oldLen else newLen
@@ -632,7 +637,7 @@ const function reconcileArrayKeyed(
 			elseif isPlainMutable(oldElems[i]) and rawget(oldElems[i], rk) == nil then
 				reuse = oldElems[i]
 			end
-			if reuse ~= nil and isPlainMutable(reuse) then
+			if reuse ~= nil and ((k ~= nil and matched[reuse]) or canReuse(reuse, rawNew, seen)) then
 				matched[reuse], placed = true, reuse
 				if reuse ~= rawNew then
 					reconcileTable(proxyCache[reuse], reuse, rawNew, rk, seen)
@@ -656,17 +661,11 @@ const function reconcileArrayKeyed(
 	return span, structural
 end
 @native
-function reconcileTable(
-	proxy: any?,
-	target: { [any]: any },
-	newData: { [any]: any },
-	rk: string?,
-	seen: { [any]: boolean }
-)
+function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: any }, rk: string?, seen: { [any]: any })
 	if seen[target] then
 		return
 	end
-	seen[target] = true
+	seen[target] = newData
 	const meta: Meta? = if proxy ~= nil then getmetatable(proxy) :: Meta else nil
 	const lenTracker = if meta ~= nil then meta.lenTracker else nil
 	const oldLen = if lenTracker ~= nil then #target else 0
@@ -735,7 +734,7 @@ return table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/stores#creating-a-store)
 	]]
-	new = function<T>(initialState: T & {}): T
+	new = function<T>(initialState: T & {} & _Type.PlainTable<T>): T
 		const state: any = initialState
 		assert(type(state) == "table", "Store initialState must be a table")
 		return createProxy(proxyToRaw[state] or state)

@@ -25,7 +25,7 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, withOwner,
 	Graph.scope,
 	Graph.withOwner,
 	Graph.isTracking
-const set, nodePeek, destroyNode, signalGet, signalSet, isSignal, isRawStale, getCtx, isolate, kindOf, isStale, isObserved =
+const set, nodePeek, destroyNode, signalGet, signalSet, isSignal, isRawStale, getCtx, isolate, kindOf, isStale, pruneWhenUnobserved =
 	gi.Node.set,
 	gi.Node.peek,
 	gi.Node.Destroy,
@@ -37,7 +37,7 @@ const set, nodePeek, destroyNode, signalGet, signalSet, isSignal, isRawStale, ge
 	gi.isolate,
 	gi.kindOf,
 	gi.isStale,
-	gi.isObserved
+	gi.pruneWhenUnobserved
 --- @ignore
 type Node<T> = Graph.Node<T>
 --- @ignore
@@ -131,13 +131,11 @@ Unique sentinel key type of `Flux.otherwise` used for catch-all branches in `Flu
 [Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#a-catch-all-branch)
 ]]
 export type Otherwise = { read __fluxOtherwise: true }
-const OTHERWISE: Otherwise, UNSET, NAN_KEY: any, NIL_KEY: any, SWEEP_MIN, SWEEP_REQUESTED =
+const OTHERWISE: Otherwise, UNSET, NAN_KEY: any, NIL_KEY: any =
 	table.freeze({ __fluxOtherwise = true :: true }),
 	table.freeze({}),
 	table.freeze({ type = "NaNKey" }),
-	table.freeze({ type = "NilKey" }),
-	32,
-	math.huge
+	table.freeze({ type = "NilKey" })
 const ITER_PROXY_MT = {
 	__iter = function(self: any)
 		return self[1], self[2], self[3]
@@ -438,7 +436,7 @@ with `Flux.cleanup` or create them with `Flux.new`.
 const function presence<C, T>(
 	condition: C,
 	component: (
-		exiting: Node<boolean>,
+		exiting: () -> boolean,
 		done: () -> (),
 		value: () -> Type.Truthy<Graph.Unwrap<C>>
 	) -> T
@@ -795,26 +793,33 @@ const function forKey(list: any, keyOf: any, mapFn: any, fallbackFn: any?): Node
 	return createMapper(list, mapFn, true, keyOf, fallbackFn)
 end
 
+type SelectorSelf = { read __fluxSelector: true }
+
 --[[
 Keyed O(1) reactive selector returned by `Flux.selector`. Call `selector(key)` or `selector:get(key)` to track whether
 `key` matches the source value.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors)
 ]]
-export type Selector<K> = setmetatable<{
-	--[[
+export type Selector<K> = setmetatable<
+	{
+		--- @ignore
+		read __fluxSelector: true,
+		--[[
 	Reactively reads whether `key` matches the selector's source.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#reading-a-selection)
 	]]
-	get: (self: unknown, key: K) -> boolean,
-	--[[
+		get: (self: SelectorSelf, key: K) -> boolean,
+		--[[
 	Destroys the selector and disposes its internal watcher and per-key nodes.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#cleaning-up)
 	]]
-	Destroy: (self: unknown) -> (),
-}, { __call: (self: unknown, key: K) -> boolean }>
+		Destroy: (self: SelectorSelf) -> (),
+	},
+	{ __call: (self: unknown, key: K) -> boolean }
+>
 
 --[[
 Keyed O(1) reactive selection handle returned by `Flux.selector`. Notifies only keys whose selected status changes.
@@ -844,7 +849,7 @@ function SelectorMT.get(self: SelectorData, key: any): boolean
 		return self._active ~= UNSET and self._active == key
 	end
 	const nodes, slot = self._nodes, keyToSlot(key)
-	local node = nodes[slot]
+	const node = nodes[slot]
 	if node ~= nil then
 		return signalGet(node)
 	end
@@ -855,13 +860,27 @@ function SelectorMT.get(self: SelectorData, key: any): boolean
 	if not isTracking() then
 		return selected
 	end
-	if self._count >= self._sweepAt then
-		self._sweepAt = SWEEP_REQUESTED
+	const created = newValue(selected)
+	nodes[slot], self._count = created, self._count + 1
+	const value = signalGet(created)
+	const function evict()
+		if nodes[slot] == created then
+			nodes[slot] = nil
+			self._count -= 1
+			-- Invalidate dormant computeds before they can reconnect to a dead key.
+			signalSet(created, false, true)
+			destroyNode(created)
+		end
+	end
+	if gi.isLiveTracking() then
+		pruneWhenUnobserved(created, evict)
+	else
+		-- Let a cold computed keep its cached key until the next flush.
+		const pending = self._pending
+		pending[created] = evict
 		signalSet(self._sweepSignal, true, true)
 	end
-	node = newValue(selected)
-	nodes[slot], self._count = node, self._count + 1
-	return signalGet(node)
+	return value
 end
 SelectorMT.__call = SelectorMT.get
 --[[
@@ -880,15 +899,16 @@ Creates a keyed selector that tracks which key matches `source` in O(1) time (or
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#creating-a-selector)
 ]]
 const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>, key: K) -> boolean)?): Selector<K>
-	const sweepSignal, nodes: { [any]: Graph.Node<boolean> }, sourceIsSignal = newValue(false), {}, isSignal(source)
+	const nodes: { [any]: Graph.Node<boolean> }, sourceIsSignal = {}, isSignal(source)
+	const pending: { [any]: () -> () }, sweepSignal = {}, newValue(false)
 	const self: any = setmetatable({
 		_nodes = nodes,
+		_pending = pending,
+		_sweepSignal = sweepSignal,
 		_count = 0,
-		_sweepAt = SWEEP_MIN,
 		_equals = equals,
 		_active = UNSET,
 		_isSignal = sourceIsSignal,
-		_sweepSignal = sweepSignal,
 	}, SelectorMT)
 	local pendingPrev: any, pendingVal: any = nil, nil
 	const function notifyKeys()
@@ -922,28 +942,25 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 	self._watcher, self._watcherInner = watcher, rawget(watcher :: any, 1)
 	const sweeper = effect(function()
 		signalGet(sweepSignal)
-		if self._sweepAt == SWEEP_REQUESTED then
-			local count = 0
-			for k, node in nodes do
-				if isObserved(node) then
-					count += 1
-				else
-					nodes[k] = nil
-					destroyNode(node)
-				end
-			end
-			self._count, self._sweepAt = count, math.max(SWEEP_MIN, 2 * count)
+		for node, evict in pending do
+			pruneWhenUnobserved(node, evict)
 		end
+		table.clear(pending)
 	end)
 	watcher:onDestroy(function()
-		for _, n in nodes do
-			destroyNode(n)
-		end
 		sweeper:Destroy()
 		destroyNode(sweepSignal)
+		for k, n in nodes do
+			nodes[k] = nil
+			destroyNode(n)
+		end
 		table.clear(self)
 	end)
 	return self
+end
+--- @ignore
+type function FallbackKey(t: type): type
+	return if t:is("unknown") or t:is("never") then types.never else types.number
 end
 --- @ignore
 type function NonUnknown(t: type): type
@@ -1006,19 +1023,19 @@ return table.freeze({
 	fallback = fallback,
 	forIndex = forIndex :: <L, U, F>(
 		list: L,
-		mapFn: (index: ListKey<L>, item: Node<ListItem<L>>) -> U,
+		mapFn: (index: ListKey<L>, item: () -> ListItem<L>) -> U,
 		fallback: (() -> F)?
-	) -> Node<{ [ListKey<L>]: U | NonUnknown<F> }>,
+	) -> Node<{ [ListKey<L> | FallbackKey<F>]: U | NonUnknown<F> }>,
 	forValue = forValue :: <L, U, F>(
 		list: L,
-		mapFn: (index: Node<ListKey<L>>, value: ListItem<L>) -> U,
+		mapFn: (index: () -> ListKey<L>, value: ListItem<L>) -> U,
 		fallback: (() -> F)?
-	) -> Node<{ [ListKey<L>]: U | NonUnknown<F> }>,
+	) -> Node<{ [ListKey<L> | FallbackKey<F>]: U | NonUnknown<F> }>,
 	forKey = forKey :: <L, U, F>(
 		list: L,
 		keyOf: (item: ListItem<L>) -> unknown,
-		mapFn: (index: Node<ListKey<L>>, item: Node<ListItem<L>>) -> U,
+		mapFn: (index: () -> ListKey<L>, item: () -> ListItem<L>) -> U,
 		fallback: (() -> F)?
-	) -> Node<{ [ListKey<L>]: U | NonUnknown<F> }>,
+	) -> Node<{ [ListKey<L> | FallbackKey<F>]: U | NonUnknown<F> }>,
 	selector = selector :: (<S>(source: S) -> Selector<Graph.Unwrap<S>>) & (<S, K>(source: S, equals: (sourceValue: Graph.Unwrap<S>, key: K) -> boolean) -> Selector<K>),
 })

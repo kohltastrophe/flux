@@ -11,6 +11,64 @@ const flush = Flux.flush
 const Async = Flux.async
 const untrackFn = Flux.untrack
 
+test("async · closing a gate invalidates successes and failures before flush", function()
+	for _, reject in { false, true } do
+		const gate = Flux.signal(true)
+		local pending
+		const a = Async(gate, function()
+			pending = coroutine.running()
+			coroutine.yield()
+			if reject then
+				error("stale")
+			end
+			return "stale"
+		end)
+		flush()
+		gate:set(false)
+		assert(coroutine.resume(pending))
+		flush()
+		expect(a.state() == "unresolved" and a.data() == nil and a.error() == nil, "gated result discarded")
+		a:Destroy()
+		gate:Destroy()
+	end
+end)
+
+test("async · refetch before flush tracks a getter without comparing fresh table identities", function()
+	const source = Flux.signal(1)
+	local reads, fetches = 0, 0
+	const a = Async(function()
+		reads += 1
+		return { id = source() }
+	end, function(input)
+		fetches += 1
+		return input.id
+	end)
+	a:refetch()
+	flush()
+	expect(reads == 1 and fetches == 1 and a.data() == 1, "no redundant source reads or fetches")
+	source:set(2)
+	flush()
+	expect(fetches == 2 and a.data() == 2, "source dependency remains tracked")
+	a:Destroy()
+	source:Destroy()
+end)
+
+test("async · refetch consumes a queued source change with its payload exactly once", function()
+	const src = Flux.signal(1)
+	local runs = 0
+	const a = Async(src, function(input, _, payload)
+		runs += 1
+		return `{input}:{payload}`
+	end)
+	flush()
+	src:set(2)
+	a:refetch("retry")
+	flush()
+	expect(runs == 2 and a.data() == "2:retry", "manual request replaces automatic refresh")
+	a:Destroy()
+	src:Destroy()
+end)
+
 test("async · source change re-triggers; the fetcher's own reads are untracked", function()
 	-- dependencies arrive only through the SOURCE; nothing the (untracked) fetcher
 	-- reads becomes a dependency, avoiding the "which reads happened pre-yield?" trap
@@ -365,7 +423,7 @@ test("gate · gating the source off drops an in-flight fetch", function()
 	flush() -- spawns the fetch, which parks at the yield
 	expect(a.loading() == true, "loading while the fetch is in flight")
 
-	gate(false) -- gate off while the fetch is still parked
+	gate:set(false) -- gate off while the fetch is still parked
 	flush()
 	coroutine.resume(fetchThread) -- the now-stale fetch resolves
 
@@ -382,7 +440,7 @@ test("gate · gating off after an error clears the error", function()
 	flush() -- the synchronous fetcher throws
 	expect(a.state() == "errored", "errored after the fetcher throws")
 
-	gate(false)
+	gate:set(false)
 	flush()
 	expect(a.error() == nil, "error cleared when gated off")
 	expect(a.state() == "unresolved", "gated-off node reads as unresolved, not errored")
@@ -471,7 +529,7 @@ const asyncLifecycleSpec = {
 			run = function(sut, val)
 				const state = sut.state
 				const beforeSeq = state.requestSeq
-				sut.source(val)
+				sut.source:set(val)
 				flush()
 				return state.requestSeq > beforeSeq
 			end,
@@ -494,9 +552,9 @@ const asyncLifecycleSpec = {
 				const state = sut.state
 				const beforeSeq = state.requestSeq
 				if gatedOff then
-					sut.source(false)
+					sut.source:set(false)
 				else
-					sut.source(state.sourceVal)
+					sut.source:set(state.sourceVal)
 				end
 				flush()
 				return state.requestSeq > beforeSeq
@@ -730,7 +788,7 @@ test("async · overlapping fetches never overwrite a later mutate or resolve aft
 		return coroutine.yield() or v
 	end, "init")
 	flush()
-	src(2)
+	src:set(2)
 	flush()
 	expect(#parked == 2, "two overlapping fetches parked")
 
@@ -747,7 +805,7 @@ test("async · overlapping fetches never overwrite a later mutate or resolve aft
 		return coroutine.yield() or v
 	end, "init")
 	flush()
-	src2(2)
+	src2:set(2)
 	flush()
 	expect(#parked2 == 2, "two overlapping fetches parked before Destroy")
 	b:Destroy()
@@ -851,7 +909,7 @@ test("async · post-Destroy node reads return nil and refetch/mutate/in-flight f
 		"initial fetch resolves"
 	)
 
-	src(2)
+	src:set(2)
 	flush()
 	expect(#parked == 1 and res.loading() == true and res.state() == "refreshing", "second fetch parked in flight")
 

@@ -13,8 +13,8 @@ const theme = Flux.Sync("Theme", "Dark", function(_player, value)
 end)
 
 -- Server
-round("Fighting") -- every client
-coins:of(player)(250) -- only that player
+round:set("Fighting") -- every client
+coins:of(player):set(250) -- only that player
 
 -- Client
 Flux.new "TextLabel" {
@@ -49,44 +49,94 @@ narrow untrusted payloads before storing. Return `true` to accept (`true, replac
 [Open Documentation](https://flux.kohl.gg/guide/concepts/sync#client-writes)
 ]]
 export type Validator<T> = (player: Player, value: unknown) -> (boolean?, ...T?)
+type NodeSelf = { read __fluxNode: true }
+type SyncSelf = { read __fluxNode: true, read __fluxSync: true }
+
 --[[
 Signal synchronized between the server and clients. Server writes replicate to all clients, and client writes run
 through a server-side validator.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/sync#creating-a-synced-signal)
 ]]
-export type SyncSignal<T = unknown> = Graph.State<T> & {
-	--[[
+export type SyncSignal<T = unknown> = setmetatable<
+	{
+		--[[
+	Reads the signal's current value without subscribing the caller.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
+	]]
+		read peek: (self: NodeSelf) -> T,
+		--[[
+	Reads the signal's current value (`node()` does the same) and subscribes the active reaction.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#reading-a-signal)
+	]]
+		read get: (self: NodeSelf) -> T,
+		--[[
+	Writes `value` and schedules replication when changed. Pass `force = true` to notify dependents anyway.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#updating-a-signal)
+	]]
+		read set: (self: { read __fluxProp: T, read set: any }, value: T, force: boolean?) -> T,
+		--[[
+	Notifies dependents without changing the value, or updates it untracked via `fn(current)` when `fn` is provided.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#transforming-or-forcing-an-update)
+	]]
+		read update: (self: { read __fluxProp: T, read set: any }, fn: ((current: T) -> T)?) -> SyncSignal<T>,
+		--[[
+	Destroys this synced signal and clears its registry entry.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
+	]]
+		read Destroy: (self: NodeSelf) -> (),
+		--[[
+	Registers `fn` to run with the signal's last value when destroyed.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#destroying-a-signal)
+	]]
+		read onDestroy: (self: NodeSelf, fn: (oldValue: T) -> ()) -> (),
+		--- @ignore
+		read __fluxNode: true,
+		--- @ignore
+		read __fluxSync: true,
+		--- @ignore
+		read __fluxProp: T,
+		--- @ignore
+		read __fluxWrite: nil,
+		--[[
 	Returns a per-player signal on the server whose writes replicate only to `player` (returns `self` on the client).
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#per-player-values)
 	]]
-	of: (self: unknown, player: Player) -> Graph.State<T>,
-	--[[
+		of: (self: SyncSelf, player: Player) -> Graph.State<T>,
+		--[[
 	Clears `player`'s per-player override on the server so they see the shared value again.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#per-player-values)
 	]]
-	clear: (self: unknown, player: Player) -> (),
-	--[[
+		clear: (self: SyncSelf, player: Player) -> (),
+		--[[
 	Sets the server-side validator that permits client writes (`nil` makes the signal server-only). Accepted writes
 	target `self:of(player)` by default (`"player"`); pass `"global"` to broadcast accepted client writes to all
 	clients.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#client-writes)
 	]]
-	validate: (self: unknown, fn: Validator<T>?, scope: SyncWriteScope?) -> SyncSignal<T>,
-	--[[
+		validate: (self: SyncSelf, fn: Validator<T>?, scope: SyncWriteScope?) -> SyncSignal<T>,
+		--[[
 	Configures this signal to replicate over an `UnreliableRemoteEvent` instead of a reliable `RemoteEvent`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#unreliable-signals)
 	]]
-	unreliable: (self: unknown, enabled: boolean?) -> SyncSignal<T>,
-}
+		unreliable: (self: SyncSelf, enabled: boolean?) -> SyncSignal<T>,
+	},
+	Graph.StateOperators<T>
+>
 --[[
-Public namespace type of `Flux.Sync`. Call `Flux.Sync(key, initial?, validate?, scope?)` to declare or retrieve a
-synced signal, `Flux.Sync.get(key)` for read-only lookup without creating a signal, read `Flux.Sync.ready` for initial
-client sync completion, or call `Flux.Sync.flush()` to send queued updates immediately.
+Call `Flux.Sync(key, initial, validate?, scope?)` to declare a writable signal. Keep this typed handle for writes.
+`Flux.Sync(key)` returns a read-only view, creating a pending signal if needed. `Flux.Sync.get(key)` only looks up
+existing signals. Read `Flux.Sync.ready` for initial sync completion and call `Flux.Sync.flush()` to send pending updates.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/sync)
 ]]
@@ -104,7 +154,7 @@ export type SyncNamespace = setmetatable<
 
 		[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#creating-a-synced-signal)
 		]]
-		read get: (key: string) -> SyncSignal<unknown>?,
+		read get: (key: string) -> Graph.Node<unknown>?,
 		--[[
 		Read-only node that is `true` on the server and turns `true` on the client once the initial sync arrives.
 		Strictly read-only at runtime (`:set`, `:update`, `:Destroy`, and call-writes throw).
@@ -120,7 +170,7 @@ export type SyncNamespace = setmetatable<
 			initial: T,
 			validate: Validator<T>?,
 			scope: SyncWriteScope?
-		) -> SyncSignal<T>) & ((self: unknown, key: string) -> SyncSignal<unknown>),
+		) -> SyncSignal<T>) & ((self: unknown, key: string) -> Graph.Node<unknown>),
 	}
 >
 type Synced = { [string]: any }
@@ -194,10 +244,6 @@ const function readyReadOnly()
 	error("Flux.Sync.ready is read-only", 2)
 end
 @native
-const function call(self: any, v: any?, f: boolean?): any
-	return if v == nil and not f then rawGet(self) else self:set(v, f)
-end
-@native
 const function written(sync: Sync, entry: Synced, player: any?)
 	if not sync.isServer then
 		sync.outDirty[entry] = true
@@ -231,8 +277,8 @@ end
 
 const ReadyMT: any = table.clone(SignalMT)
 ReadyMT.__index, ReadyMT.set, ReadyMT.update = ReadyMT, readyReadOnly, readyReadOnly
-ReadyMT.__call = function(self: any, v: any?, f: boolean?): any
-	return if v == nil and not f then rawGet(self) else readyReadOnly()
+ReadyMT.__call = function(self: any, ...: any): any
+	return if select("#", ...) == 0 then rawGet(self) else readyReadOnly()
 end
 ReadyMT.Destroy = function()
 	error("Flux.Sync.ready cannot be destroyed directly", 2)
@@ -278,8 +324,8 @@ end
 const SyncMT: any = table.clone(SignalMT)
 --- @ignore
 const PlayerMT: any = table.clone(SignalMT)
-SyncMT.__index, SyncMT.__call, SyncMT.update, SyncMT.set = SyncMT, call, update, setSynced
-PlayerMT.__index, PlayerMT.__call, PlayerMT.update, PlayerMT.set = PlayerMT, call, update, setSynced
+SyncMT.__index, SyncMT.update, SyncMT.set = SyncMT, update, setSynced
+PlayerMT.__index, PlayerMT.update, PlayerMT.set = PlayerMT, update, setSynced
 function SyncMT.Destroy()
 	error("Flux.Sync: synced signals cannot be destroyed directly", 2)
 end
@@ -752,11 +798,25 @@ const function findOrCreate(container: Instance, name: string, class: "RemoteEve
 	r.Name, r.Parent = name, container
 	return r
 end
+-- Share the graph slot without exposing the declaration's write methods.
+const LookupMT: any = table.clone(SignalMT)
+const function readOnlyLookup()
+	error("Flux.Sync lookups are read-only. Write through the typed declaration", 2)
+end
+LookupMT.__index, LookupMT.set, LookupMT.update, LookupMT.Destroy =
+	LookupMT, readOnlyLookup, readOnlyLookup, readOnlyLookup
+const function readOnlyView(entry: any): any
+	if not entry._view then
+		entry._view = table.freeze(setmetatable({ rawget(entry, 1) }, LookupMT))
+	end
+	return entry._view
+end
 const function getKey(sync: Sync?, key: string): any
 	if type(key) ~= "string" then
 		error(`Flux.Sync.get: the key must be a string, got {typeof(key)}`, 3)
 	end
-	return if sync then sync.signals[key] else nil
+	const entry = if sync then sync.signals[key] else nil
+	return if entry then readOnlyView(entry) else nil
 end
 @native
 const function flushClient(sync: Sync)
@@ -921,8 +981,10 @@ const NamespaceMT = table.freeze({
 	__index = function(ns: any, key: any): any
 		return if key == "ready" then (rawget(ns, "_sync") or getDefault()).ready else nil
 	end,
-	__call = function(ns: any, key: string, initial: any, validate: Validator<any>?, scope: SyncWriteScope?): any
-		return signal(rawget(ns, "_sync") or getDefault(), key, initial, validate, scope)
+	__call = function(ns: any, key: string, ...: any): any
+		const initial, validate, scope = ...
+		const entry = signal(rawget(ns, "_sync") or getDefault(), key, initial, validate, scope)
+		return if select("#", ...) == 0 then readOnlyView(entry) else entry
 	end,
 	__newindex = function(_ns: any, key: any)
 		error(`Flux.Sync is read-only (attempted to assign key "{tostring(key)}")`, 2)

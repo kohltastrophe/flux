@@ -1611,6 +1611,35 @@ flickerTest("conditional & list layout · transitions settle cleanly without vis
 	expect(Layout.settle(screen, settleOpts) <= 30, "post-transition layout settled")
 end)
 
+test("selector · a cached computation can gain a reader after its key was pruned", function()
+	const active = Flux.signal(1)
+	const selected = Flux.selector(active)
+	local runs = 0
+	const first = Flux.computed(function()
+		runs += 1
+		return selected(1)
+	end)
+	expect(first(), "first read is selected")
+	expect(first() and runs == 1, "unobserved reads share the cached result")
+	flush()
+	local seen = false
+	const observer = Flux.effect(function()
+		seen = first()
+	end)
+	flush()
+	expect(seen, "live reader sees the cached selection")
+	active:set(2)
+	flush()
+	expect(not seen, "live reader reconnects and updates when the key changes")
+	observer:Destroy()
+	active:set(1)
+	flush()
+	expect(first(), "a dormant reader stays current after the live reader leaves")
+	first:Destroy()
+	selected:Destroy()
+	active:Destroy()
+end)
+
 local pendingSweepState: any = nil
 sert.model("selector · subscription lifecycle and cache sweeping evicts unobserved keys and preserves active keys", {
 	init = function()
@@ -1724,7 +1753,6 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 			run = function(sut)
 				sut.probeCounter += 1
 				const probeKey = `probe_{sut.probeCounter}`
-				(sut.sel :: any)._sweepAt = 0
 				const c = Flux.computed(function()
 					return sut.sel(probeKey)
 				end)
@@ -2254,7 +2282,7 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 	end
 	selSrc:set(2)
 	flush()
-	expect(sel(2) == true and sel(1) == false, "observed keys stay accurate across >SWEEP_MIN sweep");
+	expect(sel(2) == true and sel(1) == false, "observed keys stay accurate after temporary readers detach");
 	(sel :: any)._nodes[2]:onDestroy(function()
 		destroyedKeys += 1
 	end)
@@ -3758,7 +3786,7 @@ test("presence · lastValid lifecycle, stale done() isolation, mid-build Destroy
 end)
 
 test(
-	"selector · NaN transitions, force-write short-circuit, destroyed message, and sweep threshold scaling",
+	"selector · NaN transitions, force-write short-circuit, destroyed message, and cleanup after the last reader detaches",
 	function()
 		-- 1. Default selector handles 1 -> NaN -> 1 and ignores equal force-write
 		const src = Flux.signal(1 :: number)
@@ -3795,105 +3823,32 @@ test(
 		)
 		src:Destroy()
 
-		-- 2. Sweep removes unobserved key nodes and scales next threshold to math.max(32, 2 * liveCount)
+		-- 2. Only keys with active subscribers should invoke the custom matcher.
 		const src2 = Flux.signal(0)
 		local eqCalls = 0
 		const sel2 = Flux.selector(src2, function(a, b)
 			eqCalls += 1
 			return a == b
 		end)
-		const liveEffects: { any } = {}
-		const tempEffects: { any } = {}
-		for i = 1, 20 do
-			table.insert(
-				liveEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		for i = 21, 32 do
-			table.insert(
-				tempEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		flush()
-		for _, e in tempEffects do
-			e:Destroy()
-		end
-		table.clear(tempEffects)
-
-		-- 33rd key sees _count == SWEEP_MIN (32) and triggers sweep #1 leaving 21 live keys -> _sweepAt = max(32, 42) = 42
-		table.insert(
-			liveEffects,
-			Flux.effect(function()
-				const _ = sel2:get(33)
+		const readers = {}
+		for i = 1, 1000 do
+			readers[i] = Flux.effect(function()
+				const _ = sel2:get(i)
 			end)
-		)
+		end
 		flush()
+		for i = 2, 1000 do
+			readers[i]:Destroy()
+		end
 		eqCalls = 0
 		src2:set(1)
 		flush()
-		expect(eqCalls == 21, `sweep #1 removed unobserved entries, expected 21 equals calls, got {eqCalls}`)
-
-		-- Add 15 temp keys (total count 36 >= 32, < 42), dispose them, add 1 live key (count 37 < 42): must NOT sweep yet
-		for i = 101, 115 do
-			table.insert(
-				tempEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		flush()
-		for _, e in tempEffects do
-			e:Destroy()
-		end
-		table.clear(tempEffects)
-		table.insert(
-			liveEffects,
-			Flux.effect(function()
-				const _ = sel2:get(116)
-			end)
-		)
-		flush()
+		expect(eqCalls == 1, `expected one observed key, got {eqCalls} calls`)
+		readers[1]:Destroy()
 		eqCalls = 0
 		src2:set(2)
 		flush()
-		expect(eqCalls == 37, `sweep threshold scales to 2 * liveCount (42), expected 37 equals calls, got {eqCalls}`)
-
-		-- Add 5 more temp keys (reaches 42), dispose them, add 1 live key (sees 42 >= 42) -> sweep #2 leaves 23 live keys
-		for i = 121, 125 do
-			table.insert(
-				tempEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		flush()
-		for _, e in tempEffects do
-			e:Destroy()
-		end
-		table.clear(tempEffects)
-		table.insert(
-			liveEffects,
-			Flux.effect(function()
-				const _ = sel2:get(126)
-			end)
-		)
-		flush()
-		eqCalls = 0
-		src2:set(3)
-		flush()
-		expect(eqCalls == 23, `sweep #2 triggers at scaled threshold, expected 23 equals calls, got {eqCalls}`)
-
-		for _, e in liveEffects do
-			e:Destroy()
-		end
+		expect(eqCalls == 0, "no stale keys remain after the last reader detaches")
 		sel2:Destroy()
 		src2:Destroy()
 	end

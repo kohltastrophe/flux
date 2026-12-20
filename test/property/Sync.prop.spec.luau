@@ -279,7 +279,7 @@ test("prop(sync): random multi-client server/client mutations converge to exact 
 					sNodes[k]:clear(client)
 					ownModel[k][client] = nil
 				elseif op.kind == "clientWrite" then
-					client.sync(k):set(op.val)
+					client.sync(k, nil):set(op.val)
 					if type(op.val) == "number" and op.val >= 0 then
 						ownModel[k][client] = { has = true, val = op.val }
 					end
@@ -378,8 +378,8 @@ test(
 				const p1 = w.clients[1]
 				const safeKey = `k_{case.key}`
 				const s1 = w.server(safeKey, case.initVal)
-				assertEq(w.server(safeKey), s1, "Sync(key) returns singleton")
-				assertEq(w.server.get(safeKey), s1, "Sync.get(key) returns singleton")
+				assertEq(w.server(safeKey)(), s1(), "lookup sees the declaration")
+				assertEq(w.server.get(safeKey), w.server(safeKey), "lookups reuse one view")
 
 				-- Root synced signal cannot be destroyed directly
 				assertEq(
@@ -495,11 +495,11 @@ test("prop(sync): adversarial client payloads, duplicate IDs, and >256 chunking 
 
 			-- 3. Flushing >256 dirty client keys chunks cleanly so ALL arrive
 			for i = 1, case.keyCount do
-				p1.sync(`bulk_{i}`):set(i)
+				p1.sync(`bulk_{i}`, nil):set(i)
 			end
 			w.settle()
-			assertEq(w.server("bulk_1"):of(p1):peek(), 1, "chunked key 1 arrived")
-			assertEq(w.server(`bulk_{case.keyCount}`):of(p1):peek(), case.keyCount, "chunked last key arrived")
+			assertEq(w.server("bulk_1", nil):of(p1):peek(), 1, "chunked key 1 arrived")
+			assertEq(w.server(`bulk_{case.keyCount}`, nil):of(p1):peek(), case.keyCount, "chunked last key arrived")
 		end)
 		w.destroy()
 		if not ok then

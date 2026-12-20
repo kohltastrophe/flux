@@ -2,7 +2,7 @@
 --!optimize 2
 --!native
 --[[
-Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`).
+Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`/`ensureContrast`).
 
 ```luau
 const lighter = Flux.Color.lighten(Color3.fromHex("#6750A4"), 0.1)
@@ -224,7 +224,7 @@ const Oklab = table.freeze({
 })
 
 --[[
-Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`).
+Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`/`ensureContrast`).
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/color)
 ]]
@@ -305,38 +305,45 @@ const Color = table.freeze({
 	end,
 	--[[
 	Adjusts the Oklab lightness of `color` while preserving its hue and proportional chroma until its WCAG contrast
-	ratio against `background` reaches `minContrast` (default `4.5`). Returns `color` unchanged when already readable.
+	ratio against `background` reaches `minContrast` (default `4.5`). Preserves whether `color` is lighter or darker
+	than `background` when that side can reach `minContrast`, falling back to the higher-contrast side otherwise, and
+	returns `color` unchanged when already readable.
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
 	]]
 	ensureContrast = function(color: Color3, background: Color3, minContrast: number?): Color3
 		const c3 = requireColor3(3)
-		const target = if minContrast ~= nil and minContrast > 1 then minContrast else 4.5
+		const target = if minContrast == nil or minContrast ~= minContrast then 4.5 else math_max(minContrast, 1)
 		const bgLum = luminanceAt(background)
-		if contrastLum(luminanceAt(color), bgLum) >= target then
+		const colorLum = luminanceAt(color)
+		if contrastLum(colorLum, bgLum) >= target then
 			return color
 		end
 		const baseL, baseA, baseB = rgbToOklab(color, 3)
-		const bgIsLight = bgLum > 0.1791287847 -- WCAG midpoint where black & white have equal contrast
-		local lo = if bgIsLight then 0 else baseL
-		local hi = if bgIsLight then baseL else 1
-		local best = if bgIsLight then c3(0, 0, 0) else c3(1, 1, 1)
+		const darkReach = contrastLum(0, bgLum) >= target
+		const lightReach = contrastLum(1, bgLum) >= target
+		const goDark = if darkReach ~= lightReach
+			then darkReach
+			elseif colorLum ~= bgLum and darkReach then colorLum < bgLum
+			else bgLum > 0.1791287847 -- WCAG midpoint where black & white have equal contrast
+		local lo = if goDark then 0 else baseL
+		local hi = if goDark then baseL else 1
+		local best = if goDark then c3(0, 0, 0) else c3(1, 1, 1)
 		for _ = 1, 14 do
 			const mid = (lo + hi) * 0.5
-			local scale = if baseL > 0.01 then math.min(1, mid / baseL) else 1
-			if not bgIsLight then
-				scale = if baseL < 0.99 then math.min(1, (1 - mid) / (1 - baseL)) else 1
-			end
+			const scale = if goDark
+				then if baseL > 0.01 then math.min(1, mid / baseL) else 1
+				else if baseL < 0.99 then math.min(1, (1 - mid) / (1 - baseL)) else 1
 			const candidate = oklabToSRGB(mid, baseA * scale, baseB * scale)
 			if contrastLum(luminanceAt(candidate), bgLum) >= target then
 				best = candidate
-				if bgIsLight then
+				if goDark then
 					lo = mid
 				else
 					hi = mid
 				end
 			else
-				if bgIsLight then
+				if goDark then
 					hi = mid
 				else
 					lo = mid

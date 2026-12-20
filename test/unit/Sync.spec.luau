@@ -110,25 +110,43 @@ const function world(count: number)
 	return w
 end
 
-test("sync · Flux.Sync(key, initial), Flux.Sync(key), and Flux.Sync.get(key) return one node", function()
+test("sync · lookups share a read-only view of the typed declaration", function()
 	const w = world(0)
 	const a = w.server("Gold", 10)
-	expect(w.server("Gold") == a and w.server.get("Gold") == a, "every form returns the same signal")
+	const view = w.server("Gold")
+	expect(view ~= a and w.server.get("Gold") == view and Flux.isNode(view), "cached lookup")
+	expect(not pcall(function()
+		view:set("wrong")
+	end), "lookup cannot write")
+	expect(not pcall(function()
+		view:update(function()
+			return 3
+		end)
+	end), "lookup cannot update")
+	expect(not pcall(function()
+		Flux.setter(view)(3)
+	end), "setter cannot bypass a lookup")
+	expect(not pcall(function()
+		view:Destroy()
+	end), "lookup cannot destroy the signal")
+	expect(not pcall(function()
+		a(99)
+	end), "typed calls cannot write")
 	expect((w.server :: any).Gold == nil and w.server.get("Missing") == nil, "__index and .get never auto-mint signals")
 	expect(a() == 10 and a:peek() == 10 and Flux.read(a) == 10, "it reads like a signal")
 	expect(Flux.isNode(a), "it is a Flux node")
 	const lazy = w.server("Later")
 	expect(lazy() == nil, "a 1-arg signal starts nil")
-	w.server("Later", 5)
+	const declared = w.server("Later", 5)
 	expect(lazy() == 5, "a later initial applies while nothing wrote it")
-	lazy(7)
+	declared:set(7)
 	w.server("Later", 99)
 	expect(lazy() == 7, "an initial never overwrites a written value")
-	const setGold = Flux.setter(a)
-	setGold(25)
+	a:set(25)
+	expect(view() == 25, "the view follows writes")
 	const client = w.addClient()
 	w.join(client)
-	expect(client.sync("Gold")() == 25, "Flux.setter delegates to SyncSignal:set and replicates")
+	expect(client.sync("Gold")() == 25, "SyncSignal:set replicates to clients")
 	w.destroy()
 end)
 
@@ -171,10 +189,10 @@ test("sync · server writes coalesce into one batch per frame and reach every cl
 	const hp = w.server("HP", 100)
 	w.joinAll()
 	table.clear(w.log)
-	round("Starting")
-	round("Fighting")
-	hp(50)
-	hp(40)
+	round:set("Starting")
+	round:set("Fighting")
+	hp:set(50)
+	hp:set(40)
 	w.step()
 	expect(#w.log == 1 and w.log[1].to == "all", `one broadcast, got {#w.log}`)
 	expect(w.log[1].n == 4, "two ids and two values")
@@ -234,7 +252,7 @@ test("sync · reactive on the client: computeds and effects follow remote update
 		table.insert(seen, doubled())
 	end)
 	flush()
-	score(5)
+	score:set(5)
 	w.step()
 	flush()
 	expect(seen[#seen] == 10 and #seen == 2, `effect saw {table.concat(seen, ",")}`)
@@ -247,13 +265,13 @@ test("sync · per-player values reach only their player; clear falls back", func
 	const coins = w.server("Coins", 0)
 	w.joinAll()
 	const a, b = w.clients[1], w.clients[2]
-	const aCoins, bCoins = a.sync("Coins"), b.sync("Coins")
+	const aCoins, bCoins = a.sync("Coins", nil), b.sync("Coins", nil)
 	const mine = coins:of(a)
 	expect(coins:of(a) == mine and mine() == 0, "one node per player, seeded from the shared value")
-	mine(250)
+	mine:set(250)
 	w.step()
 	expect(aCoins() == 250 and bCoins() == 0, "only player 1 sees 250")
-	coins(10)
+	coins:set(10)
 	w.step()
 	expect(aCoins() == 250 and bCoins() == 10, "a shared write skips players with their own value")
 	coins:clear(a)
@@ -270,9 +288,9 @@ test("sync · a per-player value made after a shared write in the same frame rea
 	const coins = w.server("Coins", 0)
 	w.joinAll()
 	const a, b = w.clients[1], w.clients[2]
-	coins(10)
+	coins:set(10)
 	const mine = coins:of(a) -- seeded with 10, which a has not been sent yet
-	coins(20)
+	coins:set(20)
 	w.step()
 	expect(mine() == 10 and a.sync("Coins")() == 10, `player 1 sees its own 10, got {a.sync("Coins")()}`)
 	expect(b.sync("Coins")() == 20, "player 2 sees the shared value")
@@ -284,7 +302,7 @@ test("sync · per-player state joins correctly and is dropped on leave", functio
 	const coins = w.server("Coins", 0)
 	const client = w.clients[1]
 	const own = coins:of(client)
-	own(42)
+	own:set(42)
 	w.join(client)
 	expect(client.sync("Coins")() == 42, "the handshake uses the player's own value")
 	w.serverInst:playerRemoving(client)
@@ -318,8 +336,8 @@ test("sync · server-only by default: client writes roll back", function()
 	const w = world(1)
 	const gold = w.server("Gold", 100)
 	w.joinAll()
-	const mine = w.clients[1].sync("Gold")
-	mine(999999)
+	const mine = w.clients[1].sync("Gold", nil)
+	mine:set(999999)
 	expect(mine() == 999999, "the write is optimistic")
 	w.settle()
 	expect(gold() == 100 and mine() == 100, "the server ignores it and corrects the client")
@@ -336,13 +354,13 @@ test("sync · validator accepts, rejects and sanitizes (global opt-in)", functio
 	end, "global")
 	w.joinAll()
 	const a, b = w.clients[1], w.clients[2]
-	a.sync("Volume")(7)
+	a.sync("Volume", nil):set(7)
 	w.settle()
 	expect(volume() == 7 and b.sync("Volume")() == 7, "accepted writes go shared when scope is global")
-	a.sync("Volume")("loud")
+	a.sync("Volume", nil):set("loud")
 	w.settle()
 	expect(volume() == 7 and a.sync("Volume")() == 7, "a rejected write rolls back")
-	a.sync("Volume")(50)
+	a.sync("Volume", nil):set(50)
 	w.settle()
 	expect(
 		volume() == 10 and a.sync("Volume")() == 10 and b.sync("Volume")() == 10,
@@ -359,7 +377,7 @@ test("sync · accepted writes default to per-player without leaking globally and
 	w.joinAll()
 	const a, b = w.clients[1], w.clients[2]
 	table.clear(w.log)
-	a.sync("Theme")("Light")
+	a.sync("Theme", nil):set("Light")
 	w.settle()
 	expect(theme:of(a)() == "Light" and theme() == "Dark", "stored on the sender's own value even with no prior :of")
 	expect(b.sync("Theme")() == "Dark", "other players are unaffected")
@@ -375,7 +393,7 @@ test("sync · validators may write the signal directly", function()
 	const w = world(1)
 	local name
 	name = w.server("Name", "", function(player, value)
-		name:of(player)(`[{player.Name}] {value}`)
+		name:of(player):set(`[{player.Name}] {value}`)
 		return false
 	end)
 	local clamped
@@ -383,7 +401,7 @@ test("sync · validators may write the signal directly", function()
 		if type(value) ~= "number" then
 			return false
 		end
-		clamped(math.clamp(value, 0, 10))
+		clamped:set(math.clamp(value, 0, 10))
 		return true
 	end, "global")
 	local perPlayerClamp
@@ -391,7 +409,7 @@ test("sync · validators may write the signal directly", function()
 		if type(value) ~= "number" then
 			return false
 		end
-		perPlayerClamp:of(player)(math.clamp(value, 0, 10))
+		perPlayerClamp:of(player):set(math.clamp(value, 0, 10))
 		return true
 	end)
 	local clearedNoOp
@@ -401,13 +419,13 @@ test("sync · validators may write the signal directly", function()
 	end)
 	w.joinAll()
 	const client = w.clients[1]
-	perPlayerClamp:of(client)(10)
+	perPlayerClamp:of(client):set(10)
 	w.settle()
-	const mine = client.sync("Name")
-	mine("hi")
-	client.sync("Clamped")(50)
-	client.sync("PerPlayerClamp")(50)
-	client.sync("ClearedNoOp")(99)
+	const mine = client.sync("Name", nil)
+	mine:set("hi")
+	client.sync("Clamped", nil):set(50)
+	client.sync("PerPlayerClamp", nil):set(50)
+	client.sync("ClearedNoOp", nil):set(99)
 	w.settle()
 	expect(mine() == "[Player1] hi", `the client sees the server's value, got {mine()}`)
 	expect(
@@ -436,7 +454,7 @@ test("sync · a validator error warns and rolls back", function()
 	end)
 	w.joinAll()
 	const messages = env.warnings(function()
-		w.clients[1].sync("V")(2)
+		w.clients[1].sync("V", nil):set(2)
 		w.settle()
 	end)
 	expect(value() == 1 and w.clients[1].sync("V")() == 1, "rolled back")
@@ -451,11 +469,11 @@ test("sync · a validator that yields rejects the write and warns once", functio
 		return true
 	end)
 	w.joinAll()
-	const mine = w.clients[1].sync("V")
+	const mine = w.clients[1].sync("V", nil)
 	const messages = env.warnings(function()
-		mine(2)
+		mine:set(2)
 		w.settle()
-		mine(3)
+		mine:set(3)
 		w.settle()
 	end)
 	expect(value() == 1 and mine() == 1, "both writes rolled back")
@@ -469,7 +487,7 @@ test("sync · writes before joining are sent once linked", function()
 		return true
 	end, "global")
 	const client = w.clients[1]
-	client.sync("Ready")(true)
+	client.sync("Ready", nil):set(true)
 	w.join(client)
 	expect(ready() == true and client.sync("Ready")() == true, "the queued write reached the server")
 	w.destroy()
@@ -482,10 +500,10 @@ test("sync · a stale rollback never clobbers a newer accepted write", function(
 	end)
 	w.joinAll()
 	const client = w.clients[1]
-	const mine = client.sync("N")
-	mine(1) -- will be rejected
+	const mine = client.sync("N", nil)
+	mine:set(1) -- will be rejected
 	client.inst:flush()
-	mine(2) -- will be accepted, with no echo
+	mine:set(2) -- will be accepted, with no echo
 	client.inst:flush()
 	w.deliverServer() -- server rejects 1
 	w.serverInst:flush() -- correction (0) heads to the client
@@ -501,13 +519,13 @@ test("sync · unreliable signals use the unreliable transport", function()
 	const pos = w.server("Pos", 0):unreliable()
 	w.joinAll()
 	table.clear(w.log)
-	pos(5)
+	pos:set(5)
 	w.step()
 	expect(#w.log == 1 and w.log[1].unreliable == true, "sent unreliably")
 	expect(w.clients[1].sync("Pos")() == 5, "and applied")
 	pos:unreliable(false)
 	table.clear(w.log)
-	pos(6)
+	pos:set(6)
 	w.step()
 	expect(w.log[1].unreliable == false, "switched back to reliable")
 	w.destroy()
@@ -517,11 +535,11 @@ test("sync · the Flux frame flushes Sync instances", function()
 	const w = world(1)
 	const value = w.server("Frame", 0)
 	w.joinAll()
-	value(9)
+	value:set(9)
 	w.server.flush()
 	expect(#w.clients[1].inbox == 1, "a namespace's flush sends now")
 	w.clients[1].inbox = {}
-	value(10)
+	value:set(10)
 	const arrived = env.frames(function()
 		w.deliver()
 		return w.clients[1].sync("Frame")() == 10
@@ -805,8 +823,8 @@ const syncModelSpec = {
 				}
 			end,
 			run = function(sut, arg)
-				sut.pub(arg.pub)
-				sut.aim(arg.aim)
+				sut.pub:set(arg.pub)
+				sut.aim:set(arg.aim)
 			end,
 			next = function(state, arg)
 				state.pub = arg.pub
@@ -845,7 +863,7 @@ const syncModelSpec = {
 				if arg.clear then
 					sut.priv:clear(srvPlayer)
 				else
-					sut.priv:of(srvPlayer)(arg.val)
+					sut.priv:of(srvPlayer):set(arg.val)
 				end
 			end,
 			next = function(state, arg)
@@ -864,7 +882,7 @@ const syncModelSpec = {
 				}
 			end,
 			run = function(sut, arg)
-				sut.peers[arg.peer].pub(arg.val)
+				sut.peers[arg.peer].pub:set(arg.val)
 			end,
 			next = function(state, arg)
 				const peer = arg.peer
@@ -883,7 +901,7 @@ const syncModelSpec = {
 				}
 			end,
 			run = function(sut, arg)
-				sut.peers[arg.peer].pub(arg.val)
+				sut.peers[arg.peer].pub:set(arg.val)
 			end,
 			next = function(state, arg)
 				const peer = arg.peer
@@ -1078,7 +1096,7 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 	local sendAim = false
 	simWorld:onFrame(function()
 		if sendAim then
-			aim(42)
+			aim:set(42)
 			aim:update()
 		end
 		serverInst:flush()
@@ -1097,8 +1115,8 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 
 	-- 2. Server broadcast & per-player :of(player) override
 	const p1OnServer = srvEnv.game:GetService("Players"):GetPlayerByUserId(101)
-	score(25)
-	score:of(p1OnServer)(99)
+	score:set(25)
+	score:of(p1OnServer):set(99)
 	simWorld:runUntil(function()
 		return c1Score() == 99 and c2Score() == 25
 	end, 2)
@@ -1106,14 +1124,14 @@ test("sync · replicates across sert.sim server and client peers over RemoteEven
 	expect.eq(c2Score(), 25, "client 2 receives shared broadcast")
 
 	-- 3. Client-to-server validated write (clamped to 100) and rejected write (< 0)
-	c1Bid(250)
+	c1Bid:set(250)
 	simWorld:runUntil(function()
 		return bid() == 100 and c2Bid() == 100
 	end, 2)
 	expect.eq(bid(), 100, "server clamps client 1 bid to 100")
 	expect.eq(c2Bid(), 100, "client 2 receives sanitized bid")
 
-	c2Bid(-50)
+	c2Bid:set(-50)
 	simWorld:run(0.5)
 	expect.eq(bid(), 100, "negative client write is rejected by server validator")
 
@@ -1144,9 +1162,9 @@ sert.test.roblox("sync · the default instance creates its remotes on the server
 		module:FindFirstChild("SyncUnreliable") and module.SyncUnreliable:IsA("UnreliableRemoteEvent"),
 		"SyncUnreliable exists"
 	)
-	signal(2)
+	signal:set(2)
 	Flux.Sync.flush()
-	expect(Flux.Sync.get(key) == signal, "Sync.get finds it")
+	expect(Flux.Sync.get(key)() == signal(), "Sync.get finds it")
 	expect((Flux.Sync :: any)[key] == nil, "direct indexing does not auto-mint")
 end)
 
@@ -1220,12 +1238,12 @@ test(
 		const keep = w.server("Keep", "init", function(_, _value)
 			return true
 		end, "global")
-		const cNullable = c1.sync("Nullable")
-		const cKeep = c1.sync("Keep")
+		const cNullable = c1.sync("Nullable", nil)
+		const cKeep = c1.sync("Keep", nil)
 		w.joinAll()
 
-		cNullable("clear")
-		cKeep("accepted")
+		cNullable:set("clear")
+		cKeep:set("accepted")
 		w.settle()
 
 		expect.eq(nullable(), nil, "returning true, nil clears nullable signal on server")
@@ -1261,9 +1279,12 @@ sert.test.roblox("sync · sweeping remotes under ReplicatedStorage recreates the
 		"remotes removed cleanly by sweep simulation"
 	)
 
-	sig1(25)
+	sig1:set(25)
 	Flux.Sync.flush()
-	expect(sig1() == 25 and Flux.Sync.get(key1) == sig1, "pre-existing default Sync signal remains alive after sweep")
+	expect(
+		sig1() == 25 and Flux.Sync.get(key1)() == sig1(),
+		"pre-existing default Sync signal remains alive after sweep"
+	)
 	expect(
 		syncFolder:FindFirstChild("SyncEvent") ~= nil and syncFolder:FindFirstChild("SyncUnreliable") ~= nil,
 		"flushServer recreates destroyed remotes under ReplicatedStorage"
@@ -1275,7 +1296,7 @@ sert.test.roblox("sync · sweeping remotes under ReplicatedStorage recreates the
 	end
 	const sig2 = Flux.Sync(key2, 99)
 	Flux.Sync.flush()
-	expect(sig2() == 99 and Flux.Sync.get(key2) == sig2, "newly created signal works after partial remote sweep")
+	expect(sig2() == 99 and Flux.Sync.get(key2)() == sig2(), "newly created signal works after partial remote sweep")
 	expect(syncFolder:FindFirstChild("SyncEvent") ~= nil, "getDefault recreates missing remote cleanly")
 end)
 
@@ -1301,7 +1322,7 @@ test(
 
 		-- 2. PlayerMT.Destroy delegates to clear(player) and reverts override to shared value
 		const p1Gold = gold:of(c1)
-		p1Gold(999)
+		p1Gold:set(999)
 		w.step()
 		expect(c1.sync("Gold")() == 999 and c2.sync("Gold")() == 10, "per-player override replicated")
 		p1Gold:Destroy()
@@ -1310,24 +1331,24 @@ test(
 
 		-- Writing a disposed PlayerMT signal after player left throws / does not crash or leak
 		const p2Gold = gold:of(c2)
-		p2Gold(55)
+		p2Gold:set(55)
 		w.serverInst:playerRemoving(c2) -- leave while p2Gold was dirty before step() clears playerDirty
 		w.step()
 		const okWriteDead, _ = pcall(function()
-			p2Gold(77)
+			p2Gold:set(77)
 		end)
 		expect(not okWriteDead or p2Gold() == nil, "disposed per-player signal is torn down cleanly")
 
 		-- 3. Validator mutating another player's :of(other) does not swallow sending player's validator return
 		const valSig = w.server("Validated", 0, function(player, val)
 			if player == c1 and type(val) == "number" then
-				other:of(c1)("side-effect")
+				other:of(c1):set("side-effect")
 				return true, math.clamp(val, 0, 100)
 			end
 			return false
 		end, "global")
 		w.settle()
-		c1.sync("Validated")(500)
+		c1.sync("Validated", nil):set(500)
 		w.settle()
 		expect(
 			valSig() == 100 and c1.sync("Validated")() == 100 and c1.sync("Other")() == "side-effect",
@@ -1391,7 +1412,7 @@ test(
 		const w0 = world(0)
 		table.clear(w0.log)
 		const s0 = w0.server("Lonely", 5)
-		s0(10)
+		s0:set(10)
 		w0.step()
 		expect(#w0.log == 0, "0 connected clients emits no remote packets")
 		w0.destroy()
@@ -1410,15 +1431,15 @@ test(
 		w.joinAll()
 
 		-- 1. Server writes per-player dirty override and player leaves BEFORE w.step() (cleans playerDirty)
-		gold:of(c2)(777)
+		gold:of(c2):set(777)
 		w.serverInst:playerRemoving(c2)
 		w.step()
 		expect(c1.sync("Gold")() == 0, "c2 leaving before flush cleans dirty entry without corrupting c1")
 
 		-- 2. Client-side helpers (:validate, :update, :unreliable, :clear)
-		gold:of(c1)(0)
+		gold:of(c1):set(0)
 		w.settle()
-		const c1Gold = c1.sync("Gold")
+		const c1Gold = c1.sync("Gold", nil)
 		c1Gold:validate(function()
 			return false
 		end)
@@ -1435,7 +1456,7 @@ test(
 
 		const lateScoped = w.server("LateScoped", 1)
 		const p1Late = lateScoped:of(c1)
-		p1Late(42)
+		p1Late:set(42)
 		w.step()
 		expect(
 			c1.sync("LateScoped")() == 42,
@@ -1467,13 +1488,13 @@ test(
 			if not allow or type(val) ~= "number" then
 				return false
 			end
-			crossSignal:of(c2)(val + 1)
+			crossSignal:of(c2):set(val + 1)
 			return true, math.min(val, 100)
 		end, "global"):unreliable(true)
 		w.joinAll()
 
 		-- 1. Valid client write clamped & updates crossSignal for c2
-		c1.sync("FastPos")(250)
+		c1.sync("FastPos", nil):set(250)
 		w.settle()
 		expect(
 			fastPos() == 100 and crossSignal:of(c2)() == 251,
@@ -1483,7 +1504,7 @@ test(
 		-- 2. Rejected unreliable write emits reliable rollback packet directly to offending client
 		allow = false
 		table.clear(w.log)
-		c1.sync("FastPos")(999)
+		c1.sync("FastPos", nil):set(999)
 		w.settle()
 		local sawReliableRollback = false
 		for _, entry in w.log do
@@ -1499,7 +1520,7 @@ test(
 
 		-- 3. Validator error clears validating state so subsequent valid client writes work
 		shouldThrow = true
-		c1.sync("FastPos")(5)
+		c1.sync("FastPos", nil):set(5)
 		flush()
 		c1.inst:flush()
 		pcall(function()
@@ -1507,13 +1528,13 @@ test(
 		end)
 		shouldThrow = false
 		allow = true
-		c1.sync("FastPos")(42)
+		c1.sync("FastPos", nil):set(42)
 		w.settle()
 		expect(fastPos() == 42, "validator error clears validating state cleanly for later updates")
 
 		-- 4. Leaving with pending rollbackDirty cleans rollbackDirty cleanly & destroying synced signal directly errors
 		allow = false
-		c2.sync("FastPos")(888)
+		c2.sync("FastPos", nil):set(888)
 		flush()
 		c2.inst:flush()
 		w.deliverServer()
@@ -1537,12 +1558,12 @@ test("sync · drop clears _own map without flipping write scope and flushClient 
 	end)
 	w.joinAll()
 
-	owned:of(c1)(77)
+	owned:of(c1):set(77)
 	w.settle()
 	expect((owned :: any)._own ~= nil and (owned :: any)._ownCount == 1, "_own populated for 1 player")
 	w.serverInst:playerRemoving(c1)
 	expect((owned :: any)._own == nil and (owned :: any)._ownCount == 0, "dropping last player clears _own to nil")
-	c2.sync("Owned")(99)
+	c2.sync("Owned", nil):set(99)
 	w.settle()
 	expect(
 		owned() == 0 and owned:of(c2)() == 99,
@@ -1560,7 +1581,7 @@ test("sync · drop clears _own map without flipping write scope and flushClient 
 	w2.joinAll()
 	table.clear(w2.toServer)
 	for i = 1, 300 do
-		c2Client.sync(`Bulk{i}`)(i * 2)
+		c2Client.sync(`Bulk{i}`, nil):set(i * 2)
 	end
 	flush()
 	c2Client.inst:flush()
@@ -1615,7 +1636,7 @@ test(
 
 		-- Unregistered client key clears outDirty (no Frame busy loop) and flushes once server announces it
 		const lateClientSig = c1.sync("LateServerKey", 0)
-		lateClientSig(42)
+		lateClientSig:set(42)
 		c1.inst:flush()
 		expect(not SyncMod._internal.hasPending(), "unregistered client write does not trap Frame in busy loop")
 		const lateSrvSig = w.server("LateServerKey", 0, function(_, v)
@@ -1680,8 +1701,8 @@ test(
 			end, "global")
 			w.joinAll()
 
-			c1.sync("Scoped")(42)
-			c2.sync("Global")(77)
+			c1.sync("Scoped", nil):set(42)
+			c2.sync("Global", nil):set(77)
 			flush()
 			c1.inst:flush()
 			c2.inst:flush()
@@ -1713,8 +1734,8 @@ test(
 			end):unreliable(true)
 			w.joinAll()
 
-			c1.sync("Rel")(99)
-			c2.sync("Unrel")(99)
+			c1.sync("Rel", nil):set(99)
+			c2.sync("Unrel", nil):set(99)
 			flush()
 			c1.inst:flush()
 			c2.inst:flush()
@@ -1804,7 +1825,7 @@ test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless defau
 	w1.joinAll()
 	expect(not SyncMod._internal.hasPending(), "joined world starts clean")
 
-	sig1(1)
+	sig1:set(1)
 	expect(SyncMod._internal.hasPending(), "server write marks Sync pending")
 
 	w1.serverInst:flush()
@@ -1814,7 +1835,7 @@ test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless defau
 		"flushing clears pending dirty state and replicates"
 	)
 
-	sig1(2)
+	sig1:set(2)
 	expect(SyncMod._internal.hasPending(), "second write after flush marks dirty again")
 	SyncMod._internal.flushAll()
 	w1.deliver()
@@ -1832,9 +1853,9 @@ test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless defau
 			wakes += 1
 		end)
 
-		sig1(3)
+		sig1:set(3)
 		expect(wakes == 1, "first dirty Sync instance triggers wakeHook")
-		sig2(3)
+		sig2:set(3)
 		expect(wakes == 1, "second concurrent dirty instance does not re-trigger wakeHook")
 
 		SyncMod._internal.flushAll()
@@ -1842,7 +1863,7 @@ test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless defau
 		w2.deliver()
 		SyncMod._internal.setWake(nil)
 
-		sig1(4)
+		sig1:set(4)
 		expect(wakes == 1, "clearing wakeHook stops notifications without error")
 		SyncMod._internal.flushAll()
 		w1.deliver()
@@ -1870,10 +1891,10 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	w.joinAll()
 
 	-- 1. set, __call, and update() return values on shared and per-player signals
-	expect(val:set(11) == 11 and val(12) == 12, "SyncSignal:set and call return written value")
+	expect(val:set(11) == 11 and val:set(12) == 12, "SyncSignal:set returns written value")
 	expect(val:update() == val, "SyncSignal:update() returns self")
 	const p1 = val:of(c1)
-	expect(p1:set(21) == 21 and p1(22) == 22, "PlayerSignal:set and call return written value")
+	expect(p1:set(21) == 21 and p1:set(22) == 22, "PlayerSignal:set returns written value")
 	expect(p1:update() == p1, "PlayerSignal:update() returns self")
 	w.settle()
 
@@ -1884,7 +1905,7 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	expect(#w.log == 0, "clearing player with no override sends nothing")
 
 	const oldOwn = plain:of(c1)
-	oldOwn(50)
+	oldOwn:set(50)
 	w.settle()
 	table.clear(w.log)
 	plain:clear(c2)
@@ -1894,7 +1915,7 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	plain:clear(c1)
 	w.settle()
 	const newOwn = plain:of(c1)
-	newOwn(75)
+	newOwn:set(75)
 	w.settle()
 	oldOwn:Destroy()
 	w.settle()
@@ -1907,13 +1928,13 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	expect(cfg:validate(function(_, v)
 		return type(v) == "number"
 	end, "global") == cfg, ":validate returns self")
-	c1.sync("Cfg")(5)
+	c1.sync("Cfg", nil):set(5)
 	w.settle()
 	expect(cfg() == 5 and c2.sync("Cfg")() == 5, ":validate enables global writes")
 
 	-- Plain lookup Flux.Sync("Cfg") preserves existing global scope
 	w.server("Cfg")
-	c1.sync("Cfg")(8)
+	c1.sync("Cfg", nil):set(8)
 	w.settle()
 	expect(cfg() == 8 and c2.sync("Cfg")() == 8, "plain Flux.Sync(key) lookup preserves global scope")
 
@@ -1921,7 +1942,7 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	cfg:validate(function(_, v)
 		return type(v) == "number" and v > 0
 	end)
-	c1.sync("Cfg")(10)
+	c1.sync("Cfg", nil):set(10)
 	w.settle()
 	expect(
 		cfg() == 8 and cfg:of(c1)() == 10 and c2.sync("Cfg")() == 8,
@@ -1933,7 +1954,7 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 		return type(v) == "number"
 	end, "global")
 	cfg:validate(nil)
-	c1.sync("Cfg")(20)
+	c1.sync("Cfg", nil):set(20)
 	w.settle()
 	expect(cfg:of(c1)() == 10 and c1.sync("Cfg")() == 10, ":validate(nil) disables client writes")
 	cfg:clear(c1)
@@ -1942,7 +1963,7 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	cfg:validate(function(_, v)
 		return type(v) == "number"
 	end)
-	c1.sync("Cfg")(25)
+	c1.sync("Cfg", nil):set(25)
 	w.settle()
 	expect(
 		cfg() == 8 and cfg:of(c1)() == 25 and c2.sync("Cfg")() == 8,
@@ -1958,7 +1979,7 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	w.server("Cfg", nil, function(_, v)
 		return type(v) == "number"
 	end)
-	c1.sync("Cfg")(30)
+	c1.sync("Cfg", nil):set(30)
 	w.settle()
 	expect(
 		cfg() == 8 and cfg:of(c1)() == 30 and c2.sync("Cfg")() == 8,
@@ -1970,8 +1991,8 @@ test("sync · set/update returns, :clear edge cases, stale handle Destroy, :vali
 	w.server("HasInit", 20)
 	expect(hasInit() == 10, "non-nil initial marks signal touched")
 
-	const fresh = w.server("FreshTouched")
-	fresh(7)
+	const fresh = w.server("FreshTouched", nil)
+	fresh:set(7)
 	w.server("FreshTouched", 99)
 	expect(fresh() == 7, "direct write marks signal touched against later initial")
 
@@ -2002,17 +2023,17 @@ test("sync · validator side effects, yielding thread closure, and rollback/dedu
 			if type(v) ~= "number" then
 				return false
 			end
-			sideGlobal(v * 2)
+			sideGlobal:set(v * 2)
 			sideClear:clear(player)
 			mainSig:clear(c2)
 			return true, v
 		end, "global")
 		w.joinAll()
 
-		sideClear:of(c1)(5)
-		mainSig:of(c2)(7)
+		sideClear:of(c1):set(5)
+		mainSig:of(c2):set(7)
 		w.settle()
-		c1.sync("Main")(11)
+		c1.sync("Main", nil):set(11)
 		w.settle()
 		expect(
 			mainSig() == 11 and sideGlobal() == 22 and sideClear:of(c1)() == 0,
@@ -2033,7 +2054,7 @@ test("sync · validator side effects, yielding thread closure, and rollback/dedu
 		end)
 		w.joinAll()
 		env.warnings(function()
-			c1.sync("Yields")(2)
+			c1.sync("Yields", nil):set(2)
 			w.settle()
 		end)
 		expect(
@@ -2053,7 +2074,7 @@ test("sync · validator side effects, yielding thread closure, and rollback/dedu
 		w.joinAll()
 
 		table.clear(w.log)
-		c1.sync("Fast")(99)
+		c1.sync("Fast", nil):set(99)
 		w.settle()
 		local sawReliablePayload = false
 		local sawUnreliable = false
@@ -2069,11 +2090,11 @@ test("sync · validator side effects, yielding thread closure, and rollback/dedu
 			"rejected unreliable write rolls back with value over reliable remote only"
 		)
 
-		c1.sync("Fast")(88)
+		c1.sync("Fast", nil):set(88)
 		flush()
 		c1.inst:flush()
 		w.deliverServer()
-		c1.sync("Fast")(10)
+		c1.sync("Fast", nil):set(10)
 		flush()
 		c1.inst:flush()
 		w.deliverServer()
@@ -2103,7 +2124,7 @@ test("sync · validator side effects, yielding thread closure, and rollback/dedu
 		w.joinAll()
 
 		table.clear(w.log)
-		c1.sync("GClamp")(50)
+		c1.sync("GClamp", nil):set(50)
 		flush()
 		c1.inst:flush()
 		w.deliverServer()
@@ -2119,28 +2140,28 @@ test("sync · validator side effects, yielding thread closure, and rollback/dedu
 			"unscoped clamped global write uses broadcast without duplicating per-player payload"
 		)
 
-		gClamp:of(c1)(5)
+		gClamp:of(c1):set(5)
 		w.settle()
-		c1.sync("GClamp")(99)
+		c1.sync("GClamp", nil):set(99)
 		w.settle()
 		expect(
 			gClamp() == 10 and c1.sync("GClamp")() == 5,
 			"clamped global write still rolls overridden caller back to own value"
 		)
 
-		pClamp:of(c1)(10)
+		pClamp:of(c1):set(10)
 		w.settle()
-		c1.sync("PClamp")(50)
+		c1.sync("PClamp", nil):set(50)
 		w.settle()
 		expect(
 			pClamp:of(c1)() == 10 and c1.sync("PClamp")() == 10,
 			"player-scoped clamp to unchanged value still rolls client back"
 		)
 
-		rej:of(c1)(5)
+		rej:of(c1):set(5)
 		w.settle()
-		rej(1)
-		c1.sync("Rej")(99)
+		rej:set(1)
+		c1.sync("Rej", nil):set(99)
 		flush()
 		c1.inst:flush()
 		w.deliverServer()
@@ -2169,14 +2190,14 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 		const c1 = w.clients[1]
 		w.joinAll()
 		const cLate = c1.sync("ParkedKey", 0)
-		cLate(42)
+		cLate:set(42)
 		c1.inst:flush()
 		const sLate = w.server("ParkedKey", 0, function(_, v)
 			return type(v) == "number"
 		end)
 		w.settle()
 		expect(cLate() == 42 and sLate:of(c1)() == 42, "parked write delivers on announce")
-		sLate:of(c1)(99)
+		sLate:of(c1):set(99)
 		w.settle()
 		expect(cLate() == 99, "future server updates apply after pendingLink clears")
 		w.destroy()
@@ -2190,7 +2211,7 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 
 		table.clear(w.log)
 		const a1 = w.server("AnnUnscoped", 1)
-		a1:of(c1)(2)
+		a1:of(c1):set(2)
 		a1:clear(c1)
 		w.step()
 		expect(
@@ -2200,8 +2221,8 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 
 		table.clear(w.log)
 		const a2 = w.server("AnnScoped", 1)
-		a2:of(c1)(2)
-		a2(10)
+		a2:of(c1):set(2)
+		a2:set(10)
 		w.step()
 		expect(
 			#w.log == 2 and c1.sync("AnnScoped")() == 2 and c2.sync("AnnScoped")() == 10,
@@ -2211,7 +2232,7 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 		const uOwn = w.server("UnrelOwn", 0):unreliable(true)
 		w.settle()
 		table.clear(w.log)
-		uOwn:of(c1)(42)
+		uOwn:of(c1):set(42)
 		w.step()
 		expect(
 			c1.sync("UnrelOwn")() == 42 and #w.log == 1 and w.log[1].unreliable == true and w.log[1].to == c1,
@@ -2222,10 +2243,10 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 			return true
 		end, "global")
 		w.settle()
-		c1.sync("AckSig")(1)
+		c1.sync("AckSig", nil):set(1)
 		w.settle()
 		table.clear(w.log)
-		ackSig:of(c2)(5)
+		ackSig:of(c2):set(5)
 		w.step()
 		expect(#w.log == 1 and w.log[1].to == c2, "cleared ackDirty does not send spurious ACK on next frame")
 		w.destroy()
@@ -2261,7 +2282,7 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 			const msg = table.remove(toClient, 1)
 			clientInst:receive(table.unpack(msg, 1, msg.n))
 		end
-		uSig(7)
+		uSig:set(7)
 		srvInst:flush()
 		while #toClient > 0 do
 			const msg = table.remove(toClient, 1)
@@ -2288,7 +2309,7 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 
 		table.clear(w.toServer)
 		for i = 1, 256 do
-			c1.sync(`P{i}`)(i)
+			c1.sync(`P{i}`, nil):set(i)
 		end
 		flush()
 		c1.inst:flush()
@@ -2297,11 +2318,11 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 			"exact 256-pair flush sends 1 packet and advances sent stamp"
 		)
 
-		c1.sync("Extra")(99)
+		c1.sync("Extra", nil):set(99)
 		flush()
 		c1.inst:flush()
 		w.deliverServer()
-		extra(5)
+		extra:set(5)
 		w.serverInst:flush()
 		w.deliver()
 		expect(c1.sync("Extra")() == 99, "stale broadcast after 256-pair ack does not overwrite newer client write")
@@ -2310,9 +2331,9 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 
 		table.clear(w.toServer)
 		for i = 1, 256 do
-			c1.sync(`P{i}`)(i + 1)
+			c1.sync(`P{i}`, nil):set(i + 1)
 		end
-		c1.sync("Extra")(100)
+		c1.sync("Extra", nil):set(100)
 		flush()
 		c1.inst:flush()
 		expect(#w.toServer == 2, "257 dirty client updates chunk into exactly 2 packets")
@@ -2332,8 +2353,8 @@ test("sync · link/announce/flush/unreliable/chunking/playerRemoving edge cases"
 		end):unreliable(true)
 		w.joinAll()
 
-		relSig:of(c1)(5)
-		c1.sync("LeaveUnrel")(99)
+		relSig:of(c1):set(5)
+		c1.sync("LeaveUnrel", nil):set(99)
 		flush()
 		c1.inst:flush()
 		w.deliverServer()
@@ -2369,7 +2390,7 @@ test("sync · pre-handshake client writes do not spin dirty flag and wake once h
 	end)
 	const ok, err = pcall(function()
 		const clientVal = c1.sync("PreJoin", 0)
-		clientVal(42)
+		clientVal:set(42)
 		expect(not (c1.inst :: any)._dirty, "pre-handshake client write does not mark sync dirty")
 		expect(not SyncMod._internal.hasPending(), "pre-handshake client write keeps global dirtyCount at 0")
 		expect(wakes == 0, "pre-handshake client write does not fire wakeHook")
@@ -2430,7 +2451,7 @@ test(
 		end
 		w.step()
 		for i = 1, 300 do
-			sigs[i](i)
+			sigs[i]:set(i)
 		end
 		w.step()
 		expect.eq(c1.sync("Bulk1")(), 1, "first bulk signal synced")
@@ -2444,7 +2465,7 @@ test(
 		w.step()
 		const beforeUnrel = #w.log
 		for i = 1, 40 do
-			unrelSigs[i](i * 2)
+			unrelSigs[i]:set(i * 2)
 		end
 		w.step()
 		expect.eq(c1.sync("Unrel40")(), 80, "chunked unreliable signals arrive intact")

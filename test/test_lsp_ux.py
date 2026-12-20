@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import statistics
 import subprocess
 import sys
@@ -35,6 +36,18 @@ const _okTag: Flux.Node<boolean> = Flux.tag(box, "Active")
 const _okDynProp: Flux.Node<unknown> = Flux.property(box, dynProp)
 const _okFind = Flux.Find.ChildClass("TextButton")({ Text = "Hi" })
 const _okCall: Flux.Node<string> = Flux(box, "Text")
+const _okAction: Frame = Flux.new("Frame")({
+	function(frame: Frame)
+		const _bg: number = frame.BackgroundTransparency
+	end,
+})
+const _okRef = Flux.ref(Flux.signal(nil :: Frame?))
+const _okClean = Flux.clean(function() end)
+const _okTypedStyle: Flux.Props<"Frame"> = { BackgroundTransparency = 1, BorderSizePixel = 0 }
+const _okStyle = { BackgroundTransparency = 1, BorderSizePixel = 0 }
+const _okStyleNew: Frame = Flux.new("Frame")(_okTypedStyle)
+const _okNestedNew: Frame = Flux.new("Frame")({ _okStyle, table.freeze({ Name = "Frozen" }) })
+const _okStyleEdit: TextBox = Flux.edit(box)({ _okStyle })
 
 const _acNew = Flux.new("")
 const _acFind = Flux.Find.ChildClass("")
@@ -45,6 +58,9 @@ const _acTable = Flux.new("TextButton")({
 const _acEdit = Flux.edit(box)({
 	
 })
+const _acClock = Flux.Clock.connect("", function() end)
+const _acColor = Flux.Color.
+const _acResult = _okNew.
 """
 
 
@@ -54,7 +70,7 @@ def make_stress_code(rows: int) -> str:
 \t\t\tName = "Row{i}",
 \t\t\tSize = UDim2.fromOffset(300, 40),
 \t\t\tFlux.new "TextLabel" {{ Text = label, Size = UDim2.fromScale(0.6, 1) }},
-\t\t\tFlux.new "TextButton" {{ Text = "Go", Activated = function() count(count() + 1) end }},
+\t\t\tFlux.new "TextButton" {{ Text = "Go", Activated = function() count:set(count() + 1) end }},
 \t\t}},"""
 		for i in range(rows)
 	)
@@ -149,6 +165,14 @@ def complete_timed(client: LspClient, uri: str, line: int, col: int) -> tuple[li
 def complete(client: LspClient, uri: str, line: int, col: int) -> list[dict]:
 	items, _ = complete_timed(client, uri, line, col)
 	return items
+
+
+def pull_diagnostics(client: LspClient, uri: str) -> list[dict]:
+	resp = client.request("textDocument/diagnostic", {"textDocument": {"uri": uri}})
+	result = resp.get("result")
+	if isinstance(result, dict) and isinstance(result.get("items"), list):
+		return result["items"]
+	return client.diags.get(uri, [])
 
 
 def run_bench(runs: int) -> int:
@@ -270,27 +294,45 @@ def main() -> int:
 		if len(find_labels) < 300 or not {"Frame", "TextButton", "GuiObject", "BasePart"} <= find_labels:
 			failures.append(f"Flux.Find.ChildClass expected >=300 editable classes, got {len(find_labels)}")
 
-		# 3. Flux.property(box, "") -> >= 80 real TextBox properties, zero methods/signals
+		# 3. Flux.property(box, "") -> >= 65 readable TextBox properties, zero methods/signals/CoreScript-unreadable props
 		ln, col = pos_after('Flux.property(box, "')
 		prop_labels = {it["label"] for it in complete(client, uri, ln, col)}
 		print(f"Flux.property(box): {len(prop_labels)} property completions")
-		bad_prop_leaks = prop_labels & {"Destroy", "destroy", "Clone", "clone", "Changed", "Focused", "FocusLost"}
-		if len(prop_labels) < 80 or not {"Text", "Name", "AbsoluteSize", "Visible", "TextColor3"} <= prop_labels:
-			failures.append(f"Flux.property expected >=80 TextBox props, got {len(prop_labels)}")
+		bad_prop_leaks = prop_labels & {
+			"Destroy",
+			"destroy",
+			"Clone",
+			"clone",
+			"Changed",
+			"Focused",
+			"FocusLost",
+			"ManualFocusRelease",
+			"OverlayNativeInput",
+			"SelectionRect2D",
+			"ClippedRect",
+			"SourceAssetId",
+			"UniqueId",
+		}
+		if (
+			len(prop_labels) < 65
+			or not {"Text", "Name", "AbsolutePosition", "AbsoluteSize", "TextBounds", "ClassName", "Visible", "TextColor3"}
+			<= prop_labels
+		):
+			failures.append(f"Flux.property expected >=65 readable TextBox props, got {len(prop_labels)}")
 		if bad_prop_leaks:
-			failures.append(f"Flux.property leaked methods/signals: {sorted(bad_prop_leaks)}")
+			failures.append(f"Flux.property leaked methods/signals/unreadable props: {sorted(bad_prop_leaks)}")
 
 		# 4. Flux.new("TextButton")({ ... }) and Flux.edit(box)({ ... }) property completions
 		for label, marker, expected in [
 			(
 				"Flux.new TextButton props",
 				'_acTable = Flux.new("TextButton")({',
-				{"Text", "Size", "Activated"},
+				{"Text", "Size", "Active", "Activated"},
 			),
 			(
 				"Flux.edit TextBox props",
 				"_acEdit = Flux.edit(box)({",
-				{"Text", "PlaceholderText", "FocusLost"},
+				{"Text", "Name", "PlaceholderText", "FocusLost"},
 			),
 		]:
 			idx = next(i for i, l in enumerate(lines) if marker in l) + 1
@@ -319,18 +361,80 @@ def main() -> int:
 				"__EVENT",
 				"__REF",
 				"__CLEAN",
+				"AbsolutePosition",
+				"AbsoluteSize",
+				"AbsoluteRotation",
+				"ClassName",
+				"TextBounds",
+				"TextFits",
+				"GuiState",
+				"ContentText",
+				"SourceAssetId",
+				"UniqueId",
+				"ManualFocusRelease",
+				"OverlayNativeInput",
+				"SelectionRect2D",
+				"ClippedRect",
 			}
 			missing = expected - fields
-			print(f"{label}: {len(fields)} fields, {len(leaked)} leaked methods/prefixes")
+			print(f"{label}: {len(fields)} fields, {len(leaked)} leaked non-writable/methods/prefixes")
 			if missing:
 				failures.append(f"{label} missing expected fields: {sorted(missing)}")
 			if leaked:
-				failures.append(f"{label} leaked methods or _Prop keys: {sorted(leaked)}")
+				failures.append(f"{label} leaked non-writable props, methods, or legacy keys: {sorted(leaked)}")
 
-		# 5. Hover on Flux.new and Flux.edit should be concise and readable
-		for hover_label, needle in [
-			("Flux.new", "_okNew: TextButton = Flux."),
-			("Flux.edit", "_acEdit = Flux."),
+		# 4a. Returned instance from Flux.new still exposes all readable and writable properties
+		ln, col = pos_after("_okNew.")
+		result_labels = {it["label"] for it in complete(client, uri, ln, col)}
+		print(f"Flux.new result (TextButton): {len(result_labels)} member completions")
+		if not {"AbsolutePosition", "AbsoluteSize", "ClassName", "TextBounds", "Size", "Text"} <= result_labels:
+			failures.append("Flux.new result missing readable/writable TextButton members")
+
+		# 4b. Flux.Clock.connect("") and Flux.Color. completions
+		ln, col = pos_after('Flux.Clock.connect("')
+		clock_labels = {it["label"] for it in complete(client, uri, ln, col)}
+		print(f"Flux.Clock.connect: {sorted(clock_labels)}")
+		if not {"PreRender", "RenderStepped", "PostSimulation", "Heartbeat"} <= clock_labels:
+			failures.append(f"Flux.Clock.connect missing expected phases, got {sorted(clock_labels)}")
+
+		ln, col = pos_after("Flux.Color.")
+		color_labels = {it["label"] for it in complete(client, uri, ln, col)}
+		print(f"Flux.Color: {len(color_labels)} member completions")
+		if not {"ensureContrast", "contrast", "readable", "mix"} <= color_labels:
+			failures.append(f"Flux.Color missing expected members, got {sorted(color_labels)}")
+
+		# 5. Hover on Flux.new, Flux.edit, Flux.ref, Flux.clean, and Flux.property should be clean (no internal Check*/ExactKeys leaks)
+		for hover_label, needle, expected_terms, forbidden_terms in [
+			(
+				"Flux.new",
+				"_okNew: TextButton = Flux.",
+				("function ", "className", "Creates a Roblox"),
+				("ValidateClassName", "ExactKeys", "PropertiesTable"),
+			),
+			(
+				"Flux.edit",
+				"_acEdit = Flux.",
+				("function ", "Properties<", "Applies reactive properties"),
+				("ValidateClassName", "ExactKeys", "PropertiesTable"),
+			),
+			(
+				"Flux.ref",
+				"_okRef = Flux.",
+				("function Flux.ref", "read set:"),
+				("RefState", "CheckRef", "RefInstance", "Namespace."),
+			),
+			(
+				"Flux.clean",
+				"_okClean = Flux.",
+				("function Flux.clean", "RBXScriptConnection"),
+				("CheckCleanable", "Namespace."),
+			),
+			(
+				"Flux.property",
+				"_okProp: Flux.Node<string> = Flux.",
+				("function Flux.property", "PropKeys<"),
+				("CheckPropKey", "Namespace."),
+			),
 		]:
 			ln, col = pos_after(needle)
 			hover_resp = client.request(
@@ -338,18 +442,48 @@ def main() -> int:
 				{"textDocument": {"uri": uri}, "position": {"line": ln, "character": col}},
 			)
 			hover_contents = (hover_resp.get("result") or {}).get("contents")
+			if hover_contents is None:
+				failures.append(f"{hover_label} hover returned empty contents")
+				continue
 			hover_txt = hover_contents["value"] if isinstance(hover_contents, dict) else str(hover_contents)
-			if "ValidateClassName" in hover_txt or '"Frame"' in hover_txt:
-				failures.append(f"{hover_label} hover still contains legacy hack: {hover_txt[:200]}")
+			if not hover_txt.strip():
+				failures.append(f"{hover_label} hover text is blank")
+			for bad_term in forbidden_terms:
+				if bad_term in hover_txt:
+					failures.append(f"{hover_label} hover contains forbidden term {bad_term!r}: {hover_txt[:200]}")
+			missing_terms = [t for t in expected_terms if t not in hover_txt]
+			if missing_terms:
+				failures.append(f"{hover_label} hover missing {missing_terms}: {hover_txt[:200]}")
 
-		# 6. Check diagnostics on the valid probe lines (lines 1..21) — zero complexity errors or type errors!
+		# 6. Pull diagnostics on the valid probe lines (before _acNew) — zero complexity errors or type errors!
+		ac_start_line = pos_after("_acNew =")[0]
+		probe_diags = pull_diagnostics(client, uri)
 		valid_diags = [
 			d
-			for d in client.diags.get(uri, [])
-			if d["range"]["start"]["line"] < 21 or "too complex" in d["message"].lower()
+			for d in probe_diags
+			if d["range"]["start"]["line"] < ac_start_line or "too complex" in d["message"].lower()
 		]
 		for d in valid_diags:
 			failures.append(f"Unexpected diagnostic L{d['range']['start']['line'] + 1}: {d['message'][:200]}")
+
+		# 6b. Error readability probe: a wrong property value must produce a short error with no *CYCLE* dump
+		err_code = '--!strict\nconst Flux = require("../../src")\nconst _bad = Flux.new "Frame" { Size = "wrong" }\n'
+		err_uri = (ROOT / "test/types/_lsp_err_virtual.luau").as_uri()
+		client.send(
+			{
+				"jsonrpc": "2.0",
+				"method": "textDocument/didOpen",
+				"params": {"textDocument": {"uri": err_uri, "languageId": "luau", "version": 1, "text": err_code}},
+			}
+		)
+		err_diags = pull_diagnostics(client, err_uri)
+		if not err_diags:
+			failures.append("Error readability probe expected a type error for Size = 'wrong'")
+		else:
+			err_msg = err_diags[0]["message"]
+			print(f"Size='wrong' error length: {len(err_msg)} chars")
+			if "*CYCLE*" in err_msg or len(err_msg) > 350:
+				failures.append(f"Size='wrong' error is bloated ({len(err_msg)} chars): {err_msg[:220]}")
 
 		# 7. 40+ call nested stress probe: verify zero "too complex" errors, UI + non-UI completions, and print timing
 		stress_code = make_stress_code(12)
@@ -377,6 +511,10 @@ def main() -> int:
 			if s_missing:
 				failures.append(f"{s_label} missing expected fields: {sorted(s_missing)}")
 
+		# Pull diagnostics on the valid 40+ call stress file: must have zero diagnostics of any kind
+		for d in pull_diagnostics(client, stress_uri):
+			failures.append(f"Stress probe diagnostic L{d['range']['start']['line'] + 1}: {d['message'][:200]}")
+
 		# Simulate one keystroke edit in the 40-call stress file and verify zero complexity errors
 		btn_idx = (
 			next(
@@ -400,12 +538,68 @@ def main() -> int:
 		)
 		_, ks_ms = complete_timed(client, stress_uri, btn_idx, 6)
 		print(f"stress 42-call keystroke: {ks_ms:.1f} ms")
-		for d in client.diags.get(stress_uri, []):
-			if "too complex" in d["message"].lower():
-				failures.append(f"Stress probe complexity error L{d['range']['start']['line'] + 1}: {d['message'][:200]}")
+		for d in pull_diagnostics(client, stress_uri):
+			if "too complex" in d["message"].lower() or d["range"]["start"]["line"] not in (btn_idx - 1, btn_idx):
+				failures.append(
+					f"Stress probe keystroke diagnostic L{d['range']['start']['line'] + 1}: {d['message'][:200]}"
+				)
 
 	finally:
 		client.close()
+
+	# 8. Roblox production FFlag parity (LuauSubtypingMissingPropertiesAsNil=false, matching Studio & Zed/VS Code)
+	clean_probes = sorted(str(p) for p in (ROOT / "test/types").glob("*.luau") if not p.name.startswith("_"))
+	prod_cmd = [
+		"luau-lsp",
+		"analyze",
+		f"--definitions={DEFS}",
+		"--flag:LuauSolverV2=true",
+		"--flag:LuauSubtypingMissingPropertiesAsNil=false",
+		*clean_probes,
+	]
+	prod = subprocess.run(prod_cmd, cwd=ROOT, capture_output=True, text=True)
+	prod_errs = [ln for ln in (prod.stdout + "\n" + prod.stderr).splitlines() if "TypeError:" in ln]
+	if prod.returncode != 0 or prod_errs:
+		for err in prod_errs[:10]:
+			failures.append(f"Roblox-prod FFlag probe error: {err[:220]}")
+		if not prod_errs:
+			failures.append(f"Roblox-prod FFlag probe exited with code {prod.returncode}")
+	else:
+		print(f"Roblox-prod FFlag parity: {len(clean_probes)} clean probes ok")
+
+	# 8b. Roblox-prod FFlag write rejection for omitted read-only & CoreScript-only properties in Flux.new / Flux.edit
+	ro_probe = ROOT / "test/types/_lsp_ux_ro_probe.luau"
+	try:
+		ro_probe.write_text(
+			"--!strict\n"
+			'const Flux = require("../../src")\n'
+			'const box = Instance.new("TextBox")\n'
+			'const _f = Flux.new("Frame")({ AbsolutePosition = Vector2.new(1, 2) })\n'
+			"const _e = Flux.edit(box)({ TextBounds = Vector2.zero })\n"
+			'const _w = Flux.new("WeldConstraint")({ Active = true })\n',
+			encoding="utf-8",
+		)
+		ro_res = subprocess.run(
+			[
+				"luau-lsp",
+				"analyze",
+				f"--definitions={DEFS}",
+				"--flag:LuauSolverV2=true",
+				"--flag:LuauSubtypingMissingPropertiesAsNil=false",
+				str(ro_probe),
+			],
+			cwd=ROOT,
+			capture_output=True,
+			text=True,
+		)
+		ro_errs = [ln for ln in (ro_res.stdout + "\n" + ro_res.stderr).splitlines() if "TypeError:" in ln]
+		ro_lines = {int(m.group(1)) for ln in ro_errs if (m := re.search(r"_lsp_ux_ro_probe\.luau\((\d+),", ln))}
+		if ro_lines != {4, 5, 6}:
+			failures.append(f"Roblox-prod read-only write check expected errors on lines {{4, 5, 6}}, got {sorted(ro_lines)}")
+		else:
+			print("Roblox-prod read-only write errors: 3/3 ok")
+	finally:
+		ro_probe.unlink(missing_ok=True)
 
 	if failures:
 		for f in failures:

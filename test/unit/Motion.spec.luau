@@ -175,7 +175,7 @@ end)
 
 test("motion · scope teardown unregisters a spring from the engine", function()
 	const sc, ms = springs(1, 0, 1, 1)
-	ms(100)
+	ms:set(100)
 	advance(0.01)
 	const moved = ms:get()
 	expect(moved > 0, "the spring is live and being stepped")
@@ -184,15 +184,15 @@ test("motion · scope teardown unregisters a spring from the engine", function()
 	expect(ms:get() == nil and Motion.NodeToMotion[ms] == nil, "scope teardown destroys and unregisters the spring")
 end)
 
-test("motion · :set() and call-write on a destroyed motion warn and return early", function()
+test("motion · writes to a destroyed motion warn and return early", function()
 	const spr = Flux.spring(0)
 	spr:Destroy()
 	const warnings = env.warnings(function()
 		spr:set(100)
-		spr(200)
+		spr:set(200)
 	end)
 	expect(#warnings == 2, `warned twice on destroyed motion writes, got {#warnings}`)
-	expect(spr:get() == nil, "destroyed motion node remains stripped after :set() and call-write")
+	expect(spr:get() == nil, "destroyed motion node remains stripped after repeated writes")
 end)
 
 test("motion · waking a sleeping motion inside step callback does not corrupt iteration", function()
@@ -230,7 +230,7 @@ prop("motion · a spring stepped by a then b lands where one step of a + b does"
 	)
 	const function run(steps: { number }): number
 		const scope, spring = springs(1, start, frequency, ratio)
-		spring(goal)
+		spring:set(goal)
 		spring:setVelocity(velocity)
 		for _, dt in steps do
 			advance(dt)
@@ -249,7 +249,7 @@ prop("motion · from rest, an underdamped spring crosses the target at its first
 	const goal = away(g, start)
 	const side = if start > goal then 1 else -1
 	const scope, spring = springs(1, start, frequency, ratio)
-	spring(goal)
+	spring:set(goal)
 	advance(math.pi / (math.tau * frequency * math.sqrt(1 - ratio * ratio)))
 	expect((spring:get() - goal) * side < 0, `did not overshoot: {spring:get()}`)
 	scope:Destroy()
@@ -278,10 +278,10 @@ prop("motion · a vector spring moves like three independent number springs", fu
 	end)
 	expect(vec:get() == origin, `a resting vector spring is lossless, got {tostring(vec:get())}`)
 
-	vec(vector.create(goal[1], goal[2], goal[3]))
+	vec:set(vector.create(goal[1], goal[2], goal[3]))
 	vec:setVelocity(vector.create(velocity[1], velocity[2], velocity[3]))
 	for i = 1, 3 do
-		numbers[i](goal[i])
+		numbers[i]:set(goal[i])
 		numbers[i]:setVelocity(velocity[i])
 	end
 	advance(g:float(1 / 240, 0.25))
@@ -323,8 +323,8 @@ prop("motion · setVelocity replaces every earlier impulse", function(g)
 		return g:float(-2000, 2000)
 	end, 1, 5)
 	const scope, kicked, clean = springs(2, start, frequency, ratio)
-	kicked(goal)
-	clean(goal)
+	kicked:set(goal)
+	clean:set(goal)
 	for _, kick in kicks do
 		kicked:impulse(kick)
 	end
@@ -1097,7 +1097,7 @@ prop(
 		const ensured = Color.ensureContrast(c1, c2, 4.5)
 		checkColor3(ensured, "Color.ensureContrast")
 		expect(
-			Color.contrast(ensured, c2) >= 4.45,
+			Color.contrast(ensured, c2) >= 4.5 - 1e-6,
 			`ensureContrast reaches target ratio: {Color.contrast(ensured, c2)}`
 		)
 		if Color.contrast(c1, c2) >= 4.5 then
@@ -1130,6 +1130,222 @@ prop(
 	end,
 	{ runs = 120 }
 )
+
+test(
+	"color · ensureContrast handles defaults, bounds, NaN, unreachable targets, extreme lightness, and hue",
+	function()
+		const white = Color3.new(1, 1, 1)
+		const black = Color3.new(0, 0, 0)
+		const midGray = Color3.new(0.5, 0.5, 0.5)
+		const darkMidGray = Color3.new(0.4, 0.4, 0.4)
+
+		-- Omitted default (4.5)
+		const defLight = Color.ensureContrast(midGray, white)
+		expect(Color.contrast(defLight, white) >= 4.5 - 1e-6, "omitted minContrast defaults to 4.5 on light bg")
+		const defDark = Color.ensureContrast(midGray, black)
+		expect(Color.contrast(defDark, black) >= 4.5 - 1e-6, "omitted minContrast defaults to 4.5 on dark bg")
+		near(Color.ensureContrast(black, white), black, 1e-6, "already-readable color is returned unchanged")
+
+		-- minContrast = 1 and <= 1 return color unchanged
+		near(Color.ensureContrast(midGray, midGray, 1), midGray, 1e-6, "minContrast = 1 returns color unchanged")
+		near(Color.ensureContrast(midGray, midGray, 0.5), midGray, 1e-6, "minContrast = 0.5 returns color unchanged")
+		near(Color.ensureContrast(midGray, midGray, 0), midGray, 1e-6, "minContrast = 0 returns color unchanged")
+		near(Color.ensureContrast(midGray, midGray, -3), midGray, 1e-6, "negative minContrast returns color unchanged")
+
+		-- NaN falls back to 4.5
+		const nanEnsured = Color.ensureContrast(midGray, white, 0 / 0)
+		expect(Color.contrast(nanEnsured, white) >= 4.5 - 1e-6, "NaN minContrast falls back to 4.5")
+
+		-- Explicit 3.0 and 7.0 targets
+		const aaLarge = Color.ensureContrast(Color3.new(0.8, 0.8, 0.8), white, 3.0)
+		expect(Color.contrast(aaLarge, white) >= 3.0 - 1e-6, "minContrast = 3.0 meets 3.0")
+		expect(Color.contrast(aaLarge, white) < 4.0, "minContrast = 3.0 stops near 3.0 instead of 4.5")
+		const aaaLight = Color.ensureContrast(midGray, white, 7.0)
+		expect(Color.contrast(aaaLight, white) >= 7.0 - 1e-6, "minContrast = 7.0 meets AAA on white")
+		const aaaDark = Color.ensureContrast(midGray, black, 7.0)
+		expect(Color.contrast(aaaDark, black) >= 7.0 - 1e-6, "minContrast = 7.0 meets AAA on black")
+
+		-- Unreachable 21 against mid-grays falls back to extreme black/white
+		near(
+			Color.ensureContrast(midGray, midGray, 21),
+			black,
+			1e-6,
+			"unreachable 21 on light mid-gray falls back to black"
+		)
+		near(
+			Color.ensureContrast(darkMidGray, darkMidGray, 21),
+			white,
+			1e-6,
+			"unreachable 21 on dark mid-gray falls back to white"
+		)
+
+		-- Extreme lightness chroma guards (baseL <= 0.01 and baseL >= 0.99)
+		const fromDark = Color.ensureContrast(black, Color3.new(0.05, 0.05, 0.05), 4.5)
+		expect(
+			fromDark.R == fromDark.R and fromDark.G == fromDark.G and fromDark.B == fromDark.B,
+			"extreme dark baseL produces finite RGB"
+		)
+		expect(Color.contrast(fromDark, Color3.new(0.05, 0.05, 0.05)) >= 4.5 - 1e-6, "extreme dark baseL meets 4.5")
+		const fromLight = Color.ensureContrast(white, Color3.new(0.95, 0.95, 0.95), 4.5)
+		expect(
+			fromLight.R == fromLight.R and fromLight.G == fromLight.G and fromLight.B == fromLight.B,
+			"extreme light baseL produces finite RGB"
+		)
+		expect(Color.contrast(fromLight, Color3.new(0.95, 0.95, 0.95)) >= 4.5 - 1e-6, "extreme light baseL meets 4.5")
+
+		-- Hue preservation on light and dark backgrounds
+		const pastelBlue = Color3.fromRGB(140, 155, 225)
+		const ensuredBlue = Color.ensureContrast(pastelBlue, white, 4.5)
+		expect(Color.contrast(ensuredBlue, white) >= 4.5 - 1e-6, "chromatic color reaches 4.5 on white")
+		const baseBlueLab = Oklab.fromRGB(pastelBlue)
+		const adjBlueLab = Oklab.fromRGB(ensuredBlue)
+		const hueDiffBlue = math.abs(math.atan2(adjBlueLab.Z, adjBlueLab.Y) - math.atan2(baseBlueLab.Z, baseBlueLab.Y))
+		expect(hueDiffBlue < 0.05, `hue preserved on light bg (diff={hueDiffBlue})`)
+
+		const deepTeal = Color3.fromRGB(20, 65, 70)
+		const ensuredTeal = Color.ensureContrast(deepTeal, black, 4.5)
+		expect(Color.contrast(ensuredTeal, black) >= 4.5 - 1e-6, "chromatic color reaches 4.5 on black")
+		const baseTealLab = Oklab.fromRGB(deepTeal)
+		const adjTealLab = Oklab.fromRGB(ensuredTeal)
+		const hueDiffTeal = math.abs(math.atan2(adjTealLab.Z, adjTealLab.Y) - math.atan2(baseTealLab.Z, baseTealLab.Y))
+		expect(hueDiffTeal < 0.05, `hue preserved on dark bg (diff={hueDiffTeal})`)
+	end
+)
+
+test("color · ensureContrast preserves light/dark polarity when reachable and falls back cleanly", function()
+	const white = Color3.new(1, 1, 1)
+	const black = Color3.new(0, 0, 0)
+
+	-- Mid-gray slightly above WCAG midpoint (bgLum ~= 0.223 > 0.1791): both poles reach 3.0
+	const lightMidBg = Color3.new(0.51, 0.51, 0.51)
+	const lightMidBgLum = Color.luminance(lightMidBg)
+	expect(lightMidBgLum > 0.21 and lightMidBgLum < 0.24, `lightMidBg luminance ~0.22 (got {lightMidBgLum})`)
+
+	-- Lighter input on lightMidBg preserves light polarity at target 3.0
+	const lighterGray = Color3.new(0.65, 0.65, 0.65)
+	const lighterGrayEnsured = Color.ensureContrast(lighterGray, lightMidBg, 3.0)
+	expect(
+		Color.luminance(lighterGrayEnsured) > lightMidBgLum,
+		"lighter color on light mid-gray stays lighter when white reaches target"
+	)
+	expect(Color.contrast(lighterGrayEnsured, lightMidBg) >= 3.0 - 1e-6, "lighter color on light mid-gray meets 3.0")
+	expect(Color.contrast(lighterGrayEnsured, lightMidBg) < 3.2, "lighter color on light mid-gray converges near 3.0")
+
+	const lighterBlue = Color3.fromRGB(165, 195, 225)
+	const lighterBlueEnsured = Color.ensureContrast(lighterBlue, lightMidBg, 3.0)
+	expect(
+		Color.luminance(lighterBlueEnsured) > lightMidBgLum,
+		"lighter chromatic color on light mid-gray stays lighter"
+	)
+	expect(
+		Color.contrast(lighterBlueEnsured, lightMidBg) >= 3.0 - 1e-6,
+		"lighter chromatic color on light mid-gray meets 3.0"
+	)
+
+	-- Mid-gray slightly below WCAG midpoint (bgLum ~= 0.147 < 0.1791): both poles reach 3.0
+	const darkMidBg = Color3.new(0.42, 0.42, 0.42)
+	const darkMidBgLum = Color.luminance(darkMidBg)
+	expect(darkMidBgLum > 0.13 and darkMidBgLum < 0.16, `darkMidBg luminance ~0.15 (got {darkMidBgLum})`)
+
+	-- Darker input on darkMidBg preserves dark polarity at target 3.0
+	const darkerGray = Color3.new(0.3, 0.3, 0.3)
+	const darkerGrayEnsured = Color.ensureContrast(darkerGray, darkMidBg, 3.0)
+	expect(
+		Color.luminance(darkerGrayEnsured) < darkMidBgLum,
+		"darker color on dark mid-gray stays darker when black reaches target"
+	)
+	expect(Color.contrast(darkerGrayEnsured, darkMidBg) >= 3.0 - 1e-6, "darker color on dark mid-gray meets 3.0")
+	expect(Color.contrast(darkerGrayEnsured, darkMidBg) < 3.2, "darker color on dark mid-gray converges near 3.0")
+
+	const darkerNavy = Color3.fromRGB(50, 75, 105)
+	const darkerNavyEnsured = Color.ensureContrast(darkerNavy, darkMidBg, 3.0)
+	expect(Color.luminance(darkerNavyEnsured) < darkMidBgLum, "darker chromatic color on dark mid-gray stays darker")
+	expect(
+		Color.contrast(darkerNavyEnsured, darkMidBg) >= 3.0 - 1e-6,
+		"darker chromatic color on dark mid-gray meets 3.0"
+	)
+
+	-- Equal luminance uses higher-contrast pole
+	const eqLight = Color.ensureContrast(lightMidBg, lightMidBg, 3.0)
+	expect(Color.luminance(eqLight) < lightMidBgLum, "equal luminance on light mid-gray chooses dark pole")
+	expect(Color.contrast(eqLight, lightMidBg) >= 3.0 - 1e-6, "equal luminance on light mid-gray meets 3.0")
+
+	const eqDark = Color.ensureContrast(darkMidBg, darkMidBg, 3.0)
+	expect(Color.luminance(eqDark) > darkMidBgLum, "equal luminance on dark mid-gray chooses light pole")
+	expect(Color.contrast(eqDark, darkMidBg) >= 3.0 - 1e-6, "equal luminance on dark mid-gray meets 3.0")
+
+	-- Lighter color on very light bg where white cannot reach 4.5 or 7.0 falls back to dark pole
+	const veryLightBg = Color3.new(0.88, 0.88, 0.88)
+	const veryLightBgLum = Color.luminance(veryLightBg)
+	const nearWhite = Color3.new(0.96, 0.96, 0.96)
+	const fallbackDark45 = Color.ensureContrast(nearWhite, veryLightBg, 4.5)
+	expect(
+		Color.luminance(fallbackDark45) < veryLightBgLum,
+		"lighter color on very light bg falls back to dark pole for 4.5"
+	)
+	expect(Color.contrast(fallbackDark45, veryLightBg) >= 4.5 - 1e-6, "fallback to dark pole meets 4.5")
+	expect(
+		Color.contrast(fallbackDark45, veryLightBg) < 4.7,
+		"fallback to dark pole converges to lightest dark color meeting 4.5"
+	)
+
+	const fallbackDark70 = Color.ensureContrast(nearWhite, veryLightBg, 7.0)
+	expect(
+		Color.luminance(fallbackDark70) < veryLightBgLum,
+		"lighter color on very light bg falls back to dark pole for 7.0"
+	)
+	expect(Color.contrast(fallbackDark70, veryLightBg) >= 7.0 - 1e-6, "fallback to dark pole meets 7.0")
+	expect(
+		Color.contrast(fallbackDark70, veryLightBg) < 7.2,
+		"fallback to dark pole converges to lightest dark color meeting 7.0"
+	)
+
+	-- Darker color on very dark bg where black cannot reach 4.5 or 7.0 falls back to light pole
+	const veryDarkBg = Color3.new(0.14, 0.14, 0.14)
+	const veryDarkBgLum = Color.luminance(veryDarkBg)
+	const nearBlack = Color3.new(0.06, 0.06, 0.06)
+	const fallbackLight45 = Color.ensureContrast(nearBlack, veryDarkBg, 4.5)
+	expect(
+		Color.luminance(fallbackLight45) > veryDarkBgLum,
+		"darker color on very dark bg falls back to light pole for 4.5"
+	)
+	expect(Color.contrast(fallbackLight45, veryDarkBg) >= 4.5 - 1e-6, "fallback to light pole meets 4.5")
+	expect(
+		Color.contrast(fallbackLight45, veryDarkBg) < 4.7,
+		"fallback to light pole converges to darkest light color meeting 4.5"
+	)
+
+	const fallbackLight70 = Color.ensureContrast(nearBlack, veryDarkBg, 7.0)
+	expect(
+		Color.luminance(fallbackLight70) > veryDarkBgLum,
+		"darker color on very dark bg falls back to light pole for 7.0"
+	)
+	expect(Color.contrast(fallbackLight70, veryDarkBg) >= 7.0 - 1e-6, "fallback to light pole meets 7.0")
+	expect(
+		Color.contrast(fallbackLight70, veryDarkBg) < 7.2,
+		"fallback to light pole converges to darkest light color meeting 7.0"
+	)
+
+	-- Unreachable target with asymmetric color/bg still returns the higher-contrast pole
+	near(
+		Color.ensureContrast(darkerGray, lightMidBg, 7.0),
+		black,
+		1e-6,
+		"unreachable 7.0 with darker color on light mid-gray returns higher-contrast black"
+	)
+	near(
+		Color.ensureContrast(lighterGray, darkMidBg, 7.0),
+		white,
+		1e-6,
+		"unreachable 7.0 with lighter color on dark mid-gray returns higher-contrast white"
+	)
+	near(
+		Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), Color3.new(0.95, 0.95, 0.95), 21),
+		black,
+		1e-6,
+		"unreachable 21 on near-white bg with darker input returns black"
+	)
+end)
 
 sert.laws.differential(
 	"motion · spring step matches closed-form damped harmonic oscillator ODE across damping regimes",
@@ -1636,12 +1852,15 @@ test("motion · tween:snap and 0-arg :snap jump to target and reset repeats", fu
 	spr:Destroy()
 end)
 
-test("motion · :set and call return goal and mid-flight :update reads target untracked", function()
+test("motion · :set returns the goal and mid-flight :update reads target untracked", function()
 	const spr = Flux.spring(0, 10, 1)
 	const setRet = spr:set(100)
 	expect(setRet == 100, "spring:set returns goal")
-	const callRet = spr(200)
-	expect(callRet == 200, "spring(goal) returns goal")
+	expect(not pcall(function()
+		spr(nil)
+	end), "explicit nil is invalid")
+	const goal = spr:set(200)
+	expect(goal == 200, "spring:set returns the new goal")
 
 	advance(0.05)
 	const midVal = spr:peek()
@@ -1675,7 +1894,7 @@ test("motion · :set and call return goal and mid-flight :update reads target un
 		return curTarget + 25
 	end)
 	expect(twSeen == 100 and twUpd == tw, "mid-flight tween:update reads target and returns self")
-	expect(tw(300) == 300, "tween(goal) returns goal")
+	expect(tw:set(300) == 300, "tween:set(goal) returns goal")
 
 	eff:Destroy()
 	spr:Destroy()

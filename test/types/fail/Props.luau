@@ -29,7 +29,13 @@ Button({ label = "Save", __EVENT = { Text = 123 } }) -- expect-error: removed __
 Button({ label = "Save", __ATTR = { Kind = "Btn" } }) -- expect-error: removed __ATTR key is an unknown prop
 Button({ label = "Save", __TAG = "Active" }) -- expect-error: removed __TAG key is an unknown prop
 const _badTextNode = Flux.new("TextLabel")({ Text = Flux.signal(123) }) -- expect-error: Text expects string or Node<string>
-const _badReadOnly: Flux.Props<ReadOnlyHost> = { Locked = 1 } -- expect-error: read-only properties map to nil
+const _badReadOnly: Flux.Props<ReadOnlyHost> = { Locked = 1 } -- expect-error: read-only properties are omitted from Flux.Props
+const _badAbsPos: Flux.Props<"Frame"> = { AbsolutePosition = Vector2.new(1, 2) } -- expect-error: AbsolutePosition is read-only
+const _badClassName: Flux.Props<"Frame"> = { ClassName = "TextLabel" } -- expect-error: ClassName is read-only
+const _badInternalProp: Flux.Props<"TextBox"> = { ManualFocusRelease = true } -- expect-error: ManualFocusRelease is RobloxScriptSecurity
+const _badMixedRo: Flux.Props<"WeldConstraint"> = { Active = true } -- expect-error: Active is read-only on WeldConstraint
+const _badGuiObjRo: Flux.Props<"GuiObject"> = { AbsoluteSize = Vector2.zero } -- expect-error: abstract GuiObject rejects read-only AbsoluteSize
+const _badDirectFrameRo: Flux.Props<Frame> = { AbsolutePosition = Vector2.zero } -- expect-error: direct Frame target rejects read-only AbsolutePosition
 const _badDeferredOn: Flux.Node<number> = Flux.computed(Flux.on(Flux.signal(1), idNum, true)) -- expect-error: deferred Flux.on returns (number?) -> number?
 const _badFrame: Flux.Props<"Frame"> = { BackgroundTransparency = "opaque" } -- expect-error: BackgroundTransparency is a number
 Button({ label = "Save", __CLEAN = function() end }) -- expect-error: removed __CLEAN key is an unknown prop

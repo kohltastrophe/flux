@@ -181,12 +181,13 @@ test("prop(motion): idle start, no-op retarget, :set/call return goal, and type 
 			Motion.step(0.1)
 			assertEq(m:peek(), case.init, "no-op retarget keeps value unchanged")
 
-			-- Call sugar and :set return unwrapped goal
+			-- :set returns the unwrapped goal
 			const src = Flux.signal(case.goal)
 			const ret1 = m:set(src)
 			assertEq(ret1, case.goal, ":set unwraps and returns goal")
-			const ret2 = m(case.goal)
-			assertEq(ret2, case.goal, "call sugar returns goal")
+			assert(not pcall(function()
+				m(case.goal)
+			end), "motion calls cannot write")
 
 			-- Type mismatch must error without corrupting motion
 			const badVal: any = if case.badType == "vec2"

@@ -1,4 +1,5 @@
 --!strict
+--!nolint DeprecatedApi
 -- Bare-Luau compatibility smoke suite (runs directly under `luau` without sert mocks).
 
 assert(
@@ -18,6 +19,33 @@ assert(
 const Flux = require("../src")
 assert(type(Flux.Compat) == "table" and table.isfrozen(Flux.Compat) and Flux.Compat.isRoblox == false)
 assert(Flux.Compat.typeof(123) == "number" and (Flux.Compat :: any).setWarnHook == nil)
+
+-- Weak references expose retained child records and comparator captures even
+-- when the public handles are already unreachable.
+do
+	const seen = setmetatable({}, { __mode = "v" }) :: { [number]: any }
+	const parent = Flux.scope(function()
+		for i = 1, 2000 do
+			const child = Flux.scope(function()
+				seen[i] = Flux.getOwner()
+			end)
+			child:Destroy()
+			const captured = {}
+			seen[i + 2000] = captured
+			const memo = Flux.computed(function()
+				return 1
+			end, function()
+				return next(captured) ~= nil
+			end)
+			memo:Destroy()
+		end
+	end)
+	const collect = collectgarbage :: any
+	collect("collect")
+	collect("collect")
+	assert(next(seen) == nil, "destroyed scopes and comparator captures must be collectible")
+	parent:Destroy()
+end
 
 const function expectError(fn: () -> (), pattern: string, label: string)
 	const ok, err = pcall(fn)
@@ -79,8 +107,8 @@ const cleanupScope = Flux.scope(function()
 	end)
 	Flux.flush()
 	assert(seen == 2)
-	count(3)
-	count(4)
+	count:set(3)
+	count:set(4)
 	Flux.flush()
 	assert(seen == 8 and doubled() == 8)
 
@@ -123,7 +151,7 @@ const cleanupScope = Flux.scope(function()
 			and keys()[1] == "x:1"
 			and sel("x")
 	)
-	flag(false)
+	flag:set(false)
 	Flux.flush()
 	const res = Flux.async(ret("ok"))
 	Flux.flush()
@@ -134,9 +162,9 @@ cleanupScope:Destroy()
 -- Pure-Luau motion, Oklab vectors, and Responsive defaults.
 const motionScope = Flux.scope(function()
 	const nSpring = Flux.spring(0, 4, 1)
-	nSpring(10)
+	nSpring:set(10)
 	const vTween = Flux.tween(vector.create(0, 0, 0), { Time = 0.2, EasingStyle = "Linear" })
-	vTween(vector.create(10, 20, 30))
+	vTween:set(vector.create(10, 20, 30))
 	Clock.step(0.1)
 	assert(nSpring() > 0 and vTween().x > 0 and vTween().x < 10)
 	Clock.step(2)

@@ -140,20 +140,9 @@ const function newGenerator(g: any, options: Options)
 
 	const function readMode(): string
 		if options.trackedOnly then
-			return if options.solid then g:pick({ "get", "read", "getter" }) else g:pick({ "get", "read" })
+			return g:pick({ "get", "read" })
 		elseif tiny then
 			return g:pick({ "get", "peek" })
-		elseif options.solid then
-			return g:weighted({
-				{ 4, "get" },
-				{ 4, "getter" },
-				{ 2, "read" },
-				{ 1, "untrack" },
-				{ 1, "peek" },
-				{ 1, "raw" },
-				{ 1, "rawGetter" },
-				{ 2, "pcallRaw" },
-			})
 		end
 		return g:weighted({
 			{ 6, "get" },
@@ -308,17 +297,15 @@ const function newGenerator(g: any, options: Options)
 			const id = define("effect", level, closure, owner)
 			return { op = "effect", id = id, body = body }
 		elseif kind == "set" or kind == "force" then
-			const viaSetter = if options.solid then g:bool(0.5) else nil
 			return {
 				op = kind,
 				id = g:pick(signals()),
 				value = g:int(0, if tiny then 1 else 9),
-				setter = viaSetter or nil,
 			}
 		elseif kind == "update" then
 			return { op = "update", id = g:pick(signals()) }
 		elseif kind == "read" then
-			const modes = if options.solid then { "get", "peek", "raw", "getter" } else { "get", "peek", "raw" }
+			const modes = { "get", "peek", "raw" }
 			return {
 				op = "read",
 				id = g:pick(readables()),
@@ -437,12 +424,6 @@ const PREFIX = {
 const READERS = {
 	get = function(_, node)
 		return node:get()
-	end,
-	getter = function(Flux, node)
-		if rawget(node, "_solid") then
-			return node:get()
-		end
-		return Flux.getter(node)()
 	end,
 	read = function(Flux, node)
 		if rawget(node, "_solid") then
@@ -832,19 +813,10 @@ function Model:write(target: any, value: any, mode: string, useSetter: boolean?)
 	end
 	const eq = if target.eqMod then modEq else rawEq
 	const changing = mode == "force" or not eq(target.value, value)
-	const setFn = if useSetter and not rawget(node, "_solid") then self.Flux.setter(node) else nil
 	if mode == "force" then
-		if setFn then
-			setFn(value, true)
-		else
-			node:set(value, true)
-		end
+		node:set(value, true)
 	else
-		if setFn then
-			setFn(value)
-		else
-			node:set(value)
-		end
+		node:set(value)
 	end
 	if changing then
 		target.value, target.held = value, value

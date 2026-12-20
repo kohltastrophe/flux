@@ -124,8 +124,6 @@ test("init · exports every public API and namespace member", function()
 		"signal",
 		"computed",
 		"effect",
-		"getter",
-		"setter",
 		"createSignal",
 		"createMemo",
 		"createEffect",

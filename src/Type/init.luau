@@ -10,21 +10,11 @@ const Graph = require("./Graph")
 const Instances = require("@self/Instances")
 
 --- @ignore
-type GraphCleanableAtom =
-	(() -> ())
-	| ((oldValue: any) -> ())
-	| ((oldValue: any, destroyed: boolean) -> ())
-	| thread
-	| Instance
-	| RBXScriptConnection
-	| { read Destroy: (self: unknown) -> () }
-	| { read destroy: (self: unknown) -> () }
-	| { read Disconnect: (self: unknown) -> () }
-	| { read disconnect: (self: unknown) -> () }
---- @ignore
-type GraphCleanable = GraphCleanableAtom | { read [number]: GraphCleanable }
---- @ignore
 type RobloxInstance = Instance
+--- @ignore
+type NonWritable = Instances.NonWritable
+--- @ignore
+type Unreadable = Instances.Unreadable
 
 --- @within Flux
 --- @private
@@ -36,7 +26,14 @@ or portal removal.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal)
 ]]
-export type Portal = { read __fluxPortal: true }
+export type Portal = setmetatable<{ read __fluxPortal: true }, {}>
+
+--[[
+Result type returned by `Flux.Find` selectors when placed as children inside `Flux.edit`.
+
+[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+]]
+export type Selection = setmetatable<{ read __fluxSelection: true }, {}>
 
 --[[
 Directive descriptor returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, or `Flux.clean` for placement in
@@ -44,7 +41,7 @@ a `Flux.new` or `Flux.edit` table.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#directives)
 ]]
-export type Directive = { read __fluxDirective: true }
+export type Directive = setmetatable<{ read __fluxDirective: true }, {}>
 
 --[[
 Two-way binding descriptor returned by `Flux.model(signal)` for writable properties, `Flux.attr` attributes, and
@@ -110,9 +107,9 @@ export type Child =
 	| Graph.Node<unknown>
 	| Portal
 	| Directive
+	| Selection
 	| ((instance: Instance) -> ())
 	| { read [number]: Child? }
-	| { read __fluxModel: nil }
 
 --[[
 Array of `Child` entries accepted in component props or instance construction tables.
@@ -403,12 +400,34 @@ type function mergeIntoTarget(target: type, source: type, opt: boolean, mode: nu
 	end
 end
 
+--- @ignore
+type function isRestricted(map: type?, key: type, className: string): boolean
+	if map == nil or not map:is("table") then
+		return false
+	end
+	const entry = map:readproperty(key)
+	if entry == nil then
+		return false
+	elseif entry:is("singleton") then
+		const v = entry:value()
+		return v == true or v == className
+	elseif entry:is("union") then
+		for _, part in entry:components() do
+			if part:is("singleton") and part:value() == className then
+				return true
+			end
+		end
+		return false
+	end
+	return false
+end
+
 --- @within Flux
 --- @private
 export type function Properties(instance: type?)
 	const connectKey = types.singleton("Connect")
 	const propKey = types.singleton("__fluxProp")
-	const nilSingle = types.singleton(nil)
+	const emptyMt = types.newtable()
 	const result = types.newtable(nil, { index = types.number, readresult = types.any, writeresult = types.any })
 	const derivedCache: { [type]: boolean } = {}
 	const function isExternDerived(sub: type?, base: type): boolean
@@ -465,7 +484,6 @@ export type function Properties(instance: type?)
 		return false, nil
 	end
 	const propValCache: { [type]: type } = {}
-	const emptyMt = types.newtable()
 	const function propValOf(wt: type): type
 		const cached = propValCache[wt]
 		if cached ~= nil then
@@ -482,6 +500,7 @@ export type function Properties(instance: type?)
 		const seen: { [string]: boolean } = {}
 		local class: type? = instance
 		while class and class:is("extern") do
+			const className = tostring(class)
 			for i, v in class:properties() do
 				const name = i:value()
 				if name == nil or name == true or name == false then
@@ -492,6 +511,9 @@ export type function Properties(instance: type?)
 					continue
 				end
 				seen[nameStr] = true
+				if isRestricted(NonWritable, i, className) then
+					continue
+				end
 				const isSig, sigFn = probeSignal(v.read)
 				if isSig then
 					if sigFn ~= nil then
@@ -502,8 +524,6 @@ export type function Properties(instance: type?)
 				if v.write ~= nil then
 					const wt = if isExternDerived(v.write, RobloxInstance) then types.optional(v.write) else v.write
 					result:setreadproperty(i, propValOf(wt))
-				elseif v.read ~= nil then
-					result:setreadproperty(i, nilSingle)
 				end
 			end
 			class = class:readparent()
@@ -519,18 +539,25 @@ export type function Properties(instance: type?)
 					end
 					return
 				end
+				const seen: { [string]: boolean } = {}
 				local class: type? = comp
 				while class and (class:is("extern") or class:is("table")) do
 					const isExt = class:is("extern")
+					const className = if isExt then tostring(class) else ""
 					for i, v in class:properties() do
 						const name, prev = i:value(), merged[i:value() :: any]
 						if
 							name == nil
 							or name == true
 							or name == false
+							or seen[name :: string]
 							or (isExt and isMethod(v.read))
 							or (prev ~= nil and class ~= comp)
 						then
+							continue
+						end
+						seen[name :: string] = true
+						if isExt and isRestricted(NonWritable, i, className) then
 							continue
 						end
 						const isSig, sigFn = probeSignal(v.read)
@@ -562,8 +589,6 @@ export type function Properties(instance: type?)
 					then types.optional(info.write)
 					else info.write
 				result:setreadproperty(info.key, propValOf(wt))
-			elseif info.read then
-				result:setreadproperty(info.key, nilSingle)
 			end
 		end
 		const branchMaps: { { [string]: MemberInfo } } = {}
@@ -658,13 +683,13 @@ end
 export type function PropertyType(instance: type, key: type)
 	const name = if key:is("singleton") then key:value() else nil
 	if name == nil or name == true or name == false then
-		return types.any
+		return types.unknown
 	end
 	const nameStr = name :: string
 	const connectKey = types.singleton("Connect")
 	return resolveWalk(instance, function(cur)
 		const v = readProp(cur, key, nameStr)
-		return if v == nil then nil elseif readProp(v, connectKey, "Connect") ~= nil then types.any else v
+		return if v == nil then nil elseif readProp(v, connectKey, "Connect") ~= nil then types.unknown else v
 	end, true)
 end
 --- @within Flux
@@ -676,6 +701,29 @@ export type Editable = Instances.Editable
 --- @within Flux
 --- @private
 export type Resolve<Name> = index<Creatable & { [string]: Instance }, Name>
+--- @ignore
+type function asClassKey(target: type): type
+	if target:is("singleton") then
+		const name = target:value()
+		if name ~= nil and name ~= true and name ~= false then
+			return target
+		end
+	end
+	return types.singleton("Instance")
+end
+--- @ignore
+type function pickTarget(target: type, resolved: type): type
+	if target:is("singleton") then
+		const name = target:value()
+		if name ~= nil and name ~= true and name ~= false then
+			return resolved
+		end
+	end
+	return target
+end
+--- @within Flux
+--- @private
+export type ResolvePropsTarget<T> = pickTarget<T, index<Editable & { [string]: Instance }, asClassKey<T>>>
 --- @ignore
 type function filterUnion(t: type, dropFalse: boolean): type
 	const function drop(p: type): boolean
@@ -1011,6 +1059,7 @@ export type function PropKeys(instance: type): type
 		local cur: type? = src
 		while cur and (cur:is("extern") or cur:is("table")) do
 			const isExt = cur:is("extern")
+			const className = if isExt then tostring(cur) else ""
 			for k, v in cur:properties() do
 				const name = if k:is("singleton") then k:value() else nil
 				if name == nil or name == true or name == false or seen[name :: string] or v.read == nil then
@@ -1023,6 +1072,9 @@ export type function PropKeys(instance: type): type
 					continue
 				end
 				seen[name :: string] = true
+				if isExt and isRestricted(Unreadable, k, className) then
+					continue
+				end
 				table.insert(keys, k)
 			end
 			cur = if isExt then cur:readparent() else nil
@@ -1033,38 +1085,19 @@ export type function PropKeys(instance: type): type
 end
 --- @within Flux
 --- @private
-export type function CheckOnDeps(deps: type): type
-	if deps:is("any") or deps:is("function") then
-		return types.unknown
-	elseif deps:is("union") then
-		for _, part in deps:components() do
-			if CheckOnDeps(part):is("never") then
-				return types.never
-			end
+export type function ListenerMap(instance: type, keys: type)
+	const map = types.newtable()
+	for _, key in (if keys:is("union") then keys:components() else { keys }) do
+		if key:is("singleton") then
+			const value = PropertyType(instance, key)
+			const listener = types.newfunction({ head = { value } }, {})
+			map:setreadproperty(key, types.optional(listener))
 		end
-		return types.unknown
-	elseif deps:is("intersection") then
-		for _, part in deps:components() do
-			if not CheckOnDeps(part):is("never") then
-				return types.unknown
-			end
-		end
-		return types.never
-	elseif deps:is("table") then
-		if deps:readproperty(types.singleton("get")) and deps:readproperty(types.singleton("peek")) then
-			return types.unknown
-		end
-		for _ in deps:properties() do
-			return types.never
-		end
-		const idx = deps:indexer()
-		if idx and idx.index:is("number") then
-			return types.unknown
-		end
-		return types.never
 	end
-	return types.unknown
+	return map
 end
+--- @ignore
+export type Listeners<T> = ListenerMap<T, PropKeys<T>>
 --- @within Flux
 --- @private
 export type function FluxCall1(obj: type): type
@@ -1135,6 +1168,53 @@ export type function FluxCallReturn(obj: type, second: type): type
 		return types.unionof(SignalPayload(obj), arg2)
 	elseif isInstance(obj) then
 		return PropertyType(obj, arg2)
+	end
+	return types.unknown
+end
+
+--- @within Flux
+--- @private
+export type function FluxPlainValue(obj: type): type
+	if obj:is("any") or obj:is("unknown") or obj:is("function") or isInstance(obj) or hasConnect(obj) then
+		return types.never
+	elseif obj:is("union") or obj:is("intersection") then
+		for _, part in obj:components() do
+			if part:is("function") or isInstance(part) or hasConnect(part) or nodeValue(part) ~= nil then
+				return types.never
+			end
+		end
+	elseif nodeValue(obj) ~= nil then
+		return types.never
+	end
+	return types.unknown
+end
+--- @within Flux
+--- @private
+export type function FluxNonPlainValue(obj: type): type
+	if isInstance(obj) then
+		return types.never
+	elseif obj:is("any") or obj:is("unknown") or obj:is("function") or hasConnect(obj) or nodeValue(obj) ~= nil then
+		return types.unknown
+	elseif obj:is("union") or obj:is("intersection") then
+		for _, part in obj:components() do
+			if part:is("function") or hasConnect(part) or nodeValue(part) ~= nil then
+				return types.unknown
+			end
+		end
+	end
+	return types.never
+end
+--- @within Flux
+--- @private
+export type function PlainTable(obj: type): type
+	if obj:is("table") and obj:readproperty(types.singleton("__fluxProp")) ~= nil then
+		return types.never
+	elseif obj:is("union") or obj:is("intersection") then
+		for _, part in obj:components() do
+			if part:is("table") and part:readproperty(types.singleton("__fluxProp")) ~= nil then
+				return types.never
+			end
+		end
 	end
 	return types.unknown
 end

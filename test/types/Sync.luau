@@ -14,8 +14,8 @@ const name = Flux.Sync("Name", "Kohl")
 const theme = Flux.Sync("Theme", "Dark", function(_player: Player, value: unknown)
 	return value == "Dark" or value == "Light"
 end)
-const dynamic: Flux.SyncSignal<unknown> = Flux.Sync("Dynamic")
-const lookup: Flux.SyncSignal<unknown>? = Flux.Sync.get("Dynamic")
+const dynamic: Flux.Node<unknown> = Flux.Sync("Dynamic")
+const lookup: Flux.Node<unknown>? = Flux.Sync.get("Dynamic")
 const volume: Flux.SyncSignal<number> = Flux.Sync("Volume", 5, function(_, value): (boolean?, ...number?)
 	if type(value) ~= "number" or value ~= value then
 		return false
@@ -28,7 +28,7 @@ const s: string = name:get()
 const t: string = theme:peek()
 coins:set(5)
 name:set("Kohl2")
-dynamic("anything")
+assert(dynamic() == nil)
 assert(coins() == 5 and name() == "Kohl2", "synced")
 
 const function forPlayer(player: Player)

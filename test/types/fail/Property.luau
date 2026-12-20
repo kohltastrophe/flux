@@ -7,21 +7,61 @@
 const Flux = require("../../../src")
 
 const box = Instance.new("TextBox")
+const dynProp: string = "Name"
 
+-- Flux.property: strict return types and unknown return for dynamic strings
 const _text: Flux.Node<number> = Flux.property(box, "Text") -- expect-error: Text is a string
 const _size: string = Flux.property(box, "AbsoluteSize"):get() -- expect-error: AbsoluteSize is a Vector2
+const _badDynProp: Flux.Node<number> = Flux.property(box, dynProp) -- expect-error: dynamic string key returns Node<unknown>, not Node<any>
+
+-- Flux.attr: reject invalid scalar inputs
+const _badAttrScalar = Flux.attr(123) -- expect-error: Flux.attr expects (name, value), map, or (instance, name)
+
+-- Flux.tag: return type and invalid scalar / model value checks
 const _tag: string = Flux.tag(box, "Focused"):get() -- expect-error: Flux.tag(inst, name) returns Node<boolean>
-const _badChanged = Flux.changed("Text", Flux.signal("")) -- expect-error: a node is not a listener
-const _badChangedMap = Flux.changed({ Text = Flux.signal("") } :: { [string]: Flux.State<string> }) -- expect-error: a node is not a listener
-const _badChangedTag = Flux.changed.tag("Focused", function(_v: number) end) -- expect-error: tag listener receives boolean
 const _badTagNum = Flux.tag(123) -- expect-error: Flux.tag expects a tag name, spec, or (instance, tag)
-const _badTagMap = Flux.tag({ Active = 123 } :: { [string]: number }) -- expect-error: tag map entry expects boolean/node/model
-const _badTagModel = Flux.tag(Flux.model(Flux.signal(true))) -- expect-error: bare Flux.model is not a tag spec
-const _badRefNum = Flux.ref(Flux.signal(0)) -- expect-error: Flux.ref expects State<Instance?>, not State<number>
+const _badTagModelNum = Flux.tag("Active", Flux.model(Flux.signal(123))) -- expect-error: named tag model expects boolean signal
+
+-- Flux.changed: listener validation
+const _badChanged = Flux.changed("Text", Flux.signal("")) -- expect-error: a node is not a listener
+const _badChangedTag = Flux.changed.tag("Focused", function(_v: number) end) -- expect-error: tag listener receives boolean
+
+-- Flux.ref & opaque Directive
 const _badRefScalar = Flux.ref(123) -- expect-error: Flux.ref expects a callback or state node
+const _wrongCallback: Flux.Listeners<"Frame"> = {
+	Visible = function(_value: string) end, -- expect-error: Visible passes a boolean
+}
+const _wrongStyle: Flux.Props<"Frame"> = {
+	Size = "wrong", -- expect-error: style uses the target class
+}
+const _wrongRef: Flux.State<Frame?> = Flux.signal(nil :: TextBox?) -- expect-error: ref type must match
+const _badRefNumber = Flux.ref(Flux.signal(123)) -- expect-error: a ref stores an Instance
+const _badListener = Flux.changed({ Visible = 5 }) -- expect-error: property listeners are functions
+const _badAttrListener = Flux.changed.attr({ Level = 5 }) -- expect-error: attribute listeners are functions
+const _badTagListener = Flux.changed.tag({ Active = 5 }) -- expect-error: tag listeners are functions
+const _badTagValue = Flux.tag({ Active = 5 }) -- expect-error: named tags take booleans or bindings
+const _forgedDir: Flux.Directive = { __fluxDirective = true } -- expect-error: plain table cannot forge opaque Directive
+
+-- Inline property getter & property value type checking
+const _badInlineGetter = Flux.new("TextLabel")({
+	Text = function()
+		return 123 -- expect-error: inline Text getter must return string, not number
+	end,
+})
+const _badSize = Flux.new("Frame")({ Size = "not a UDim2" }) -- expect-error: Size expects UDim2
+Flux.edit(box)({ BorderMode = Flux.signal(123) }) -- expect-error: Enum.BorderMode signal preserves strict enum type
+
+-- Flux.clean
 const _badCleanNum = Flux.clean({ 123 }) -- expect-error: Flux.clean rejects non-Cleanable array items
 const _badCleanScalar = Flux.clean(123) -- expect-error: Flux.clean rejects non-Cleanable scalars
-Flux.edit(box)({ BorderMode = Flux.signal(123) }) -- expect-error: Enum.BorderMode signal preserves strict enum type
+
+-- Child strictness
+const _plainRec: { foo: number } = { foo = 1 }
+const _badChildTypeRecord: Flux.Child = _plainRec -- expect-error: arbitrary record table is not a Child
+const _badChildTypeArr: Flux.Child = { 123 } -- expect-error: numeric array of numbers is not a Child
+const _badChildTypeModel: Flux.Child = Flux.model(Flux.signal("x")) -- expect-error: Model is not a Child
+
+-- Flux(...) call overloads
 const _badCallText: number = Flux(box, "Text"):get() -- expect-error: Flux(box, "Text") returns Node<string>
 const _badCallArity = Flux(box, "Text", "Text") -- expect-error: Flux(...) rejects 3 arguments
 
