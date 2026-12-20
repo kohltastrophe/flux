@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline integrity, portability, API/type/schema coverage, --!strict luau-lsp, and sert.env runtime suite for flux 0.6.0."""
+"""Offline integrity, portability, API/type/schema coverage, --!strict luau-lsp, and sert.env runtime suite for flux 0.7.0."""
 
 from __future__ import annotations
 
@@ -225,7 +225,7 @@ class FluxSkillIntegrityTests(unittest.TestCase):
         for path in REPO_ROOT.rglob("*"):
             if not path.is_file():
                 continue
-            if any(part in {".git", "__pycache__"} for part in path.parts):
+            if any(part in {".git", "__pycache__"} for part in path.relative_to(REPO_ROOT).parts):
                 continue
             if path.suffix not in {".md", ".py", ".luau", ".yaml", ".yml", ".json", ".txt"}:
                 continue
@@ -239,7 +239,7 @@ class FluxSkillIntegrityTests(unittest.TestCase):
 
     @unittest.skipUnless(
         FLUX_REPO is not None and (FLUX_REPO / "src" / "init.luau").is_file(),
-        "Set FLUX_REPO to a Flux 0.6.0 checkout to verify 100% API/type coverage",
+        "Set FLUX_REPO to a Flux 0.7.0 checkout to verify 100% API/type coverage",
     )
     def test_complete_flux_api_and_type_coverage(self) -> None:
         assert FLUX_REPO is not None
@@ -267,18 +267,18 @@ class FluxSkillIntegrityTests(unittest.TestCase):
         members = re.findall(r"^\t(\w+)\s*=", flux_table_src, flags=re.MULTILINE)
         members.extend(re.findall(r"^function Flux\.(\w+)", flux_table_src, flags=re.MULTILINE))
         sub_members = re.findall(r"^\t\t(\w+)\s*=", flux_table_src, flags=re.MULTILINE)
-        color_members = [
-            "lighten",
-            "saturate",
-            "rotateHue",
-            "grayscale",
-            "mix",
-            "luminance",
-            "contrast",
-            "readable",
-            "Oklab",
-            "sRGB",
-        ]
+        color_src = (FLUX_REPO / "src" / "Color.luau").read_text(encoding="utf-8")
+        color_match = re.search(
+            r"\b(?:local|const)\s+Color\s*=\s*table\.freeze\(\{([\s\S]*?)^\}\)",
+            color_src,
+            flags=re.MULTILINE,
+        )
+        self.assertIsNotNone(color_match, "Could not parse Color export table in src/Color.luau")
+        assert color_match is not None
+        color_body = re.sub(r"--\[\[[\s\S]*?\]\]", "", color_match.group(1))
+        color_members = re.findall(r"^\t(\w+)\s*=", color_body, flags=re.MULTILINE)
+        self.assertIn("ensureContrast", color_members)
+        self.assertGreaterEqual(len(color_members), 11)
         find_members = [
             "Child",
             "ChildClass",
@@ -306,7 +306,7 @@ class FluxSkillIntegrityTests(unittest.TestCase):
         and (FLUX_REPO / "src" / "Layout.luau").is_file()
         and (FLUX_REPO / "src" / "Responsive.luau").is_file()
         and (FLUX_REPO / "src" / "Motion.luau").is_file(),
-        "Set FLUX_REPO to a Flux 0.6.0 checkout to verify config schemas",
+        "Set FLUX_REPO to a Flux 0.7.0 checkout to verify config schemas",
     )
     def test_layout_motion_and_responsive_schemas(self) -> None:
         assert FLUX_REPO is not None
@@ -366,9 +366,9 @@ class FluxSkillIntegrityTests(unittest.TestCase):
         assert FLUX_REPO is not None
         pkg_doc = (REPO_ROOT / "references" / "packages.md").read_text(encoding="utf-8")
 
-        for pkg_name, init_path, table_var, min_exports in (
-            ("FluxPrimitives", FLUX_REPO / "packages" / "primitives" / "src" / "init.luau", "FluxPrimitives", 35),
-            ("FluxInspect", FLUX_REPO / "packages" / "inspect" / "src" / "init.luau", "FluxInspect", 5),
+        for pkg_name, init_path, table_var, min_exports, min_types in (
+            ("FluxPrimitives", FLUX_REPO / "packages" / "primitives" / "src" / "init.luau", "FluxPrimitives", 26, 80),
+            ("FluxInspect", FLUX_REPO / "packages" / "inspect" / "src" / "init.luau", "FluxInspect", 5, 20),
         ):
             src = init_path.read_text(encoding="utf-8")
             m = re.search(rf"\bconst\s+{table_var}\s*=\s*table\.freeze\(\{{([\s\S]*?)^\}}\)", src, flags=re.MULTILINE)
@@ -383,6 +383,18 @@ class FluxSkillIntegrityTests(unittest.TestCase):
                     f"{pkg_name}.{sym} is missing from references/packages.md",
                 )
             self.assertNotIn("Testing", exports, f"{pkg_name}.Testing must remain internal-only")
+
+            exported_types = re.findall(r"^export type (\w+)", src, flags=re.MULTILINE)
+            self.assertGreaterEqual(
+                len(exported_types),
+                min_types,
+                f"Unexpectedly few {pkg_name} exported types: {exported_types}",
+            )
+            for type_name in exported_types:
+                self.assertIsNotNone(
+                    re.search(rf"\b{re.escape(type_name)}\b", pkg_doc),
+                    f"{pkg_name}.{type_name} exported type is missing from references/packages.md",
+                )
 
         # Preserve lockstep install snippets tracked by root sert.toml [release].versions
         for pat in (
@@ -426,7 +438,7 @@ local function Toggle(props: ToggleProps): TextButton
 	return Flux.new "TextButton" {
 		{
 			Name = "Toggle",
-			__TAG = { Checked = source },
+			Flux.tag("Checked", source),
 			Flux.corner(own.radius),
 			Activated = function()
 				if backing then
@@ -460,7 +472,7 @@ local function runSuite(): boolean
 	end, targetGui)
 
 	local okMount = mountedRoot ~= nil and (mountedRoot :: Frame).Parent == targetGui
-	modalSignal(true)
+	modalSignal:set(true)
 	Flux.flush()
 	local okPortal = overlayGui:FindFirstChild("ModalBox") ~= nil
 	unmount()
@@ -470,7 +482,7 @@ local function runSuite(): boolean
 	local _, ok = Flux.scope(function(scope: Flux.Scope)
 		local compatCheck: Flux.Datatypes = Flux.Compat
 		assert(compatCheck.typeof(1) == "number")
-		local hereFn: Flux.Here = Flux.here()
+		local hereFn = Flux.here()
 		local hereRan = 0
 		hereFn(function()
 			hereRan += 1
@@ -479,20 +491,20 @@ local function runSuite(): boolean
 
 		local slot: Flux.ClockSlot = Flux.Clock.slot()
 		local slotRan = 0
-		slot.defer(function()
+		slot:defer(function()
 			slotRan += 1
 		end)
-		slot.defer(function()
+		slot:defer(function()
 			slotRan += 10
 		end)
 		Flux.Clock.drain()
-		assert(slotRan == 10 and not slot.active())
-		slot.delay(0.5, function()
+		assert(slotRan == 10 and not slot:active())
+		slot:delay(0.5, function()
 			slotRan += 100
 		end)
-		assert(slot.active())
+		assert(slot:active())
 		slot:Destroy()
-		assert(not slot.active())
+		assert(not slot:active())
 
 		-- 0-return Flux.scope overload + Flux.Flags + Flux.splitOwn + Flux.Sync.get + Flux.collection
 		local zeroScope: Flux.Scope = Flux.scope(function() end)
@@ -520,7 +532,7 @@ local function runSuite(): boolean
 			return (prev or 0) + count()
 		end)
 		assert(runningSum() == 3)
-		count(2)
+		count:set(2)
 		assert(runningSum() == 5)
 
 		local bonus = Flux.signal(3)
@@ -534,7 +546,7 @@ local function runSuite(): boolean
 		end)
 		Flux.flush()
 		assert(arrayOnSum == 0 and listenedVal == 0)
-		count(5)
+		count:set(5)
 		Flux.flush()
 		assert(arrayOnSum == 8 and listenedVal == 5)
 		unlisten()
@@ -548,11 +560,12 @@ local function runSuite(): boolean
 		synced:update(function(n: number): number
 			return n + 5
 		end)
-		assert(synced() == 15 and Flux.Sync.ready() == true and Flux.Sync.get("RoundScore") == synced)
+		local view: Flux.Node<unknown>? = Flux.Sync.get("RoundScore")
+		assert(synced() == 15 and Flux.Sync.ready() == true and view and view() == synced())
 		Flux.Sync.flush()
 
 		local nullable = Flux.signal("hello" :: string?)
-		assert(nullable(nil) == "hello")
+		assert(nullable() == "hello")
 		nullable:set(nil)
 		assert(nullable() == nil)
 
@@ -575,7 +588,7 @@ local function runSuite(): boolean
 		end)
 		Flux.flush()
 		assert(asyncRes.loading() == false and asyncRes.state() == "unresolved")
-		userId(42)
+		userId:set(42)
 		Flux.flush()
 		assert(asyncRes.data() == "42:false" and asyncRes.state() == "ready")
 		asyncRes:refetch(true)
@@ -610,18 +623,18 @@ local function runSuite(): boolean
 		local toggleBtn = Toggle({
 			checked = Flux.model(checked),
 			Text = "Mute",
-			__REF = btnRef,
+			Flux.ref(btnRef),
 		})
 		assert(btnRef() == toggleBtn)
 		assert(toggleBtn:HasTag("Checked") == false)
-		checked(true)
+		checked:set(true)
 		Flux.flush()
 		assert(toggleBtn:HasTag("Checked") == true)
 
 		local activatedCount = Flux.fromSignal(toggleBtn.Activated, 0)
 		local mergedProps = Flux.merge({ BackgroundTransparency = 0.5, LayoutOrder = 2 }, { LayoutOrder = 0 })
 		local card = Flux.new "Frame" {
-			__ATTR = { Role = "Card" },
+			Flux.attr("Role", "Card"),
 			LayoutOrder = mergedProps.LayoutOrder,
 			BackgroundTransparency = mergedProps.BackgroundTransparency,
 			Flux.new "TextLabel" { Name = "Title", Text = "Old" },
@@ -633,17 +646,15 @@ local function runSuite(): boolean
 		Flux.edit(card)({
 			Flux.Find.Child "Title" {
 				Text = "NewTitle",
-				__EVENT = {
-					Text = function(nextText: string)
-						textLog = nextText
-					end,
-				},
+				Flux.changed("Text", function(nextText: string)
+					textLog = nextText
+				end),
 			},
 		})
 		local titleLabel = card:FindFirstChild("Title") :: TextLabel
 		titleLabel.Text = "FinalTitle"
 		local titleProp = Flux.property(titleLabel, "Text")
-		local roleAttr = Flux.property(card, "$Role")
+		local roleAttr = Flux.attr(card, "Role")
 		assert(titleProp() == "FinalTitle" and textLog == "FinalTitle" and roleAttr() == "Card")
 
 		-- 3. Control Flow & Lists (forKey + fallback, forValue, forIndex, selector, show, switch, presence)
@@ -654,7 +665,7 @@ local function runSuite(): boolean
 		local keyedRows = Flux.signal({ { id = "x", price = 1, qty = 1 } } :: { ItemRecord })
 		local keyedView: Flux.Node<{ TextLabel }> = Flux.forKey(keyedRows, function(r: ItemRecord)
 			return r.id
-		end, function(index, item: Flux.Node<ItemRecord>)
+		end, function(index, item: () -> ItemRecord)
 			return Flux.new "TextLabel" {
 				LayoutOrder = index,
 				Text = function()
@@ -665,14 +676,14 @@ local function runSuite(): boolean
 			return Flux.new "TextLabel" { Name = "EmptyState", Text = "Empty" }
 		end)
 		assert(#keyedView() == 1)
-		keyedRows({})
+		keyedRows:set({})
 		assert(#keyedView() == 1 and keyedView()[1].Name == "EmptyState")
 
 		local rows: Flux.Node<{ TextButton }> = Flux.forValue(store.items, function(index, item)
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
 				Text = item.id,
-				__TAG = { Flux.pick(function() return isSelected(item.id) end, "Selected") },
+				Flux.tag("Selected", function() return isSelected(item.id) end),
 			}
 		end)
 		local tags = Flux.signal({ "x", "x" })
@@ -704,7 +715,7 @@ local function runSuite(): boolean
 			end)
 			return Flux.new "Frame" {
 				Name = function() return `Drawer_{current()}` end,
-				__TAG = { Flux.pick(exiting, "Exiting") },
+				Flux.tag("Exiting", exiting),
 			}
 		end)
 		local taggedItems = Flux.collection(".TaggedItem")
@@ -715,7 +726,7 @@ local function runSuite(): boolean
 		-- 4. Motion (Spring + Tween + TweenConfig + :snap), Color, Layout (incl. scale & flex), Interact, Responsive
 		Flux.Clock.manual(true)
 		local sp = Flux.spring(0, 4, 1)
-		sp(100)
+		sp:set(100)
 		sp:impulse(10)
 		Flux.Clock.step(0.1)
 		assert(sp() > 0)
@@ -768,7 +779,7 @@ local function runSuite(): boolean
 			breakpoints = { phone = 600, tablet = 1024 },
 		})
 		assert(sc() > 0 and bp() == "phone")
-		customVp(Vector2.new(1280, 720))
+		customVp:set(Vector2.new(1280, 720))
 		assert(bp() == "desktop")
 
 		scope:Destroy()
@@ -819,7 +830,7 @@ return {
                 cwd=tmp_dir,
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=60,
                 check=False,
             )
             lsp_lines = [
@@ -887,7 +898,7 @@ const function runSuite(): boolean
 		detachDrag()
 		drag:Destroy()
 
-		const roving = FluxPrimitives.RovingFocus.new(host, {
+		const roving = FluxPrimitives.Focus.roving(host, {
 			items = function(): { GuiObject }
 				return { btn }
 			end,
@@ -966,7 +977,7 @@ return {
                 cwd=tmp_dir,
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=60,
                 check=False,
             )
             lsp_lines = [
@@ -1035,6 +1046,94 @@ return { el, hovered, legacyCtx, legacyEff, wrapped, inlineClear }
         self.assertIn("SyncSignal", messages)
         self.assertEqual(sum(1 for f in findings if f.code == "F007"), 2)
 
+    def test_explicit_node_writes_and_read_only_sync_lookups(self) -> None:
+        source = """
+local count = Flux.signal(0)
+local spring = Flux.spring(0)
+local tween = Flux.tween(0)
+local name = Flux.Sync("Name", "")
+local lookup = Flux.Sync("Name")
+local maybe = Flux.Sync.get("Name")
+local value = count(count() + 1)
+spring(1, true)
+tween(nil)
+name("test")
+lookup:set(1)
+if maybe then maybe:update() end
+Flux.Sync("Name"):set("test")
+Flux.Sync.get("Name"):update()
+name:of(player)("value")
+name:of(player):set("ok")
+Flux.Sync("Name", ""):set("ok")
+local _ = count( -- comment
+)
+count:set(2)
+name:set("ok")
+local _read, callback = Flux.createSignal(0)
+callback(3)
+local matches = Flux.selector(count)
+matches(1)
+local function shadow(count)
+    count(1)
+end
+type Removed = Flux.SyncNamespace
+type OldNode = FluxPrimitives.Node<number>
+local _oldGet = Flux.getter(count)
+local _oldSet = Flux.setter(count)
+"""
+        findings = audit_flux.audit_source("writes.luau", source)
+        self.assertEqual([f.line for f in findings if f.code == "F007"], list(range(8, 17)))
+        self.assertEqual(sum(f.code == "F002" for f in findings), 4)
+
+    def test_receiver_ownership_and_derivation_boundaries(self) -> None:
+        source = """const count = Flux.signal(0)
+count.update(function(n) return n + 1 end)
+count.set(3)
+Flux.createEffect(function() count:set(1) end)
+const subtotal = Flux.createMemo(function()
+    count:set(2)
+    return count()
+end)
+const other = Flux.computed(function()
+    count:update()
+    return function() count:set(0) end
+end)
+Flux.scope(function()
+    Flux.createEffect(function() count:set(3) end)
+end)
+count.update(count)
+count.set(count, 2)
+local function unrelated(count)
+    count.update(function() end)
+    return Flux.computed(function() count:set(1) end)
+end
+local function increment(n) return n + 1 end
+count.update(increment)
+count:update(increment)
+count.set(table.unpack(args))
+local transform = function(n) return n end
+count.update(transform)
+"""
+        findings = audit_flux.audit_source("ownership.luau", source)
+        self.assertEqual(
+            sorted((f.line, f.code) for f in findings),
+            [(2, "F007"), (3, "F007"), (4, "F027"), (6, "F026"), (10, "F026"), (23, "F007"), (27, "F007")],
+        )
+
+    def test_derivation_writes_through_closures(self) -> None:
+        source = """const value = Flux.signal(0)
+const read, write = Flux.createSignal(0)
+const derived = Flux.createMemo(function()
+    write(read() + 1)
+    return value()
+end)
+const getOnly, other = Flux.createSignal(1), print
+Flux.computed(function() other(getOnly()) end)
+value.set(1, 2)
+"""
+        findings = audit_flux.audit_source("closures.luau", source)
+        self.assertEqual(sorted((f.line, f.code) for f in findings), [(4, "F026"), (9, "F007")])
+
     def test_no_false_positives_on_clean_strict_or_comments(self) -> None:
         clean_code = """\
 --!strict
@@ -1051,27 +1150,25 @@ local budget = { consume = function(_self, n: number) return n end }
 local _used = budget:consume(5)
 local fastGet, fastSet = Flux.createSignal(0)
 local fastMemo = Flux.createMemo(function() return fastGet() * 2 end)
-Flux.createEffect(function() local _ = fastMemo() end)
-local getCount = Flux.getter(count)
-local setCount = Flux.setter(count)
-setCount(getCount())
+local root = Flux.scope(function()
+    Flux.createEffect(function() local _ = fastMemo() end)
+end)
+root:Destroy()
 local nullable = Flux.signal("ok" :: string?)
-assert(nullable(nil) == "ok")
+assert(nullable() == "ok")
 nullable:set(nil)
 local store = Flux.store({ items = { { id = 1, name = "A" } } })
 Flux.Store.insert(store.items, { id = 2, name = "B" })
 local coins = Flux.Sync("Coins", 0)
 coins:set(5)
-Flux.setter(coins)(6)
 local rows = Flux.forKey(store.items, function(r) return r.id end, function(idx, item)
 \treturn Flux.new "TextLabel" {
 \t\tName = `Task_{item().id}`,
 \t\tTitle = `Hello {user.name}`,
 \t\tLayoutOrder = idx,
-\t\t__ATTR = { Role = "Row", _PrivAttr = true },
-\t\t__TAG = { Active = function() return count() > 0 end },
-\t\t_Text = function() end,
-\t\t__EVENT = { Text = function() end },
+\t\tFlux.attr({ Role = "Row", _PrivAttr = true }),
+\t\tFlux.tag("Active", function() return count() > 0 end),
+\t\tFlux.changed("Text", function() end),
 \t\tText = function() return `Coins: {coins()}` end,
 \t}
 end)
@@ -1105,13 +1202,12 @@ return { el }
 const Flux = require(ReplicatedStorage.Flux)
 const _ATTR = "shadow"
 const _attr_Role = "shadow"
-const count = Flux.signal(0)
+const count = Flux.signal(0 :: number?)
 count:set(nil)
 const store = Flux.store({ items = { "a" } })
 Flux.Store.insert(store.items, "b")
 const coins = Flux.Sync("Coins", 0)
 coins:set(5)
-Flux.setter(coins)(6)
 return { _ATTR, _attr_Role, count, store, coins }
 """
         self.assertEqual(audit_flux.audit_source("clean_const.luau", clean_const), [])
@@ -1287,7 +1383,7 @@ CoreGui.hide({ resetButton = resetButtonFlag })
             self.assertEqual(payload["errors"], 1)
             self.assertEqual(payload["findings"][0]["code"], "F001")
 
-            # --list-rules --json lists all diagnostic rules F001..F025
+            # --list-rules --json lists every diagnostic rule.
             rules_proc = subprocess.run(
                 [sys.executable, str(REPO_ROOT / "scripts" / "audit_flux.py"), "--list-rules", "--json"],
                 capture_output=True,
@@ -1297,7 +1393,7 @@ CoreGui.hide({ resetButton = resetButtonFlag })
             self.assertEqual(rules_proc.returncode, 0)
             rules_payload = json.loads(rules_proc.stdout)
             rule_codes = [r["code"] for r in rules_payload]
-            self.assertEqual(rule_codes, [f"F{n:03d}" for n in range(1, 26)])
+            self.assertEqual(rule_codes, [f"F{n:03d}" for n in range(1, 28)])
 
             # Missing path returns exit code 2 with stderr error
             miss_proc = subprocess.run(
@@ -1356,7 +1452,7 @@ const function outer()
 	const function inner()
 		table.insert(state.items, 2)
 		sig(nil)
-		slot:cancel()
+		slot.cancel()
 	end
 	return inner
 end
@@ -1384,8 +1480,8 @@ const _t9 = Secondary.on(btn, function() end)
 const _t10 = Popper.place({})
 
 const slot = Flux.Clock.slot()
-slot:delay(0.1, function() end)
-slot:cancel()
+slot.delay(0.1, function() end)
+slot.cancel()
 slot:destroy()
 
 const s1 = Flux.signal(1)
@@ -1443,10 +1539,10 @@ const FluxInspect = require(ReplicatedStorage.FluxInspect)
 
 const _grp: FluxPrimitives.OverlayGroup = FluxPrimitives.Overlay.group()
 const slot = Flux.Clock.slot()
-slot.delay(0.1, function() end)
-slot.defer(function() end)
-slot.cancel()
-const _act = slot.active()
+slot:delay(0.1, function() end)
+slot:defer(function() end)
+slot:cancel()
+const _act = slot:active()
 slot:Destroy()
 
 const s1 = Flux.signal(1)
@@ -1499,7 +1595,7 @@ return { _grp, _act, _rawDictOn, unmount, v1, v2, _empty, _plainEmpty, _okSearch
         self.assertEqual(
             audit_flux.audit_source("clean_f011_f017.luau", clean_src),
             [],
-            "Clean companion/Flux 0.6.0 usage must not emit F002 or F011-F017",
+            "Clean companion/Flux 0.7.0 usage must not emit F002 or F011-F017",
         )
 
     def test_f003_and_f008_after_nested_if_expr_and_keyword_members(self) -> None:
@@ -1548,7 +1644,7 @@ const Flux = require(ReplicatedStorage.Flux)
 
 const count = Flux.signal(0)
 const label = Flux.signal("hi")
-const getCount = Flux.getter(count)
+const getCount = Flux.createMemo(function() return count() end)
 const unannotated = Flux.signal(nil)
 const store = Flux.store({ items = { "a", "b" } })
 const selectedId = Flux.signal(1 :: number?)
@@ -1571,7 +1667,7 @@ const function BadCard(props: any)
 	return Flux.new "TextLabel" {
 		Text = function() return label() end,
 		Name = function() return count:get() end,
-		__TAG = { Flux.pick(function() return count() > 0 end, "Active") },
+		Flux.tag(Flux.pick(function() return count() > 0 end, "Active")),
 		OWN,
 	}
 end
@@ -1589,7 +1685,7 @@ end)
 const badList = Flux.forKey(rows, function(r) return r.id end, function(idx, row)
 	return Flux.new "TextButton" {
 		LayoutOrder = idx,
-		__TAG = { Selected = function() return selectedId() == row:peek().id end },
+		Flux.tag("Selected", function() return selectedId() == row:peek().id end),
 	}
 end)
 
@@ -1628,11 +1724,11 @@ const function GoodCard(props: any)
 	return Flux.new "TextLabel" {
 		Text = label,
 		Name = function() return `{count()}` end,
-		__TAG = {
+		Flux.tag({
 			Active = function() return count() > 0 end,
 			Flux.pick(nullableUser, "HasUser"),
 			Flux.pick(function() return count() > 0 end, "Pos", "Zero"),
-		},
+		}),
 		OWN,
 	}
 end
@@ -1651,7 +1747,7 @@ const goodList = Flux.forKey(rows, function(r) return r.id end, function(idx, ro
 	return Flux.new "TextButton" {
 		LayoutOrder = idx,
 		Visible = ok,
-		__TAG = { Selected = function() return isSelected(id) end },
+		Flux.tag("Selected", function() return isSelected(id) end),
 	}
 end)
 
@@ -1686,7 +1782,7 @@ const card = Flux.new "TextButton" {
 	{
 		_attr_Role = "btn",
 		Text = function() return label() end,
-		__TAG = { Flux.pick(function() return num() > 0 end, "Active") },
+		Flux.tag(Flux.pick(function() return num() > 0 end, "Active")),
 	} :: Flux.Props<"TextButton">,
 }
 
@@ -1740,7 +1836,7 @@ const list = Flux.forKey(rows, function(r) return r.id end, function(_idx, row)
 				selectedId:set(nil)
 			end
 		end,
-		__TAG = { Flux.pick(function() return (not disabled()) and user() end, "Ready") },
+		Flux.tag(Flux.pick(function() return (not disabled()) and user() end, "Ready")),
 	}
 end)
 
@@ -1751,6 +1847,722 @@ return list
             [],
             "Non-Sync :validate, literal comparisons/event handlers in forKey, and truthy non-bool Flux.pick must stay clean",
         )
+
+    def test_f002_type_only_exports_and_f003_error_severity_regressions(self) -> None:
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
+
+type MyDraft = FluxPrimitives.Draft
+type MyScope = FluxPrimitives.FocusScope
+type MyWithin = FluxPrimitives.FocusWithin
+type MyRoving = FluxPrimitives.RovingFocus
+
+const function acceptHandles(
+	_a: FluxPrimitives.Draft,
+	_b: FluxPrimitives.FocusScope,
+	_c: FluxPrimitives.FocusWithin,
+	_d: FluxPrimitives.RovingFocus
+)
+end
+
+const privateTable = {
+	_Text = function(_t: string) end,
+	_Score = 10,
+}
+
+const btn = Flux.new "TextButton" {
+	Text = "OK",
+	Flux.attr({ _PrivAttr = true }),
+	Flux.changed("Text", function(_t) end),
+}
+const textNode = Flux.property(btn, "Text")
+const callTextNode = Flux(btn, "Text")
+
+return { acceptHandles, privateTable, textNode, callTextNode }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_f002_f003.luau", clean_src),
+            [],
+            "Type-only FluxPrimitives exports, private tables, and plain Flux.property/Flux() must stay clean",
+        )
+
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
+
+const badScope = FluxPrimitives.FocusScope.new(frame, {})
+const badDraft = FluxPrimitives.Draft.new(val)
+
+const label = Flux.new "TextLabel" {
+	_Text = function(_t) end,
+}
+const edited = Flux.edit(label) {
+	_Visible = function(_v) end,
+}
+const a1 = Flux.property(btn, "$Score")
+const a2 = Flux.property(btn, "#Active")
+const a3 = Flux(btn, "_attr_Score")
+const a4 = Flux(btn, "_tag_Active")
+
+return { badScope, badDraft, label, edited, a1, a2, a3, a4 }
+"""
+        findings = audit_flux.audit_source("bad_f002_f003.luau", bad_src)
+        f002 = [f for f in findings if f.code == "F002"]
+        f003 = [f for f in findings if f.code == "F003"]
+        self.assertEqual(len(f002), 2, f"Expected 2 F002 runtime-access findings, got: {findings}")
+        self.assertTrue(all(f.severity == "error" for f in f002), f"F002 must be error severity: {f002}")
+        self.assertEqual(len(f003), 6, f"Expected 6 F003 findings (_Text, _Visible, 4 prefixed calls), got: {findings}")
+        self.assertTrue(all(f.severity == "error" for f in f003), f"F003 must be error severity: {f003}")
+        hints = "\n".join(f.hint for f in f003)
+        self.assertIn('Flux.changed("Text", fn)', hints)
+        self.assertIn('Flux.changed("Visible", fn)', hints)
+        self.assertIn('Flux.attr(inst, "Score")', hints)
+        self.assertIn('Flux.tag(inst, "Active")', hints)
+
+    def test_bracketed_string_literal_keys_f001_and_f003(self) -> None:
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+
+const plainTable = {
+	["__ATTR"] = { Score = 1 },
+	['_TAG'] = { "Enemy" },
+	["_attr_Score"] = 1,
+	['__attr_Score'] = function(_v) end,
+	["_tag_Active"] = true,
+	['__tag_Active'] = function(_v) end,
+	["_Visible"] = function(_v) end,
+}
+
+const frame = Flux.new "Frame" {
+	["Name"] = "Card",
+	['ZIndex'] = 2,
+	Flux.attr({ ["_Visible"] = true, ["__ATTR"] = 1 }),
+}
+
+const edited = Flux.edit(frame) {
+	["Name"] = "Updated",
+	['LayoutOrder'] = 3,
+}
+
+return { plainTable, frame, edited }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_bracket_keys.luau", clean_src),
+            [],
+            "Regular tables outside Flux.new/edit and valid non-legacy bracket keys must stay clean",
+        )
+
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const refSig = Flux.signal(nil :: Frame?)
+const noop = function(_v: any) end
+
+const frame = Flux.new "Frame" {
+	["__ATTR"] = { Score = 1 },
+	['_TAG'] = { "Enemy" },
+	["__EVENT"] = { Visible = noop },
+	['_REF'] = refSig,
+	["__CLEAN"] = { noop },
+	["_attr_Score"] = 1,
+	['__attr_Score'] = noop,
+	["_tag_Active"] = true,
+	['__tag_Active'] = noop,
+	["_Visible"] = noop,
+}
+
+const edited = Flux.edit(frame) {
+	['__ATTR'] = { Score = 2 },
+	["__TAG"] = { "Boss" },
+	['_attr_Health'] = 100,
+	["__tag_Boss"] = noop,
+	['_Visible'] = noop,
+}
+
+return { frame, edited }
+"""
+        findings = audit_flux.audit_source("bad_bracket_keys.luau", bad_src)
+        f001 = [f for f in findings if f.code == "F001"]
+        f003 = [f for f in findings if f.code == "F003"]
+        self.assertEqual(len(f001), 7, f"Expected 7 bracketed F001 findings, got: {findings}")
+        self.assertTrue(all(f.severity == "error" for f in f001), f"F001 must be error severity: {f001}")
+        self.assertEqual(len(f003), 8, f"Expected 8 bracketed F003 findings, got: {findings}")
+        self.assertTrue(all(f.severity == "error" for f in f003), f"F003 must be error severity: {f003}")
+        hints = "\n".join(f.hint for f in f003)
+        self.assertIn("Flux.attr(name, val)", hints)
+        self.assertIn("Flux.changed.attr(name, fn)", hints)
+        self.assertIn("Flux.tag(name, cond)", hints)
+        self.assertIn("Flux.changed.tag(tag, fn)", hints)
+        self.assertIn('Flux.changed("Visible", fn)', hints)
+
+    def test_f007_terse_signals_readonly_nodes_and_typed_fields(self) -> None:
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+
+const terse = Flux(0)
+const _r0 = terse()
+terse:set(1)
+terse:update(function(n: number) return n + 1 end)
+
+const c1 = Flux(function() return terse() * 2 end)
+const c2 = Flux.computed(function() return terse() + 1 end)
+const p1 = Flux.property(frame, "Name")
+const fs = Flux.fromSignal(btn.Activated, 0)
+const sf = Flux.safe(function() return terse() end, 0)
+const pk = Flux.pick(cond, "a", "b")
+const fb = Flux.fallback(opt, 0)
+const cl = Flux.collection("Enemy")
+const sel = Flux.selector(terse)
+const _reads = { c1(), c2(), p1(), fs(), sf(), pk(), fb(), cl(), sel(1) }
+
+const OWN = Flux.own({
+	count = Flux.prop() :: Flux.Signal<number>,
+	label = Flux.prop() :: Flux.Node<string>,
+	title = Flux.prop() :: Flux.Reactive<string>,
+})
+export type CounterProps = Flux.Props<"TextButton", typeof(OWN)>
+
+const function InlineCounter(props: { count: Flux.State<number>, label: Flux.Node<string> })
+	props.count:set(props.count() + 1)
+	return props.label()
+end
+
+const function SplitCounter(props: CounterProps)
+	const own, _rest = Flux.splitOwn(props, OWN)
+	own.count:set(own.count() + 1)
+	return own.label()
+end
+
+const function Shadowed()
+	const own = { count = function(n: number) return n end }
+	return own.count(42)
+end
+
+return { _r0, _reads, InlineCounter, SplitCounter, Shadowed }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_f007_extended.luau", clean_src),
+            [],
+            "Zero-arg reads, colon writes, Flux.selector(key), and shadowed tables must stay clean",
+        )
+
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+
+const terse = Flux(0)
+terse(1)
+terse.set(2)
+
+const fnNode = Flux(function() return terse() end)
+const propCall = Flux(frame, "Visible")
+const comp = Flux.computed(function() return terse() end)
+const prop = Flux.property(frame, "Name")
+const fromSig = Flux.fromSignal(btn.Activated)
+const safeNode = Flux.safe(function() return 1 end, 0)
+const pickNode = Flux.pick(cond, 1, 2)
+const fbNode = Flux.fallback(opt, 0)
+const collNode = Flux.collection("Enemy")
+
+fnNode(1)
+propCall(true)
+comp(2)
+prop("x")
+fromSig(1)
+safeNode(3)
+pickNode(4)
+fbNode(5)
+collNode({})
+
+const OWN = Flux.own({
+	count = Flux.prop() :: Flux.Signal<number>,
+	label = Flux.prop() :: Flux.Node<string>,
+})
+export type CounterProps = Flux.Props<"TextButton", typeof(OWN)>
+
+const function InlineCounter(props: { count: Flux.State<number>, label: Flux.Node<string> })
+	props.count(props.count() + 1)
+	props.label("nope")
+end
+
+const function SplitCounter(props: CounterProps)
+	const own, _rest = Flux.splitOwn(props, OWN)
+	own.count(5)
+	own.label("nope")
+	props.count(6)
+end
+
+const function DirectParam(count: Flux.State<number>)
+	count(count() + 1)
+end
+
+return { InlineCounter, SplitCounter, DirectParam }
+"""
+        findings = audit_flux.audit_source("bad_f007_extended.luau", bad_src)
+        f007 = [f for f in findings if f.code == "F007"]
+        self.assertEqual(
+            len(f007),
+            17,
+            f"Expected 17 F007 findings (2 terse + 9 read-only nodes + 2 inline props + 3 own/Props + 1 direct param), got: {findings}",
+        )
+        self.assertTrue(all(f.severity == "error" for f in f007), f"F007 must be error severity: {f007}")
+
+    def test_hoisted_and_reused_flux_constructors(self) -> None:
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const count = Flux.signal(0)
+const makeLabel = Flux.new "TextLabel"
+const patch = Flux.edit(box)
+const built = Flux.new "Frame" { Name = "Ok" }
+makeLabel {
+	Text = function() return `Count: {count()}` end,
+	Flux.attr("Role", "Title"),
+}
+patch({ Visible = true })
+return { built }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_hoisted.luau", clean_src),
+            [],
+            "Clean hoisted/reused constructors must produce zero findings",
+        )
+
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const count = Flux.signal(0)
+const makeLabel = Flux.new "TextLabel"
+const patch = Flux.edit(box)
+const new = Flux.new
+const makeBtn = new "TextButton"
+
+makeLabel {
+	__ATTR = { Role = "Title" },
+	Text = `Count: {count}`,
+	Visible = function() return count() end,
+}
+patch {
+	_Text = onText,
+}
+patch({
+	__REF = ref,
+	Text = `Patch: {count}`,
+})
+makeBtn {
+	__CLEAN = conn,
+}
+"""
+        findings = audit_flux.audit_source("bad_hoisted.luau", bad_src)
+        codes = sorted((f.line, f.code) for f in findings)
+        self.assertEqual(
+            codes,
+            [
+                (10, "F001"),
+                (11, "F008"),
+                (12, "F019"),
+                (15, "F003"),
+                (18, "F001"),
+                (19, "F008"),
+                (22, "F001"),
+            ],
+            f"Expected table-body rules to fire on hoisted/reused constructors, got: {findings}",
+        )
+
+    def test_attr_tag_readers_and_sync_of_tracking(self) -> None:
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const health = Flux.attr(inst, "Health")
+const active = Flux.tag(inst, "Active")
+const attrDir = Flux.attr("Health", 100)
+const tagDir = Flux.tag("Active", active)
+const coins = Flux.Sync("Coins", 0)
+const playerCoins = coins:of(player)
+const inlineCoins = Flux.Sync("XP", 0):of(player)
+
+const _a = health() == 100
+const _b = active() == true
+playerCoins:set(10)
+playerCoins:Destroy()
+inlineCoins:set(20)
+inlineCoins:Destroy()
+return { attrDir, tagDir, _a, _b }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_readers_sync_of.luau", clean_src),
+            [],
+            "Clean 2-arg attr/tag readers, directives, and :of(player) sub-signals must stay clean",
+        )
+
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const health = Flux.attr(inst, "Health")
+const active = Flux.tag(inst, "Active")
+const coins = Flux.Sync("Coins", 0)
+const playerCoins = coins:of(player)
+const inlineCoins = Flux.Sync("XP", 0):of(player)
+const view = Flux.Sync("Coins")
+const viewPlayer = view:of(player)
+
+const _c1 = health == 100
+const _c2 = active == true
+health:set(50)
+active(false)
+playerCoins(5)
+inlineCoins(6)
+const _c3 = playerCoins == 5
+viewPlayer:set(1)
+const _ui = Flux.new "TextLabel" {
+	Text = `HP {health} / Coins {playerCoins}`,
+}
+const _derived = Flux(function()
+	playerCoins:set(9)
+	return inlineCoins()
+end)
+return { _c1, _c2, _c3, _ui, _derived }
+"""
+        findings = audit_flux.audit_source("bad_readers_sync_of.luau", bad_src)
+        codes = sorted((f.line, f.code) for f in findings)
+        self.assertEqual(
+            codes,
+            [
+                (9, "F007"),
+                (11, "F020"),
+                (12, "F020"),
+                (13, "F007"),
+                (14, "F007"),
+                (15, "F007"),
+                (16, "F007"),
+                (17, "F020"),
+                (18, "F007"),
+                (20, "F008"),
+                (23, "F026"),
+            ],
+            f"Expected F007/F008/F020/F026 on attr/tag readers and :of(player), got: {findings}",
+        )
+
+    def test_terse_flux_computed_derivation_checks(self) -> None:
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const count = Flux(0)
+const name = Flux(inst, "Name")
+const fnFactory = Flux(function()
+	return function()
+		count:set(1)
+	end
+end)
+return { count, name, fnFactory }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_terse_computed.luau", clean_src),
+            [],
+            "Clean Flux(value), Flux(inst, prop), and nested callbacks in Flux(fn) must stay clean",
+        )
+
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const count = Flux(0)
+const derived = Flux(function()
+	count:set(1)
+	task.wait(0.1)
+	return tree.searchAsync("Part")
+end)
+const onDerived = Flux(Flux.on(count, function()
+	count:set(2)
+	return 0
+end))
+return { derived, onDerived }
+"""
+        findings = audit_flux.audit_source("bad_terse_computed.luau", bad_src)
+        codes = sorted((f.line, f.code) for f in findings)
+        self.assertEqual(
+            codes,
+            [(5, "F026"), (6, "F022"), (7, "F017"), (10, "F026")],
+            f"Expected F026/F022/F017 on Flux(function() ... end), got: {findings}",
+        )
+
+    def test_f002_breaking_070_primitives_types(self) -> None:
+        clean_src = """\
+--!strict
+const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
+const Pointer = FluxPrimitives.Pointer
+export type Axis = FluxPrimitives.PointerAxis
+export type Axis2 = Pointer.Axis
+export type Opts = FluxPrimitives.HotkeyOptions
+export type Lv = FluxPrimitives.ListValue<string>
+export type Lo = FluxPrimitives.ListOptions<string>
+return {}
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_primitives_types.luau", clean_src),
+            [],
+            "0.7.0 FluxPrimitives replacement types must stay clean",
+        )
+
+        bad_src = """\
+--!strict
+export type A = FluxPrimitives.DragAxis
+export type B = FluxPrimitives.HotkeysOptions
+export type C = FluxPrimitives.LayerDisplayOverride
+export type D = FluxPrimitives.ValueListValue<string>
+export type E = FluxPrimitives.ValueListOptions<string>
+export type F = Drag.Axis
+export type G = FluxPrimitives.Drag.Axis
+"""
+        findings = audit_flux.audit_source("bad_primitives_types.luau", bad_src)
+        codes = sorted((f.line, f.code) for f in findings)
+        self.assertEqual(
+            codes,
+            [(2, "F002"), (3, "F002"), (4, "F002"), (5, "F002"), (6, "F002"), (7, "F002"), (8, "F002")],
+            f"Expected F002 on all 0.7.0 breaking FluxPrimitives types, got: {findings}",
+        )
+
+    def test_070_audit_rules_updates(self) -> None:
+        # 1. Restored Flux.Here & Flux.Otherwise, colon ClockSlot, F023 exemptions, Spring/Tween, scope/async :Destroy()
+        clean_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
+
+export type Runner = Flux.Here
+export type FallbackKey = Flux.Otherwise
+export type FollowOpts = FluxPrimitives.PointerFollowOptions
+
+const slot = Flux.Clock.slot()
+slot:defer(function() end)
+slot:delay(0.1, function() end)
+slot:cancel()
+const _a = slot:active()
+slot:Destroy()
+
+const scope, _val = Flux.scope(function()
+	return 1
+end)
+scope:Destroy()
+const res = Flux.async(Flux.signal(1), function(n) return n end)
+res:Destroy()
+
+const function anim(sp: Flux.Spring<number>, tw: Flux.Tween<number>)
+	sp:set(1)
+	tw:set(2)
+	return sp() + tw()
+end
+
+const selectedId = Flux.signal(1 :: number?)
+const rows = Flux.signal({ { id = 1 } })
+const list = Flux.forKey(rows, function(r) return r.id end, function(_idx, row)
+	const id = row:peek().id
+	const _un = Flux.listen(selectedId, function()
+		if selectedId() == id then print("hit") end
+	end)
+	return Flux.new "TextButton" {
+		Flux.changed("Text", function() if selectedId() == id then print("c") end end),
+		Flux.changed { Text = function() if selectedId() == id then print("cm") end end },
+		Flux.changed.attr("Role", function() if selectedId() == id then print("ca") end end),
+		Flux.changed.tag("Sel", function() if selectedId() == id then print("ct") end end),
+		Flux.ref(function(_inst) if selectedId() == id then print("r") end end),
+		onSecondary = function() if selectedId() == id then print("s") end end,
+		onStart = function() if selectedId() == id then print("st") end end,
+		onEnd = function() if selectedId() == id then print("e") end end,
+		onStep = function() if selectedId() == id then print("sp") end end,
+	}
+end)
+
+return { _a, anim, list }
+"""
+        self.assertEqual(
+            audit_flux.audit_source("clean_070_updates.luau", clean_src),
+            [],
+            "Restored types, colon ClockSlot, F023 listener exemptions, and Spring/Tween valid usage must stay clean",
+        )
+
+        # 2. Dot ClockSlot (F011), 25 removed FluxPrimitives types + Drag.FollowOptions + Interact.Services + LayerHost.currentDisplay* (F002),
+        #    Sync.get().set() & count.set(fnCall()) (F007), own.count:set in computed (F026), Spring/Tween annotations,
+        #    backtick F003, scope/async :destroy() (F014)
+        bad_src = """\
+--!strict
+const Flux = require(ReplicatedStorage.Flux)
+const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
+
+const slot = Flux.Clock.slot()
+slot.defer(function() end)
+slot.delay(0.1, function() end)
+slot.cancel()
+const _act = slot.active()
+slot.Destroy()
+
+export type T1 = FluxPrimitives.DateRange
+export type T2 = FluxPrimitives.DateValue
+export type T3 = FluxPrimitives.DateMode
+export type T4 = FluxPrimitives.DateDayState
+export type T5 = FluxPrimitives.DateParts
+export type T6 = FluxPrimitives.HighlightOptions
+export type T7 = FluxPrimitives.RelativeStyle
+export type T8 = FluxPrimitives.DurationFormatOptions
+export type T9 = FluxPrimitives.DurationUnit
+export type T10 = FluxPrimitives.RelativeOptions
+export type T11 = FluxPrimitives.TimeOfDayOptions
+export type T12 = FluxPrimitives.FrameBudgetCheckpoint
+export type T13 = FluxPrimitives.FrameBudgetJob
+export type T14 = FluxPrimitives.FrameBudgetOptions
+export type T15 = FluxPrimitives.FuzzyTier
+export type T16 = FluxPrimitives.FuzzyMatch
+export type T17 = FluxPrimitives.FuzzyOptions
+export type T18 = FluxPrimitives.UserInfo
+export type T19 = FluxPrimitives.UserLookupConfig
+export type T20 = FluxPrimitives.UserLookupBackend
+export type T21 = FluxPrimitives.VariantStyle
+export type T22 = FluxPrimitives.VariantCompound
+export type T23 = FluxPrimitives.VariantSelection
+export type T24 = FluxPrimitives.VariantsDefinition
+export type T25 = Drag.FollowOptions
+export type T26 = FluxPrimitives.Drag.FollowOptions
+export type T27 = FluxPrimitives.HoverServices
+export type T28 = Interact.Services
+export type T29 = FluxPrimitives.Interact.Services
+const _d1 = LayerHost.currentDisplay()
+const _d2 = FluxPrimitives.LayerHost.currentDisplaySource()
+
+const count = Flux.signal(0)
+count.set(nextVal())
+Flux.Sync.get("Coins").set(5)
+const view = Flux.Sync("Coins")
+view.set(10)
+
+const OWN = Flux.own({ count = Flux.prop() :: Flux.Signal<number> })
+export type MyProps = Flux.Props<"Frame", typeof(OWN)>
+const function BadComp(props: MyProps, sp: Flux.Spring<number>, tw: Flux.Tween<number>)
+	const own, _rest = Flux.splitOwn(props, OWN)
+	const _c = Flux.computed(function()
+		own.count:set(1)
+		sp:set(2)
+		return tw()
+	end)
+	tw(3)
+	return _c
+end
+
+const _b1 = Flux.property(btn, `$Score`)
+const _b2 = Flux(btn, `#Active`)
+const _b3 = Flux(btn, `_attr_Score`)
+const _b4 = Flux.property(btn, `_tag_Active`)
+
+const sc, _v = Flux.scope(function() return 1 end)
+sc:destroy()
+const res = Flux.async(count, function(n) return n end)
+res:destroy()
+
+return { _act, _d1, _d2, BadComp, _b1, _b2, _b3, _b4 }
+"""
+        findings = audit_flux.audit_source("bad_070_updates.luau", bad_src)
+        by_code: dict[str, list[audit_flux.Finding]] = {}
+        for f in findings:
+            by_code.setdefault(f.code, []).append(f)
+
+        self.assertEqual(len(by_code.get("F011", [])), 5, f"Expected 5 F011 dot ClockSlot findings, got: {findings}")
+        self.assertEqual(
+            len(by_code.get("F002", [])),
+            31,
+            f"Expected 31 F002 findings (25 types + 2 Drag.FollowOptions + 2 Interact.Services + 2 currentDisplay*), got: {by_code.get('F002')}",
+        )
+        self.assertEqual(len(by_code.get("F003", [])), 4, f"Expected 4 backtick F003 findings, got: {by_code.get('F003')}")
+        self.assertEqual(len(by_code.get("F014", [])), 2, f"Expected 2 F014 findings (scope + async), got: {by_code.get('F014')}")
+        self.assertEqual(len(by_code.get("F026", [])), 2, f"Expected 2 F026 findings (own.count + sp), got: {by_code.get('F026')}")
+
+        f007 = by_code.get("F007", [])
+        self.assertEqual(len(f007), 4, f"Expected 4 F007 findings (nextVal, Sync.get, view, tw(3)), got: {f007}")
+        sync_msgs = [f.message for f in f007 if "Sync" in f.message]
+        self.assertEqual(len(sync_msgs), 2, f"Sync view dot-writes must report read-only Sync view error: {f007}")
+        self.assertTrue(any("Missing signal receiver" in f.message for f in f007), f"count.set(nextVal()) must report missing receiver: {f007}")
+
+    def test_collect_luau_files_ignores_ancestor_skip_dirs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="flux_skip_dirs_") as tmp_str:
+            target = Path(tmp_str) / "build" / "project"
+            kept_file = target / "src" / "main.luau"
+            nested_skipped = target / "build" / "generated.luau"
+            kept_file.parent.mkdir(parents=True)
+            nested_skipped.parent.mkdir(parents=True)
+
+            bad_code = '--!strict\nconst f = Flux.new "Frame" { _ATTR = { X = 1 } }\nreturn f\n'
+            kept_file.write_text(bad_code, encoding="utf-8")
+            nested_skipped.write_text(bad_code, encoding="utf-8")
+
+            files, missing = audit_flux.collect_luau_files([target])
+            self.assertEqual(missing, [])
+            self.assertEqual(files, [kept_file])
+
+            proc = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "audit_flux.py"), str(target), "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["files_scanned"], 1)
+            self.assertEqual(payload["errors"], 1)
+            self.assertEqual(len(payload["findings"]), 1)
+            self.assertEqual(Path(payload["findings"][0]["file"]).resolve(), kept_file.resolve())
+
+    def test_audit_flux_070_sync_view_template_and_yields(self) -> None:
+        sample = """--!strict
+local Flux = require("./src")
+local bp = Flux.breakpoint()
+local view = Flux.Sync("Coins")
+view:Destroy()
+local ro = Flux.show(view, function()
+	return Flux.new "Frame" {}
+end)
+ro:set(nil)
+local tpl = Flux.template "Frame" { _ATTR = { X = 1 } }
+tpl:destroy()
+Flux.batch(function()
+	task.wait(0.1)
+end)
+Flux.watch(view, function(_next, _prev)
+	task.wait(0.1)
+end)
+return bp
+"""
+        findings = audit_flux.audit_source("sample.luau", sample)
+        by_code: dict[str, list[audit_flux.Finding]] = {}
+        for f in findings:
+            by_code.setdefault(f.code, []).append(f)
+
+        self.assertTrue(
+            any("Flux.breakpoint" in f.message for f in by_code.get("F002", [])),
+            f"Expected F002 for Flux.breakpoint, got: {by_code.get('F002')}",
+        )
+        self.assertEqual(by_code.get("F005", []), [], f"sync_view:Destroy() must not emit F005: {by_code.get('F005')}")
+        f007 = by_code.get("F007", [])
+        self.assertTrue(
+            any("read-only" in f.message and "Sync" in f.message for f in f007),
+            f"sync_view:Destroy() must emit F007 read-only Sync diagnostic: {f007}",
+        )
+        self.assertTrue(
+            any("ro" in f.message for f in f007),
+            f"Flux.show node write must emit F007: {f007}",
+        )
+        self.assertTrue(
+            any("_ATTR" in f.message for f in by_code.get("F001", [])),
+            f"Flux.template table must be audited for F001: {by_code.get('F001')}",
+        )
+        self.assertTrue(
+            any("destroy" in f.message for f in by_code.get("F014", [])),
+            f"Flux.template :destroy() must emit F014: {by_code.get('F014')}",
+        )
+        f022 = by_code.get("F022", [])
+        self.assertTrue(any("Flux.batch" in f.message for f in f022), f"Expected F022 for Flux.batch yield: {f022}")
+        self.assertTrue(any("Flux.watch" in f.message for f in f022), f"Expected F022 for Flux.watch yield: {f022}")
 
 
 if __name__ == "__main__":

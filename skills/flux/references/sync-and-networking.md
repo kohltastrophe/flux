@@ -5,13 +5,12 @@ Server-authoritative and client-validated reactive state synchronized over Roblo
 ## Exported Sync Types
 
 - `Flux.SyncWriteScope`: `"player" | "global"` (target scope for validated client writes; defaults to `"player"`).
-- `Flux.SyncSignal<T = unknown>`: `State<T>` with `:of(player)`, `:clear(player)`, `:validate(fn?, scope?)`, `:unreliable(enabled?)`, and `:update(fn?)`. 1-arg `Flux.Sync(key)` and `Flux.Sync.get(key)` return `SyncSignal<unknown>` / `SyncSignal<unknown>?`.
+- `Flux.SyncSignal<T = unknown>`: `State<T>` with `:of(player)`, `:clear(player)`, `:validate(fn?, scope?)`, `:unreliable(enabled?)`, and `:update(fn?)`. 1-arg `Flux.Sync(key)` and `Flux.Sync.get(key)` return a read-only view distinct from the typed handle (`Node<unknown>` / `Node<unknown>?`). Write through the typed handle.
 - `Flux.SyncValidator<T>`: `(player: Player, value: unknown) -> (boolean?, ...T?)`.
-- `Flux.SyncNamespace`: Frozen `Flux.Sync` namespace (`Flux.Sync(key, initial?, validate?, scope?)`, `Flux.Sync.get(key)`, `Flux.Sync.ready`, `Flux.Sync.flush()`).
 
 ## Declaring and Reading Synced Signals
 
-Call `Flux.Sync(key, initial?, validate?, scope?)` from a shared module required on both the server and every client. Repeated calls with the same `key` return the same `SyncSignal<T>`. They skip overwriting an already-written value, but if the signal was created untouched (via 1-arg `Flux.Sync(key)` or `nil` initial), a later `initial` is applied and marked dirty on the server. Plain `Flux.Sync(key)` lookups preserve existing validators and scopes, while passing a new `validate` replaces it and defaults `scope` to `"player"` unless `"global"` is passed. Use `Flux.Sync.get(key)` for read-only lookup without creating or announcing a signal.
+Call `Flux.Sync(key, initial, validate?, scope?)` in a shared module required on server and clients. Repeated calls return the same `SyncSignal<T>`: existing writes stay intact, while untouched signals apply a later `initial` and mark dirty on the server. Plain 1-arg `Flux.Sync(key)` keeps existing validators/scopes and, on the server, defers wire ID assignment until declared with `Flux.Sync(key, initial)` so it never broadcasts phantom `nil` keys before declaration. Passing `validate` replaces it and defaults `scope` to `"player"` unless `"global"` is passed. Use `Flux.Sync.get(key)` for read-only lookup without creating a signal.
 
 ```luau
 -- Shared (ReplicatedStorage/State.luau)
@@ -35,39 +34,33 @@ return table.freeze({
 })
 ```
 
-- **Namespace rules:** `Flux.Sync` is frozen (`Flux.Sync.X = 1` throws), rejects reserved keys (`"ready"`, `"flush"`, `"get"`), and does **not** auto-mint signals on `__index` (`Flux.Sync.Typo` is `nil` / type error). Always declare signals with `Flux.Sync(key, initial?, validate?, scope?)` or inspect with `Flux.Sync.get(key)`.
-- **Destruction:** Shared `SyncSignal:Destroy()` throws. Destroy or reset per-player overrides with `sig:of(player):Destroy()` or `sig:clear(player)`.
-- **Studio Edit Mode:** When `RunService:IsEdit()` is true or `RunService:IsRunning()` is false in Studio, `Flux.Sync` runs locally in memory with `Flux.Sync.ready()` set to `true` without creating `RemoteEvent`s.
+- **Namespace rules:** `Flux.Sync` is frozen (`Flux.Sync.X = 1` throws), rejects reserved keys (`"ready"`, `"flush"`, `"get"`), and never auto-mints on `__index`. Declare via `Flux.Sync(key, ...)` or read via `Flux.Sync.get(key)`.
+- **Destruction:** Shared `SyncSignal:Destroy()` throws; reset per-player overrides with `sig:of(player):Destroy()` or `sig:clear(player)`.
+- **Studio Edit Mode:** When `RunService:IsEdit()` or not `IsRunning()`, `Flux.Sync` runs locally in memory with `Flux.Sync.ready()` set to `true` and no `RemoteEvent`s.
 
 ## Replication and Handshake Lifecycle
 
-- **Frame batching:** Writes coalesce and send once per frame after `Flux.flush()` (`RunService.Heartbeat`). Call `Flux.Sync.flush()` to send pending updates immediately.
-- **Client handshake:** On join, clients request all current values automatically (a server script must require `Flux` to create remotes and answer the handshake). Until the snapshot arrives, clients read their local `initial`; watch **`Flux.Sync.ready: Node<boolean>`** (`true` on server and once synced on client; strictly read-only at runtime: writes, `:set`, `:update`, and `:Destroy()` throw) to gate loading UI.
-- **Wire budget and capacity:** Sync supports up to 65,536 signals (1-byte IDs for the first 256, 2-byte IDs beyond) and caps inbound server batches at 256 key/value pairs per remote invoke.
+- **Frame batching:** Writes coalesce once per frame after `Flux.flush()` (`RunService.Heartbeat`). Call `Flux.Sync.flush()` to send immediately.
+- **Client handshake:** Clients request current values on join (server must declare a synced signal or access `Flux.Sync.ready` to initialize remotes). Until synced, clients read local `initial`; watch read-only **`Flux.Sync.ready: Node<boolean>`** (writes/`:set`/`:update`/`:Destroy()` throw) to gate loading UI.
+- **Wire capacity:** Up to 65,536 signals (1-byte IDs for first 256, 2-byte beyond); inbound server batches cap at 256 pairs per invoke.
 
 ## Per-Player State (`:of`, `:clear`)
 
-- **`sig:of(player: Player): State<T>`**: On the server, creates or returns a per-player signal seeded from the current shared value; writes replicate only to `player`. Once `player` has a per-player node, shared writes to `sig` skip them. On the client, `:of(player)` returns `sig` itself so shared code stays uniform.
-- **`sig:clear(player: Player)`**: Drops `player`'s override on the server and replicates the shared value back to them (no-op on the client).
-- **`PlayerRemoving` window:** Per-player signals clean up via `task.defer` after `PlayerRemoving`, so `PlayerRemoving` handlers can still read `sig:of(player)()`. Calling `:of(player)` after cleanup throws.
+- **`sig:of(player: Player): State<T>`**: On server, returns/creates a per-player signal seeded from shared value (shared writes skip overridden players). On client, returns `sig` itself.
+- **`sig:clear(player: Player)`**: Drops `player`'s override on server and replicates the shared value back (client no-op).
+- **`PlayerRemoving` window:** Per-player signals clean up via `task.defer` after `PlayerRemoving` so handlers can still read `sig:of(player)()`; calling `:of(player)` afterward throws.
 
 ## Client Writes and Validation (`:validate`)
 
-By default, `SyncSignal`s are **server-authoritative**: a client write updates locally right away, then rolls back to the server value if unvalidated or rejected.
+By default, `SyncSignal`s are **server-authoritative**: unvalidated or rejected client writes roll back.
 
-- **`sig:validate(fn: SyncValidator<T>?, scope?: SyncWriteScope): SyncSignal<T>`**: Attaches or replaces the validator (`nil` restores server-only mode) and returns `sig` for chaining. Even on the client, `:validate` checks `scope` (throwing on invalid values) and stores the fields, though only the server executes `fn`. Accepted writes default to `scope = "player"` (`sig:of(sender)`), preventing cross-player spoofing; pass `"global"` explicitly to broadcast shared writes. Omitting `scope` (or passing `nil`) resets the write scope back to `"player"`.
-- **Validator return values:**
-  - `true`: Accept the client's value.
-  - `true, replacement`: Accept and store `replacement` (clamped/sanitized); corrects the sender if different.
-  - `false` or `nil`: Reject and roll back the sender.
-  - If the validator itself writes `sig(v)` or `sig:of(player)(v)`, its return value is ignored.
-- **Explicit write scope:** Routing follows `scope` (`"player"` vs `"global"`) strictly and never flips implicitly when `:of(...)` or `:clear(...)` is called.
+- **`sig:validate(fn: SyncValidator<T>?, scope?: SyncWriteScope): SyncSignal<T>`**: Attaches/replaces validator (`nil` restores server-only) and returns `sig`. Validates `scope` on client too; server runs `fn`. Accepted writes default to `scope = "player"` (`sig:of(sender)`); pass `"global"` to broadcast shared writes (omitting `scope` resets to `"player"`). Routing follows `scope` strictly and never flips on `:of`/`:clear`.
+- **Validator returns:** `true` accepts; `true, replacement` accepts and sanitizes (corrects sender if different); `false`/`nil` rejects and rolls back. Direct writes (`sig:set(v)` / `sig:of(player):set(v)`) inside the validator override its return value.
 
 > [!CAUTION] Validator Rules
-> Validators run synchronously while the server processes client remote packets: **never yield** inside a validator (yielding warns and rejects the write). `value` is typed `unknown`, so always narrow runtime `type(value)` / `typeof(value)` and check `value == value` (`NaN`) on untrusted remote payloads. Under `--!strict`, when passing a sanitizing validator inline to generic `Flux.Sync(...)` with mixed return arities, annotate `: (boolean?, ...T?)` (or chain `:validate(...)`).
+> Validators run synchronously on inbound remotes: **never yield** (warns and rejects). Narrow `value: unknown` via `type(value)`/`typeof(value)` and check `value == value` (`NaN`). For inline sanitizing validators on generic `Flux.Sync(...)` with mixed return arities, annotate `: (boolean?, ...T?)` (or chain `:validate(...)`).
 
 ## Unreliable Transport (`:unreliable`) and Limitations
 
-- **`sig:unreliable(enabled?: boolean): SyncSignal<T>`**: Sends server-to-client changes over a shared `UnreliableRemoteEvent` (defaults `enabled = true`; pass `false` to revert to reliable). Ideal for high-frequency continuous state (timers, positions). Client writes remain reliable, and rejected unreliable client writes enqueue reliable rollbacks. Keep unreliable payloads well under the ~900-byte engine MTU per frame.
-- **Direct writes and cleanup:** Call `sig(v)`, `sig:set(v)`, or `sig:update(fn)` so writes queue into the Sync frame batch. Use `sig:clear(player)` or `sig:of(player):Destroy()` instead of `sig:Destroy()` on shared signals.
-- **In-place tables and payloads:** Payloads must be `RemoteEvent`-serializable (no functions, metatables, or mixed keys). After mutating a table in place, call `sig:update()` (or `sig:set(t, true)`) to replicate it.
+- **`sig:unreliable(enabled?: boolean): SyncSignal<T>`**: Applies to **server->client** pushes only, sending updates over `UnreliableRemoteEvent` (`true` default; `false` reverts). Client->server writes and rollbacks always travel reliably over `RemoteEvent`. Keep payloads well below the ~900-byte MTU.
+- **Direct writes and payloads:** Write via `sig:set(v)`/`:update(fn)`; clear per-player via `sig:clear(player)` or `sig:of(player):Destroy()`. Payloads must be `RemoteEvent`-serializable (no functions, metatables, or mixed keys); call `sig:update()` (or `sig:set(t, true)`) after in-place table mutations.

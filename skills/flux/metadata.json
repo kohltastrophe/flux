@@ -3,7 +3,7 @@
   "version": "0.6.0",
   "api_target": "0.6.0",
   "release_status": "stable",
-  "last_updated": "2026-12-08T00:00:00+00:00",
+  "last_updated": "2026-12-20T00:00:00+00:00",
   "budgets": {
     "skill_md_lines": 95,
     "skill_md_bytes": 6800,

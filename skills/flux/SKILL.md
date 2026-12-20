@@ -1,6 +1,6 @@
 ---
 name: flux
-description: "Flux 0.6.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.5 to 0.6.x), or testing Luau UI with Flux (signal, computed, effect, createSignal, createMemo, createEffect, getter, setter, store, Sync, scope, new, edit, mount, portal, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
+description: "Flux 0.6.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.6), or testing Luau UI with Flux (signal, computed, effect, batch, watch, createSignal, createMemo, createEffect, store, Sync, scope, new, edit, bind, template, mount, portal, attr/tag/changed/ref/clean, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
 license: MIT
 metadata:
   version: "0.6.0"
@@ -33,8 +33,8 @@ const function Counter(props: Props): TextButton
 	const own, rest = Flux.splitOwn(props, OWN)
 	return Flux.new "TextButton" {
 		{
-			__ATTR = { Kind = "Counter" },
-			__TAG = { Active = function() return own.count() > 0 end },
+			Flux.attr("Kind", "Counter"),
+			Flux.tag("Active", function() return own.count() > 0 end),
 			Text = function() return `{Flux.read(own.label)}: {own.count()}` end,
 			Activated = function() own.count:update(function(n: number) return n + 1 end) end,
 			Flux.corner(own.radius),
@@ -50,34 +50,34 @@ end, playerGui)
 
 ## Fastest Flux Rules
 
-- **Bind `Node` directly; inline 1-to-1 getters; hoist 1-to-many:** Pass `Text = label` (never `function() return label() end`) so `Bind.to` shares **1 fanout effect** across N instances. Inline single-use getters (`Bind.toFn`, zero `Computed` wrapper); hoist 2+ readers into one `Flux.computed`.
-- **Zero-wrapper hot paths:** Use `createSignal`/`createMemo`/`createEffect` (`getter`/`setter`) for private hot state and math (`@native`, no wrapper/`__call`, `set(nil)` writes directly; peek via `Flux.raw(get)`; call `createEffect` inside a scope). Keep `signal`/`computed` (`Node`) for public APIs, `model`, `listen`, `Sync`, and N-way UI fanout.
-- **Zero-churn components & tags:** Hoist `Flux.own(...)` and static `TweenConfig` to module scope; use `Flux.splitOwn`; forward `rest` in one pass (`{ { ... } :: Flux.Props<"Class">, rest }`, or `{ ..., rest }` when component keys win); use `__TAG = { Active = boolNodeOrFn }` over boolean `Flux.pick`.
-- **Graph & list speed:** Keep read order consistent, cache `const v = sig()` locally, pass `equals` on table computeds, capture invariant `const id = row:peek().id` in `forKey` (`row: Flux.Node<Row>`) with `O(1)` `Flux.selector(selectedId)`, and use `FluxPrimitives.Virtualizer.mount` (`size`) past ~50–100 rows.
+- **Direct `Node`, inline 1-to-1, hoist 1-to-many:** Pass `Text = label` (not `function() return label() end`) so `Bind.to` shares 1 effect across N instances. Inline 1-to-1 getters (`Bind.toFn`); hoist 2+ readers to `Flux.computed`.
+- **Hot paths & templates:** Use `createSignal`/`createMemo`/`createEffect` (`@native`, `Flux.raw(get)`, direct fast-path in `new`/`edit`/`bind`/`template`/`selector`/`for*`/`model`). For large lists, pair `Flux.template` (`Tpl(props?, slots?)` / `:clone()`) with `Flux.bind` (`.attr`) + `Flux.batch`. Keep `signal`/`computed` for public APIs, `listen`, `Sync`, and N-way fanout.
+- **Zero-churn components:** Hoist `Flux.own`/`TweenConfig`; use `Flux.splitOwn`; forward `rest` in one pass (`{ { ... } :: Flux.Props<"Class">, rest }` / `{ ..., rest }`); prefer `Flux.tag("Active", cond)` over boolean `Flux.pick`.
+- **Graph & lists:** Keep read order consistent, cache `const v = sig()`, pass `equals` on table computeds, capture `const id = Flux.raw(row).id` in `forKey` with `O(1)` `Flux.selector`, virtualize (`FluxPrimitives.Virtualizer.mount`) past ~50-100 rows.
 
 ## `--!strict` Rules (Studio ≥ 713 / Luau ≥ 0.713 / New Solver)
 
-- **Sealed tables, refs & models:** `Properties<T>` checks keys, children, and `_Prop` strictly; use `__ATTR`/`__TAG`/`__EVENT`, typed `__REF` (`Flux.signal(nil :: TextBox?)`), and `Flux.PropValue<T>`. Annotate `node:update(function(n: T) ... end)`.
-- **Scopes & handles:** `scope(fn)` returns `Scope` or `(Scope, T)`; `here()` requires an owner; `listen` auto-cleans; `Clock.slot()` uses `.` (`.delay`, `.defer`, `.cancel`, `.active`) + `:Destroy()`.
-- **`selector`, `switch`, `computed` & `effect`:** Leave `selector(source)` unannotated to infer `K` (or `: Flux.Selector<K>`). `switch` unions mixed branch classes and `[Flux.otherwise]` drops `?`; `computed` types `(prev: NoInfer<T>?) -> T`; `effect` returns `Node<nil>` (register teardown via `Flux.cleanup(fn)`, never return a cleanup function).
+- Put `Flux.attr`, `Flux.tag`, `Flux.changed` (`.attr`/`.tag`), `Flux.ref`, `Flux.clean` at numeric slots. Type maps `Flux.Listeners<"Frame">`, refs `Flux.State<Frame?>`, model props `Flux.PropValue<T>`. Match full property types (`Instance?` for `Parent`). Annotate `node:update(function(n: T) ... end)`.
+- `scope(fn)` returns `Scope` or `(Scope, ...)`. `getOwner()` captures context; `here()` needs an owner (runner may return nil). `listen` auto-cleans. `Clock.slot()` uses colon methods `:delay`, `:defer`, `:cancel`, `:active`, `:Destroy`.
+- **`selector`, `switch`, `computed` & `effect`:** 1-arg `selector(source)` infers `Selector<Unwrap<S>>`; 2-arg `equals` infers `K`. `switch` unions branch classes and `[Flux.otherwise]` drops `?`; `computed` types `(prev: NoInfer<T>?) -> T`; `effect` returns `Node<nil>` (use `Flux.cleanup(fn)`, never return a cleanup fn).
 
 ## Top Traps & Audit
 
-- **Reads, strings & `untrack`:** Write `node() == 5`, `node() > 3`, `function() return \`{node()}\` end`; `node(nil)` reads (`node:set(nil)` / `node(nil, true)` writes); fence untracked work in `Flux.untrack(fn, ...)`.
-- **Stores, booleans & descriptors:** Mutate/iterate stores via `Flux.Store.*` and generalized `for` (never `table.*`/`pairs`/`ipairs`); use `Flux.fallback(val, true)` over `val or true`; pass array `Flux.on({ a, b }, fn)` to `effect`/`computed`; return/embed `Flux.portal(...)`.
-- **Motion & Sync:** Bound `spring`/`tween` outlives `Destroying` (use `scope`/`mount` or `__CLEAN = motion`). Never yield in `computed`/`effect`/`Sync` validators (`value: unknown`; writes default `"player"`, `"global"` via `SyncWriteScope`); use `Sync(key)` / `Sync.get(key)`.
-- **Audit:** Run `python3 scripts/audit_flux.py <path> [--json]` (relative to this `SKILL.md`; [audit_flux.py](scripts/audit_flux.py), `F001`–`F025`).
+- Read `s()`; colon-write `s:set(v)` (even nil) or `s:update(fn)`; compare `s() == 5`, `s() > 3`. Skip tracking via `Flux.untrack(fn, ...)`. Dynamic keys: `Flux.property(inst, key)`.
+- **Stores:** Use `Flux.Store.*` + generalized `for` (never `table.*`, `pairs`, `ipairs`). Missing keys track lazily; `reconcile` keeps moved rows. Use `Flux.fallback(val, true)`, pass `Flux.on({ a, b }, fn)` to `effect`/`computed`, embed `Flux.portal(...)`.
+- **Motion & Sync:** Bound `spring`/`tween` outlives `Destroying` (use `scope`/`mount` or `Flux.clean(motion)`). Never yield in `computed`/`effect`/`Sync` validators (`value: unknown`; writes default `"player"`, `"global"` via `SyncWriteScope`); `Sync(key)` / `Sync.get(key)` are read-only.
+- **Audit:** Run `python3 scripts/audit_flux.py <path> [--json]` ([audit_flux.py](scripts/audit_flux.py), `F001`-`F027`).
 
 ## References
 
 | Domain | Reference |
 |---|---|
 | `Bind.to` vs `Bind.toFn`, `createSignal`/`createMemo`, graph fast paths, single-pass props, list/motion/Sync tuning | [performance-and-architecture.md](references/performance-and-architecture.md) |
-| `signal`, `computed`, `effect`, `on`, `listen`, `fromSignal`, `collection`, `scope`, `here`, `store`, `context`, `async`, `safe` | [reactivity-and-state.md](references/reactivity-and-state.md) |
+| `signal`, `computed`, `effect`, `batch`, `watch`, `on`, `listen`, `fromSignal`, `collection`, `scope`, `here`, `store`, `context`, `async`, `safe` | [reactivity-and-state.md](references/reactivity-and-state.md) |
 | `Sync`, `SyncSignal`, `SyncValidator`, `:of`, `:clear`, `:validate`, `:unreliable` | [sync-and-networking.md](references/sync-and-networking.md) |
-| `new`, `edit`, `mount`, `portal`, `__*`, `own`/`prop`/`split`/`splitOwn`/`takeChildren`/`merge`, `model`, `property`, `Find`, `Defaults` | [instances-and-components.md](references/instances-and-components.md) |
+| `new`, `edit`, `bind`, `template`, `mount`, `portal`, `attr`/`tag`/`changed`/`ref`/`clean`, `own`/`prop`/`split`/`splitOwn`/`takeChildren`/`merge`, `model`, `property`, `Find`, `Defaults` | [instances-and-components.md](references/instances-and-components.md) |
 | `show`, `showKeyed`, `switch`/`otherwise`, `presence`, `pick`, `fallback`, `forKey`/`forValue`/`forIndex`, `selector` | [control-flow-and-lists.md](references/control-flow-and-lists.md) |
 | `spring`, `tween`, `TweenConfig`, `Motion.step`, `Color`, layout (`scale`, `flex`, `shadow`, ...), `Responsive` | [motion-layout-and-ui.md](references/motion-layout-and-ui.md) |
-| `FluxPrimitives` (`Pressable`, `Interact`, `LayerHost`, `Virtualizer`, `Popper`, `WindowManager`, `Hotkeys`, `CoreGui`) & `FluxInspect` (`InstanceTree`, `ValueTypes`) | [packages.md](references/packages.md) |
+| `FluxPrimitives` (`Pressable`, `Interact`, `Focus`, `LayerHost` frames, `Virtualizer`, `Popper`, `WindowManager`, `Hotkeys`, `CoreGui`, `Controllable` models) & `FluxInspect` (`InstanceTree`, `ValueTypes`) | [packages.md](references/packages.md) |
 | `Clock` (`slot`), `Compat` (`Datatypes`), `flush`, headless vs Studio tiers, traps & setup | [testing-and-traps.md](references/testing-and-traps.md) |
-| Upgrading `0.5.x`, `0.3.0`/`0.4.0`, and `0.2.0` -> `0.6.0` | [migration.md](references/migration.md) |
+| Upgrading `0.6.0`, `0.5.x`, `0.3.0`/`0.4.0`, `0.2.0` -> `0.7.0` | [migration.md](references/migration.md) |

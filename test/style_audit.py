@@ -2,14 +2,13 @@
 """Check Luau source trees against Flux monorepo style rules (`prefer-const` is enforced via `[lint.rules]`).
 
 Profiles:
-- core (default): enforces `prefer-const` on initialized `local` bindings / `local function` declarations in `src/`
-  (or everywhere with `--prefer-const`).
-- primitives: enforces `prefer-const` plus FluxPrimitives rules (Compat datatype imports, UIStroke ApplyStrokeMode,
+- core (default): enforces module/export `--[[ ... ]]` docblocks, `flux.kohl.gg` URL/anchor validity, and `src/init.luau`
+  barrel purity.
+- primitives: enforces core doc checks plus FluxPrimitives rules (Compat datatype imports, UIStroke ApplyStrokeMode,
   ClipsDescendants/ScrollingFrame reasons, no CanvasGroup, Flux.own schemas, layout helpers, no mixed rest keys,
   no removed legacy Flux syntax).
-- inspect: enforces `prefer-const` plus bare Roblox datatype global checks (`Flux.Compat` or `resolveGlobal`).
-
-Usage: style_audit.py [--profile core|primitives|inspect] [--prefer-const] [directory ...]  (default: src)
+- inspect: enforces core doc checks plus no removed legacy Flux syntax and bare Roblox datatype global checks
+  (`Flux.Compat` or `resolveGlobal`).
 """
 
 from __future__ import annotations
@@ -51,7 +50,9 @@ RAW_LAYOUT = re.compile(
 )
 RAW_OWN_SCHEMA = re.compile(r"\b(?:local|const)\s+(?:[A-Z0-9_]+_OWN|OWN|COMMON|ASKED)\b(?:\s*:[^=\n]+)?\s*=\s*\{")
 BOOL_DEFAULT_TRAP = re.compile(r"\bown\.[A-Za-z_]\w*\s+or\s+true\b")
-LEGACY_DIRECTIVE = re.compile(r"(?<![A-Za-z0-9_])(__(?:ATTR|TAG|EVENT|REF|CLEAN)|_(?:ATTR|TAG|EVENT|REF|CLEAN))\b")
+LEGACY_DIRECTIVE = re.compile(
+    r"(?<![A-Za-z0-9_])(__(?:ATTR|TAG|EVENT|REF|CLEAN)|_(?:ATTR|TAG|EVENT|REF|CLEAN)|(?:__(?:attr|tag)|_(?:attr|tag))_[A-Za-z_]\w*)\b"
+)
 REMOVED_CONTROL_CLEANUP = re.compile(r"\bControl\.cleanup\b")
 FLUX_NEW_OPEN = re.compile(r"\bFlux\.new\s*(?:\(\s*['\"][A-Za-z0-9_]+['\"]\s*\)\s*\(\s*|\s+['\"][A-Za-z0-9_]+['\"]\s*)\{")
 REST_ELEM = re.compile(r"^\s*(?:rest|[a-z]\w*Rest)\s*,?\s*$")
@@ -100,25 +101,22 @@ def _match_long_bracket(src: str, pos: int) -> int | None:
     return len(src) if end_idx == -1 else end_idx + len(close_tok)
 
 
-def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
+def _tokenize_luau(src: str) -> list[_Tok]:
     tokens: list[_Tok] = []
-    allow_lines: set[int] = set()
     n = len(src)
     i = 0
     line = 1
     line_start = 0
-    line_has_code = False
 
     def advance_text(start: int, end: int) -> None:
-        nonlocal line, line_start, line_has_code
+        nonlocal line, line_start
         for idx in range(start, end):
             if src[idx] == "\n":
                 line += 1
                 line_start = idx + 1
-                line_has_code = False
 
     def lex_range(stop_at_brace: bool = False) -> None:
-        nonlocal i, line, line_start, line_has_code
+        nonlocal i, line, line_start
         brace_depth = 0
         while i < n:
             ch = src[i]
@@ -129,7 +127,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                 line += 1
                 i += 1
                 line_start = i
-                line_has_code = False
                 continue
             if stop_at_brace:
                 if ch == "{":
@@ -144,19 +141,11 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                 if i + 2 < n and src[i + 2] == "[":
                     end_pos = _match_long_bracket(src, i + 2)
                     if end_pos is not None:
-                        comment_txt = src[i:end_pos]
-                        if "style: allow-local" in comment_txt:
-                            last_ln = line + comment_txt.count("\n")
-                            allow_lines.add(line)
-                            allow_lines.add(last_ln + 1)
                         advance_text(i, end_pos)
                         i = end_pos
                         continue
                 nl = src.find("\n", i + 2)
                 end_pos = n if nl == -1 else nl
-                comment_txt = src[i:end_pos]
-                if "style: allow-local" in comment_txt:
-                    allow_lines.add(line + (0 if line_has_code else 1))
                 i = end_pos
                 continue
 
@@ -164,7 +153,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                 end_pos = _match_long_bracket(src, i)
                 if end_pos is not None:
                     tokens.append(_Tok("STR", '"', line, i - line_start + 1))
-                    line_has_code = True
                     advance_text(i, end_pos)
                     i = end_pos
                     continue
@@ -183,7 +171,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                         break
                     j += 1
                 tokens.append(_Tok("STR", ch, line, col))
-                line_has_code = True
                 advance_text(i, j)
                 i = j
                 continue
@@ -191,7 +178,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
             if ch == "`":
                 col = i - line_start + 1
                 tokens.append(_Tok("STR", "`", line, col))
-                line_has_code = True
                 i += 1
                 while i < n:
                     c = src[i]
@@ -213,7 +199,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                         line += 1
                         i += 1
                         line_start = i
-                        line_has_code = False
                         break
                     i += 1
                 continue
@@ -228,7 +213,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                         continue
                     j += 1
                 tokens.append(_Tok("NUM", src[i:j], line, col))
-                line_has_code = True
                 i = j
                 continue
 
@@ -237,7 +221,6 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                 while j < n and (src[j].isalnum() or src[j] == "_"):
                     j += 1
                 tokens.append(_Tok("IDENT", src[i:j], line, col))
-                line_has_code = True
                 i = j
                 continue
 
@@ -248,16 +231,14 @@ def _tokenize_luau(src: str) -> tuple[list[_Tok], set[int]]:
                     break
             if matched is not None:
                 tokens.append(_Tok("OP", matched, line, col))
-                line_has_code = True
                 i += len(matched)
                 continue
 
             tokens.append(_Tok("OP", ch, line, col))
-            line_has_code = True
             i += 1
 
     lex_range(stop_at_brace=False)
-    return tokens, allow_lines
+    return tokens
 
 
 def code_of(lines: list[str]) -> list[str]:
@@ -449,7 +430,7 @@ def rest_findings(path: pathlib.Path, code: list[str]) -> list[str]:
             rel_depth += stripped.count("{") - stripped.count("}")
         if has_rest and has_key:
             found.append(
-                f"{path}:{rest_line}: bare rest mixed with top-level keys in Flux.new; wrap defaults in {{ rest, {{ ... }} }}"
+                f'{path}:{rest_line}: bare rest mixed with top-level keys in Flux.new; wrap defaults in {{ {{ ... }} :: Flux.Props<"Class">, rest }}'
             )
     return found
 
@@ -485,16 +466,22 @@ def primitives_findings(path: pathlib.Path, lines: list[str], code_lines: list[s
 
 
 def inspect_findings(path: pathlib.Path, code_lines: list[str]) -> list[str]:
-    if INSPECT_ENGINE.search("\n".join(code_lines)):
-        return []
+    found: list[str] = []
+    for index, code in enumerate(code_lines):
+        bare = re.sub(r'"[^"]*"|\'[^\']*\'|`[^`]*`', '""', code)
+        for match in LEGACY_DIRECTIVE.finditer(bare):
+            found.append(
+                f"{path}:{index + 1}: removed legacy Flux directive {match.group(1)}; use Flux.attr/tag/changed/ref/clean"
+            )
     text = "\n".join(code_lines)
+    if INSPECT_ENGINE.search(text):
+        return found
     bound = {
         name
         for name in INSPECT_DATATYPES
         if re.search(rf"(?:local|const)\s+{name}\b[^=\n]*=\s*(?:(?:Flux\.)?Compat\.{name}\b|resolveGlobal\()", text)
     }
     seen: set[str] = set()
-    found: list[str] = []
     for index, code in enumerate(code_lines):
         bare = re.sub(r'"[^"]*"|\'[^\']*\'|`[^`]*`', "", code)
         if re.match(r"\s*(export\s+)?type\b", bare):
@@ -882,11 +869,15 @@ def barrel_findings(path: pathlib.Path, tokens: list[_Tok], repo_rel: str) -> li
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("core", "primitives", "inspect"), default="core")
-    parser.add_argument("--prefer-const", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--profile",
+        choices=("core", "primitives", "inspect"),
+        default="core",
+        help="audit rule profile to apply (default: core)",
+    )
     parser.add_argument("--dist", action="store_true", help="validate links against built .luaudocs/.vitepress/dist HTML")
-    parser.add_argument("dirs", nargs="*")
+    parser.add_argument("dirs", nargs="*", help="source directories to audit (default: src)")
     args = parser.parse_args(argv[1:])
 
     excludes = _load_doc_excludes()
@@ -901,7 +892,7 @@ def main(argv: list[str]) -> int:
             lines = raw_text.splitlines()
             hits.extend(doc_findings(path, lines, repo_rel, excludes, link_routes))
             if repo_rel == "src/init.luau":
-                tokens, _ = _tokenize_luau(raw_text)
+                tokens = _tokenize_luau(raw_text)
                 hits.extend(barrel_findings(path, tokens, repo_rel))
             if args.profile == "core":
                 continue

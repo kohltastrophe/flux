@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic grader for Flux 0.6.0 benchmark tasks (runtime via sert.env + --!strict luau-lsp + idioms)."""
+"""Deterministic grader for Flux 0.7.0 benchmark tasks (runtime via sert.env + --!strict luau-lsp + idioms)."""
 
 from __future__ import annotations
 
@@ -173,7 +173,7 @@ def grade_task(
     transcript_path: Path | None = None,
 ) -> dict[str, Any]:
     if FLUX_REPO is None or not (FLUX_REPO / "src" / "init.luau").is_file():
-        raise RuntimeError("Set FLUX_REPO to a Flux 0.6.0 checkout before running grade.py")
+        raise RuntimeError("Set FLUX_REPO to a Flux 0.7.0 checkout before running grade.py")
     sert_src = (FLUX_REPO / ".sert" / "sert" / "src").resolve()
     if not sert_src.is_dir():
         raise RuntimeError(f"sert runtime not found at {sert_src}; run `python3 tools/sert.py fetch` in FLUX_REPO")
@@ -239,7 +239,7 @@ def grade_task(
             cwd=tmp_dir,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=60,
             check=False,
         )
         lsp_lines = [
@@ -259,7 +259,7 @@ def grade_task(
         else:
             type_points = 0.0
 
-        # 3. 0.6.0 Idiom & Anti-Pattern checks (20 pts)
+        # 3. 0.7.0 Idiom & Anti-Pattern checks (20 pts)
         idiom_checks_total = len(task.required_patterns) + len(task.forbidden_patterns)
         idiom_checks_passed = 0
         idiom_failures: list[str] = []
@@ -437,22 +437,22 @@ local function SearchBar(props: SearchBarProps): Frame
 	local isEnabled = Flux.fallback(own.enabled, true)
 
 	local root = Flux.new "Frame" {
-		__ATTR = { Component = "SearchBar" },
-		__TAG = {
-			Flux.pick(function()
+		Flux.attr("Component", "SearchBar"),
+		Flux.tag({
+			Active = function()
 				return isEnabled() and #own.query() > 0
-			end, "Active"),
-			Flux.pick(function()
+			end,
+			Disabled = function()
 				return not isEnabled()
-			end, "Disabled"),
-		},
+			end,
+		}),
 		Flux.new "TextBox" {
 			Name = "Input",
 			Text = Flux.model(own.query),
 			PlaceholderText = own.placeholder,
 			TextEditable = isEnabled,
-			__EVENT = { Text = own.onTextChanged },
-			__REF = own.inputRef,
+			if own.onTextChanged then Flux.changed("Text", own.onTextChanged) else nil,
+			if own.inputRef then Flux.ref(own.inputRef) else nil,
 		},
 	}
 	return Flux.edit(root)(rest)
@@ -483,7 +483,7 @@ end
 
 local function hydrateCard(card: Instance, title: Flux.Reactive<string>, subtitle: Flux.Reactive<string>): Instance
 	return Flux.edit(card) {
-		__ATTR = { Hydrated = true },
+		Flux.attr("Hydrated", true),
 		Flux.Find.Child "Title" { Text = title },
 		Flux.Find.Path "Body.Subtitle" { Text = subtitle },
 	}
@@ -492,8 +492,8 @@ end
 local function trackInstance(target: TextLabel): { text: Flux.Node<string>, category: Flux.Node<unknown>, highlighted: Flux.Node<boolean> }
 	return {
 		text = Flux.property(target, "Text"),
-		category = Flux.property(target, "$Category"),
-		highlighted = Flux.property(target, "#Highlighted"),
+		category = Flux.attr(target, "Category"),
+		highlighted = Flux.tag(target, "Highlighted"),
 	}
 end
 
@@ -541,7 +541,7 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 
 		state.taskNodes = Flux.forKey(tasks, function(item: TaskRecord)
 			return item.id
-		end, function(index: Flux.Node<number>, item: Flux.Node<TaskRecord>): GuiObject
+		end, function(index, item: () -> TaskRecord): GuiObject
 			state.taskMapCalls += 1
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
@@ -549,13 +549,11 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 				Text = function()
 					return item().name
 				end,
-				__TAG = {
-					Flux.pick(function()
-						return isSelected(item().id)
-					end, "Selected"),
-				},
+				Flux.tag("Selected", function()
+					return isSelected(item().id)
+				end),
 				Activated = function()
-					selectedId(item().id)
+					selectedId:set(item().id)
 				end,
 			}
 		end, function(): GuiObject
@@ -565,7 +563,7 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 			}
 		end)
 
-		state.tagNodes = Flux.forIndex(tags, function(index: number, tagNode: Flux.Node<string>)
+		state.tagNodes = Flux.forIndex(tags, function(index: number, tagNode)
 			state.tagMapCalls += 1
 			return Flux.new "TextLabel" {
 				LayoutOrder = index,
@@ -612,7 +610,7 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 			end)
 			return Flux.new "Frame" {
 				Name = "Drawer",
-				__TAG = { Flux.pick(exiting, "Exiting") },
+				Flux.tag("Exiting", exiting),
 			}
 		end)
 
@@ -680,11 +678,11 @@ local function createAnimator(initialPos: number, initialAlpha: number)
 				end)
 			end,
 			snapSpring = function(val: number)
-				targetPos(val)
+				targetPos:set(val)
 				posSpring:snap(val)
 			end,
 			snapTween = function(val: number)
-				targetAlpha(val)
+				targetAlpha:set(val)
 				alphaTween:snap(val)
 			end,
 			step = function(seconds: number)
@@ -775,7 +773,7 @@ local function createToolbar(config: {
 			gridFrame = gridFrame,
 			searchSlot = searchSlot,
 			scheduleSearch = function(query: string)
-				searchSlot.delay(0.1, function()
+				searchSlot:delay(0.1, function()
 					appliedQuery = query
 					searchRuns += 1
 				end)
@@ -829,7 +827,7 @@ local function createLegacyWidget(props: WidgetProps)
 		local hitFive = Flux.signal(false)
 		Flux.effect(function()
 			if count() == 5 then
-				hitFive(true)
+				hitFive:set(true)
 			end
 		end)
 
@@ -860,17 +858,15 @@ local function createLegacyWidget(props: WidgetProps)
 			end,
 			BackgroundColor3 = baseColor,
 			TextColor3 = textColor,
-			__ATTR = { Role = "CounterWidget", Version = 2 },
-			__TAG = { Flux.pick(isEnabled, "Active") },
-			__EVENT = {
-				Text = function(_t: string)
-					textEvents += 1
-				end,
-			},
-			__REF = buttonRef,
-			__CLEAN = { scope },
+			Flux.attr({ Role = "CounterWidget", Version = 2 }),
+			Flux.tag("Active", isEnabled),
+			Flux.changed("Text", function(_t: string)
+				textEvents += 1
+			end),
+			Flux.ref(buttonRef),
+			Flux.clean(scope),
 			Activated = function()
-				count(count() + 1)
+				count:set(count() + 1)
 			end,
 		}
 		Flux.edit(root)(rest)
@@ -954,7 +950,7 @@ local function createSyncedState()
 		volume = volume,
 		timer = timer,
 		setRound = function(nextRound: string)
-			round(nextRound)
+			round:set(nextRound)
 		end,
 		awardCoins = function(player: Player, delta: number)
 			coins:of(player):update(function(cur: number): number
@@ -995,7 +991,7 @@ const function Chip(props: ChipProps): TextButton
 	return Flux.new "TextButton" {
 		{
 			Text = own.label,
-			__TAG = { Active = own.active },
+			Flux.tag("Active", own.active),
 		} :: Flux.Props<"TextButton">,
 		rest,
 	}
@@ -1034,30 +1030,26 @@ const function createFastHud(initialRows: { Row })
 		}
 
 		const rows = Flux.signal(initialRows)
-		const selectedId = Flux.signal(0)
-		const getSelectedId = Flux.getter(selectedId)
-		const setSelectedId = Flux.setter(selectedId)
-		const isSelected = Flux.selector(selectedId)
+		const getSelectedId, setSelectedId = Flux.createSignal(0)
+		const isSelected = Flux.selector(getSelectedId)
 
 		local tagChecks = 0
 		const listHost = Flux.new "Frame" {
 			Name = "ListHost",
 			Flux.forKey(rows, function(r: Row)
 				return r.id
-			end, function(index, row: Flux.Node<Row>)
-				const id = row:peek().id
+			end, function(index, row: () -> Row)
+				const id = Flux.raw(row).id
 				return Flux.new "TextButton" {
 					LayoutOrder = index,
 					Text = function()
 						const r = row()
 						return `{r.name}: {r.score}`
 					end,
-					__TAG = {
-						Selected = function()
-							tagChecks += 1
-							return isSelected(id)
-						end,
-					},
+					Flux.tag("Selected", function()
+						tagChecks += 1
+						return isSelected(id)
+					end),
 					Activated = function()
 						setSelectedId(id)
 					end,
@@ -1082,7 +1074,6 @@ const function createFastHud(initialRows: { Row })
 				return toneEvals
 			end,
 			rows = rows,
-			selectedId = selectedId,
 			getSelectedId = getSelectedId,
 			setSelectedId = setSelectedId,
 			isSelected = isSelected,
@@ -1127,7 +1118,7 @@ def run_self_test() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Deterministic grader for Flux 0.6.0 benchmark tasks")
+    parser = argparse.ArgumentParser(description="Deterministic grader for Flux 0.7.0 benchmark tasks")
     parser.add_argument("--gold", "--self-test", action="store_true", dest="gold", help="Validate grader against gold solutions")
     parser.add_argument("--task", choices=list(TASK_BY_ID.keys()), help="Task ID (T1-T8)")
     parser.add_argument("--submission", type=Path, help="Path to subagent submission file")
