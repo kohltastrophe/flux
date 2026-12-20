@@ -32,7 +32,7 @@ end
 function Testing.seam(name: string): Seams
 	const seams = registry[name]
 	if seams == nil then
-		error(`Testing: no seams registered as {name}`, 2)
+		error(`[FluxInspect] Testing: no seams registered as {name}`, 2)
 	end
 	return seams
 end

@@ -11,6 +11,7 @@ const Flux = require("../Flux")
 const CFrame = Flux.Compat.CFrame
 const Vector3 = Flux.Compat.Vector3
 
+const UNAVAILABLE = "[FluxInspect] ValueTypes: Datatype unavailable outside Roblox"
 const EPSILON = 1e-6
 const COLLINEAR = 0.9999
 const X_AXIS = vector.create(1, 0, 0)
@@ -64,6 +65,9 @@ Returns whether all twelve matrix components of `frame` are finite (neither `NaN
 ]]
 @native
 function CFrameHelpers.isFinite(frame: CFrame): boolean
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	const c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12 = frame:GetComponents()
 	return math.isfinite(c1)
 		and math.isfinite(c2)
@@ -93,6 +97,9 @@ or `+Z` when `direction` is collinear (`|dot| > 0.9999`), and returns `nil` for 
 ]]
 @native
 function CFrameHelpers.lookAt(at: Vector3, direction: Vector3, preferredUp: Vector3?): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	const atVec = vecOf(at)
 	if not isFiniteVec(atVec) then
 		return nil
@@ -122,6 +129,9 @@ Returns `nil` when `position` or the resulting frame is non-finite.
 ]]
 @native
 function CFrameHelpers.withPosition(current: CFrame, position: Vector3): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	if not isFiniteVec(vecOf(position)) then
 		return nil
 	end
@@ -138,6 +148,9 @@ Returns `nil` when `degrees` or the resulting frame is non-finite.
 ]]
 @native
 function CFrameHelpers.withOrientation(current: CFrame, degrees: Vector3): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	if not isFiniteVec(vecOf(degrees)) then
 		return nil
 	end
@@ -155,6 +168,9 @@ Returns `nil` when `look` is non-finite or near-zero.
 ]]
 @native
 function CFrameHelpers.withLook(current: CFrame, look: Vector3): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	const origin = if isFiniteVec(vecOf(current.Position)) then current.Position else Vector3.zero
 	return CFrameHelpers.lookAt(origin, look, current.UpVector)
 end
@@ -182,24 +198,30 @@ const function withAxis(current: CFrame, axis: Vector3, isUp: boolean): CFrame?
 end
 
 --[[
-Builds an orthonormal `CFrame` keeping `current`'s finite position (`vector.zero` otherwise) with its `+X` axis aligned to `right`,
+Builds an orthonormal `CFrame` keeping `current`'s finite position (`Vector3.zero` otherwise) with its `+X` axis aligned to `right`,
 using `current.UpVector` (`+Y` / `+Z` fallback) to resolve the remaining axes. Returns `nil` when `right` is non-finite or near-zero.
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withright)
 ]]
 @native
 function CFrameHelpers.withRight(current: CFrame, right: Vector3): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	return withAxis(current, right, false)
 end
 
 --[[
-Builds an orthonormal `CFrame` keeping `current`'s finite position (`vector.zero` otherwise) with its `+Y` axis aligned to `up`,
+Builds an orthonormal `CFrame` keeping `current`'s finite position (`Vector3.zero` otherwise) with its `+Y` axis aligned to `up`,
 using `current.RightVector` (`+X` / `+Z` fallback) to resolve the remaining axes. Returns `nil` when `up` is non-finite or near-zero.
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withup)
 ]]
 @native
 function CFrameHelpers.withUp(current: CFrame, up: Vector3): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	return withAxis(current, up, true)
 end
 
@@ -211,6 +233,9 @@ Returns `nil` when any vector is non-finite or near-zero (`< 1e-6`), or when `ri
 ]]
 @native
 function CFrameHelpers.orthonormalize(position: Vector3, right: Vector3, up: Vector3): CFrame?
+	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+		error(UNAVAILABLE, 2)
+	end
 	const posVec = vecOf(position)
 	if not isFiniteVec(posVec) then
 		return nil

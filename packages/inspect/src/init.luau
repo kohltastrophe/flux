@@ -49,7 +49,7 @@ Formatting, text parsing, default construction, and equality contract for a sing
 ]]
 export type Codec<T> = ValueTypes.Codec<T>
 --[[
-Component splitter and joiner for multi-number datatypes (`Vector3`, `UDim2`, `Rect`, `Ray`, `Region3`).
+Component splitter and joiner for multi-number datatypes (such as `Vector3`, `UDim2`, `Rect`, `Ray`, `Region3`).
 
 [Open Documentation](https://flux.kohl.gg/api/FluxInspect#parts)
 ]]
@@ -67,6 +67,18 @@ Serializable descriptor for one node in an explorer tree (`id`, `name`, `classNa
 [Open Documentation](https://flux.kohl.gg/api/FluxInspect#explorernode)
 ]]
 export type ExplorerNode = ExplorerTypes.ExplorerNode
+--[[
+Incremental child/node delta payload emitted by `watchDelta`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxInspect#treedelta)
+]]
+export type TreeDelta = ExplorerTypes.TreeDelta
+--[[
+Optional parameters accepted by `searchPaged`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxInspect#searchoptions)
+]]
+export type SearchOptions = ExplorerTypes.SearchOptions
 --[[
 Core explorer tree data source and mutation adapter contract without the `Destroy` method.
 
@@ -154,7 +166,7 @@ const FluxInspect = table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxInspect#flux)
 	]]
-	Flux = (Flux :: any) :: Flux.Namespace,
+	Flux = Flux,
 	--[[
 	Pure Roblox value schemas, codecs, parsers, formatters, defaults, equality, parts, flag sets, and `CFrame` helpers.
 
@@ -180,12 +192,5 @@ const FluxInspect = table.freeze({
 	]]
 	InstanceProperties = InstanceProperties,
 })
-
---[[
-Exact module table type of `FluxInspect` (`typeof(FluxInspect)`).
-
-[Open Documentation](https://flux.kohl.gg/api/FluxInspect#namespace)
-]]
-export type Namespace = typeof(FluxInspect)
 
 return FluxInspect

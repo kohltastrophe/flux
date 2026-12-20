@@ -40,23 +40,6 @@ const function findFlux(container: any): any
 	return nil
 end
 
-const function isPesdeLayout(container: any): boolean
-	local current = container
-	while current ~= nil and current ~= game do
-		const okName, name = pcall(function(): any
-			return current.Name
-		end)
-		if okName and (name == ".pesde" or name == "roblox_packages") then
-			return true
-		end
-		const okParent, nextParent = pcall(function(): any
-			return current.Parent
-		end)
-		current = if okParent then nextParent else nil
-	end
-	return false
-end
-
 const function waitForFlux(containers: { any }, watchPesdeFolder: boolean): any
 	for _, container in containers do
 		const found = findFlux(container)
@@ -157,7 +140,7 @@ const function waitForFlux(containers: { any }, watchPesdeFolder: boolean): any
 	end)
 	coroutine.yield()
 	if resolved ~= nil then
-		pcall(taskLib.cancel, timer)
+		const _ok = pcall(taskLib.cancel, timer)
 	end
 	return resolved
 end
@@ -171,22 +154,21 @@ if game ~= nil then
 	const parent: any = if scriptParent ~= nil then scriptParent.Parent else nil
 	const robloxPackages: any = if parent ~= nil then parent:FindFirstChild("roblox_packages") else nil
 	const nestedParent: any = if parent ~= nil then parent.Parent else nil
-	const pesde = isPesdeLayout(parent)
 	local found = findFlux(parent) or findFlux(robloxPackages) or findFlux(nestedParent)
 	if found == nil then
 		if parent == nil then
-			error("FluxInspect: unable to locate Flux (no Core child and script.Parent.Parent is nil)", 2)
+			error("[FluxInspect] unable to locate Flux (no Core child and script.Parent.Parent is nil)", 2)
 		end
 		const waitTargets: { any } = { parent }
-		if pesde and robloxPackages ~= nil then
+		if robloxPackages ~= nil then
 			table.insert(waitTargets, 1, robloxPackages)
 		end
 		if nestedParent ~= nil and nestedParent ~= game then
 			table.insert(waitTargets, nestedParent)
 		end
-		found = waitForFlux(waitTargets, pesde and robloxPackages == nil)
+		found = waitForFlux(waitTargets, robloxPackages == nil)
 		if found == nil then
-			error("FluxInspect: unable to locate Flux module within parent containers", 2)
+			error("[FluxInspect] unable to locate Flux module within parent containers", 2)
 		end
 	end
 	return (require :: any)(found) :: Core
@@ -195,19 +177,69 @@ end
 const Flux = require("@flux")
 type Core = typeof(Flux)
 
-export type Datatypes = Flux.Datatypes
-export type Node<T> = Flux.Node<T>
+export type Node<T = unknown> = Flux.Node<T>
+export type Signal<T = unknown> = Flux.Signal<T>
+export type State<T = unknown> = Flux.State<T>
+export type Scope = Flux.Scope
 export type Reactive<T> = Flux.Reactive<T>
+export type Unwrap<T> = Flux.Unwrap<T>
+export type Owner = Flux.Owner
+export type Here = Flux.Here
+export type Otherwise = Flux.Otherwise
+export type Cleanable = Flux.Cleanable
+export type Props<ClassName, Extra = {}> = Flux.Props<ClassName, Extra>
+export type Listeners<ClassName> = Flux.Listeners<ClassName>
+export type Merge<Base, Extra> = Flux.Merge<Base, Extra>
+export type Child = Flux.Child
+export type Children = Flux.Children
+export type Pick<T, G> = Flux.Pick<T, G>
+export type Omit<T, G> = Flux.Omit<T, G>
+export type Portal = Flux.Portal
+export type Template<T = Instance> = Flux.Template<T>
+export type PortalChild = Flux.PortalChild
+export type Directive<T = Instance> = Flux.Directive<T>
+export type Selection = Flux.Selection
 export type Model<T> = Flux.Model<T>
 export type PropValue<T> = Flux.PropValue<T>
-export type Otherwise = Flux.Otherwise
-export type Signal<T> = Flux.Signal<T>
-export type State<T> = Flux.State<T>
-export type Scope = Flux.Scope
-export type Owner = Flux.Owner
-export type Cleanable = Flux.Cleanable
+export type Async<T> = Flux.Async<T>
+export type AsyncState = Flux.AsyncState
+export type Context<T> = Flux.Context<T>
+export type Selector<K> = Flux.Selector<K>
+export type Spring<T> = Flux.Spring<T>
+export type Tween<T> = Flux.Tween<T>
+export type TweenConfig = Flux.TweenConfig
 export type ClockPhase = Flux.ClockPhase
 export type ClockSlot = Flux.ClockSlot
-export type Namespace = Flux.Namespace
+export type SyncSignal<T = unknown> = Flux.SyncSignal<T>
+export type SyncWriteScope = Flux.SyncWriteScope
+export type SyncValidator<T> = Flux.SyncValidator<T>
+export type Datatypes = Flux.Datatypes
+export type ScaleMode = Flux.ScaleMode
+export type Breakpoint = Flux.Breakpoint
+export type Breakpoints = Flux.Breakpoints
+export type ResponsiveConfig = Flux.ResponsiveConfig
+export type ResponsivePartialConfig = Flux.ResponsivePartialConfig
+export type Input = Flux.Input
+export type Platform = Flux.Platform
+export type TextSize = Flux.TextSize
+export type DisplaySize = Flux.DisplaySize
+export type Length = Flux.Length
+export type ReactiveLength = Flux.ReactiveLength
+export type Insets = Flux.Insets
+export type Align = Flux.Align
+export type FlexAlign = Flux.FlexAlign
+export type LineAlign = Flux.LineAlign
+export type Direction = Flux.Direction
+export type FlexMode = Flux.FlexMode
+export type FlexConfig = Flux.FlexConfig
+export type PaddingSides = Flux.PaddingSides
+export type CornerSides = Flux.CornerSides
+export type ListConfig = Flux.ListConfig
+export type GridConfig = Flux.GridConfig
+export type StrokeConfig = Flux.StrokeConfig
+export type GradientConfig = Flux.GradientConfig
+export type SizeConstraintConfig = Flux.SizeConstraintConfig
+export type TextSizeConstraintConfig = Flux.TextSizeConstraintConfig
+export type ShadowConfig = Flux.ShadowConfig
 
 return Flux

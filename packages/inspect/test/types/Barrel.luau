@@ -1,8 +1,7 @@
 --!strict
 --[[
 	Compile-time checks: the barrel types every path and type alias it exports (`Flux`, `ValueTypes`,
-	`ExplorerTypes`, `InstanceTree`, `InstanceProperties`, and `Namespace`). `fail/Barrel.luau` checks that bad input
-	errors.
+	`ExplorerTypes`, `InstanceTree`, and `InstanceProperties`). `fail/Barrel.luau` checks that bad input errors.
 ]]
 
 const Flux = require("../../src/Flux")
@@ -11,8 +10,8 @@ const FluxInspect = require("../../src")
 const CFrame = Flux.Compat.CFrame
 const Vector3 = Flux.Compat.Vector3
 
-const _ns: FluxInspect.Namespace = FluxInspect
-const _flux: Flux.Namespace = FluxInspect.Flux
+const _ns: typeof(FluxInspect) = FluxInspect
+const _flux: typeof(Flux) = FluxInspect.Flux
 const _count: Flux.Node<number> = FluxInspect.Flux.signal(1)
 const _compatColor: Color3 = Flux.Compat.Color3.new(1, 0, 0)
 
@@ -51,7 +50,7 @@ const _propAdapter: FluxInspect.PropertyAdapter = {
 	properties = function(_id: string): { FluxInspect.PropertyInfo }
 		return { _propInfo }
 	end,
-	get = function(_id: string, _name: string): any
+	get = function(_id: string, _name: string): FluxInspect.Value
 		return "Workspace"
 	end,
 	Destroy = function(_self: any) end,
@@ -66,12 +65,35 @@ const _explorerAdapter: FluxInspect.ExplorerAdapter = {
 	Destroy = function(_self: any) end,
 }
 
+-- Idiomatic class-style adapters with `function MyAdapter:Destroy()` conform to PropertyAdapter / ExplorerAdapter.
+type MyPropAdapter = {
+	properties: (id: string) -> { FluxInspect.PropertyInfo },
+	get: (id: string, name: string) -> FluxInspect.Value,
+	Destroy: (self: MyPropAdapter) -> (),
+}
+const MyProp = {} :: MyPropAdapter
+function MyProp:Destroy() end
+const _idiomaticProp: FluxInspect.PropertyAdapter = MyProp
+
+type MyExplorerAdapter = {
+	roots: Flux.Node<{ FluxInspect.ExplorerNode }>,
+	Destroy: (self: MyExplorerAdapter) -> (),
+}
+const MyExplorer = {} :: MyExplorerAdapter
+function MyExplorer:Destroy() end
+const _idiomaticExplorer: FluxInspect.ExplorerAdapter = MyExplorer
+
 -- Live InstanceTree and InstanceProperties adapters.
 const _treeOpts: FluxInspect.InstanceTreeOptions = { root = workspace, properties = true }
 const _treeWithPropOpts: FluxInspect.InstanceTreeOptions = { root = workspace, properties = { interval = 0.5 } }
 const _treeAdapter: FluxInspect.InstanceTreeAdapter = FluxInspect.InstanceTree.adapter(_treeOpts)
 const _destroyTree: (self: any) -> () = _treeAdapter.Destroy
 const _cleanTree: Flux.Cleanable = _treeAdapter
+const _treeChildren: (id: string) -> { FluxInspect.ExplorerNode } = _treeAdapter.children
+const _treeSearchVersion: Flux.Node<number> = _treeAdapter.searchVersion
+const _treePath: (id: string) -> string? = _treeAdapter.path
+const _treeSort: (a: FluxInspect.ExplorerNode, b: FluxInspect.ExplorerNode) -> boolean = _treeAdapter.sort
+const _treeWatch: (id: string, changed: () -> ()) -> () -> () = _treeAdapter.watch
 const _searchAsync: ((query: string) -> { FluxInspect.ExplorerNode })? = _treeAdapter.searchAsync
 const _propsOpts: FluxInspect.InstancePropertiesOptions = {
 	instance = function(_id: string): Instance?
@@ -86,8 +108,24 @@ const _propsOpts: FluxInspect.InstancePropertiesOptions = {
 	end,
 }
 const _propsAdapter: FluxInspect.InstancePropertiesAdapter = FluxInspect.InstanceProperties.adapter(_propsOpts)
-const _destroyProps: (self: any) -> () = _propsAdapter.Destroy
+const _propsSetActive: (active: boolean) -> () = _propsAdapter.setActive
+const _destroyProps: (self: unknown) -> () = _propsAdapter.Destroy
 const _cleanProps: Flux.Cleanable = _propsAdapter
+const _propsWatch: (id: string, changed: (name: string?) -> ()) -> () -> () = _propsAdapter.watch
+const _propsSet: (ids: { string }, name: string, value: FluxInspect.Value) -> (boolean, string?) = _propsAdapter.set
+const _propsDefault: (id: string, name: string) -> (boolean, FluxInspect.Value) = _propsAdapter.default
+const _propsFallback: (id: string, name: string) -> FluxInspect.Value = _propsAdapter.fallback
+const _propsAttributes: (id: string) -> { [string]: FluxInspect.Value } = _propsAdapter.attributes
+const _propsSetAttr: (ids: { string }, name: string, value: FluxInspect.Value) -> (boolean, string?) =
+	_propsAdapter.setAttribute
+const _propsRenameAttr: (ids: { string }, from: string, to: string) -> (boolean, string?) =
+	_propsAdapter.renameAttribute
+const _propsTags: (id: string) -> { string } = _propsAdapter.tags
+const _propsAddTag: (ids: { string }, tag: string) -> (boolean, string?) = _propsAdapter.addTag
+const _propsRemoveTag: (ids: { string }, tag: string) -> (boolean, string?) = _propsAdapter.removeTag
+const _propsResolve: (id: string) -> Instance? = _propsAdapter.resolve
+const _propsDescribe: (value: FluxInspect.Value) -> string = _propsAdapter.describe
+const _propsLabel: (id: string) -> (string, string?) = _propsAdapter.label
 Flux.dispose(_treeAdapter)
 Flux.dispose(_propsAdapter)
 
@@ -118,17 +156,40 @@ const _keep = {
 	_merged,
 	_validMsg,
 	_explorerAdapter,
+	_idiomaticProp,
+	_idiomaticExplorer,
 	_treeWithPropOpts,
 	_treeAdapter,
 	_destroyTree,
 	_cleanTree,
+	_treeChildren,
+	_treeSearchVersion,
+	_treePath,
+	_treeSort,
+	_treeWatch,
 	_searchAsync,
 	_propsAdapter,
+	_propsSetActive,
 	_destroyProps,
 	_cleanProps,
+	_propsWatch,
+	_propsSet,
+	_propsDefault,
+	_propsFallback,
+	_propsAttributes,
+	_propsSetAttr,
+	_propsRenameAttr,
+	_propsTags,
+	_propsAddTag,
+	_propsRemoveTag,
+	_propsResolve,
+	_propsDescribe,
+	_propsLabel,
 }
 const _expBase: FluxInspect.ExplorerAdapterBase = _treeAdapter
+const _expFull: FluxInspect.ExplorerAdapter = _treeAdapter
 const _propBase: FluxInspect.PropertyAdapterBase = _propsAdapter
-const _ = { _keep, _expBase, _propBase }
+const _propFull: FluxInspect.PropertyAdapter = _propsAdapter
+const _ = { _keep, _expBase, _expFull, _propBase, _propFull }
 
 return nil

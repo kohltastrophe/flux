@@ -3,7 +3,7 @@
 #
 #   fetch                       the pinned sert release and engine type definitions into .sert/ (gitignored)
 #   run                         the headless suite ([test].specs)
-#   studio [--suite NAME]       the suites in a fresh, unattended Studio (ui, ui-run)
+#   studio [--suite NAME]       the suites in a fresh, unattended Studio (studio, studio-run)
 #   lint                        static checks, compile-time type tests, style_audit, and layer_audit
 #   coverage                    line coverage after `run --coverage`
 #
@@ -23,6 +23,8 @@ min = 90
 include = [
 	"src/ValueTypes",
 	"src/ExplorerTypes.luau",
+	"src/InstanceProperties.luau",
+	"src/InstanceTree.luau",
 	"src/Testing.luau",
 	"src/init.luau",
 ]
@@ -56,10 +58,10 @@ out = "build/sert"
 project = "test/default.project.json"
 specs = ["test/**/*.spec.luau"]
 
-[studio.suites.ui]
+[studio.suites.studio]
 mode = "play"
 sides = ["client"]
 
-[studio.suites.ui-run]
+[studio.suites.studio-run]
 default = false
 mode = "run"

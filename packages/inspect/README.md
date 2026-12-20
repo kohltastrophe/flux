@@ -5,7 +5,7 @@ Roblox Instance reflection, explorer adapters, and value codecs for [Flux](https
 - Live `InstanceTree` and `InstanceProperties` adapters over Roblox `Instance` hierarchies and `ReflectionService`.
 - Pure `ValueTypes` parsers, formatters, defaults, NaN-safe equality, part splitters, flag sets, and `CFrame` helpers.
 - Multi-selection property intersection, Studio category ordering (`40` categories), and attribute name validation in `ExplorerTypes`.
-- Guards around Roblox-only datatypes so standalone Luau runs without throwing, while `Content` resolves via `Flux.Compat.Content`.
+- Core parsing, formatting, and `ValueTypes.content` work in standalone Luau (`Content` resolves via `Flux.Compat.Content`), while `ValueTypes.CFrame`, `physicsStart`, and `fontOf` require Roblox datatypes and throw outside Roblox.
 
 ## Quick Start
 
@@ -22,14 +22,14 @@ const tree = FluxInspect.InstanceTree.adapter({
 const rootNodes = tree.roots:peek()
 if rootNodes[1] then
 	const firstId = rootNodes[1].id
-	const props = tree.properties :: FluxInspect.PropertyAdapter
+	const props = tree.properties :: FluxInspect.InstancePropertiesAdapter
 	for _, info in props.properties(firstId) do
 		const raw = props.get(firstId, info.name)
 		print(info.name, FluxInspect.ValueTypes.format(raw, info.type))
 	end
 
 	const ok, parsed = FluxInspect.ValueTypes.parse("1, 2, 3", { kind = "Vector3" })
-	if ok and props.set then
+	if ok then
 		props.set({ firstId }, "Position", parsed)
 	end
 end
@@ -41,10 +41,10 @@ tree:Destroy()
 
 | Module | Purpose |
 |---|---|
-| `ValueTypes` | Value schemas (`ValueType`), aliases (`typeFor`, `typeOf`), parsers, formatters, `default`, NaN-safe `equal`, multi-component `parts`, bitmask `flagKind`, and orthonormal `ValueTypes.CFrame` helpers. |
-| `ExplorerTypes` | `ExplorerNode`, `ExplorerAdapter`, `PropertyInfo`, and `PropertyAdapter` contracts; sentinels (`ROOT`, `ATTRIBUTES`, `TAGS`, `GONE`); `arrange`, `merge`, `group` (`CATEGORIES`), and `validateAttributeName` (`NAME_LIMIT = 100`). |
-| `InstanceTree` | Reactive `ExplorerAdapter` over a live `Instance` root. Scopes listeners to root children and watched branches, backs active selector and class searches with `CollectionService:CreateCollection` (with synchronous `search` plus chunked `searchAsync` yielding every `2000` descendants up to `SEARCH_LIMIT = 5000`), and auto-cleans on `root.Destroying`. |
-| `InstanceProperties` | `ReflectionService`-backed `PropertyAdapter` with security-isolated caching, silent-property polling capped at `WATCH_LIMIT = 20` (with FIFO queue promotion and `Destroying` cleanup), attribute/tag mutations, `Parent` write protection, and default write enforcement of `canEdit`, `locked`, `writable`, and `readOnly` (bypassed when custom write handlers are provided). |
+| `ValueTypes` | Value schemas (`ValueType`), aliases and inference (`typeFor`, `typeOf`), parsers, formatters, `default`, NaN-safe `equal`, multi-component `parts`, bitmask `flagKind`, and orthonormal `ValueTypes.CFrame` helpers. |
+| `ExplorerTypes` | `ExplorerNode`, `ExplorerAdapter`, `PropertyInfo`, and `PropertyAdapter` contracts (typed with `ValueTypes.Value` and `Destroy: ((self: any) -> ())?`); sentinels (`ROOT`, `ATTRIBUTES`, `TAGS`, `GONE`); `arrange`, `merge`, `group` (`CATEGORIES`), and `validateAttributeName` (`NAME_LIMIT = 100`). |
+| `InstanceTree` | Reactive `ExplorerAdapter` over a live `Instance` root (concrete `InstanceTree.Adapter` types `children`, `sort`, `watch`, `path`, and `searchVersion` non-optional). Scopes listeners to root children and watched branches, enforces live `canEdit` and root-containment checks across `rename`, `move`, `delete`, and `paste`, backs active selector and class searches with `CollectionService:CreateCollection` (with synchronous `search` plus chunked `searchAsync` yielding every `2000` descendants up to `SEARCH_LIMIT = 5000`), and auto-cleans on `root.Destroying`. |
+| `InstanceProperties` | `ReflectionService`-backed `PropertyAdapter` (typed with `ValueTypes.Value`) with security-isolated caching, silent-property polling capped at `WATCH_LIMIT = 20` (with FIFO queue promotion and `Destroying` cleanup), attribute/tag mutations, `Parent` write protection, and live permission enforcement of `canEdit`, `locked`, `writable`, and `readOnly` across `set`, `setAttribute`, `renameAttribute`, `addTag`, and `removeTag` (bypassed when custom write handlers are provided). |
 | `Flux` | Package resolution shim for Roblox (`Core` child, pesde `roblox_packages`, Wally/Rojo sibling) and standalone Luau (`@flux`). |
 
 See the [`FluxInspect` API reference](https://flux.kohl.gg/api/FluxInspect) for full module exports, options, and types.
@@ -67,13 +67,13 @@ Run commands from the `flux` repository root:
 
 | Task | Command |
 | :--- | :--- |
-| Fetch pinned toolkit and `luau` | `python3 tools/sert.py --root packages/inspect fetch` |
+| Fetch pinned sert toolkit and engine types | `python3 tools/sert.py --root packages/inspect fetch` |
 | Run lint, type checks, and audits | `python3 tools/sert.py --root packages/inspect lint` |
 | Run headless unit specs | `python3 tools/sert.py --root packages/inspect run` |
 | Check headless line coverage | `python3 tools/sert.py --root packages/inspect run --coverage && python3 tools/sert.py --root packages/inspect coverage --min 90` |
 | Run standalone pure-Luau checks | `luau packages/inspect/test/standalone.luau` |
 | Run Studio suite | `python3 tools/sert.py --root packages/inspect studio` |
-| Stage and build `.rbxm` package | `python3 .github/scripts/stage_roblox_pkg.py --package packages/inspect --out build/inspect --smoke && rojo build build/inspect/default.project.json --output FluxInspect.rbxm` |
+| Stage and build `.rbxm` package | `rm -rf /tmp/flux-inspect-stage && python3 .github/scripts/stage_roblox_pkg.py --package packages/inspect --out /tmp/flux-inspect-stage --smoke && rojo build /tmp/flux-inspect-stage/default.project.json --output FluxInspect.rbxm` |
 
 ## License
 

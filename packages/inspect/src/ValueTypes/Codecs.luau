@@ -54,40 +54,65 @@ const Vector3int16 = resolveGlobal("Vector3int16", Vector3int16)
 
 --[[
 Opaque value accepted and returned by codec formatters, parsers, defaults, and equality checks.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#value)
 ]]
 export type Value = unknown
 --[[
 Asset kind hint (`"image"`, `"audio"`, `"mesh"`, `"animation"`, or `"other"`) attached to asset-backed `ValueType` entries.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#assetkind)
 ]]
 export type AssetKind = "image" | "audio" | "mesh" | "animation" | "other"
 
 --[[
 Optional schema metadata (enum reference, class constraint, asset kind, numeric bounds, and string/nullability hints) on a `ValueType`.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#valuetypeoptions)
 ]]
 export type ValueTypeOptions = {
+	--[[
+	Enum reference or enum name restricting an `EnumItem` value.
+	]]
 	enum: (Enum | string)?,
+	--[[
+	Required Roblox class name for an `Instance` reference value.
+	]]
 	className: string?,
+	--[[
+	Asset category hint (`"image"`, `"audio"`, `"mesh"`, `"animation"`, or `"other"`) for content properties.
+	]]
 	asset: AssetKind?,
+	--[[
+	Whether numeric parsing requires whole integers.
+	]]
 	integer: boolean?,
+	--[[
+	Inclusive lower bound enforced during numeric parsing.
+	]]
 	min: number?,
+	--[[
+	Inclusive upper bound enforced during numeric parsing.
+	]]
 	max: number?,
+	--[[
+	Suggested increment step for numeric sliders or spinboxes.
+	]]
 	step: number?,
+	--[[
+	Whether string inputs should allow multiple lines.
+	]]
 	multiline: boolean?,
+	--[[
+	Maximum allowed character length enforced during string parsing.
+	]]
 	maxLength: number?,
+	--[[
+	Whether empty input or `nil` is accepted (for example `OptionalCoordinateFrame` or `Instance`).
+	]]
 	optional: boolean?,
+	--[[
+	Original engine or alias type name preserved when `typeFor` normalizes an alias (such as `"int"` or `"float"`).
+	]]
 	name: string?,
 }
 
 --[[
 Schema descriptor for a Roblox datatype or primitive (`kind` plus optional constraints from `ValueTypeOptions`).
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#valuetype)
 ]]
 export type ValueType = {
 	kind: string,
@@ -95,83 +120,57 @@ export type ValueType = {
 
 --[[
 Formatting, text parsing, default construction, and equality contract for a single `ValueType` kind `T`.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 ]]
 export type Codec<T> = {
 	--[[
 	Formats `value` as display text, optionally using `describe` for referenced `Instance` values.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 	]]
 	format: (value: T, describe: ((instance: Instance) -> string)?) -> string,
 	--[[
 	Display label returned by `ValueTypes.format` when `value` is `nil` (for example `"None"` or `"Default"`).
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 	]]
 	none: string?,
 	--[[
 	Parses typed `text` into `(true, value)` or `(false, reason)`, using `current` when preserving partial fields.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 	]]
 	parse: ((text: string, valueType: ValueType, current: Value) -> (boolean, (T | string)?))?,
 	--[[
 	Whether the datatype supports direct typed text editing in property inputs.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 	]]
 	typed: boolean?,
 	--[[
 	Returns a default starting value for `valueType`, or `nil` if none applies.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 	]]
 	default: ((valueType: ValueType) -> T?)?,
 	--[[
 	Custom equality predicate (for `NaN`-safe numeric comparisons, `Content`, or composite datatypes).
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#codec)
 	]]
 	equal: ((a: T, b: T) -> boolean)?,
 }
 
 --[[
 Numeric validation constraints (`integer`, `min`, `max`) shared by number codecs and `Parts<T>` descriptors.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#bounds)
 ]]
 export type Bounds = { read integer: boolean?, read min: number?, read max: number? }
 
 --[[
-Component splitter and joiner for multi-number datatypes (`Vector3`, `UDim2`, `Rect`, `Ray`, `Region3`).
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#parts)
+Component splitter and joiner for multi-number datatypes (such as `Vector3`, `UDim2`, `Rect`, `Ray`, `Region3`).
 ]]
 export type Parts<T> = {
 	--[[
 	Number of numeric components returned by `split` and expected by `join`.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#parts)
 	]]
 	count: number,
 	--[[
 	Numeric range and integer constraints enforced across components.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#parts)
 	]]
 	bounds: Bounds?,
 	--[[
 	Extracts the numeric components of `value` in order.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#parts)
 	]]
 	split: (value: T) -> { number },
 	--[[
 	Reconstructs a `T` from `parts` in the order produced by `split`.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#parts)
 	]]
 	join: (parts: { number }) -> T,
 }
@@ -185,26 +184,18 @@ type Numeric<T> = Parts<T> & {
 
 --[[
 Bitmask and flag-set inspection and construction contract for `Faces`, `Axes`, and `SecurityCapabilities`.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#flags)
 ]]
 export type Flags<T> = {
 	--[[
 	Returns the ordered list of flag names supported by `T`.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#flags)
 	]]
 	names: () -> { string },
 	--[[
 	Returns whether `value` has the named flag set.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#flags)
 	]]
 	holds: (value: T, name: string) -> boolean,
 	--[[
 	Constructs a `T` value with only `names` enabled.
-
-	[Open Documentation](https://flux.kohl.gg/api/Codecs#flags)
 	]]
 	make: (names: { string }) -> T,
 }
@@ -215,7 +206,16 @@ const INT32_MAX = INT32 - 1
 const INT53 = 2 ^ 53
 const FLOAT32_MAX = 3.4028234663852886e38
 const INT16_BOUNDS: Bounds = table.freeze({ integer = true, min = -INT16, max = INT16 - 1 })
-const FLOAT32_BOUNDS: Bounds = table.freeze({ min = -FLOAT32_MAX, max = FLOAT32_MAX })
+const FLOAT32_BOUNDS: Bounds = table.freeze({ min = -FLOAT32_MAX, max = FLOAT32_MAX } :: Bounds)
+const OPAQUE_CONTENT_SOURCE: any = (function(): any
+	if (Enum :: any) == nil then
+		return nil
+	end
+	const ok, opaque = pcall(function(): any
+		return (Enum :: any).ContentSourceType.Opaque
+	end)
+	return if ok then opaque else nil
+end)()
 
 const DEFAULT_AVAILABLE: { [string]: boolean } = table.freeze({
 	Axes = (Axes :: any) ~= nil and (Enum :: any) ~= nil,
@@ -247,26 +247,6 @@ const DEFAULT_AVAILABLE: { [string]: boolean } = table.freeze({
 } :: { [string]: boolean })
 const availableOverrides: { [string]: boolean } = {}
 
-const ATTRIBUTE_KINDS = table.freeze({
-	"string",
-	"boolean",
-	"number",
-	"UDim",
-	"UDim2",
-	"BrickColor",
-	"Color3",
-	"Vector2",
-	"Vector3",
-	"CFrame",
-	"NumberSequence",
-	"ColorSequence",
-	"NumberRange",
-	"Rect",
-	"Font",
-	"EnumItem",
-	"TweenInfo",
-})
-
 const ALIASES: { [string]: ValueType } = {
 	bool = { kind = "boolean" },
 	boolean = { kind = "boolean" },
@@ -284,7 +264,19 @@ const ALIASES: { [string]: ValueType } = {
 }
 
 const function trim(text: string): string
-	return string.match(text, "^%s*(.-)%s*$") :: string
+	const first = string.find(text, "%S")
+	if first == nil then
+		return ""
+	end
+	local last = #text
+	while last > first do
+		const b = string.byte(text, last)
+		if b ~= 32 and (b < 9 or b > 13) then
+			break
+		end
+		last -= 1
+	end
+	return if first == 1 and last == #text then text else string.sub(text, first, last)
 end
 
 const function sameNumber(a: number, b: number): boolean
@@ -307,16 +299,7 @@ end
 const Codecs = {}
 
 --[[
-Ordered list of Roblox datatype kind names supported for Instance attributes.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#attribute-kinds)
-]]
-Codecs.ATTRIBUTE_KINDS = ATTRIBUTE_KINDS
-
---[[
 Returns whether Roblox datatype constructors for `kind` are available in the current runtime (honoring test overrides).
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#isavailable)
 ]]
 function Codecs.isAvailable(kind: string): boolean
 	const override = availableOverrides[kind]
@@ -329,8 +312,6 @@ end
 
 --[[
 Returns the runtime datatype tag of `value` via `Flux.Compat.typeof`.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#typetag)
 ]]
 function Codecs.typeTag(value: Value): string
 	return Flux.Compat.typeof(value)
@@ -339,8 +320,6 @@ end
 --[[
 Builds a `ValueType` from a Roblox engine or script type name (`"float"`, `"int"`, `"bool"`, `"Vector3"`, `"Content"`),
 applying any overrides in `extra` and preserving alias `name` when normalized.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#typefor)
 ]]
 function Codecs.typeFor(name: string, extra: ValueTypeOptions?): ValueType
 	const base = ALIASES[name]
@@ -366,8 +345,6 @@ end
 
 --[[
 Infers a `ValueType` from a runtime value (`typeTag`, attaching `enum` for `EnumItem`).
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#typeof)
 ]]
 function Codecs.typeOf(value: Value): ValueType
 	const tag = Codecs.typeTag(value)
@@ -379,8 +356,6 @@ end
 
 --[[
 Resolves an `EnumItem` `ValueType`'s `Enum` from an `Enum` reference or string name, returning `nil` if unknown.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#enumof)
 ]]
 function Codecs.enumOf(valueType: ValueType): Enum?
 	const enum = valueType.enum
@@ -393,8 +368,6 @@ end
 
 --[[
 Returns an `Enum`'s items via `GetEnumItems()`, or `{}` when `enum` is `nil` or invalid.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#itemsof)
 ]]
 function Codecs.itemsOf(enum: Enum?): { EnumItem }
 	if enum == nil then
@@ -407,13 +380,11 @@ end
 --[[
 Formats a number cleanly, handling `0`/`-0`, `nan`/`inf`/`-inf`, `>= 1e15` scientific notation, small magnitudes (`< 0.001`),
 and integers. Errors when `value` is not a number.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#number)
 ]]
 @native
 function Codecs.number(value: number): string
 	if type(value) ~= "number" then
-		error("Expected a number", 2)
+		error("[FluxInspect] ValueTypes: Expected a number", 2)
 	end
 	if value == 0 then
 		return "0"
@@ -466,8 +437,6 @@ end
 --[[
 Parses finite numbers from `text` separated by commas, whitespace, brackets, or semicolons.
 Returns `nil` if any token fails `tonumber` or is non-finite.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#numbers)
 ]]
 function Codecs.numbers(text: string): { number }?
 	const out: { number } = {}
@@ -481,11 +450,16 @@ function Codecs.numbers(text: string): { number }?
 	return out
 end
 
+const function formatBound(bound: number): string
+	if math.isfinite(bound) and bound == math.floor(bound) and math.abs(bound) <= INT53 then
+		return if bound == 0 then "0" else string.format("%d", bound)
+	end
+	return Codecs.number(bound)
+end
+
 --[[
 Parses `text` for exactly `count` finite numbers satisfying optional `options` (`integer`, `min`, `max`),
 returning `(numbers, nil)` or `(nil, reason)`.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#exactly)
 ]]
 function Codecs.exactly(text: string, count: number, options: Bounds?): ({ number }?, string?)
 	const found = Codecs.numbers(text)
@@ -495,12 +469,15 @@ function Codecs.exactly(text: string, count: number, options: Bounds?): ({ numbe
 	const opts: Bounds = options or {}
 	const low: number = opts.min or -math.huge
 	const high: number = opts.max or math.huge
+	if math.isnan(low) or math.isnan(high) then
+		return nil, "Invalid numeric bounds"
+	end
 	for _, value in found do
 		if opts.integer == true and value ~= math.floor(value) then
 			return nil, "Expected whole numbers"
 		end
 		if value < low or value > high then
-			return nil, `Values must be between {Codecs.number(low)} and {Codecs.number(high)}`
+			return nil, `Values must be between {formatBound(low)} and {formatBound(high)}`
 		end
 	end
 	return found, nil
@@ -508,8 +485,6 @@ end
 
 --[[
 Parses a `#RRGGBB` hex string or three `0..255` RGB channels into a `Color3`, returning `nil` on invalid input.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#color)
 ]]
 function Codecs.color(text: string): Color3?
 	if (Color3 :: any) == nil then
@@ -529,12 +504,21 @@ end
 
 --[[
 Formats a `Font` into a readable `"Family, Weight Style"` label, omitting `"Regular"` weight and `"Normal"` style.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#fontname)
 ]]
 function Codecs.fontName(font: Font): string
 	const family = tostring(font.Family)
-	const name = string.match(family, "([^/]+)%.json$") or family
+	local name = family
+	const len = #family
+	if len > 5 and string.sub(family, len - 4) == ".json" then
+		const endIndex = len - 5
+		local slash = endIndex
+		while slash >= 1 and string.byte(family, slash) ~= 47 do
+			slash -= 1
+		end
+		if slash < endIndex then
+			name = string.sub(family, slash + 1, endIndex)
+		end
+	end
 	const weight: EnumItem? = font.Weight
 	const style: EnumItem? = font.Style
 	const extra: { string } = {}
@@ -551,23 +535,20 @@ end
 
 --[[
 Coerces `value` to a `Font`, falling back to `Enum.Font.SourceSans` when `value` is not a `Font`.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#fontof)
+Errors outside Roblox when `Font` or `Enum` is unavailable.
 ]]
 function Codecs.fontOf(value: Value): Font
 	if Codecs.typeTag(value) == "Font" then
 		return value :: Font
 	end
 	if (Font :: any) == nil or (Enum :: any) == nil then
-		error("Datatype unavailable outside Roblox", 2)
+		error("[FluxInspect] ValueTypes: Datatype unavailable outside Roblox", 3)
 	end
 	return Font.fromEnum(Enum.Font.SourceSans)
 end
 
 --[[
 Normalizes digits, `rbx*://` URIs, or Roblox catalog URLs into a content URI (`""` for blank input), or `nil` if invalid.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#asseturi)
 ]]
 function Codecs.assetUri(text: string): string?
 	const clean = trim(text)
@@ -585,13 +566,11 @@ function Codecs.assetUri(text: string): string?
 end
 
 --[[
-Converts a normalized URI string to a `Content` (`Content.none` when empty). Errors outside Roblox when `Content` is unavailable.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#content)
+Converts a normalized URI string to a `Content` (`Content.none` when empty), falling back to `Flux.Compat.Content` in standalone Luau.
 ]]
 function Codecs.content(uri: string): Content
 	if (Content :: any) == nil then
-		error("Datatype unavailable outside Roblox", 2)
+		error("[FluxInspect] ValueTypes: Datatype unavailable outside Roblox", 3)
 	end
 	return if uri == "" then Content.none else Content.fromUri(uri)
 end
@@ -599,15 +578,13 @@ end
 --[[
 Returns `start` when it is already a `PhysicalProperties` value, or default `Plastic` `PhysicalProperties`.
 Errors outside Roblox when `PhysicalProperties` is unavailable.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#physicsstart)
 ]]
 function Codecs.physicsStart(start: Value): PhysicalProperties
 	if Codecs.typeTag(start) == "PhysicalProperties" then
 		return start :: PhysicalProperties
 	end
 	if (PhysicalProperties :: any) == nil then
-		error("Datatype unavailable outside Roblox", 2)
+		error("[FluxInspect] ValueTypes: Datatype unavailable outside Roblox", 3)
 	end
 	return PhysicalProperties.new(Enum.Material.Plastic)
 end
@@ -722,7 +699,7 @@ end
 registerCodec("boolean", {
 	format = function(value: boolean): string
 		if type(value) ~= "boolean" then
-			error("Expected a boolean", 2)
+			error("[FluxInspect] ValueTypes: Expected a boolean", 2)
 		end
 		return if value then "true" else "false"
 	end,
@@ -742,13 +719,20 @@ registerCodec("boolean", {
 
 registerCodec("string", {
 	format = function(value: string): string
+		if type(value) ~= "string" then
+			error("[FluxInspect] ValueTypes: Expected a string", 2)
+		end
 		return value
 	end,
 	typed = true,
 	parse = function(text: string, valueType: ValueType): (boolean, (string | string)?)
 		const limit = valueType.maxLength
-		if limit ~= nil and #text > limit then
-			return false, `String exceeds {limit} character limit`
+		if limit ~= nil then
+			if math.isnan(limit) or limit < 0 then
+				return false, "Invalid string length limit"
+			elseif #text > limit then
+				return false, `String exceeds {limit} character limit`
+			end
 		end
 		return true, text
 	end,
@@ -768,20 +752,38 @@ registerCodec("number", {
 			return false, "Expected a whole number"
 		elseif valueType.name == "float" and math.abs(value) > FLOAT32_MAX then
 			return false, "Value exceeds 32-bit float range"
+		elseif
+			(valueType.min ~= nil and math.isnan(valueType.min))
+			or (valueType.max ~= nil and math.isnan(valueType.max))
+		then
+			return false, "Invalid numeric bounds"
 		elseif valueType.min ~= nil and value < valueType.min then
-			return false, `Value must be at least {Codecs.number(valueType.min)}`
+			return false, `Value must be at least {formatBound(valueType.min)}`
 		elseif valueType.max ~= nil and value > valueType.max then
-			return false, `Value must be at most {Codecs.number(valueType.max)}`
+			return false, `Value must be at most {formatBound(valueType.max)}`
 		end
 		return true, value
 	end,
-	default = function(valueType: ValueType): number
+	default = function(valueType: ValueType): number?
+		if
+			(valueType.min ~= nil and math.isnan(valueType.min))
+			or (valueType.max ~= nil and math.isnan(valueType.max))
+		then
+			return nil
+		end
 		local value = 0
 		if valueType.min ~= nil and value < valueType.min then
-			value = valueType.min
+			value = if valueType.integer then math.ceil(valueType.min) else valueType.min
 		end
 		if valueType.max ~= nil and value > valueType.max then
-			value = valueType.max
+			value = if valueType.integer then math.floor(valueType.max) else valueType.max
+		end
+		if
+			not math.isfinite(value)
+			or (valueType.min ~= nil and value < valueType.min)
+			or (valueType.name == "float" and math.abs(value) > FLOAT32_MAX)
+		then
+			return nil
 		end
 		return value
 	end,
@@ -1015,11 +1017,11 @@ registerCodec("CFrame", {
 })
 
 const function clampOffset(value: number): number
-	return math.clamp(math.round(value), -INT32_MAX, INT32_MAX)
+	return math.clamp(math.round(value), -INT32, INT32_MAX)
 end
 
 const function withinInt32Offset(value: number): boolean
-	return value >= -INT32_MAX and value <= INT32_MAX
+	return value >= -INT32 and value <= INT32_MAX
 end
 
 registerNumeric("UDim", {
@@ -1036,7 +1038,7 @@ registerNumeric("UDim", {
 		if found == nil then
 			return false, why
 		elseif not withinInt32Offset(found[2]) then
-			return false, `Offset must be between {-INT32_MAX} and {INT32_MAX}`
+			return false, `Offset must be between {-INT32} and {INT32_MAX}`
 		end
 		return true, UDim.new(found[1], math.round(found[2]))
 	end,
@@ -1060,7 +1062,7 @@ registerNumeric("UDim2", {
 		if found == nil then
 			return false, why
 		elseif not withinInt32Offset(found[2]) or not withinInt32Offset(found[4]) then
-			return false, `Offset must be between {-INT32_MAX} and {INT32_MAX}`
+			return false, `Offset must be between {-INT32} and {INT32_MAX}`
 		end
 		return true, UDim2.new(found[1], math.round(found[2]), found[3], math.round(found[4]))
 	end,
@@ -1514,7 +1516,7 @@ registerCodec("Font", {
 registerCodec("ContentId", {
 	format = function(value: string): string
 		if type(value) ~= "string" then
-			error("Expected content URI string", 2)
+			error("[FluxInspect] ValueTypes: Expected content URI string", 2)
 		end
 		return value
 	end,
@@ -1527,6 +1529,20 @@ registerCodec("ContentId", {
 	end,
 })
 
+const function isOpaqueSource(src: any): boolean
+	if src == nil then
+		return false
+	end
+	if OPAQUE_CONTENT_SOURCE ~= nil and src == OPAQUE_CONTENT_SOURCE then
+		return true
+	end
+	return (type(src) == "table" or Codecs.typeTag(src) == "EnumItem") and src.Name == "Opaque"
+end
+
+const function isOpaqueContent(value: Content): boolean
+	return isOpaqueSource((value :: any).SourceType)
+end
+
 registerCodec("Content", {
 	format = function(value: Content): string
 		const uri = value.Uri
@@ -1534,7 +1550,10 @@ registerCodec("Content", {
 			return uri
 		end
 		const object = value.Object
-		return if object ~= nil then `{object.ClassName} (in memory)` else ""
+		if object ~= nil then
+			return `{object.ClassName} (in memory)`
+		end
+		return if isOpaqueContent(value) then "Opaque (in memory)" else ""
 	end,
 	typed = true,
 	parse = assetParse(Codecs.content),
@@ -1542,6 +1561,14 @@ registerCodec("Content", {
 		return Content.none
 	end,
 	equal = function(a: Content, b: Content): boolean
+		const aSrc: any = (a :: any).SourceType
+		const bSrc: any = (b :: any).SourceType
+		if aSrc ~= bSrc then
+			return false
+		end
+		if isOpaqueSource(aSrc) then
+			return false
+		end
 		return a.Uri == b.Uri and a.Object == b.Object
 	end,
 })
@@ -1549,7 +1576,7 @@ registerCodec("Content", {
 registerCodec("Instance", {
 	format = function(value: Instance, describe: ((instance: Instance) -> string)?): string
 		if Codecs.typeTag(value) ~= "Instance" and type(value) ~= "table" then
-			error("Expected an Instance", 2)
+			error("[FluxInspect] ValueTypes: Expected an Instance", 2)
 		end
 		if describe ~= nil then
 			const ok, text = pcall(describe, value)
@@ -1567,20 +1594,14 @@ registerCodec("Instance", {
 
 --[[
 Frozen map of datatype kind names to registered `Codec<Value>` descriptors.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#codecs-1)
 ]]
 Codecs.codecs = table.freeze(codecs)
 --[[
 Frozen map of multi-number datatype kind names (`Vector2`, `Vector3`, `UDim`, `UDim2`, `Rect`, `Ray`, `Region3`, etc.) to `Parts<Value>` descriptors.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#parts-1)
 ]]
 Codecs.parts = table.freeze(parts)
 --[[
 Frozen map of bitmask and flag-set datatype kind names (`Faces`, `Axes`, `SecurityCapabilities`) to `Flags<Value>` descriptors.
-
-[Open Documentation](https://flux.kohl.gg/api/Codecs#flags-1)
 ]]
 Codecs.flags = table.freeze(flags)
 

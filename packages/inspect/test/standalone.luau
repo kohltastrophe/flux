@@ -59,8 +59,96 @@ const okAsset, parsedAsset = ValueTypes.parse("12345", { kind = "ContentId" })
 assert(okAsset == true and parsedAsset == "rbxassetid://12345")
 const okContent, parsedContent = ValueTypes.parse("99", { kind = "Content" })
 assert(okContent == true and (parsedContent :: any).Uri == "rbxassetid://99")
+assert((ValueTypes.content("rbxassetid://42") :: any).Uri == "rbxassetid://42")
+assert((ValueTypes.content("") :: any).Uri == nil)
 assert(ValueTypes.equal(0 / 0, 0 / 0) == true)
 assert(ValueTypes.color("#ff0000") == nil, "color() returns nil cleanly outside Roblox")
+
+-- Unavailable datatype helpers blame the caller (not ValueTypes/init.luau or ValueTypes/Codecs.luau).
+const okFontErr, fontErr = pcall(function()
+	ValueTypes.fontOf("not a font")
+end)
+assert(okFontErr == false, "fontOf throws outside Roblox when Font/Enum are unavailable")
+assert(
+	string.find(tostring(fontErr), "standalone.luau", 1, true) ~= nil
+		and string.find(tostring(fontErr), "Codecs.luau", 1, true) == nil
+		and string.find(tostring(fontErr), "ValueTypes/init.luau", 1, true) == nil,
+	`fontOf error must blame caller, got: {tostring(fontErr)}`
+)
+const okPhysErr, physErr = pcall(function()
+	ValueTypes.physicsStart(nil)
+end)
+assert(okPhysErr == false, "physicsStart throws outside Roblox when PhysicalProperties is unavailable")
+assert(
+	string.find(tostring(physErr), "standalone.luau", 1, true) ~= nil
+		and string.find(tostring(physErr), "Codecs.luau", 1, true) == nil
+		and string.find(tostring(physErr), "ValueTypes/init.luau", 1, true) == nil,
+	`physicsStart error must blame caller, got: {tostring(physErr)}`
+)
+
+const cframeCases: { { name: string, call: () -> () } } = {
+	{
+		name = "isFinite",
+		call = function()
+			ValueTypes.CFrame.isFinite(nil :: any)
+		end,
+	},
+	{
+		name = "lookAt",
+		call = function()
+			ValueTypes.CFrame.lookAt(nil :: any, nil :: any)
+		end,
+	},
+	{
+		name = "withPosition",
+		call = function()
+			ValueTypes.CFrame.withPosition(nil :: any, nil :: any)
+		end,
+	},
+	{
+		name = "withOrientation",
+		call = function()
+			ValueTypes.CFrame.withOrientation(nil :: any, nil :: any)
+		end,
+	},
+	{
+		name = "withLook",
+		call = function()
+			ValueTypes.CFrame.withLook(nil :: any, nil :: any)
+		end,
+	},
+	{
+		name = "withRight",
+		call = function()
+			ValueTypes.CFrame.withRight(nil :: any, nil :: any)
+		end,
+	},
+	{
+		name = "withUp",
+		call = function()
+			ValueTypes.CFrame.withUp(nil :: any, nil :: any)
+		end,
+	},
+	{
+		name = "orthonormalize",
+		call = function()
+			ValueTypes.CFrame.orthonormalize(nil :: any, nil :: any, nil :: any)
+		end,
+	},
+}
+for _, case in cframeCases do
+	const okCfErr, cfErr = pcall(case.call)
+	assert(okCfErr == false, `ValueTypes.CFrame.{case.name} must throw outside Roblox`)
+	const cfMsg = tostring(cfErr)
+	assert(
+		string.find(cfMsg, "[FluxInspect] ValueTypes: Datatype unavailable outside Roblox", 1, true) ~= nil,
+		`ValueTypes.CFrame.{case.name} error message mismatch: {cfMsg}`
+	)
+	assert(
+		string.find(cfMsg, "standalone.luau", 1, true) ~= nil and string.find(cfMsg, "CFrame.luau", 1, true) == nil,
+		`ValueTypes.CFrame.{case.name} error must blame caller, got: {cfMsg}`
+	)
+end
 
 -- All 12 Flux.Compat datatypes plus Roblox-only datatypes report unavailability cleanly instead of crashing.
 const unavailableKinds = {

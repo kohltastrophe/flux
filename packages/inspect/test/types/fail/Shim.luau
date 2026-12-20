@@ -9,6 +9,6 @@ const Flux = require("../../../src/Flux")
 const _fromPackage: string = Flux.signal(0) -- expect-error: the package shim keeps Flux's types
 const _badPhase: Flux.ClockPhase = "NotAPhase" -- expect-error: ClockPhase keeps its union
 const _badReadOnlySet = (Flux.signal(0) :: Flux.Node<number>):set(1) -- expect-error: Node<T> is read-only
-const _badRemovedType: Flux.Portal = 123 -- expect-error: pruned UI types are not exported
+const _badPortal: Flux.Portal = 123 -- expect-error: Portal is exported and not any
 
 return nil

@@ -729,6 +729,9 @@ ctest("instance properties · adapter:Destroy() disconnects active watch listene
 
 	const atDestroy = fired
 	adapter:Destroy()
+	const hasDefAfter, defAfter = adapter.default("part", "Transparency")
+	expect.eq(hasDefAfter, false, "post-Destroy default() returns false without allocating a template")
+	expect.eq(defAfter, nil)
 	part.Name = "AfterDestroy"
 	part:SetAttribute("AfterTag", true)
 	settle(0.15)
@@ -811,6 +814,99 @@ ctest("instance properties · watchLimit FIFO promotion, Destroying cleanup, and
 		error(err)
 	end
 end)
+
+ctest(
+	"instance properties · live canEdit and locked toggles enforce write guards on real Instances in Studio",
+	function()
+		const folder = Instance.new("Folder")
+		folder.Name = "StudioWriteGuardFolder"
+		const part = Instance.new("Part")
+		part.Name = "GuardedStudioPart"
+		part.Transparency = 0
+		part:SetAttribute("Score", 10)
+		part:AddTag("KeepTag")
+		part.Parent = folder
+		folder.Parent = if Helpers.PLAYER then Helpers.stage() else game:GetService("ServerStorage")
+		Helpers.sert.defer(function()
+			folder:Destroy()
+		end)
+
+		const editable = FluxInspect.Flux.signal(false)
+		local lockedReason: string? = nil
+		local lookupCalls = 0
+		const adapter = InstanceProperties.adapter({
+			instance = function(id: string): Instance?
+				lookupCalls += 1
+				return if id == "p" then part else nil
+			end,
+			canEdit = editable,
+			locked = function(): string?
+				return lockedReason
+			end,
+		})
+
+		const ok, err = pcall(function()
+			-- With canEdit == false, missing IDs return "Editing is disabled" before resolving instances.
+			const sOk, sErr = adapter.set({ "missing" }, "Transparency", 0.5)
+			const aOk, aErr = adapter.setAttribute({ "missing" }, "Score", 99)
+			const rOk, rErr = adapter.renameAttribute({ "missing" }, "Score", "Points")
+			const tAddOk, tAddErr = adapter.addTag({ "missing" }, "NewTag")
+			const tRemOk, tRemErr = adapter.removeTag({ "missing" }, "KeepTag")
+			expect.eq(sOk, false)
+			expect.eq(sErr, "Editing is disabled")
+			expect.eq(aOk, false)
+			expect.eq(aErr, "Editing is disabled")
+			expect.eq(rOk, false)
+			expect.eq(rErr, "Editing is disabled")
+			expect.eq(tAddOk, false)
+			expect.eq(tAddErr, "Editing is disabled")
+			expect.eq(tRemOk, false)
+			expect.eq(tRemErr, "Editing is disabled")
+			expect.eq(lookupCalls, 0, "canEdit == false never invokes options.instance")
+
+			-- With canEdit == true and locked returning a reason, all 5 writes are rejected on the real Part.
+			editable:set(true)
+			lockedReason = "Locked in Studio"
+			const lsOk, lsErr = adapter.set({ "p" }, "Transparency", 0.5)
+			const laOk, laErr = adapter.setAttribute({ "p" }, "Score", 99)
+			const lrOk, lrErr = adapter.renameAttribute({ "p" }, "Score", "Points")
+			const ltAddOk, ltAddErr = adapter.addTag({ "p" }, "NewTag")
+			const ltRemOk, ltRemErr = adapter.removeTag({ "p" }, "KeepTag")
+			expect.eq(lsOk, false)
+			expect.eq(lsErr, "Locked in Studio")
+			expect.eq(laOk, false)
+			expect.eq(laErr, "Locked in Studio")
+			expect.eq(lrOk, false)
+			expect.eq(lrErr, "Locked in Studio")
+			expect.eq(ltAddOk, false)
+			expect.eq(ltAddErr, "Locked in Studio")
+			expect.eq(ltRemOk, false)
+			expect.eq(ltRemErr, "Locked in Studio")
+			expect.eq(part.Transparency, 0)
+			expect.eq(part:GetAttribute("Score"), 10)
+			expect.eq(part:HasTag("KeepTag"), true)
+
+			-- Clearing locked allows all 5 live mutations to succeed.
+			lockedReason = nil
+			expect.eq(adapter.set({ "p" }, "Transparency", 0.5), true)
+			expect.eq(part.Transparency, 0.5)
+			expect.eq(adapter.setAttribute({ "p" }, "Score", 42), true)
+			expect.eq(part:GetAttribute("Score"), 42)
+			expect.eq(adapter.renameAttribute({ "p" }, "Score", "Points"), true)
+			expect.eq(part:GetAttribute("Score"), nil)
+			expect.eq(part:GetAttribute("Points"), 42)
+			expect.eq(adapter.addTag({ "p" }, "StudioTag"), true)
+			expect.eq(part:HasTag("StudioTag"), true)
+			expect.eq(adapter.removeTag({ "p" }, "StudioTag"), true)
+			expect.eq(part:HasTag("StudioTag"), false)
+		end)
+		adapter:Destroy()
+		folder:Destroy()
+		if not ok then
+			error(err)
+		end
+	end
+)
 
 test("instance properties · poll loop survives throwing watcher callbacks on polled properties and tags", function()
 	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
@@ -1094,6 +1190,80 @@ test("instance properties · readableCache isolates caller runtime privilege fro
 	const probesBeforeHit = probeCount
 	expect.eq(InstanceProperties.reflect("Part", nil, sample :: any), lowDefault)
 	expect.eq(probeCount, probesBeforeHit, "same runtime privilege hits readableCache")
+end)
+
+test("instance properties · immediate changes can revoke later writes and create rename conflicts", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const a, b = env.Instance.new("Folder"), env.Instance.new("Folder")
+	local editable = true
+	const adapter = InstanceProperties.adapter({
+		instance = function(id)
+			return if id == "a" then a else b
+		end,
+		canEdit = function()
+			return editable
+		end,
+	})
+	a.AttributeChanged:Once(function()
+		editable = false
+	end)
+	expect.eq(adapter.setAttribute({ "a", "b" }, "Mark", true), false)
+	expect.eq(a:GetAttribute("Mark"), true)
+	expect.eq(b:GetAttribute("Mark"), nil)
+	editable = true
+	b:SetAttribute("Mark", true)
+	a.AttributeChanged:Once(function()
+		b:SetAttribute("Dest", "occupied")
+	end)
+	expect.eq(adapter.renameAttribute({ "a", "b" }, "Mark", "Dest"), false)
+	expect.eq(a:GetAttribute("Mark"), nil)
+	expect.eq(b:GetAttribute("Mark"), true)
+	expect.eq(b:GetAttribute("Dest"), "occupied")
+	b.AttributeChanged:Once(function()
+		b:SetAttribute("Mark", false)
+	end)
+	expect.eq(adapter.renameAttribute({ "b" }, "Mark", "Copy"), false)
+	expect.eq(b:GetAttribute("Mark"), false, "rename preserves a new source value")
+	adapter:Destroy()
+	env:destroy()
+end)
+
+test("instance properties · writes retain their original targets and stop on destruction", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const a, b, replacement = env.Instance.new("Folder"), env.Instance.new("Folder"), env.Instance.new("Folder")
+	const byId = { a = a, b = b }
+	const adapter = InstanceProperties.adapter({
+		instance = function(id)
+			return byId[id]
+		end,
+	})
+	a:GetPropertyChangedSignal("Name"):Once(function()
+		byId.b = replacement
+	end)
+	const ok, why = adapter.set({ "a", "b" }, "Name", "Edited")
+	expect.eq(ok, false)
+	expect.eq(why, `1 of 2 writes failed: {ExplorerTypes.GONE}`)
+	expect.eq(a.Name, "Edited")
+	expect.eq(b.Name, "Folder")
+	expect.eq(replacement.Name, "Folder")
+
+	a:SetAttribute("Source", true)
+	a.AttributeChanged:Once(function()
+		adapter:Destroy()
+	end)
+	const gone = { false, ExplorerTypes.GONE }
+	expect.eq({ adapter.renameAttribute({ "a" }, "Source", "Dest") }, gone)
+	expect.eq(a:GetAttribute("Dest"), true)
+	expect.eq(a:GetAttribute("Source"), true, "a withdrawn target keeps its original attribute")
+	expect.eq({ adapter.set({ "a" }, "Name", "Stale") }, gone)
+	expect.eq({ adapter.setAttribute({ "a" }, "Late", 1) }, gone)
+	expect.eq({ adapter.addTag({ "a" }, "Late") }, gone)
+	expect.eq({ adapter.removeTag({ "a" }, "Late") }, gone)
+	expect.eq({ adapter.renameAttribute({ "a" }, "Source", "Other") }, gone)
+	expect.eq(a.Name, "Edited")
+	expect.eq(a:GetAttribute("Late"), nil)
+	expect.eq(a:GetTags(), {})
+	env:destroy()
 end)
 
 test("instance properties · stale-target watch eviction disconnects signals on poll and queue promotion", function()
@@ -1691,5 +1861,589 @@ test(
 
 		adapter:Destroy()
 		Helpers.Testing.reset()
+	end
+)
+
+test(
+	"instance properties · post-destroy default() returns (false, nil) without allocating leaked templates",
+	function()
+		local allocations = 0
+		local destroyed = 0
+		const propsSeam = Helpers.Testing.seam("InstanceProperties")
+		propsSeam.setEnv(nil, nil, function(className: string)
+			allocations += 1
+			return setmetatable({
+				ClassName = className,
+				Transparency = 0,
+				Destroy = function()
+					destroyed += 1
+				end,
+			}, {
+				__type = "Instance",
+			})
+		end)
+
+		const byId: { [string]: any } = {
+			part = { Name = "SpecPart", ClassName = "Part" },
+			mesh = { Name = "SpecMesh", ClassName = "MeshPart" },
+		}
+		const adapter = InstanceProperties.adapter({
+			instance = function(id: string)
+				return byId[id]
+			end,
+		})
+
+		const hasBefore, valBefore = adapter.default("part", "Transparency")
+		expect.eq(hasBefore, true, "live adapter resolves default() via fresh template")
+		expect.eq(valBefore, 0)
+		expect.eq(allocations, 1, "first default() allocates one cached template")
+
+		const hasCached, valCached = adapter.default("part", "Transparency")
+		expect.eq(hasCached, true)
+		expect.eq(valCached, 0)
+		expect.eq(allocations, 1, "repeated default() reuses cached template")
+
+		adapter:Destroy()
+		expect.eq(destroyed, 1, "Destroy() destroys cached fresh templates")
+
+		const hasAfterSame, valAfterSame = adapter.default("part", "Transparency")
+		expect.eq(hasAfterSame, false, "post-Destroy default() returns false for previously seen class")
+		expect.eq(valAfterSame, nil)
+		expect.eq(allocations, 1, "post-Destroy default() must not re-allocate template")
+
+		const hasAfterNew, valAfterNew = adapter.default("mesh", "Transparency")
+		expect.eq(hasAfterNew, false, "post-Destroy default() returns false for unseen class")
+		expect.eq(valAfterNew, nil)
+		expect.eq(allocations, 1, "post-Destroy default() must not allocate new class template")
+
+		Helpers.Testing.reset()
+	end
+)
+
+test("instance properties · batch edit rechecks first target when later preflight revokes access", function()
+	local editable = true
+	const a: any = { ClassName = "Part", Name = "A", Anchored = false }
+	const b: any = { ClassName = "Part", Name = "B", Anchored = false }
+	const map: { [string]: any } = { a = a, b = b }
+	const adapter = InstanceProperties.adapter({
+		instance = function(id: string)
+			return map[id]
+		end,
+		canEdit = function()
+			return editable
+		end,
+		writable = function(inst: any)
+			if inst == b then
+				editable = false
+			end
+			return nil
+		end,
+	})
+	const ok = adapter.set({ "a", "b" }, "Anchored", true)
+	expect.eq(ok, false, "batch edit fails when second preflight revokes canEdit")
+	expect.eq(a.Anchored, false, "first target must not be mutated after permission withdrawal")
+	expect.eq(b.Anchored, false, "second target must not be mutated")
+	adapter:Destroy()
+	Helpers.Testing.reset()
+end)
+
+test("instance properties · Testing.reset destroys leaked adapters and guards AncestryChanged Connect", function()
+	local templatesDestroyed = 0
+	local changedDisconnected = false
+	const propsSeam = Helpers.Testing.seam("InstanceProperties")
+	propsSeam.setEnv(nil, nil, function(className: string)
+		return setmetatable({
+			ClassName = className,
+			Transparency = 0,
+			Destroy = function()
+				templatesDestroyed += 1
+			end,
+		}, {
+			__type = "Instance",
+		})
+	end)
+
+	const makeLiveMock = function(ancestrySignal: any)
+		return {
+			ClassName = "Part",
+			Name = "LeakTarget",
+			IsA = function()
+				return false
+			end,
+			GetTags = function()
+				return {}
+			end,
+			Changed = {
+				Connect = function()
+					return {
+						Disconnect = function()
+							changedDisconnected = true
+						end,
+					}
+				end,
+			},
+			AttributeChanged = {
+				Connect = function()
+					return { Disconnect = function() end }
+				end,
+			},
+			AncestryChanged = ancestrySignal,
+			Destroying = {
+				Once = function()
+					return { Disconnect = function() end }
+				end,
+			},
+		}
+	end
+
+	-- 1) AncestryChanged:Connect throwing does not crash watch(); Testing.reset() destroys leaked adapter.
+	const throwAncestry = makeLiveMock({
+		Connect = function()
+			error("AncestryChanged denied")
+		end,
+	})
+	const leaked = InstanceProperties.adapter({
+		instance = function(id: string)
+			return if id == "t1" then throwAncestry :: any else nil
+		end,
+		interval = 0.05,
+	})
+	const hasDef, defVal = leaked.default("t1", "Transparency")
+	expect.eq(hasDef, true)
+	expect.eq(defVal, 0)
+	const _stopLeaked = leaked.watch("t1", function() end)
+	expect.eq(templatesDestroyed, 0)
+	expect.eq(changedDisconnected, false)
+
+	Helpers.Testing.reset()
+	expect.eq(templatesDestroyed, 1, "Testing.reset() destroys leaked adapters and their cached templates")
+	expect.eq(changedDisconnected, true, "Testing.reset() disconnects active watches on leaked adapters")
+
+	-- 2) Synchronous stop during AncestryChanged:Connect immediately disconnects the returned connection.
+	local syncAncestryDisconnected = false
+	local resolveLive = true
+	const syncAncestry = makeLiveMock({
+		Connect = function(_self: any, cb: () -> ())
+			resolveLive = false
+			cb()
+			Helpers.advance(0.01)
+			return {
+				Disconnect = function()
+					syncAncestryDisconnected = true
+				end,
+			}
+		end,
+	})
+	const adapter2 = InstanceProperties.adapter({
+		instance = function(id: string)
+			return if resolveLive and id == "t2" then syncAncestry :: any else nil
+		end,
+	})
+	const stop2 = adapter2.watch("t2", function() end)
+	expect.eq(
+		syncAncestryDisconnected,
+		true,
+		"immediately disconnects AncestryChanged connection if stopped during Connect"
+	)
+	stop2()
+	adapter2:Destroy()
+	Helpers.Testing.reset()
+end)
+
+test("instance properties · setActive pauses and resumes silent polling directly", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const part = env.Instance.new("Part")
+	part.Name = "PolledPart"
+	part.Parent = env.workspace
+
+	const adapter = InstanceProperties.adapter({
+		instance = function(id: string)
+			return if id == "p" then part else nil
+		end,
+		interval = 0.05,
+	})
+
+	const seen: { string } = {}
+	const stop = adapter.watch("p", function(name: string?)
+		table.insert(seen, name or "")
+	end)
+
+	adapter.setActive(false)
+	adapter.setActive(false)
+	part:AddTag("HiddenWhilePaused")
+	Helpers.advance(0.25)
+	expect.eq(#seen, 0, "setActive(false) cancels silent polling")
+
+	adapter.setActive(true)
+	adapter.setActive(true)
+	Helpers.advance(0.06)
+	expect.eq(seen, { ExplorerTypes.TAGS }, "setActive(true) resumes silent polling")
+
+	stop()
+	adapter:Destroy()
+	adapter.setActive(false)
+	adapter.setActive(true)
+	env:destroy()
+end)
+
+test(
+	"instance properties · frozen reflected ValueType, renameAttribute permission order, post-Destroy guards, and interval validation",
+	function()
+		-- P1-29: reflectCache freezes PropertyInfo.type, while ExplorerTypes.merge still clones cleanly.
+		Helpers.Testing.reset()
+		const propSeam = Helpers.Testing.seam("InstanceProperties")
+		propSeam.setEnv({
+			GetPropertiesOfClass = function(_self: any, className: string)
+				if className == "Part" then
+					return {
+						{
+							Name = "Transparency",
+							Type = { EngineType = "float", ScriptType = "number" },
+							Display = { Category = "Appearance" },
+							Permits = { Read = "None", Write = "None" },
+						},
+					}
+				end
+				return {
+					{
+						Name = "Transparency",
+						Type = { EngineType = "int", ScriptType = "number" },
+						Display = { Category = "Appearance" },
+						Permits = { Read = "None", Write = "None" },
+					},
+				}
+			end,
+		})
+		const partInfos = InstanceProperties.reflect("Part")
+		const otherInfos = InstanceProperties.reflect("CustomPart")
+		expect.eq(#partInfos, 1)
+		expect.eq(table.isfrozen(partInfos[1]), true, "reflected PropertyInfo is frozen")
+		expect.eq(table.isfrozen(partInfos[1].type), true, "reflected PropertyInfo.type is frozen")
+		expect.eq(partInfos[1].type.min, 0)
+		expect.eq(partInfos[1].type.max, 1)
+		const mergedFrozen = ExplorerTypes.merge({ partInfos, otherInfos })
+		expect.eq(#mergedFrozen, 1, "ExplorerTypes.merge clones frozen ValueType before mutating")
+		expect.eq(mergedFrozen[1].type.integer, true)
+		expect.eq(mergedFrozen[1].type.name, nil)
+		Helpers.Testing.reset()
+
+		-- P1-30: renameAttribute checks write access BEFORE validateAttributeName and from == to on the default path.
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const part = env.Instance.new("Part")
+		part.Name = "GuardedPart"
+		part.Parent = env.workspace
+		part:SetAttribute("Score", 10)
+		part:AddTag("Tagged")
+
+		const Flux = FluxInspect.Flux
+		const editable = Flux.signal(false)
+		local lockedReason: string? = nil
+		local lookupCalls = 0
+		const adapter = InstanceProperties.adapter({
+			instance = function(id: string): Instance?
+				lookupCalls += 1
+				return if id == "p" then part else nil
+			end,
+			canEdit = editable,
+			locked = function(): string?
+				return lockedReason
+			end,
+			interval = 0, -- invalid <= 0 falls back to default 1s
+		})
+
+		const okSameDisabled, errSameDisabled = adapter.renameAttribute({ "p" }, "Score", "Score")
+		expect.eq(okSameDisabled, false, "renameAttribute(from == to) denied when canEdit is false")
+		expect.eq(errSameDisabled, "Editing is disabled")
+
+		const okBadNameDisabled, errBadNameDisabled = adapter.renameAttribute({ "p" }, "Score", "RBX_Reserved")
+		expect.eq(
+			okBadNameDisabled,
+			false,
+			"renameAttribute(invalid to) denied before name validation when canEdit is false"
+		)
+		expect.eq(errBadNameDisabled, "Editing is disabled")
+
+		editable:set(true)
+		lockedReason = "Part is locked"
+		const okSameLocked, errSameLocked = adapter.renameAttribute({ "p" }, "Score", "Score")
+		expect.eq(okSameLocked, false, "renameAttribute(from == to) denied when locked")
+		expect.eq(errSameLocked, "Part is locked")
+
+		const okBadNameLocked, errBadNameLocked = adapter.renameAttribute({ "p" }, "Score", "")
+		expect.eq(okBadNameLocked, false, "renameAttribute(empty to) denied before name validation when locked")
+		expect.eq(errBadNameLocked, "Part is locked")
+
+		-- P3-2: invalid interval (0, -1, NaN, inf) falls back to default 1s without spinning or crashing.
+		const seenBadInterval: { string } = {}
+		const stopBadInterval = adapter.watch("p", function(name: string?)
+			table.insert(seenBadInterval, name or "")
+		end)
+		part:AddTag("AfterZeroInterval")
+		Helpers.advance(0.5)
+		expect.eq(#seenBadInterval, 0, "interval = 0 falls back to 1s default (not yet polled at 0.5s)")
+		Helpers.advance(0.6)
+		expect.eq(seenBadInterval, { ExplorerTypes.TAGS }, "interval = 0 polls cleanly at 1s default")
+		stopBadInterval()
+
+		for _, badInterval in { -1, 0 / 0, math.huge } do
+			const badAdapter = InstanceProperties.adapter({
+				instance = function(id: string): Instance?
+					return if id == "p" then part else nil
+				end,
+				interval = badInterval,
+			})
+			const fired: { string } = {}
+			const stop = badAdapter.watch("p", function(name: string?)
+				table.insert(fired, name or "")
+			end)
+			part:AddTag(`Tag_{tostring(badInterval)}`)
+			Helpers.advance(0.5)
+			expect.eq(#fired, 0, `invalid interval {tostring(badInterval)} falls back to 1s default`)
+			Helpers.advance(0.6)
+			expect.eq(fired, { ExplorerTypes.TAGS }, `invalid interval {tostring(badInterval)} still polls at 1s`)
+			stop()
+			badAdapter:Destroy()
+		end
+
+		-- P1-33: post-Destroy() guards prevent calling options.instance and return empty/nil cleanly.
+		adapter:Destroy()
+		const callsBefore = lookupCalls
+		expect.eq(#adapter.properties("p"), 0, "properties() returns {} after Destroy()")
+		expect.eq(adapter.get("p", "Name"), nil, "get() returns nil after Destroy()")
+		expect.eq(next(adapter.attributes("p")), nil, "attributes() returns {} after Destroy()")
+		expect.eq(#adapter.tags("p"), 0, "tags() returns {} after Destroy()")
+		const lblName, lblClass = adapter.label("p")
+		expect.eq(lblName, "p", "label() returns id after Destroy()")
+		expect.eq(lblClass, nil, "label() returns nil className after Destroy()")
+		expect.eq(adapter.resolve("p"), nil, "resolve() returns nil after Destroy()")
+		const defOk, defVal = adapter.default("p", "Transparency")
+		expect.eq(defOk, false, "default() returns false after Destroy()")
+		expect.eq(defVal, nil, "default() returns nil after Destroy()")
+		const deadStop = adapter.watch("p", function() end)
+		deadStop()
+		expect.eq(lookupCalls, callsBefore, "post-Destroy() calls never invoke options.instance")
+
+		env:destroy()
+	end
+)
+
+test(
+	"instance properties · canEdit precedes resolve across all 5 ops, throwing runPoll resolver stays alive, and fresh teardown guards __index",
+	function()
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const Flux = FluxInspect.Flux
+		const seam = Helpers.Testing.seam("InstanceProperties")
+
+		const partA = env.Instance.new("Part")
+		partA.Name = "PartA"
+		partA.Parent = env.workspace
+		partA:SetAttribute("Score", 1)
+		partA:AddTag("T1")
+
+		const partB = env.Instance.new("Part")
+		partB.Name = "PartB"
+		partB.Parent = env.workspace
+
+		-- 1) canEdit == false precedes resolve(ids) across all 5 default write ops (no ID existence oracle).
+		const editable = Flux.signal(false)
+		local lookupCalls = 0
+		const guardedAdapter = InstanceProperties.adapter({
+			instance = function(id: string): Instance?
+				lookupCalls += 1
+				return if id == "a" then partA else nil
+			end,
+			canEdit = editable,
+		})
+
+		for _, ids in { { "nonexistent" }, {} } do
+			const sOk, sErr = guardedAdapter.set(ids, "Name", "X")
+			const aOk, aErr = guardedAdapter.setAttribute(ids, "Score", 2)
+			const rOk, rErr = guardedAdapter.renameAttribute(ids, "Score", "Next")
+			const addOk, addErr = guardedAdapter.addTag(ids, "T2")
+			const remOk, remErr = guardedAdapter.removeTag(ids, "T1")
+			expect.eq(sOk, false)
+			expect.eq(sErr, "Editing is disabled", "set checks canEdit before resolve")
+			expect.eq(aOk, false)
+			expect.eq(aErr, "Editing is disabled", "setAttribute checks canEdit before resolve")
+			expect.eq(rOk, false)
+			expect.eq(rErr, "Editing is disabled", "renameAttribute checks canEdit before resolve")
+			expect.eq(addOk, false)
+			expect.eq(addErr, "Editing is disabled", "addTag checks canEdit before resolve")
+			expect.eq(remOk, false)
+			expect.eq(remErr, "Editing is disabled", "removeTag checks canEdit before resolve")
+		end
+		expect.eq(lookupCalls, 0, "canEdit == false never calls options.instance for any of the 5 write ops")
+
+		-- Custom write handlers still bypass canEdit and return GONE for missing IDs.
+		const customAdapter = InstanceProperties.adapter({
+			instance = function(id: string): Instance?
+				return if id == "a" then partA else nil
+			end,
+			canEdit = false,
+			set = function(): (boolean, string?)
+				return true, nil
+			end,
+			setAttribute = function(): (boolean, string?)
+				return true, nil
+			end,
+			renameAttribute = function(): (boolean, string?)
+				return true, nil
+			end,
+			addTag = function(): (boolean, string?)
+				return true, nil
+			end,
+			removeTag = function(): (boolean, string?)
+				return true, nil
+			end,
+		})
+		const csOk, csErr = customAdapter.set({ "missing" }, "Name", "X")
+		expect.eq(csOk, false)
+		expect.eq(csErr, ExplorerTypes.GONE, "custom set returns GONE on missing id even with canEdit = false")
+		expect.eq(customAdapter.set({ "a" }, "Name", "X"), true, "custom set bypasses canEdit = false")
+		expect.eq(customAdapter.setAttribute({ "a" }, "Score", 2), true)
+		expect.eq(customAdapter.renameAttribute({ "a" }, "Score", "Next"), true)
+		expect.eq(customAdapter.addTag({ "a" }, "T2"), true)
+		expect.eq(customAdapter.removeTag({ "a" }, "T1"), true)
+		customAdapter:Destroy()
+
+		-- canEdit callback that destroys the adapter while returning true returns GONE without calling resolve.
+		for _, opName in { "set", "setAttribute", "renameAttribute", "addTag", "removeTag" } do
+			local selfDestroyCalls = 0
+			local tempAdapter: any = nil
+			tempAdapter = InstanceProperties.adapter({
+				instance = function(id: string): Instance?
+					selfDestroyCalls += 1
+					return if id == "a" then partA else nil
+				end,
+				canEdit = function(): boolean
+					tempAdapter:Destroy()
+					return true
+				end,
+			})
+			local opOk: boolean, opErr: string?
+			if opName == "set" then
+				opOk, opErr = tempAdapter.set({ "a" }, "Name", "X")
+			elseif opName == "setAttribute" then
+				opOk, opErr = tempAdapter.setAttribute({ "a" }, "Score", 2)
+			elseif opName == "renameAttribute" then
+				opOk, opErr = tempAdapter.renameAttribute({ "a" }, "Score", "Next")
+			elseif opName == "addTag" then
+				opOk, opErr = tempAdapter.addTag({ "a" }, "T2")
+			else
+				opOk, opErr = tempAdapter.removeTag({ "a" }, "T1")
+			end
+			expect.eq(opOk, false, `{opName} fails when canEdit destroys adapter`)
+			expect.eq(opErr, ExplorerTypes.GONE, `{opName} returns GONE when canEdit destroys adapter`)
+			expect.eq(selfDestroyCalls, 0, `{opName} does not call resolve after canEdit destroys adapter`)
+		end
+
+		-- Post-Destroy write ops return GONE without calling canEdit or options.instance.
+		local deadCanEditCalls = 0
+		const deadAdapter = InstanceProperties.adapter({
+			instance = function(): Instance?
+				lookupCalls += 1
+				return partA
+			end,
+			canEdit = function(): boolean
+				deadCanEditCalls += 1
+				return true
+			end,
+		})
+		deadAdapter:Destroy()
+		const beforeDeadLookups = lookupCalls
+		for _, res in
+			{
+				{ deadAdapter.set({ "a" }, "Name", "X") },
+				{ deadAdapter.setAttribute({ "a" }, "Score", 2) },
+				{ deadAdapter.renameAttribute({ "a" }, "Score", "Next") },
+				{ deadAdapter.addTag({ "a" }, "T2") },
+				{ deadAdapter.removeTag({ "a" }, "T1") },
+			}
+		do
+			expect.eq(res[1], false)
+			expect.eq(res[2], ExplorerTypes.GONE)
+		end
+		expect.eq(deadCanEditCalls, 0, "post-Destroy write ops do not invoke canEdit")
+		expect.eq(lookupCalls, beforeDeadLookups, "post-Destroy write ops do not invoke options.instance")
+		guardedAdapter:Destroy()
+
+		-- 2) Throwing options.instance in runPoll does not stall the shared poll loop or block sibling watches.
+		local throwForA = false
+		const pollAdapter = InstanceProperties.adapter({
+			instance = function(id: string): Instance?
+				if id == "a" then
+					if throwForA then
+						error("resolver boom")
+					end
+					return partA
+				elseif id == "b" then
+					return partB
+				end
+				return nil
+			end,
+			interval = 0.05,
+		})
+		const seenA: { string } = {}
+		const seenB: { string } = {}
+		const stopA = pollAdapter.watch("a", function(name: string?)
+			table.insert(seenA, name or "")
+		end)
+		const stopB = pollAdapter.watch("b", function(name: string?)
+			table.insert(seenB, name or "")
+		end)
+
+		throwForA = true
+		partB:AddTag("Tick1")
+		Helpers.advance(0.1)
+		expect.eq(seenB, { ExplorerTypes.TAGS }, "sibling watch still polls when resolver throws for another entry")
+
+		partB:AddTag("Tick2")
+		Helpers.advance(0.1)
+		expect.eq(
+			seenB,
+			{ ExplorerTypes.TAGS, ExplorerTypes.TAGS },
+			"poll loop keeps rescheduling after resolver throws"
+		)
+
+		throwForA = false
+		partA:AddTag("RecoveredA")
+		Helpers.advance(0.1)
+		expect.eq(seenA, { ExplorerTypes.TAGS }, "entry recovers once resolver stops throwing")
+		stopA()
+		stopB()
+		pollAdapter:Destroy()
+
+		-- 3) safeDestroy in Flux.cleanup survives a cached fresh template whose __index throws on Destroy.
+		const lockedFresh = setmetatable({}, {
+			__type = "Instance",
+			__index = function(_self, key: string)
+				if key == "Destroy" then
+					error("RobloxLocked Destroy")
+				end
+				return 0
+			end,
+		})
+		seam.setEnv(nil, nil, function()
+			return lockedFresh
+		end)
+		const freshAdapter = InstanceProperties.adapter({
+			instance = function(id: string): Instance?
+				return if id == "a" then partA else nil
+			end,
+		})
+		const okDef, valDef = freshAdapter.default("a", "Transparency")
+		expect.eq(okDef, true)
+		expect.eq(valDef, 0)
+		const okDestroyFresh, destroyFreshErr = pcall(function()
+			freshAdapter:Destroy()
+		end)
+		expect.eq(
+			okDestroyFresh,
+			true,
+			`adapter:Destroy() survives throwing fresh.Destroy: {tostring(destroyFreshErr)}`
+		)
+
+		Helpers.Testing.reset()
+		env:destroy()
 	end
 )

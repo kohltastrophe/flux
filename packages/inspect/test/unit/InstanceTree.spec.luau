@@ -419,6 +419,84 @@ ctest("instance tree · InstanceTree.ROOT targets root in move and paste", funct
 	end)
 end)
 
+test("instance tree · inline properties only write to live descendants during a batch", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const root = env.Instance.new("Folder")
+	const a, b, outside = env.Instance.new("Folder"), env.Instance.new("Folder"), env.Instance.new("Folder")
+	a.Parent, b.Parent = root, root
+	const options = {
+		instance = function()
+			return outside
+		end,
+	}
+	const tree = InstanceTree.adapter({ root = root, properties = options })
+	const aId, bId = tree.id(a), tree.id(b)
+	expect.eq(tree.properties.resolve(aId), a)
+	expect.eq(options.instance(), outside, "the standalone resolver stays intact")
+	a.AttributeChanged:Once(function()
+		b.Parent = nil
+	end)
+	const ok, why = tree.properties.setAttribute({ aId, bId }, "Mark", true)
+	expect.eq(a:GetAttribute("Mark"), true)
+	expect.eq(b:GetAttribute("Mark"), nil)
+	expect.eq(outside:GetAttribute("Mark"), nil)
+	expect.eq(ok, false)
+	expect.eq(why, `1 of 2 writes failed: {InstanceTree.GONE}`)
+	tree:Destroy()
+	root:Destroy()
+	b:Destroy()
+	outside:Destroy()
+	env:destroy()
+end)
+
+test("instance tree · guards mutations and signal-only watches when a subtree leaves the root", function()
+	for _, limit in { 0, 1 } do
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const root = env.Instance.new("Folder")
+		const branch = env.Instance.new("Folder")
+		branch.Parent = root
+		const item = env.Instance.new("Folder")
+		item.Parent = branch
+		local editable = false
+		const tree = InstanceTree.adapter({
+			root = root,
+			properties = { watchLimit = limit },
+			canEdit = function()
+				return editable
+			end,
+			rename = function(instance, name)
+				instance.Name = name
+				return true
+			end,
+		})
+		const branchId = tree.id(branch)
+		const id = tree.children(branchId)[1].id
+		expect.eq(tree.rename(id, "Blocked"), false)
+		expect.eq(item.Name, "Folder")
+		editable = true
+		expect.eq(tree.rename(id, "Allowed"), true)
+		tree.properties.watch(branchId, function() end)
+		local calls = 0
+		tree.properties.watch(id, function()
+			calls += 1
+		end)
+		branch.Parent = nil
+		expect.eq(tree.instance(id), nil)
+		expect.eq(tree.id(item), nil)
+		expect.eq(tree.properties.setAttribute({ id }, "Outside", true), false)
+		expect.eq(item:GetAttribute("Outside"), nil)
+		item.Name = "Detached"
+		Helpers.advance(0.5)
+		item:SetAttribute("Changed", true)
+		item.Name = "Forgotten"
+		expect.eq(calls, 0)
+		tree:Destroy()
+		branch:Destroy()
+		root:Destroy()
+		env:destroy()
+	end
+end)
+
 test(
 	"instance tree · headless root.Destroying, deep changedAbove isolation, search eviction/fallback, and Clock.wait yield",
 	function()
@@ -538,8 +616,9 @@ test(
 			end)
 			expect.eq(badComp(), false, "searchAsync throws inside Flux.computed")
 			expect(
-				string.find(tostring(compErr), "reactive computation", 1, true) ~= nil,
-				"searchAsync error explains reactive computation restriction"
+				string.find(tostring(compErr), "[FluxInspect] InstanceTree.searchAsync:", 1, true) ~= nil
+					and string.find(tostring(compErr), "reactive computation", 1, true) ~= nil,
+				"searchAsync error explains reactive computation restriction with prefix"
 			)
 
 			local effOk = true
@@ -577,6 +656,23 @@ test(
 		expect.eq(tree.search(""), {})
 		Helpers.advance(0.05)
 		expect.eq(cancelledHits, {}, "superseded searchAsync returns empty and does not leak results")
+
+		-- Both an emitted row and a later snapshot candidate can leave during a yield.
+		const children = bulkFolder:GetChildren()
+		local selectorHits = nil
+		const selectorThread = coroutine.create(function()
+			selectorHits = tree.searchAsync("#Filler")
+		end)
+		assert(coroutine.resume(selectorThread))
+		expect.eq(coroutine.status(selectorThread), "suspended")
+		children[1].Parent = nil
+		children[2100].Parent = nil
+		Helpers.advance(0.1)
+		expect.eq(#selectorHits, 2097)
+		expect.eq(tree.id(children[1]), nil)
+		expect.eq(tree.id(children[2100]), nil)
+		children[1]:Destroy()
+		children[2100]:Destroy()
 
 		-- root.Destroying:Once(destroy) cleans tree listeners and nested properties watches automatically.
 		local propFired = 0
@@ -909,6 +1005,88 @@ ctest("instance tree · live CollectionService:CreateCollection watches selector
 		expect.eq(seam.hasSearchCollection(tree), false, "Destroy() tears down live collection")
 	end)
 end)
+
+ctest(
+	"instance tree · cold searchAsync suppresses real CreateCollection echoes and root = game survives RobloxLocked",
+	function()
+		const staged = stage()
+		const seam = Helpers.Testing.seam("InstanceTree")
+		const coldA = Instance.new("Part")
+		coldA.Name = "ColdA"
+		coldA:AddTag("ColdAsyncTag")
+		coldA.Parent = staged.alpha
+
+		const tree = InstanceTree.adapter({
+			root = staged.root,
+			interval = 0.05,
+		})
+		guarded(staged, tree, function()
+			const v0 = tree.searchVersion:peek()
+			const hits = (tree.searchAsync :: any)("Part.ColdAsyncTag")
+			expect.eq(#hits, 1)
+			expect.eq(hits[1].name, "ColdA")
+			expect.eq(seam.hasSearchCollection(tree), true, "cold searchAsync attaches live collection")
+
+			settle(0.1)
+			expect.eq(tree.searchVersion:peek(), v0, "cold searchAsync does not spuriously bump searchVersion")
+
+			const coldB = Instance.new("Part")
+			coldB.Name = "ColdB"
+			coldB:AddTag("ColdAsyncTag")
+			coldB.Parent = staged.alpha
+			expect(
+				advanceUntil(function(): boolean
+					return tree.searchVersion:peek() > v0
+				end),
+				"live add after cold searchAsync bumps searchVersion"
+			)
+			const afterAdd = (tree.searchAsync :: any)("Part.ColdAsyncTag")
+			expect.eq(#afterAdd, 2, "re-searchAsync returns both matches")
+		end)
+
+		-- Traversing root = game encounters RobloxLocked services (CoreGui, etc.) without crashing.
+		const gameTree = InstanceTree.adapter({
+			root = game,
+			interval = 0.05,
+		})
+		const okGame, gameErr = pcall(function()
+			const topRows = gameTree.roots:peek()
+			expect(#topRows > 0, "root = game lists accessible services")
+			const rootChildren = gameTree.children(InstanceTree.ROOT)
+			expect(#rootChildren > 0, "children(ROOT) succeeds on root = game")
+			const wsHits = gameTree.search("Workspace")
+			local sawWorkspace = false
+			for _, node in wsHits do
+				if node.name == "Workspace" then
+					sawWorkspace = true
+					break
+				end
+			end
+			expect.eq(
+				sawWorkspace,
+				true,
+				"search on root = game finds Workspace without crashing on RobloxLocked services"
+			)
+			const lightingHits = (gameTree.searchAsync :: any)("Lighting")
+			local sawLighting = false
+			for _, node in lightingHits do
+				if node.name == "Lighting" then
+					sawLighting = true
+					break
+				end
+			end
+			expect.eq(
+				sawLighting,
+				true,
+				"searchAsync on root = game finds Lighting without crashing on RobloxLocked services"
+			)
+		end)
+		gameTree:Destroy()
+		if not okGame then
+			error(gameErr)
+		end
+	end
+)
 
 test("instance tree · reparenting preserves listeners and stop survives locked child Parent reads", function()
 	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
@@ -1705,4 +1883,1604 @@ test("instance tree · frozen handle, refcounted root watchers, and post-destroy
 	const afterDestroy = (tree.search :: any)("Branch")
 	expect.eq(#afterDestroy, 0, "post-Destroy search returns empty without repopulating internal maps")
 	expect.eq(tree.id(folder), nil)
+end)
+
+test(
+	"instance tree · post-destroy children(InstanceTree.ROOT) returns empty without repopulating internal maps",
+	function()
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const root = env.Instance.new("Folder")
+		root.Name = "Root"
+		root.Parent = env.workspace
+
+		const child = env.Instance.new("Folder")
+		child.Name = "Branch"
+		child.Parent = root
+
+		const tree = InstanceTree.adapter({ root = root, interval = 0.05 })
+		const beforeId = tree.id(child)
+		expect(beforeId ~= nil, "root child has an id before destroy")
+		expect.eq(#tree.children(InstanceTree.ROOT), 1)
+
+		tree:Destroy()
+		expect.eq(tree.id(child), nil, "Destroy() clears ids map")
+		expect.eq(tree.instance(beforeId :: string), nil, "Destroy() clears instances map")
+
+		const afterChildren = tree.children(InstanceTree.ROOT)
+		expect.eq(#afterChildren, 0, "post-Destroy children(ROOT) returns empty table")
+		expect.eq(tree.id(child), nil, "post-Destroy children(ROOT) must not repopulate ids")
+		expect.eq(tree.instance(beforeId :: string), nil, "post-Destroy children(ROOT) must not repopulate instances")
+
+		env:destroy()
+	end
+)
+
+test("instance tree · searchAsync cancelled via setActive(false) evicts slice-1 matches", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const root = env.Instance.new("Folder")
+	root.Name = "SearchCancelRoot"
+	root.Parent = env.workspace
+
+	const bulkFolder = env.Instance.new("Folder")
+	bulkFolder.Name = "Bulk"
+	bulkFolder.Parent = root
+
+	local earlyNeedle: any = nil
+	for i = 1, 2100 do
+		const item = env.Instance.new("Folder")
+		if i == 1 then
+			item.Name = "EarlyNeedle"
+			earlyNeedle = item
+		else
+			item.Name = "Filler"
+		end
+		item.Parent = bulkFolder
+	end
+
+	const tree = InstanceTree.adapter({ root = root, interval = 0.05 })
+	expect.eq(tree.id(earlyNeedle), nil, "unexpanded descendant has no id before searchAsync")
+
+	local cancelledHits: any = { sentinel = true }
+	const searchThread = coroutine.create(function()
+		cancelledHits = (tree.searchAsync :: any)("EarlyNeedle")
+	end)
+	const okStart, errStart = coroutine.resume(searchThread)
+	expect.eq(okStart, true, tostring(errStart))
+	expect.eq(coroutine.status(searchThread), "suspended", "searchAsync yields after slice 1")
+
+	const slice1Id = tree.id(earlyNeedle)
+	expect(slice1Id ~= nil, "slice-1 match registers a search id before yielding")
+	expect.eq(tree.instance(slice1Id :: string), earlyNeedle)
+
+	tree.setActive(false)
+	Helpers.advance(0.05)
+
+	expect.eq(coroutine.status(searchThread), "dead", "cancelled searchAsync resumes and exits cleanly")
+	expect.eq(cancelledHits, {}, "setActive(false) cancels in-flight searchAsync with empty results")
+	expect.eq(tree.id(earlyNeedle), nil, "cancelled searchAsync evicts slice-1 match from ids")
+	expect.eq(tree.instance(slice1Id :: string), nil, "cancelled searchAsync evicts slice-1 match from instances")
+
+	tree:Destroy()
+	env:destroy()
+end)
+
+test("instance tree · same-tick reparent + unwatch under Deferred signals leaks zero listeners", function()
+	const seam = Helpers.Testing.seam("InstanceTree")
+	const env = Helpers.sert.env.new({ signalBehavior = "Deferred" })
+	const root = env.Instance.new("Folder")
+	root.Name = "DeferredWatchRoot"
+	root.Parent = env.workspace
+
+	const branchA = env.Instance.new("Folder")
+	branchA.Name = "BranchA"
+	branchA.Parent = root
+	const branchB = env.Instance.new("Folder")
+	branchB.Name = "BranchB"
+	branchB.Parent = root
+	const unwatched = env.Instance.new("Folder")
+	unwatched.Name = "Unwatched"
+	unwatched.Parent = root
+
+	const childA = env.Instance.new("Part")
+	childA.Name = "ChildA"
+	childA.Parent = branchA
+
+	const tree = InstanceTree.adapter({
+		root = root,
+		interval = 0.05,
+	})
+	const baseline = seam.listenerCount(tree)
+	expect(baseline > 0, "root children have baseline listeners")
+
+	const aId = tree.id(branchA) :: string
+	const bId = tree.id(branchB) :: string
+	const stopA1 = tree.watch(aId, function() end)
+	const stopA2 = tree.watch(aId, function() end)
+	const withOneChild = seam.listenerCount(tree)
+	expect(withOneChild > baseline, "watching branchA attaches listeners to childA")
+
+	-- Child added after watch starts is also tracked via ChildAdded once Deferred signals flush.
+	const childAdded = env.Instance.new("Part")
+	childAdded.Name = "ChildAddedLater"
+	childAdded.Parent = branchA
+	env:flush()
+	Helpers.advance(0.05)
+	const withTwoChildren = seam.listenerCount(tree)
+	expect(withTwoChildren > withOneChild, "ChildAdded attaches listeners to childAdded")
+
+	local removedFiredBeforeStop = false
+	const probeRemoved = branchA.ChildRemoved:Connect(function()
+		removedFiredBeforeStop = true
+	end)
+
+	-- Same-tick reparent to an unwatched folder inside root (so DescendantRemoving never fires)
+	-- followed by stopping all watchers on branchA BEFORE Deferred ChildRemoved fires.
+	childA.Parent = unwatched
+	childAdded.Parent = unwatched
+	expect.eq(removedFiredBeforeStop, false, "Deferred ChildRemoved has not fired yet before unwatch")
+	stopA1()
+	stopA2()
+	probeRemoved:Disconnect()
+
+	expect.eq(
+		seam.listenerCount(tree),
+		baseline,
+		"stopping last watcher immediately unlistens children reparented before Deferred ChildRemoved"
+	)
+	env:flush()
+	Helpers.advance(0.1)
+	expect.eq(
+		seam.listenerCount(tree),
+		baseline,
+		"listener count stays at baseline after deferred flush with children still inside root"
+	)
+
+	-- Same-tick handoff across two watched branches (branchA -> branchB -> unwatched) + stopping both.
+	childA.Parent = branchA
+	env:flush()
+	Helpers.advance(0.05)
+	const stopA3 = tree.watch(aId, function() end)
+	const stopB = tree.watch(bId, function() end)
+	expect(seam.listenerCount(tree) > baseline, "re-watching branchA listens to childA again")
+
+	childA.Parent = branchB
+	stopA3()
+	expect(seam.listenerCount(tree) > baseline, "handoff to watched branchB keeps childA listened")
+	childA.Parent = unwatched
+	stopB()
+	expect.eq(
+		seam.listenerCount(tree),
+		baseline,
+		"stopping branchB cleans up childA handed off before Deferred ChildAdded/ChildRemoved fired"
+	)
+
+	-- Clearing remaining root children reaches exact listenerCount == 0.
+	branchA.Parent = nil
+	branchB.Parent = nil
+	unwatched.Parent = nil
+	env:flush()
+	Helpers.advance(0.1)
+	expect.eq(seam.listenerCount(tree), 0, "listenerCount reaches 0 with zero leaked listeners")
+
+	tree:Destroy()
+	env:destroy()
+end)
+
+test(
+	"instance tree · concurrent handleAdded/handleRemoved during yielded searchAsync keeps exact searchMatchCount and preserves new matches",
+	function()
+		const seam = Helpers.Testing.seam("InstanceTree")
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const root = env.Instance.new("Folder")
+		root.Name = "AsyncLiveSearchRoot"
+		root.Parent = env.workspace
+
+		const keepA = env.Instance.new("Part")
+		keepA.Name = "KeepA"
+		keepA:AddTag("LiveAsyncTag")
+		keepA.Parent = root
+
+		const dropB = env.Instance.new("Part")
+		dropB.Name = "DropB"
+		dropB:AddTag("LiveAsyncTag")
+		dropB.Parent = root
+
+		-- 2005 filtered-out tagged parts force searchAsync to yield across SEARCH_SLICE (2000) without hitting SEARCH_LIMIT.
+		const skipFolder = env.Instance.new("Folder")
+		skipFolder.Name = "SkipHolder"
+		skipFolder.Parent = root
+		for i = 1, 2005 do
+			const skipped = env.Instance.new("Part")
+			skipped.Name = "Skip"
+			skipped:AddTag("LiveAsyncTag")
+			skipped.Parent = skipFolder
+		end
+
+		const slice2C = env.Instance.new("Part")
+		slice2C.Name = "Slice2C"
+		slice2C:AddTag("LiveAsyncTag")
+		slice2C.Parent = root
+
+		const created = {}
+		seam.setCollectionFactory(function(query: string, target: Instance)
+			const addedListeners: { (Instance) -> () } = {}
+			const removedListeners: { (Instance) -> () } = {}
+			const col = {
+				query = query,
+				root = target,
+				OnAdded = {
+					Connect = function(_self, fn: (Instance) -> ())
+						table.insert(addedListeners, fn)
+						return { Disconnect = function() end }
+					end,
+				},
+				OnRemoved = {
+					Connect = function(_self, fn: (Instance) -> ())
+						table.insert(removedListeners, fn)
+						return { Disconnect = function() end }
+					end,
+				},
+				Destroy = function() end,
+				fireAdded = function(inst: Instance)
+					for _, fn in table.clone(addedListeners) do
+						fn(inst)
+					end
+				end,
+				fireRemoved = function(inst: Instance)
+					for _, fn in table.clone(removedListeners) do
+						fn(inst)
+					end
+				end,
+			}
+			table.insert(created, col)
+			return col
+		end)
+
+		const tree = InstanceTree.adapter({
+			root = root,
+			interval = 0.05,
+			include = function(instance: Instance): boolean
+				return instance.Name ~= "Skip"
+			end,
+		})
+
+		const ok, err = pcall(function()
+			-- Initial sync search attaches the live searchCollection for this selector query.
+			const initial = tree.search("Part.LiveAsyncTag")
+			expect.eq(names(tree, initial), { "DropB", "KeepA", "Slice2C" })
+			expect.eq(seam.hasSearchCollection(tree), true)
+			expect.eq(seam.searchMatchCount(tree), 3, "initial searchMatchCount is 3")
+			expect.eq(#created, 1)
+			const col = created[1]
+
+			-- Start chunked searchAsync for the same query while the live collection is active.
+			local asyncHits: any = nil
+			const searchThread = coroutine.create(function()
+				asyncHits = (tree.searchAsync :: any)("Part.LiveAsyncTag")
+			end)
+			const okStart, errStart = coroutine.resume(searchThread)
+			expect.eq(okStart, true, tostring(errStart))
+			expect.eq(coroutine.status(searchThread), "suspended", "searchAsync yields mid-query")
+
+			-- While yielded:
+			-- 1) Add a brand-new matching Part (absent from the QueryDescendants snapshot).
+			const addedDuringYield = env.Instance.new("Part")
+			addedDuringYield.Name = "AddedDuringYield"
+			addedDuringYield:AddTag("LiveAsyncTag")
+			addedDuringYield.Parent = root
+			col.fireAdded(addedDuringYield)
+
+			-- 2) Remove tag from dropB (still a descendant of root, already collected in slice 1).
+			dropB:RemoveTag("LiveAsyncTag")
+			col.fireRemoved(dropB)
+
+			-- 3) Fire an OnAdded for slice2C before slice 2 visits it (must not double-count).
+			col.fireAdded(slice2C)
+
+			-- 4) Add and then remove a transient match during the same yield (must not survive).
+			const transient = env.Instance.new("Part")
+			transient.Name = "Transient"
+			transient:AddTag("LiveAsyncTag")
+			transient.Parent = root
+			col.fireAdded(transient)
+			transient:RemoveTag("LiveAsyncTag")
+			col.fireRemoved(transient)
+
+			-- Resume searchAsync and wait for completion.
+			Helpers.advance(0.1)
+			expect.eq(coroutine.status(searchThread), "dead", "searchAsync completes after yield")
+			expect.eq(
+				names(tree, asyncHits),
+				{ "AddedDuringYield", "KeepA", "Slice2C" },
+				"returned hits preserve newly added match, keep slice2C once, and drop untagged/transient rows"
+			)
+			expect.eq(seam.searchMatchCount(tree), 3, "searchMatchCount matches exact surviving match count")
+			expect(tree.id(addedDuringYield) ~= nil, "newly added match keeps a valid search id")
+
+			-- Flush any throttled version bump from the yield, then verify searchMatched accurately tracks the final set.
+			Helpers.advance(0.1)
+			const vAfter = tree.searchVersion:peek()
+			col.fireAdded(keepA)
+			col.fireAdded(slice2C)
+			col.fireAdded(addedDuringYield)
+			col.fireRemoved(dropB)
+			Helpers.advance(0.1)
+			expect.eq(tree.searchVersion:peek(), vAfter, "echoes for committed matches and dropped row do not bump")
+			expect.eq(seam.searchMatchCount(tree), 3, "searchMatchCount stays exact after echoes")
+
+			-- Removing the newly added match decrements searchMatchCount and bumps searchVersion.
+			col.fireRemoved(addedDuringYield)
+			Helpers.advance(0.1)
+			expect.eq(seam.searchMatchCount(tree), 2, "removing newly added match decrements searchMatchCount to 2")
+			expect(tree.searchVersion:peek() > vAfter, "removing newly added match bumps searchVersion")
+
+			-- A cancelled searchAsync (superseded by sync search) must not corrupt the newer search's searchMatchCount.
+			const staleThread = coroutine.create(function()
+				return (tree.searchAsync :: any)("Part.LiveAsyncTag")
+			end)
+			const okStale, errStale = coroutine.resume(staleThread)
+			expect.eq(okStale, true, tostring(errStale))
+			expect.eq(coroutine.status(staleThread), "suspended")
+
+			const freshHits = tree.search("Part.LiveAsyncTag")
+			expect.eq(#freshHits, 3)
+			expect.eq(seam.searchMatchCount(tree), 3)
+
+			Helpers.advance(0.1)
+			expect.eq(coroutine.status(staleThread), "dead")
+			expect.eq(seam.searchMatchCount(tree), 3, "cancelled searchAsync leaves newer searchMatchCount untouched")
+		end)
+
+		seam.setCollectionFactory(nil)
+		tree:Destroy()
+		env:destroy()
+		if not ok then
+			error(err)
+		end
+	end
+)
+
+test("instance tree · inline properties inherits options.canEdit unless overridden", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const root = env.Instance.new("Folder")
+	root.Name = "CanEditRoot"
+	root.Parent = env.workspace
+
+	const part = env.Instance.new("Part")
+	part.Name = "Target"
+	part.Parent = root
+
+	const treeEdit = Helpers.Flux.signal(false)
+	const treeTrue = InstanceTree.adapter({
+		root = root,
+		canEdit = treeEdit,
+		properties = true,
+	})
+	const propsTrue = treeTrue.properties :: any
+	const targetId = treeTrue.id(part) :: string
+	expect.eq(propsTrue.canEdit, treeEdit, "properties = true inherits options.canEdit")
+	expect.eq({ propsTrue.set({ targetId }, "Name", "Blocked") }, { false, "Editing is disabled" })
+	expect.eq(part.Name, "Target")
+	treeEdit:set(true)
+	expect.eq({ propsTrue.set({ targetId }, "Name", "RenamedA") }, { true })
+	expect.eq(part.Name, "RenamedA")
+	treeTrue:Destroy()
+
+	treeEdit:set(false)
+	const treeTable = InstanceTree.adapter({
+		root = root,
+		canEdit = treeEdit,
+		properties = { interval = 0.25 },
+	})
+	const propsTable = treeTable.properties :: any
+	const targetId2 = treeTable.id(part) :: string
+	expect.eq(propsTable.canEdit, treeEdit, "properties table inherits options.canEdit when omitted")
+	expect.eq({ propsTable.set({ targetId2 }, "Name", "Blocked2") }, { false, "Editing is disabled" })
+	treeTable:Destroy()
+
+	const overrideEdit = Helpers.Flux.signal(true)
+	const treeOverride = InstanceTree.adapter({
+		root = root,
+		canEdit = treeEdit,
+		properties = { canEdit = overrideEdit },
+	})
+	const propsOverride = treeOverride.properties :: any
+	const targetId3 = treeOverride.id(part) :: string
+	expect.eq(propsOverride.canEdit, overrideEdit, "explicit properties.canEdit takes precedence")
+	expect.eq({ propsOverride.set({ targetId3 }, "Name", "RenamedB") }, { true })
+	expect.eq(part.Name, "RenamedB")
+	treeOverride:Destroy()
+
+	treeEdit:set(true)
+	const treeFalse = InstanceTree.adapter({
+		root = root,
+		canEdit = treeEdit,
+		properties = { canEdit = false },
+	})
+	const propsFalse = treeFalse.properties :: any
+	const targetId4 = treeFalse.id(part) :: string
+	expect.eq(propsFalse.canEdit, false, "explicit properties.canEdit = false is not overwritten by options.canEdit")
+	expect.eq({ propsFalse.set({ targetId4 }, "Name", "BlockedFalse") }, { false, "Editing is disabled" })
+	expect.eq(part.Name, "RenamedB")
+	treeFalse:Destroy()
+
+	env:destroy()
+end)
+
+test("instance tree · setActive pauses and resumes owned properties polling", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const root = env.Instance.new("Folder")
+	root.Name = "ActivePollRoot"
+	root.Parent = env.workspace
+
+	const partA = env.Instance.new("Part")
+	partA.Name = "PartA"
+	partA.Parent = root
+	const partB = env.Instance.new("Part")
+	partB.Name = "PartB"
+	partB.Parent = root
+
+	const tree = InstanceTree.adapter({
+		root = root,
+		interval = 0.05,
+		properties = { interval = 0.05 },
+	})
+	const props = tree.properties :: any
+	const idA = tree.id(partA) :: string
+	const idB = tree.id(partB) :: string
+
+	const eventsA: { string } = {}
+	const stopA = props.watch(idA, function(name: string?)
+		table.insert(eventsA, name or "")
+	end)
+
+	partA:AddTag("BeforePause")
+	Helpers.advance(0.06)
+	expect.eq(eventsA, { ExplorerTypes.TAGS }, "active owned properties adapter polls silent tag changes")
+
+	tree.setActive(false)
+	partA:AddTag("DuringPause")
+	const eventsB: { string } = {}
+	const stopB = props.watch(idB, function(name: string?)
+		table.insert(eventsB, name or "")
+	end)
+	partB:AddTag("AddedWhilePaused")
+	Helpers.advance(0.3)
+	expect.eq(#eventsA, 1, "setActive(false) stops polling existing watches on owned properties adapter")
+	expect.eq(#eventsB, 0, "watches registered while paused do not poll until reactivated")
+
+	tree.setActive(true)
+	Helpers.advance(0.06)
+	expect.eq(#eventsA, 2, "setActive(true) resumes polling for existing watches")
+	expect.eq(eventsA[2], ExplorerTypes.TAGS)
+	expect.eq(eventsB, { ExplorerTypes.TAGS }, "setActive(true) resumes polling for watches added while paused")
+
+	stopA()
+	stopB()
+	tree:Destroy()
+
+	-- Custom unowned property adapter without setActive works cleanly across tree.setActive toggles.
+	const customTree = InstanceTree.adapter({
+		root = root,
+		properties = function()
+			return {
+				properties = function()
+					return {}
+				end,
+				get = function()
+					return nil
+				end,
+			}
+		end,
+	})
+	customTree.setActive(false)
+	customTree.setActive(true)
+	customTree:Destroy()
+	env:destroy()
+end)
+
+test(
+	"instance tree · cold searchAsync tracks live adds and removals across yield slices and cleans up on error",
+	function()
+		const seam = Helpers.Testing.seam("InstanceTree")
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const root = env.Instance.new("Folder")
+		root.Name = "ColdAsyncRoot"
+		root.Parent = env.workspace
+
+		const keepA = env.Instance.new("Part")
+		keepA.Name = "KeepA"
+		keepA:AddTag("ColdTag")
+		keepA.Parent = root
+
+		const dropB = env.Instance.new("Part")
+		dropB.Name = "DropB"
+		dropB:AddTag("ColdTag")
+		dropB.Parent = root
+
+		const fillerFolder = env.Instance.new("Folder")
+		fillerFolder.Name = "Filler"
+		fillerFolder.Parent = root
+		for i = 1, 2005 do
+			const skip = env.Instance.new("Part")
+			skip.Name = "Skip"
+			skip:AddTag("ColdTag")
+			skip.Parent = fillerFolder
+		end
+
+		const slice2C = env.Instance.new("Part")
+		slice2C.Name = "Slice2C"
+		slice2C:AddTag("ColdTag")
+		slice2C.Parent = root
+
+		const created: { any } = {}
+		seam.setCollectionFactory(function(queryText: string, _scopeRoot: Instance)
+			const addedCbs: { (Instance) -> () } = {}
+			const removedCbs: { (Instance) -> () } = {}
+			local destroyed = false
+			const col = {
+				query = queryText,
+				destroyed = function()
+					return destroyed
+				end,
+				OnAdded = {
+					Connect = function(_self: any, fn: (Instance) -> ())
+						table.insert(addedCbs, fn)
+						return {
+							Disconnect = function()
+								const idx = table.find(addedCbs, fn)
+								if idx ~= nil then
+									table.remove(addedCbs, idx)
+								end
+							end,
+						}
+					end,
+				},
+				OnRemoved = {
+					Connect = function(_self: any, fn: (Instance) -> ())
+						table.insert(removedCbs, fn)
+						return {
+							Disconnect = function()
+								const idx = table.find(removedCbs, fn)
+								if idx ~= nil then
+									table.remove(removedCbs, idx)
+								end
+							end,
+						}
+					end,
+				},
+				Destroy = function()
+					destroyed = true
+					table.clear(addedCbs)
+					table.clear(removedCbs)
+				end,
+				fireAdded = function(inst: Instance)
+					for _, fn in table.clone(addedCbs) do
+						fn(inst)
+					end
+				end,
+				fireRemoved = function(inst: Instance)
+					for _, fn in table.clone(removedCbs) do
+						fn(inst)
+					end
+				end,
+			}
+			table.insert(created, col)
+			return col
+		end)
+
+		const tree = InstanceTree.adapter({
+			root = root,
+			interval = 0.05,
+			include = function(instance: Instance): boolean
+				return instance.Name ~= "Skip"
+			end,
+		})
+
+		const ok, err = pcall(function()
+			-- Cold searchAsync: no prior search has attached a searchCollection yet.
+			expect.eq(seam.hasSearchCollection(tree), false, "starts cold without searchCollection")
+			local asyncHits: any = nil
+			const searchThread = coroutine.create(function()
+				asyncHits = (tree.searchAsync :: any)("Part.ColdTag")
+			end)
+			const okStart, errStart = coroutine.resume(searchThread)
+			expect.eq(okStart, true, tostring(errStart))
+			expect.eq(coroutine.status(searchThread), "suspended", "cold searchAsync yields after slice 1")
+			expect.eq(
+				seam.hasSearchCollection(tree),
+				true,
+				"cold searchAsync attaches searchCollection before yielding"
+			)
+			expect.eq(#created, 1)
+			const col = created[1]
+
+			const addedDuringYield = env.Instance.new("Part")
+			addedDuringYield.Name = "AddedCold"
+			addedDuringYield:AddTag("ColdTag")
+			addedDuringYield.Parent = root
+			col.fireAdded(addedDuringYield)
+
+			dropB:RemoveTag("ColdTag")
+			col.fireRemoved(dropB)
+
+			Helpers.advance(0.1)
+			expect.eq(coroutine.status(searchThread), "dead")
+			expect.eq(
+				names(tree, asyncHits),
+				{ "AddedCold", "KeepA", "Slice2C" },
+				"cold searchAsync reconciles live additions and removals across yield slices"
+			)
+			expect.eq(seam.searchMatchCount(tree), 3)
+		end)
+
+		seam.setCollectionFactory(nil)
+		tree:Destroy()
+
+		-- Error path: QueryDescendants throwing clears the preemptively attached searchCollection.
+		if ok then
+			local errorColDestroyed = false
+			seam.setCollectionFactory(function()
+				return {
+					OnAdded = {
+						Connect = function()
+							return { Disconnect = function() end }
+						end,
+					},
+					OnRemoved = {
+						Connect = function()
+							return { Disconnect = function() end }
+						end,
+					},
+					Destroy = function()
+						errorColDestroyed = true
+					end,
+				}
+			end)
+			const makeSig = function()
+				return {
+					Connect = function()
+						return { Disconnect = function() end }
+					end,
+					Once = function()
+						return { Disconnect = function() end }
+					end,
+				}
+			end
+			const fakeChild: any = {
+				Name = ".BadSelectorMatch",
+				ClassName = "Folder",
+				GetChildren = function()
+					return {}
+				end,
+				FindFirstChildWhichIsA = function()
+					return nil
+				end,
+				IsDescendantOf = function(self: any, anc: any)
+					return anc == self.Parent
+				end,
+			}
+			const fakeRoot: any = {
+				Name = "ErrRoot",
+				ClassName = "Folder",
+				ChildAdded = makeSig(),
+				ChildRemoved = makeSig(),
+				DescendantRemoving = makeSig(),
+				Destroying = makeSig(),
+				GetChildren = function()
+					return { fakeChild }
+				end,
+				GetDescendants = function()
+					return { fakeChild }
+				end,
+				QueryDescendants = function()
+					error("invalid selector")
+				end,
+				IsDescendantOf = function(self: any, anc: any)
+					return anc == self
+				end,
+			}
+			fakeChild.Parent = fakeRoot
+			const errTree = InstanceTree.adapter({ root = fakeRoot })
+			const fallbackHits = (errTree.searchAsync :: any)(".BadSelectorMatch")
+			expect.eq(#fallbackHits, 1, "falls back to descendant name scan when QueryDescendants errors")
+			expect.eq(
+				errorColDestroyed,
+				true,
+				"clears preemptively attached searchCollection on QueryDescendants error"
+			)
+			expect.eq(seam.hasSearchCollection(errTree), false)
+			errTree:Destroy()
+			seam.setCollectionFactory(nil)
+		end
+
+		env:destroy()
+		if not ok then
+			error(err)
+		end
+	end
+)
+
+test("instance tree · linear-time search trim and guarded watch ChildAdded/ChildRemoved Connect", function()
+	const makeSig = function()
+		return {
+			Connect = function()
+				return { Disconnect = function() end }
+			end,
+			Once = function()
+				return { Disconnect = function() end }
+			end,
+		}
+	end
+	local addedDisconnected = false
+	const badAdded: any = {
+		Name = "BadAdded",
+		ClassName = "Folder",
+		ChildAdded = {
+			Connect = function()
+				error("ChildAdded denied")
+			end,
+		},
+		ChildRemoved = makeSig(),
+		GetChildren = function()
+			return {}
+		end,
+		FindFirstChildWhichIsA = function()
+			return nil
+		end,
+		IsDescendantOf = function(self: any, anc: any)
+			return anc == self.Parent
+		end,
+	}
+	const badRemoved: any = {
+		Name = "BadRemoved",
+		ClassName = "Folder",
+		ChildAdded = {
+			Connect = function()
+				return {
+					Disconnect = function()
+						addedDisconnected = true
+					end,
+				}
+			end,
+		},
+		ChildRemoved = {
+			Connect = function()
+				error("ChildRemoved denied")
+			end,
+		},
+		GetChildren = function()
+			return {}
+		end,
+		FindFirstChildWhichIsA = function()
+			return nil
+		end,
+		IsDescendantOf = function(self: any, anc: any)
+			return anc == self.Parent
+		end,
+	}
+	const root: any = {
+		Name = "TrimAndGuardRoot",
+		ClassName = "Folder",
+		ChildAdded = makeSig(),
+		ChildRemoved = makeSig(),
+		DescendantRemoving = makeSig(),
+		Destroying = makeSig(),
+		GetChildren = function()
+			return { badAdded, badRemoved }
+		end,
+		GetDescendants = function()
+			return { badAdded, badRemoved }
+		end,
+		IsDescendantOf = function(self: any, anc: any)
+			return anc == self
+		end,
+	}
+	badAdded.Parent = root
+	badRemoved.Parent = root
+
+	const tree = InstanceTree.adapter({ root = root })
+
+	const padded = string.rep(" ", 20000) .. "BadAdded" .. string.rep(" \t\r\n", 5000)
+	const hits = (tree.search :: any)(padded)
+	expect.eq(#hits, 1, "O(N) trim strips large leading/trailing ASCII whitespace")
+	expect.eq(hits[1].name, "BadAdded")
+	const blanks = (tree.search :: any)(string.rep(" \t\r\n\v\f", 5000))
+	expect.eq(#blanks, 0, "O(N) trim returns empty for all-whitespace query")
+
+	const idBadAdded = tree.id(badAdded) :: string
+	const idBadRemoved = tree.id(badRemoved) :: string
+	const stop1 = tree.watch(idBadAdded, function() end)
+	const stop2 = tree.watch(idBadRemoved, function() end)
+	expect.eq(addedDisconnected, true, "rolls back ChildAdded connection when ChildRemoved:Connect fails")
+	stop1()
+	stop2()
+
+	tree:Destroy()
+end)
+
+test(
+	"instance tree · move/paste check canEdit before target existence + TOCTOU, post-Destroy request guard, setActive(false) timer cancel, and interval guard",
+	function()
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const root = env.Instance.new("Folder")
+		root.Name = "GuardRoot"
+		root.Parent = env.workspace
+
+		const folderA = env.Instance.new("Folder")
+		folderA.Name = "FolderA"
+		folderA.Parent = root
+
+		const folderB = env.Instance.new("Folder")
+		folderB.Name = "FolderB"
+		folderB.Parent = root
+
+		const item = env.Instance.new("Part")
+		item.Name = "Item"
+		item.Parent = folderA
+
+		-- P1-31 & P1-33: move/paste check alive and canEdit before resolving parent/target, avoiding leaks and TOCTOU.
+		local allowEdit = false
+		local canEditCalls = 0
+		local unparentOnCheck: Instance? = nil
+		local moveCalls = 0
+		local pasteCalls = 0
+		const tree = InstanceTree.adapter({
+			root = root,
+			interval = 10,
+			canEdit = function(): boolean
+				canEditCalls += 1
+				if unparentOnCheck ~= nil then
+					unparentOnCheck.Parent = nil
+					unparentOnCheck = nil
+				end
+				return allowEdit
+			end,
+			rename = function(): (boolean, string?)
+				return true, nil
+			end,
+			move = function(): (boolean, string?)
+				moveCalls += 1
+				return true, nil
+			end,
+			delete = function(): (boolean, string?)
+				return true, nil
+			end,
+			paste = function(): (boolean, string?)
+				pasteCalls += 1
+				return true, nil
+			end,
+		})
+
+		const folderAId = tree.id(folderA) :: string
+		const folderBId = tree.id(folderB) :: string
+		const kidsA = tree.children(folderAId)
+		const itemId = kidsA[1].id
+
+		-- With canEdit == false, missing target returns "Editing is disabled", never leaking target existence via GONE.
+		const okMoveDenied, errMoveDenied = (tree.move :: any)({ itemId }, "nonexistent-target")
+		expect.eq(okMoveDenied, false)
+		expect.eq(errMoveDenied, "Editing is disabled", "move checks canEdit before target lookup")
+		const okPasteDenied, errPasteDenied = (tree.paste :: any)({ itemId }, "nonexistent-target")
+		expect.eq(okPasteDenied, false)
+		expect.eq(errPasteDenied, "Editing is disabled", "paste checks canEdit before target lookup")
+
+		-- Reactive canEdit() that unparents target while returning true cannot cause TOCTOU.
+		allowEdit = true
+		unparentOnCheck = folderB
+		const okMoveToctou, errMoveToctou = (tree.move :: any)({ itemId }, folderBId)
+		expect.eq(okMoveToctou, false)
+		expect.eq(errMoveToctou, InstanceTree.GONE, "move re-validates target after canEdit()")
+		expect.eq(moveCalls, 0, "move handler never receives unparented target")
+
+		folderB.Parent = root
+		Helpers.advance(0.05)
+		const refreshedBId = tree.id(folderB) :: string
+		unparentOnCheck = folderB
+		const okPasteToctou, errPasteToctou = (tree.paste :: any)({ itemId }, refreshedBId)
+		expect.eq(okPasteToctou, false)
+		expect.eq(errPasteToctou, InstanceTree.GONE, "paste re-validates target after canEdit()")
+		expect.eq(pasteCalls, 0, "paste handler never receives unparented target")
+
+		-- P3-1: setActive(false) cancels pending throttled readRoots and branch fire timers.
+		local branchFires = 0
+		const stopWatch = tree.watch(folderAId, function()
+			branchFires += 1
+		end)
+		-- Trigger initial unthrottled defer to establish last = now.
+		const warmChild = env.Instance.new("Part")
+		warmChild.Name = "Warm"
+		warmChild.Parent = root
+		item.Name = "ItemWarm"
+		Helpers.advance(0.05)
+		expect.eq(branchFires, 1)
+		const rootsAfterWarm = #tree.roots:peek()
+
+		-- Trigger throttled root and branch updates (queued behind 10s interval), then deactivate.
+		const throttledChild = env.Instance.new("Part")
+		throttledChild.Name = "Throttled"
+		throttledChild.Parent = root
+		item.Name = "ItemThrottled"
+		tree.setActive(false)
+		Helpers.advance(15)
+		expect.eq(#tree.roots:peek(), rootsAfterWarm, "setActive(false) cancels pending throttled readRoots timer")
+		expect.eq(branchFires, 1, "setActive(false) cancels pending throttled branch fire timer")
+		tree.setActive(true)
+		expect.eq(#tree.roots:peek(), rootsAfterWarm + 1, "setActive(true) refreshes roots immediately")
+		expect.eq(branchFires, 2, "setActive(true) refreshes active branch watchers")
+		stopWatch()
+
+		-- P1-33: post-Destroy() request() returns GONE without calling reactive options.canEdit.
+		tree:Destroy()
+		const callsBeforeDestroy = canEditCalls
+		const okRenameDead, errRenameDead = (tree.rename :: any)(itemId, "NewName")
+		const okMoveDead, errMoveDead = (tree.move :: any)({ itemId }, InstanceTree.ROOT)
+		const okDeleteDead, errDeleteDead = (tree.delete :: any)({ itemId })
+		const okPasteDead, errPasteDead = (tree.paste :: any)({ itemId }, InstanceTree.ROOT)
+		expect.eq(okRenameDead, false)
+		expect.eq(errRenameDead, InstanceTree.GONE)
+		expect.eq(okMoveDead, false)
+		expect.eq(errMoveDead, InstanceTree.GONE)
+		expect.eq(okDeleteDead, false)
+		expect.eq(errDeleteDead, InstanceTree.GONE)
+		expect.eq(okPasteDead, false)
+		expect.eq(errPasteDead, InstanceTree.GONE)
+		expect.eq(canEditCalls, callsBeforeDestroy, "post-Destroy() requests never invoke options.canEdit")
+
+		-- P3-2: invalid options.interval (0, -1, NaN, inf) falls back to default 0.2s throttle.
+		for _, badInterval in { 0, -1, 0 / 0, math.huge } do
+			const badTree = InstanceTree.adapter({ root = root, interval = badInterval })
+			const initialCount = #badTree.roots:peek()
+			const p1 = env.Instance.new("Part")
+			p1.Name = `Warm_{tostring(badInterval)}`
+			p1.Parent = root
+			Helpers.advance(0.05)
+			expect.eq(#badTree.roots:peek(), initialCount + 1)
+
+			const p2 = env.Instance.new("Part")
+			p2.Name = `Delayed_{tostring(badInterval)}`
+			p2.Parent = root
+			Helpers.advance(0.1)
+			expect.eq(
+				#badTree.roots:peek(),
+				initialCount + 1,
+				`interval {tostring(badInterval)} throttles for default 0.2s`
+			)
+			Helpers.advance(0.15)
+			expect.eq(
+				#badTree.roots:peek(),
+				initialCount + 2,
+				`interval {tostring(badInterval)} flushes after 0.2s default`
+			)
+			badTree:Destroy()
+		end
+
+		env:destroy()
+	end
+)
+
+test(
+	"instance tree · RobloxLocked __index/IsDescendantOf guards, cold searchAsync echo suppression + dead thread cleanup, post-Destroy copy/onSelect, and throwing watchers",
+	function()
+		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+		const seam = Helpers.Testing.seam("InstanceTree")
+
+		-- 1) RobloxLocked-style proxy whose __index throws for GetChildren/GetDescendants/IsDescendantOf/Disconnect/Destroy.
+		const function makeLockedProxy(label: string): any
+			return setmetatable({}, {
+				__index = function(_self, key: string)
+					error(`The current thread cannot access '{label}.{key}' (lacking capability Plugin)`)
+				end,
+			})
+		end
+
+		const lockedChild = makeLockedProxy("LockedChild")
+		const goodChild = env.Instance.new("Part")
+		goodChild.Name = "GoodSibling"
+
+		const function makeMockSignal()
+			const listeners: { (...any) -> () } = {}
+			return {
+				Connect = function(_self, fn: (...any) -> ())
+					table.insert(listeners, fn)
+					return {
+						Disconnect = function()
+							const idx = table.find(listeners, fn)
+							if idx ~= nil then
+								table.remove(listeners, idx)
+							end
+						end,
+					}
+				end,
+				Fire = function(_self, ...: any)
+					for _, fn in table.clone(listeners) do
+						fn(...)
+					end
+				end,
+			}
+		end
+
+		-- Root whose GetDescendants throws (forcing walkDescendants fallback) and contains a RobloxLocked child.
+		local lockGoodAfterDescribe = false
+		local lockGoodDisconnect = false
+		const goodAdded = makeMockSignal()
+		const goodRemoved = makeMockSignal()
+		const lockedAwareTarget: any = setmetatable({
+			Name = "FlakyTarget",
+			ClassName = "Folder",
+			Parent = nil,
+		}, {
+			__index = function(self, key: string)
+				if lockGoodAfterDescribe then
+					error(`RobloxLocked access to {key}`)
+				end
+				if key == "GetChildren" then
+					return function()
+						return { lockedChild }
+					end
+				elseif key == "FindFirstChildWhichIsA" then
+					return function()
+						return nil
+					end
+				elseif key == "IsDescendantOf" then
+					return function(_s, anc)
+						return anc == self.Parent
+					end
+				elseif key == "ChildAdded" then
+					return {
+						Connect = function(_s, fn)
+							const conn = goodAdded:Connect(fn)
+							return setmetatable({}, {
+								__index = function(_c, k: string)
+									if lockGoodDisconnect and k == "Disconnect" then
+										error("Disconnect locked")
+									end
+									return (conn :: any)[k]
+								end,
+							})
+						end,
+					}
+				elseif key == "ChildRemoved" then
+					if lockGoodDisconnect then
+						error("ChildRemoved locked")
+					end
+					return goodRemoved
+				elseif key == "GetPropertyChangedSignal" then
+					return function()
+						return makeMockSignal()
+					end
+				end
+				return nil
+			end,
+		})
+
+		const customRootAdded = makeMockSignal()
+		const customRootRemoved = makeMockSignal()
+		const customRootDescRemoving = makeMockSignal()
+		const customRoot: any = {
+			Name = "CustomRoot",
+			ClassName = "Folder",
+			ChildAdded = customRootAdded,
+			ChildRemoved = customRootRemoved,
+			DescendantRemoving = customRootDescRemoving,
+			GetChildren = function()
+				return { lockedChild, lockedAwareTarget }
+			end,
+			GetDescendants = function()
+				error("GetDescendants blocked by RobloxLocked descendant")
+			end,
+		}
+		lockedAwareTarget.Parent = customRoot
+
+		local selectCalls = 0
+		local copyableCalls = 0
+		const lockedTree = InstanceTree.adapter({
+			root = customRoot,
+			interval = 0.05,
+			copyable = function(): boolean
+				copyableCalls += 1
+				return true
+			end,
+			onSelect = function()
+				selectCalls += 1
+			end,
+			delete = function(): (boolean, string?)
+				return true, nil
+			end,
+			move = function(): (boolean, string?)
+				return true, nil
+			end,
+		})
+
+		const initialRows = lockedTree.roots:peek()
+		expect.eq(#initialRows, 1, "locked child is skipped while accessible sibling is described")
+		expect.eq(initialRows[1].name, "FlakyTarget")
+		const flakyId = initialRows[1].id
+
+		-- search walks descendants via getChildrenOf fallback without crashing on lockedChild.
+		const searchHits = (lockedTree.search :: any)("FlakyTarget")
+		expect.eq(#searchHits, 1)
+		expect.eq(searchHits[1].id, flakyId)
+
+		-- Teardown inside watch when ChildRemoved fails and added.Disconnect throws on __index does not crash.
+		lockGoodDisconnect = true
+		const stopFailedWatch = lockedTree.watch(flakyId, function() end)
+		stopFailedWatch()
+		lockGoodDisconnect = false
+
+		-- attachSearchCollection survives throwing .Connect and throwing :Destroy() on a bad collection object.
+		seam.setCollectionFactory(function()
+			return setmetatable({
+				OnAdded = makeLockedProxy("BadOnAdded"),
+				OnRemoved = makeLockedProxy("BadOnRemoved"),
+			}, {
+				__index = function(_self, key: string)
+					if key == "Destroy" then
+						error("Collection.Destroy locked")
+					end
+					return nil
+				end,
+			})
+		end)
+		const badColHits = (lockedTree.search :: any)(".BadCol")
+		expect.eq(type(badColHits), "table")
+		expect.eq(seam.hasSearchCollection(lockedTree), false)
+		seam.setCollectionFactory(nil)
+
+		-- Once lockedAwareTarget starts throwing on __index (including IsDescendantOf & GetChildren), every method survives.
+		lockGoodAfterDescribe = true
+		expect.eq(lockedTree.instance(flakyId), nil)
+		expect.eq(lockedTree.id(lockedAwareTarget), nil)
+		expect.eq(lockedTree.children(flakyId), {})
+		const stopLockedWatch = lockedTree.watch(flakyId, function() end)
+		stopLockedWatch()
+		const okLockedDel, errLockedDel = (lockedTree.delete :: any)({ flakyId })
+		expect.eq(okLockedDel, false)
+		expect.eq(errLockedDel, InstanceTree.GONE)
+		const okLockedMove, errLockedMove = (lockedTree.move :: any)({ flakyId }, flakyId)
+		expect.eq(okLockedMove, false)
+		expect.eq(errLockedMove, InstanceTree.GONE)
+		const lockedCopy, _lockedCopyErr = (lockedTree.copy :: any)({ flakyId })
+		expect.eq(lockedCopy, nil);
+		(lockedTree.onSelect :: any)({ flakyId })
+		expect.eq(selectCalls, 1)
+		-- DescendantRemoving flushPendingForget survives throwing IsDescendantOf and forgets the locked instance.
+		customRootDescRemoving:Fire(lockedAwareTarget)
+		Helpers.advance(0.05)
+		expect.eq(lockedTree.instance(flakyId), nil)
+		lockedTree:Destroy()
+
+		-- 2) Post-Destroy onSelect and copy guards (including self-destroying copyable).
+		const postRoot = env.Instance.new("Folder")
+		postRoot.Name = "PostDestroyRoot"
+		postRoot.Parent = env.workspace
+		const postPart = env.Instance.new("Part")
+		postPart.Name = "PostPart"
+		postPart.Parent = postRoot
+
+		local postSelectCount = 0
+		local postCopyCount = 0
+		const postTree = InstanceTree.adapter({
+			root = postRoot,
+			interval = 0.05,
+			copyable = function(): boolean
+				postCopyCount += 1
+				return true
+			end,
+			onSelect = function()
+				postSelectCount += 1
+			end,
+		})
+		const postId = postTree.id(postPart) :: string
+		const okCopyAlive, copyErrAlive = (postTree.copy :: any)({ postId })
+		expect.eq(okCopyAlive, { postId })
+		expect.eq(copyErrAlive, nil);
+		(postTree.onSelect :: any)({ postId })
+		expect.eq(postSelectCount, 1)
+
+		postTree:Destroy()
+		const copyBeforeDead = postCopyCount
+		const selectBeforeDead = postSelectCount
+		const deadCopy, deadCopyErr = (postTree.copy :: any)({ postId })
+		expect.eq(deadCopy, nil, "post-Destroy copy returns nil")
+		expect.eq(deadCopyErr, InstanceTree.GONE, "post-Destroy copy returns GONE")
+		expect.eq(postCopyCount, copyBeforeDead, "post-Destroy copy does not invoke copyable");
+		(postTree.onSelect :: any)({ postId })
+		expect.eq(postSelectCount, selectBeforeDead, "post-Destroy onSelect does not invoke callback")
+
+		-- copyable destroying the adapter mid-call returns (nil, GONE).
+		local selfDestroyTree: any = nil
+		selfDestroyTree = InstanceTree.adapter({
+			root = postRoot,
+			copyable = function(): boolean
+				selfDestroyTree:Destroy()
+				return true
+			end,
+		})
+		const selfDestroyCopy, selfDestroyCopyErr = (selfDestroyTree.copy :: any)({ selfDestroyTree.id(postPart) })
+		expect.eq(selfDestroyCopy, nil)
+		expect.eq(selfDestroyCopyErr, InstanceTree.GONE)
+
+		-- 3) Throwing root & branch watchers cannot abort sibling watchers, refresh(), or setActive(true).
+		const watchRoot = env.Instance.new("Folder")
+		watchRoot.Name = "ThrowWatchRoot"
+		watchRoot.Parent = env.workspace
+		const watchBranch = env.Instance.new("Folder")
+		watchBranch.Name = "Branch"
+		watchBranch.Parent = watchRoot
+
+		const watchTree = InstanceTree.adapter({
+			root = watchRoot,
+			interval = 0.05,
+		})
+		const branchId = watchTree.id(watchBranch) :: string
+		local rootGoodCalls = 0
+		local branchGoodCalls = 0
+		const stopBadRoot = watchTree.watch(InstanceTree.ROOT, function()
+			error("root watcher boom")
+		end)
+		const stopGoodRoot = watchTree.watch(InstanceTree.ROOT, function()
+			rootGoodCalls += 1
+		end)
+		const stopBadBranch = watchTree.watch(branchId, function()
+			error("branch watcher boom")
+		end)
+		const stopGoodBranch = watchTree.watch(branchId, function()
+			branchGoodCalls += 1
+		end)
+
+		const extraChild = env.Instance.new("Part")
+		extraChild.Name = "ExtraChild"
+		extraChild.Parent = watchRoot
+		Helpers.advance(0.1)
+		expect(rootGoodCalls >= 1, "sibling root watcher still runs when another root watcher throws")
+
+		const rootBeforeRefresh = rootGoodCalls
+		const branchBeforeRefresh = branchGoodCalls
+		const okRefresh, refreshErr = pcall(watchTree.refresh)
+		expect.eq(okRefresh, true, `refresh() survives throwing watchers: {tostring(refreshErr)}`)
+		expect.eq(rootGoodCalls, rootBeforeRefresh + 1, "refresh() notifies sibling root watcher")
+		expect.eq(branchGoodCalls, branchBeforeRefresh + 1, "refresh() notifies sibling branch watcher")
+
+		watchTree.setActive(false)
+		const okReactivate, reactivateErr = pcall(watchTree.setActive, true)
+		expect.eq(okReactivate, true, `setActive(true) survives throwing watchers: {tostring(reactivateErr)}`)
+		expect.eq(rootGoodCalls, rootBeforeRefresh + 2, "setActive(true) notifies sibling root watcher")
+		expect.eq(branchGoodCalls, branchBeforeRefresh + 2, "setActive(true) notifies sibling branch watcher")
+
+		stopBadRoot()
+		stopGoodRoot()
+		stopBadBranch()
+		stopGoodBranch()
+		watchTree:Destroy()
+
+		-- 4) Cold searchAsync echo suppression (sync Connect echoes + mid-yield echoes) and dead thread cleanup.
+		const asyncRoot = env.Instance.new("Folder")
+		asyncRoot.Name = "ColdAsyncRoot"
+		asyncRoot.Parent = env.workspace
+
+		const coldMatches: { Instance } = {}
+		for i = 1, 2005 do
+			const p = env.Instance.new("Part")
+			p.Name = `P{i}`
+			p:AddTag("ColdEchoTag")
+			p.Parent = asyncRoot
+			table.insert(coldMatches, p)
+		end
+
+		const createdCols: { any } = {}
+		seam.setCollectionFactory(function(queryText: string, target: Instance)
+			const addedCbs: { (Instance) -> () } = {}
+			const removedCbs: { (Instance) -> () } = {}
+			const col = {
+				query = queryText,
+				root = target,
+				OnAdded = {
+					Connect = function(_self, fn: (Instance) -> ())
+						table.insert(addedCbs, fn)
+						-- Simulate synchronous initial echo for an existing match during Connect.
+						fn(coldMatches[1])
+						return { Disconnect = function() end }
+					end,
+				},
+				OnRemoved = {
+					Connect = function(_self, fn: (Instance) -> ())
+						table.insert(removedCbs, fn)
+						return { Disconnect = function() end }
+					end,
+				},
+				Destroy = function() end,
+				fireAdded = function(inst: Instance)
+					for _, fn in table.clone(addedCbs) do
+						fn(inst)
+					end
+				end,
+				fireRemoved = function(inst: Instance)
+					for _, fn in table.clone(removedCbs) do
+						fn(inst)
+					end
+				end,
+			}
+			table.insert(createdCols, col)
+			return col
+		end)
+
+		const asyncTree = InstanceTree.adapter({
+			root = asyncRoot,
+			interval = 0.05,
+		})
+		const okAsync, asyncErr = pcall(function()
+			const v0 = asyncTree.searchVersion:peek()
+			local hits: any = nil
+			const co = coroutine.create(function()
+				hits = (asyncTree.searchAsync :: any)("Part.ColdEchoTag")
+			end)
+			const okRes, resErr = coroutine.resume(co)
+			expect.eq(okRes, true, tostring(resErr))
+			expect.eq(coroutine.status(co), "suspended", "cold searchAsync yields after 2000 slice")
+			expect.eq(#createdCols, 1)
+			const col = createdCols[1]
+
+			-- Fire mid-yield echoes for existing matches (both slice-1 and slice-2) + a live add + a live remove.
+			col.fireAdded(coldMatches[2])
+			col.fireAdded(coldMatches[2005])
+			const addedLive = env.Instance.new("Part")
+			addedLive.Name = "AddedLive"
+			addedLive:AddTag("ColdEchoTag")
+			addedLive.Parent = asyncRoot
+			col.fireAdded(addedLive)
+			coldMatches[3]:RemoveTag("ColdEchoTag")
+			col.fireRemoved(coldMatches[3])
+
+			Helpers.advance(0.1)
+			expect.eq(coroutine.status(co), "dead", "cold searchAsync finishes")
+			expect.eq(#hits, 2005, "2005 initial - 1 removed + 1 added = 2005")
+			Helpers.advance(0.1)
+			expect.eq(
+				asyncTree.searchVersion:peek(),
+				v0,
+				"cold searchAsync suppresses spurious searchVersion bumps during Connect and yield"
+			)
+
+			-- Post-completion live add bumps searchVersion.
+			const postLive = env.Instance.new("Part")
+			postLive.Name = "PostLive"
+			postLive:AddTag("ColdEchoTag")
+			postLive.Parent = asyncRoot
+			col.fireAdded(postLive)
+			Helpers.advance(0.1)
+			expect(asyncTree.searchVersion:peek() > v0, "live add after searchAsync bumps searchVersion")
+
+			-- Cancelled searchAsync thread (coroutine.close while yielded) cleans up activeSearchDelta on next event.
+			const cancelCo = coroutine.create(function()
+				return (asyncTree.searchAsync :: any)("Part.ColdEchoTag")
+			end)
+			const okCancelStart, cancelStartErr = coroutine.resume(cancelCo)
+			expect.eq(okCancelStart, true, tostring(cancelStartErr))
+			expect.eq(coroutine.status(cancelCo), "suspended", "second searchAsync yields")
+			const okClose, closeErr = coroutine.close(cancelCo)
+			expect.eq(okClose, true, tostring(closeErr))
+			expect.eq(coroutine.status(cancelCo), "dead", "coroutine.close marks activeSearchThread dead")
+
+			const vBeforeDeadEvent = asyncTree.searchVersion:peek()
+			const afterCancelAdd = env.Instance.new("Part")
+			afterCancelAdd.Name = "AfterCancelAdd"
+			afterCancelAdd:AddTag("ColdEchoTag")
+			afterCancelAdd.Parent = asyncRoot
+			col.fireAdded(afterCancelAdd)
+			Helpers.advance(0.1)
+			expect(
+				asyncTree.searchVersion:peek() > vBeforeDeadEvent,
+				"handleAdded clears dead activeSearchThread delta and resumes searchVersion bumps"
+			)
+
+			-- Also verify handleRemoved clears dead activeSearchThread delta and bumps searchVersion.
+			const cancelCo2 = coroutine.create(function()
+				return (asyncTree.searchAsync :: any)("Part.ColdEchoTag")
+			end)
+			const okCancel2, cancel2Err = coroutine.resume(cancelCo2)
+			expect.eq(okCancel2, true, tostring(cancel2Err))
+			expect.eq(coroutine.status(cancelCo2), "suspended")
+			coroutine.close(cancelCo2)
+			expect.eq(coroutine.status(cancelCo2), "dead")
+
+			const vBeforeDeadRemove = asyncTree.searchVersion:peek()
+			col.fireRemoved(afterCancelAdd)
+			Helpers.advance(0.1)
+			expect(
+				asyncTree.searchVersion:peek() > vBeforeDeadRemove,
+				"handleRemoved clears dead activeSearchThread delta and resumes searchVersion bumps"
+			)
+		end)
+
+		seam.setCollectionFactory(nil)
+		asyncTree:Destroy()
+		goodChild:Destroy()
+		env:destroy()
+		if not okAsync then
+			error(asyncErr)
+		end
+	end
+)
+
+test("instance tree · active = false attaches zero listeners and resumes cleanly on setActive(true)", function()
+	const seam = Helpers.Testing.seam("InstanceTree")
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const function mk(className: string, name: string, parent: any?): any
+		const inst = env.Instance.new(className)
+		inst.Name = name
+		inst.Parent = parent
+		return inst
+	end
+	const root = mk("Folder", "Root", nil)
+	const alpha = mk("Folder", "Alpha", root)
+	const tree = InstanceTree.adapter({
+		root = root,
+		active = false,
+		interval = 0.05,
+	})
+	expect.eq(seam.listenerCount(tree), 0, "inactive adapter attaches zero child listeners")
+	expect.eq(seam.rootListenerCount(tree), 0, "inactive adapter attaches zero root listeners")
+	expect.eq(#tree.roots:peek(), 0, "inactive adapter skips eager root scan")
+
+	const beta = mk("Part", "Beta", root)
+	Helpers.advance(0.1)
+	expect.eq(seam.listenerCount(tree), 0, "ChildAdded while inactive attaches zero child listeners")
+	expect.eq(seam.rootListenerCount(tree), 0, "ChildAdded while inactive attaches zero root listeners")
+	expect.eq(#tree.roots:peek(), 0, "roots stay empty while inactive")
+
+	tree.setActive(true)
+	expect(#tree.roots:peek() == 2, "setActive(true) populates roots")
+	expect(seam.listenerCount(tree) > 0, "setActive(true) attaches child listeners")
+	expect(seam.rootListenerCount(tree) > 0, "setActive(true) attaches root listeners")
+
+	tree.setActive(false)
+	expect.eq(seam.listenerCount(tree), 0, "setActive(false) disconnects all child listeners")
+	expect.eq(seam.rootListenerCount(tree), 0, "setActive(false) disconnects all root listeners")
+
+	const gamma = mk("Part", "Gamma", root)
+	beta:Destroy()
+	Helpers.advance(0.1)
+	expect.eq(seam.listenerCount(tree), 0, "mutations while paused stay detached")
+
+	tree.setActive(true)
+	const names: { [string]: boolean } = {}
+	for _, node in tree.roots:peek() do
+		names[node.name] = true
+	end
+	expect.eq(names.Alpha, true, "Alpha present after resume")
+	expect.eq(names.Gamma, true, "Gamma present after resume")
+	expect.eq(names.Beta, nil, "destroyed Beta gone after resume")
+
+	gamma:Destroy()
+	alpha:Destroy()
+	tree:Destroy()
+	root:Destroy()
+	env:destroy()
+end)
+
+test("instance tree · watchDelta emits targeted changes and ignores grandchild churn on existing branches", function()
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const function mk(className: string, name: string, parent: any?): any
+		const inst = env.Instance.new(className)
+		inst.Name = name
+		inst.Parent = parent
+		return inst
+	end
+	const root = mk("Folder", "Root", nil)
+	const container = mk("Folder", "Container", root)
+	const leaf = mk("Part", "Leaf", container)
+	const branch = mk("Folder", "Branch", container)
+	const baseChild = mk("Part", "BaseChild", branch)
+
+	const tree = InstanceTree.adapter({
+		root = root,
+		interval = 0.05,
+	})
+	const rootList = tree.roots:peek()
+	const containerId = tree.id(container) :: string
+	const initialKids = tree.children(containerId)
+	const leafNode0 = if initialKids[1].name == "Leaf" then initialKids[1] else initialKids[2]
+	const branchNode0 = if initialKids[1].name == "Branch" then initialKids[1] else initialKids[2]
+	expect.eq(leafNode0.branch, false, "Leaf starts non-branch")
+	expect.eq(branchNode0.branch, true, "Branch starts branch")
+
+	const deltas: { any } = {}
+	const stopDelta = tree.watchDelta(containerId, function(delta: any)
+		table.insert(deltas, delta)
+	end)
+
+	-- Grandchild churn on an already-branch node emits zero deltas.
+	const transient = mk("Part", "Transient", branch)
+	Helpers.advance(0.15)
+	transient:Destroy()
+	Helpers.advance(0.15)
+	expect.eq(#deltas, 0, "grandchild churn on branch == true emits zero deltas")
+
+	-- First child on a leaf flips branch -> true with an updated delta.
+	const subLeaf = mk("Part", "SubLeaf", leaf)
+	Helpers.advance(0.15)
+	expect.eq(#deltas, 1, "first child on leaf emits one delta")
+	expect.eq(#deltas[1].updated, 1, "delta carries updated leaf node")
+	expect.eq(deltas[1].updated[1].branch, true, "leaf flipped to branch == true")
+
+	-- Removing that sole child flips branch -> false.
+	subLeaf:Destroy()
+	Helpers.advance(0.15)
+	expect.eq(#deltas, 2, "removing sole child emits second delta")
+	expect.eq(deltas[2].updated[1].branch, false, "leaf flipped back to branch == false")
+
+	-- Unchanged siblings keep stable node table identity.
+	const afterKids = tree.children(containerId)
+	const branchNode1 = if afterKids[1].name == "Branch" then afterKids[1] else afterKids[2]
+	expect.eq(branchNode1, branchNode0, "unchanged sibling reuses exact ExplorerNode table")
+
+	-- Added and removed direct children appear in delta.added and delta.removed.
+	const extra = mk("Part", "Extra", container)
+	Helpers.advance(0.15)
+	expect.eq(#deltas, 3, "direct child add emits delta")
+	expect.eq(#deltas[3].added, 1, "delta.added contains Extra")
+	expect.eq(deltas[3].added[1].name, "Extra", "added node name matches")
+
+	extra:Destroy()
+	Helpers.advance(0.15)
+	expect.eq(#deltas, 4, "direct child remove emits delta")
+	expect.eq(#deltas[4].removed, 1, "delta.removed contains Extra id")
+
+	expect.eq(#rootList, 1, "root snapshot unaffected")
+	stopDelta()
+	baseChild:Destroy()
+	branch:Destroy()
+	leaf:Destroy()
+	container:Destroy()
+	tree:Destroy()
+	root:Destroy()
+	env:destroy()
+end)
+
+test("instance tree · searchPaged enforces limit + capped flag and setSearchPaused defers live bumps", function()
+	const seam = Helpers.Testing.seam("InstanceTree")
+	const env = Helpers.sert.env.new()
+	const root = env.Instance.new("Folder")
+	root.Name = "Root"
+	for i = 1, 25 do
+		const part = env.Instance.new("Part")
+		part.Name = `Crate_{i}`
+		part.Parent = root
+	end
+	const tree = InstanceTree.adapter({
+		root = root,
+		interval = 0.05,
+	})
+	const pagedFn: any = tree.searchPaged
+	const cappedHits, wasCapped = pagedFn("Crate", { limit = 10, yieldSlices = false, live = false })
+	expect.eq(#cappedHits, 10, "searchPaged respects requested limit")
+	expect.eq(wasCapped, true, "searchPaged reports capped = true when extra matches exist")
+
+	const allHits, allCapped = pagedFn("Crate", { limit = 50, yieldSlices = false, live = false })
+	expect.eq(#allHits, 25, "searchPaged returns all matches when under limit")
+	expect.eq(allCapped, false, "searchPaged reports capped = false when not truncated")
+
+	-- setSearchPaused defers live collection bumps until unpaused.
+	local fakeCol: any = nil
+	seam.setCollectionFactory(function()
+		fakeCol = {
+			OnAdded = nil,
+			OnRemoved = nil,
+			Destroy = function() end,
+		}
+		return fakeCol
+	end)
+	tree.setSearchPaused(true)
+	const v0 = tree.searchVersion:peek()
+	const liveHits, _ = pagedFn("Part", { limit = 50, yieldSlices = false, live = true })
+	expect.eq(#liveHits, 25, "searchPaged still returns matches while paused")
+	expect.eq(seam.hasSearchCollection(tree), false, "searchPaged skips live collection when paused")
+	tree.setSearchPaused(false)
+	expect.eq(tree.searchVersion:peek(), v0, "no deferred bump when nothing mutated")
+	seam.setCollectionFactory(nil)
+
+	tree:Destroy()
+	root:Destroy()
+	env:destroy()
 end)

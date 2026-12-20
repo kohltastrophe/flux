@@ -17,8 +17,23 @@ Serializable node describing one item in an explorer tree.
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#explorernode)
 ]]
 export type ExplorerNode = {
+	--[[
+	Stable explorer identifier assigned by the adapter for this node.
+
+	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#explorernode)
+	]]
 	id: string,
+	--[[
+	Display name shown for the node in the explorer tree.
+
+	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#explorernode)
+	]]
 	name: string,
+	--[[
+	Roblox class name or type label for the node.
+
+	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#explorernode)
+	]]
 	className: string,
 	--[[
 	Whether the node can hold children, so a row displays an expand chevron before children are fetched.
@@ -32,6 +47,31 @@ export type ExplorerNode = {
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#explorernode)
 	]]
 	children: { ExplorerNode }?,
+}
+
+--[[
+Incremental child/node update emitted by `watchDelta` for a single watched parent (`parentId == ROOT` for top-level roots).
+When `full == true`, callers should replace the parent's children with `children(parentId)` (or `roots`).
+
+[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#treedelta)
+]]
+export type TreeDelta = {
+	read parentId: string,
+	read added: { ExplorerNode },
+	read removed: { string },
+	read updated: { ExplorerNode },
+	read full: boolean?,
+}
+
+--[[
+Optional parameters for `searchPaged`.
+
+[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#searchoptions)
+]]
+export type SearchOptions = {
+	limit: number?,
+	yieldSlices: boolean?,
+	live: boolean?,
 }
 
 --[[
@@ -51,6 +91,11 @@ Metadata for one property displayed by a properties panel.
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyinfo)
 ]]
 export type PropertyInfo = {
+	--[[
+	Reflected or inspected property name.
+
+	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyinfo)
+	]]
 	name: string,
 	--[[
 	Studio category name (`"Appearance"`, `"Data"`); grouped under `"Other"` when omitted.
@@ -96,7 +141,7 @@ export type PropertyAdapterBase = {
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read get: (id: string, name: string) -> any,
+	read get: (id: string, name: string) -> ValueTypes.Value,
 	--[[
 	Subscribes to property, attribute (`ATTRIBUTES`), and tag (`TAGS`) changes on `id`, returning an unsubscribe callback.
 
@@ -108,31 +153,31 @@ export type PropertyAdapterBase = {
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read set: ((ids: { string }, name: string, value: any) -> (boolean, string?))?,
+	read set: ((ids: { string }, name: string, value: ValueTypes.Value) -> (boolean, string?))?,
 	--[[
 	Returns `(found, defaultValue)` for property `name` on `id`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read default: ((id: string, name: string) -> (boolean, any))?,
+	read default: ((id: string, name: string) -> (boolean, ValueTypes.Value))?,
 	--[[
 	Returns a fallback display value for `name` when the stored property value is `nil`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read fallback: ((id: string, name: string) -> any)?,
+	read fallback: ((id: string, name: string) -> ValueTypes.Value)?,
 	--[[
 	Returns a table of attributes keyed by attribute name on `id`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read attributes: ((id: string) -> { [string]: any })?,
+	read attributes: ((id: string) -> { [string]: ValueTypes.Value })?,
 	--[[
 	Sets or clears (`nil`) attribute `name` across `ids`, returning `(ok, reason)`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read setAttribute: ((ids: { string }, name: string, value: any) -> (boolean, string?))?,
+	read setAttribute: ((ids: { string }, name: string, value: ValueTypes.Value) -> (boolean, string?))?,
 	--[[
 	Renames attribute `from` to `to` across `ids`, returning `(ok, reason)`.
 
@@ -162,13 +207,13 @@ export type PropertyAdapterBase = {
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read resolve: ((id: string) -> any)?,
+	read resolve: ((id: string) -> ValueTypes.Value)?,
 	--[[
 	Formats an arbitrary object or `Instance` reference value into a display string.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#propertyadapterbase)
 	]]
-	read describe: ((value: any) -> string)?,
+	read describe: ((value: ValueTypes.Value) -> string)?,
 	--[[
 	Returns `(displayName, className)` for `id`.
 
@@ -294,6 +339,18 @@ export type ExplorerAdapterBase = {
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#exploreradapterbase)
 	]]
 	read watch: ((id: string, changed: () -> ()) -> () -> ())?,
+	--[[
+	Subscribes to incremental child and property deltas under `id`, returning an unsubscribe callback.
+	]]
+	read watchDelta: ((id: string, onDelta: (delta: TreeDelta) -> ()) -> () -> ())?,
+	--[[
+	Searches the tree with an optional match limit, slice yielding toggle, and live-collection toggle, returning `(nodes, capped)`.
+	]]
+	read searchPaged: ((query: string, options: SearchOptions?) -> ({ ExplorerNode }, boolean))?,
+	--[[
+	Pauses or resumes live search version bumps without tearing down the active query.
+	]]
+	read setSearchPaused: ((paused: boolean) -> ())?,
 	--[[
 	Invoked when the selected explorer node `ids` change.
 
@@ -452,14 +509,31 @@ function ExplorerTypes.arrange(list: { ExplorerNode }, options: ArrangeOptions?)
 	const opts: ArrangeOptions = options or {}
 	const hide = if opts.showHidden == true then nil else opts.hidden
 	local out: { ExplorerNode } = {}
-	for _, entry in list do
-		if hide ~= nil then
-			const ok, hidden = pcall(hide, entry)
-			if ok and hidden == true then
-				continue
+	if hide == nil then
+		out = table.clone(list)
+	else
+		local n = 0
+		const okAll = pcall(function()
+			for i = 1, #list do
+				const entry = list[i]
+				if hide(entry) ~= true then
+					n += 1
+					out[n] = entry
+				end
+			end
+		end)
+		if not okAll then
+			table.clear(out)
+			n = 0
+			for i = 1, #list do
+				const entry = list[i]
+				const ok, hidden = pcall(hide, entry)
+				if not (ok and hidden == true) then
+					n += 1
+					out[n] = entry
+				end
 			end
 		end
-		table.insert(out, entry)
 	end
 	const order = opts.sort
 	if order ~= nil then
@@ -483,20 +557,40 @@ const function enumsMatch(a: ValueTypes.ValueType, b: ValueTypes.ValueType): boo
 	return a.enum == b.enum
 end
 
+const FLOAT32_MAX = 3.4028234663852886e38
+
 const function mergeNumericConstraints(
 	aType: ValueTypes.ValueType,
 	bType: ValueTypes.ValueType,
 	mutableType: () -> ValueTypes.ValueType
 ): boolean
-	const nextMin = if aType.min ~= nil and bType.min ~= nil
+	if
+		(aType.min ~= nil and math.isnan(aType.min))
+		or (bType.min ~= nil and math.isnan(bType.min))
+		or (aType.max ~= nil and math.isnan(aType.max))
+		or (bType.max ~= nil and math.isnan(bType.max))
+	then
+		return false
+	end
+	local nextMin = if aType.min ~= nil and bType.min ~= nil
 		then math.max(aType.min, bType.min)
 		else aType.min or bType.min
-	const nextMax = if aType.max ~= nil and bType.max ~= nil
+	local nextMax = if aType.max ~= nil and bType.max ~= nil
 		then math.min(aType.max, bType.max)
 		else aType.max or bType.max
 	const nextInt: boolean? = if aType.integer == true or bType.integer == true then true else nil
-	const nextName: string? = if aType.name == "float" or bType.name == "float"
-		then "float"
+	const hasFloat = aType.name == "float" or bType.name == "float"
+	if nextInt then
+		if hasFloat then
+			nextMin = if nextMin ~= nil then math.max(nextMin, -FLOAT32_MAX) else -FLOAT32_MAX
+			nextMax = if nextMax ~= nil then math.min(nextMax, FLOAT32_MAX) else FLOAT32_MAX
+		end
+		nextMin = if nextMin ~= nil then math.ceil(nextMin) else nil
+		nextMax = if nextMax ~= nil then math.floor(nextMax) else nil
+	end
+	const nextName: string? = if nextInt
+		then (if aType.name == bType.name and aType.name ~= "float" then aType.name else nil)
+		elseif hasFloat then "float"
 		elseif aType.name == bType.name then aType.name
 		else nil
 	if nextMin ~= nil and nextMax ~= nil and nextMin > nextMax then
@@ -516,7 +610,13 @@ const function mergeCommonConstraints(
 	aType: ValueTypes.ValueType,
 	bType: ValueTypes.ValueType,
 	mutableType: () -> ValueTypes.ValueType
-)
+): boolean
+	if
+		(aType.maxLength ~= nil and math.isnan(aType.maxLength))
+		or (bType.maxLength ~= nil and math.isnan(bType.maxLength))
+	then
+		return false
+	end
 	const nextOptional: boolean? = if aType.optional == false or bType.optional == false
 		then false
 		elseif aType.optional == true and bType.optional == true then true
@@ -544,6 +644,7 @@ const function mergeCommonConstraints(
 		nextType.step = nextStep
 		nextType.multiline = nextMultiline
 	end
+	return true
 end
 
 --[[
@@ -614,7 +715,10 @@ function ExplorerTypes.merge(lists: { { PropertyInfo } }): { PropertyInfo }
 				shared = false
 				break
 			end
-			mergeCommonConstraints(merged.type, bType, mutableType)
+			if not mergeCommonConstraints(merged.type, bType, mutableType) then
+				shared = false
+				break
+			end
 			if merged.readOnly == nil and other.readOnly ~= nil then
 				mutableInfo().readOnly = other.readOnly
 			end
