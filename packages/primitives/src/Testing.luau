@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Internal test-seam registry so specs can reset module-level caches and inject synthetic inputs that Luau cannot
 construct through public APIs. Not intended for production consumers.
@@ -121,6 +122,36 @@ function Testing.seam(name: string): Seams
 		error(`[FluxPrimitives] Testing: no seams registered as {name}`, 2)
 	end
 	return seams
+end
+
+--[[
+Creates an opt-in live-handle tracker backed by `Testing.isTracking()` so modules avoid duplicating set/count/reset boilerplate.
+]]
+function Testing.tracker()
+	const active: { [() -> ()]: true } = {}
+	return table.freeze({
+		track = function(destroy: () -> ())
+			if trackingEnabled then
+				active[destroy] = true
+			end
+		end,
+		untrack = function(destroy: () -> ())
+			active[destroy] = nil
+		end,
+		count = function(): number
+			local n = 0
+			for _ in active do
+				n += 1
+			end
+			return n
+		end,
+		reset = function()
+			for destroy in table.clone(active) do
+				destroy()
+			end
+			table.clear(active)
+		end,
+	})
 end
 
 --[[

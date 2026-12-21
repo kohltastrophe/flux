@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 FluxPrimitives: headless UI primitives and shared Roblox coordinators for Flux.
 

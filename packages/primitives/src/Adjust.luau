@@ -11,6 +11,7 @@ Adjust.drag({ targets = { track, thumb }, area = track, onMove = function(positi
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
 const Pointer = require("./Pointer")
@@ -100,13 +101,9 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 		Flux.cleanup(destroy)
 	end
 
-	if options.area ~= nil and (options.area :: any).Destroying ~= nil then
-		const destroySig = (options.area :: any).Destroying
-		const onceFn = destroySig.Once
-		const conn: any = if type(onceFn) == "function"
-			then (onceFn :: (any, () -> ()) -> any)(destroySig, destroy)
-			else destroySig:Connect(destroy)
-		table.insert(connections, conn)
+	if options.area ~= nil then
+		const stopDestroy = Handles.onDestroying(options.area, destroy)
+		table.insert(connections, { Disconnect = stopDestroy } :: any)
 	end
 
 	if not IS_ROBLOX then
@@ -152,27 +149,26 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 		then
 			return
 		end
-		const function start()
+		const function startAndMove(): boolean
 			dragging:set(true)
 			emitStart()
-		end
-		const touch = input.UserInputType == Enum.UserInputType.Touch
-		if not touch then
-			start()
 			if destroyed then
-				return
+				return false
 			end
 			onMove(position)
-			if destroyed then
-				return
-			end
+			return not destroyed
+		end
+		const touch = input.UserInputType == Enum.UserInputType.Touch
+		if not touch and not startAndMove() then
+			return
 		end
 		stopFollow = Pointer.follow(input, function(at: Vector2)
 			if destroyed then
 				return
 			end
 			if not dragging:peek() then
-				start()
+				dragging:set(true)
+				emitStart()
 				if destroyed then
 					return
 				end
@@ -183,18 +179,8 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 			if destroyed then
 				return
 			end
-			if not dragging:peek() then
-				if canceled then
-					return
-				end
-				start()
-				if destroyed then
-					return
-				end
-				onMove(position)
-				if destroyed then
-					return
-				end
+			if not dragging:peek() and (canceled or not startAndMove()) then
+				return
 			end
 			dragging:set(false)
 			if onEnd then

@@ -9,6 +9,8 @@ changes, and exposes chat-safe typing detection.
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 
 const Enum = Flux.Compat.Enum
@@ -66,50 +68,8 @@ end
 const HAS_ENUM = Enum ~= nil and Enum.UserInputType ~= nil
 const SINK_NONE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.None else nil
 const KEYBOARD_INPUT: any = if HAS_ENUM then Enum.UserInputType.Keyboard else nil
-const GAMEPAD_TYPES: { [any]: boolean } = {}
-
-const function getProp(obj: any, prop: string): any
-	return obj[prop]
-end
-
-const function readProp(obj: any, prop: string): (boolean, any)
-	return pcall(getProp, obj, prop)
-end
-
-if HAS_ENUM then
-	const userInputType = Enum.UserInputType
-	const getItems = (userInputType :: any).GetEnumItems
-	if type(getItems) == "function" then
-		const ok, items = pcall(getItems, userInputType)
-		if ok and type(items) == "table" then
-			for _, item in items do
-				const name = item.Name
-				GAMEPAD_TYPES[item] = type(name) == "string" and string.sub(name, 1, 7) == "Gamepad"
-			end
-		end
-	end
-	for i = 1, 8 do
-		const ok, item = readProp(userInputType, `Gamepad{i}`)
-		if ok and item ~= nil then
-			GAMEPAD_TYPES[item] = true
-		end
-	end
-end
-
-const function isGamepadInput(input: any): boolean
-	if input == nil then
-		return false
-	end
-	const kind = input.UserInputType
-	if kind == nil then
-		return false
-	end
-	const known = GAMEPAD_TYPES[kind]
-	if known ~= nil then
-		return known
-	end
-	return type(kind.Name) == "string" and string.sub(kind.Name, 1, 7) == "Gamepad"
-end
+const readProp = Internal.readProp
+const isGamepadInput = Internal.isGamepadInput
 
 const function isKeyOrButtonInput(input: any): boolean
 	if input == nil or Enum == nil then
@@ -491,7 +451,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 			activeCollection = nil
 			const okDestroy, destroyFn = readProp(col, "Destroy")
 			if okDestroy and type(destroyFn) == "function" then
-				pcall(destroyFn, col)
+				const _ok = pcall(destroyFn, col)
 			end
 		end
 		if activeGui ~= nil then
@@ -776,59 +736,42 @@ const function getUIS(): any
 	return if uisOverride ~= nil then uisOverride else getService("UserInputService")
 end
 
+const function syncUisConn(
+	conn: RBXScriptConnection?,
+	want: boolean,
+	uis: any,
+	signalName: string,
+	handler: (...any) -> ()
+): RBXScriptConnection?
+	if want and conn == nil then
+		const sig = if uis ~= nil then uis[signalName] else nil
+		return if sig ~= nil then sig:Connect(handler) else nil
+	elseif not want and conn ~= nil then
+		conn:Disconnect()
+		return nil
+	end
+	return conn
+end
+
+const function onUisBegan(input: InputObject, processed: boolean)
+	dispatchBegan(input, processed, nil)
+end
+
+const function onUisEnded(input: InputObject, processed: boolean)
+	dispatchEnded(input, processed, nil)
+end
+
+const function onUisFocusLost()
+	dispatchFocusReleased(nil)
+end
+
 const function syncListeners()
 	const active = hasInputListeners()
-	if active then
-		const uis = getUIS()
-		if uis ~= nil then
-			if #beganListeners.items > 0 and uisBeganConn == nil then
-				const sig = uis.InputBegan
-				if sig ~= nil then
-					uisBeganConn = sig:Connect(function(input: InputObject, processed: boolean)
-						dispatchBegan(input, processed, nil)
-					end)
-				end
-			elseif #beganListeners.items == 0 and uisBeganConn ~= nil then
-				uisBeganConn:Disconnect()
-				uisBeganConn = nil
-			end
-			if #endedListeners.items > 0 and uisEndedConn == nil then
-				const sig = uis.InputEnded
-				if sig ~= nil then
-					uisEndedConn = sig:Connect(function(input: InputObject, processed: boolean)
-						dispatchEnded(input, processed, nil)
-					end)
-				end
-			elseif #endedListeners.items == 0 and uisEndedConn ~= nil then
-				uisEndedConn:Disconnect()
-				uisEndedConn = nil
-			end
-			if #focusLostListeners.items > 0 and uisFocusConn == nil then
-				const sig = uis.WindowFocusReleased
-				if sig ~= nil then
-					uisFocusConn = sig:Connect(function()
-						dispatchFocusReleased(nil)
-					end)
-				end
-			elseif #focusLostListeners.items == 0 and uisFocusConn ~= nil then
-				uisFocusConn:Disconnect()
-				uisFocusConn = nil
-			end
-		end
-	else
-		if uisBeganConn ~= nil then
-			uisBeganConn:Disconnect()
-			uisBeganConn = nil
-		end
-		if uisEndedConn ~= nil then
-			uisEndedConn:Disconnect()
-			uisEndedConn = nil
-		end
-		if uisFocusConn ~= nil then
-			uisFocusConn:Disconnect()
-			uisFocusConn = nil
-		end
-	end
+	const uis = if active then getUIS() else nil
+	uisBeganConn = syncUisConn(uisBeganConn, active and #beganListeners.items > 0, uis, "InputBegan", onUisBegan)
+	uisEndedConn = syncUisConn(uisEndedConn, active and #endedListeners.items > 0, uis, "InputEnded", onUisEnded)
+	uisFocusConn =
+		syncUisConn(uisFocusConn, active and #focusLostListeners.items > 0, uis, "WindowFocusReleased", onUisFocusLost)
 end
 
 const function dropRoot(root: Instance)
@@ -838,8 +781,9 @@ const function dropRoot(root: Instance)
 	end
 	rootEntries[root] = nil
 	if entry.destroying ~= nil then
-		entry.destroying:Disconnect()
+		const stopDestroy: any = entry.destroying
 		entry.destroying = nil
+		stopDestroy()
 	end
 	if entry.stop ~= nil then
 		entry.stop()
@@ -1135,9 +1079,7 @@ const function isEditableTextBox(box: TextBox?): boolean
 	if box == nil then
 		return false
 	end
-	const ok, editable = pcall(function()
-		return (box :: any).TextEditable
-	end)
+	const ok, editable = readProp(box, "TextEditable")
 	return not ok or editable ~= false
 end
 
@@ -1193,16 +1135,9 @@ function Input.watchPluginGui(root: Instance): () -> ()
 	const entry = rootEntries[root]
 	if entry == nil then
 		const created: RootEntry = { count = 1, stop = nil, destroying = nil }
-		const destroySig = (root :: any).Destroying
-		if destroySig ~= nil then
-			const function onDestroy()
-				dropRoot(root)
-			end
-			const onceFn: any = destroySig.Once
-			created.destroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, onDestroy)
-				else destroySig:Connect(onDestroy)
-		end
+		created.destroying = Handles.onDestroying(root, function()
+			dropRoot(root)
+		end) :: any
 		rootEntries[root] = created
 		created.stop = watchPluginInstance(root)
 	else

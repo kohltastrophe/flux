@@ -16,6 +16,7 @@ WindowManager.configure({
 
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
+const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
 const PluginHost = require("./PluginHost")
@@ -367,31 +368,12 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		end
 		unsyncEntry(entry)
 		entryElements[entry] = element
-		entryPlugins[entry] = nextPlugin
 		if element == nil then
 			return
 		end
-		local pluginStop: (() -> ())? = if nextPlugin ~= nil
-			then Flux.withOwner(nil, function(): () -> ()
-				return Input.watchPluginGui(nextPlugin)
-			end)
-			else nil
-		const ancestrySig = (element :: any).AncestryChanged
-		local ancestryConn: RBXScriptConnection? = if ancestrySig ~= nil
-			then ancestrySig:Connect(function()
-				syncEntry(entry)
-			end)
-			else nil
-		entryWatches[entry] = function()
-			if ancestryConn ~= nil then
-				ancestryConn:Disconnect()
-				ancestryConn = nil
-			end
-			if pluginStop ~= nil then
-				pluginStop()
-				pluginStop = nil
-			end
-		end
+		entryWatches[entry] = PluginHost.watchAncestry(element, function(nextGui: PluginGui?)
+			entryPlugins[entry] = nextGui
+		end)
 	end
 
 	const function keepClear(object: GuiObject): () -> ()
@@ -408,7 +390,7 @@ const function createManager(owned: boolean): (Manager, () -> ())
 				})
 			end)
 		end)
-		local destroyingConn: any = nil
+		local destroyingConn: (() -> ())? = nil
 		local disposed = false
 		const function release()
 			if disposed then
@@ -416,8 +398,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			end
 			disposed = true
 			if destroyingConn ~= nil then
-				destroyingConn:Disconnect()
+				const stopDestroy = destroyingConn
 				destroyingConn = nil
+				stopDestroy()
 			end
 			clearDisposers[clear] = nil
 			if not destroyed then
@@ -436,13 +419,7 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		const list = table.clone(clearingSignal:peek())
 		table.insert(list, clear)
 		clearingSignal:set(list)
-		const destroySig = (object :: any).Destroying
-		if destroySig ~= nil then
-			const onceFn = destroySig.Once
-			destroyingConn = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, release)
-				else destroySig:Connect(release)
-		end
+		destroyingConn = Handles.onDestroying(object, release)
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(release)
 		end

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Hosts for floating UI: one `ScreenGui` per category under `PlayerGui`, created on first use with `DisplayOrder` bound
 to the layer's base offset plus a 3-bucket stride (`0` content, `1` topbar, `2` overlays).
@@ -18,6 +19,7 @@ frames ordered by `ZIndex`, since `LayerCollector`s cannot nest. Hosts scale by 
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
 const Handles = require("./Handles")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 
@@ -153,16 +155,6 @@ const RootContext: Flux.Context<Instance?> = Flux.context(nil :: Instance?)
 -- Scoped base order override (e.g. a design system's theme layerBase).
 const BaseContext: Flux.Context<Flux.Reactive<number>?> = Flux.context(nil :: Flux.Reactive<number>?)
 
-const function provideWithArgs<T, R..., A...>(ctx: Flux.Context<T>, value: T, fn: (A...) -> R..., ...: A...): R...
-	if select("#", ...) == 0 then
-		return ctx:provide(value, fn :: () -> R...)
-	end
-	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
-	return ctx:provide(value, function(): R...
-		return (fn :: any)(table.unpack(args, 1, args.n))
-	end)
-end
-
 --[[
 Provides a scoped host `root` (and optional `base` order) while calling `fn(...)`, then restores the previous context
 values.
@@ -172,16 +164,14 @@ values.
 function LayerHost.provide<R..., A...>(root: Instance?, fn: (A...) -> R..., options: ProvideOptions?, ...: A...): R...
 	const base = if options ~= nil then options.base else nil
 	if base == nil then
-		return provideWithArgs(RootContext, root, fn, ...)
+		return Internal.provideWithArgs(RootContext, root, fn, ...)
 	end
-	if select("#", ...) == 0 then
-		return RootContext:provide(root, function(): R...
-			return BaseContext:provide(base, fn :: () -> R...)
-		end)
-	end
-	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
+	const args = if select("#", ...) > 0 then (table.pack :: (...any) -> { n: number, [number]: any })(...) else nil
 	return RootContext:provide(root, function(): R...
 		return BaseContext:provide(base, function(): R...
+			if args == nil then
+				return (fn :: () -> R...)()
+			end
 			return (fn :: any)(table.unpack(args, 1, args.n))
 		end)
 	end)
@@ -211,7 +201,7 @@ Provides a scoped base order offset `base` while calling `fn(...)`, then restore
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#providebase)
 ]]
 function LayerHost.provideBase<R..., A...>(base: Flux.Reactive<number>, fn: (A...) -> R..., ...: A...): R...
-	return provideWithArgs(BaseContext, base, fn, ...)
+	return Internal.provideWithArgs(BaseContext, base, fn, ...)
 end
 
 --[[
@@ -596,18 +586,17 @@ const function removeHostEntry(root: Instance, baseNum: number, key: string, hos
 	end
 end
 
+const function clearDisplayWatch(entry: Canvas)
+	if entry.displayWatch ~= nil then
+		entry.displayWatch:Destroy()
+		entry.displayWatch = nil
+	end
+end
+
 const function watchCustomRoot(root: Instance)
 	if not isBasePlayerGui(root) and pluginWatches[root] == nil then
-		const syncPlugin, stopPlugin = PluginHost.watch(root)
-		local ancestryConn: any = nil
-		const okAncestry, connOrErr = pcall(function()
-			const ancestrySig = (root :: any).AncestryChanged
-			return if ancestrySig ~= nil then ancestrySig:Connect(syncPlugin) else nil
-		end)
-		if okAncestry then
-			ancestryConn = connOrErr
-		end
-		local destroyingConn: any = nil
+		const stopAncestry = PluginHost.watchAncestry(root)
+		local stopDestroying: (() -> ())? = nil
 		local stopped = false
 		const function stop()
 			if stopped then
@@ -615,29 +604,14 @@ const function watchCustomRoot(root: Instance)
 			end
 			stopped = true
 			pluginWatches[root] = nil
-			if ancestryConn ~= nil then
-				ancestryConn:Disconnect()
-				ancestryConn = nil
+			if stopDestroying ~= nil then
+				const sd = stopDestroying
+				stopDestroying = nil
+				sd()
 			end
-			if destroyingConn ~= nil then
-				destroyingConn:Disconnect()
-				destroyingConn = nil
-			end
-			stopPlugin()
+			stopAncestry()
 		end
-		const okDestroy, destroyConn = pcall(function()
-			const destroySig = (root :: any).Destroying
-			if destroySig ~= nil then
-				const onceFn: any = destroySig.Once
-				return if type(onceFn) == "function"
-					then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
-					else destroySig:Connect(stop)
-			end
-			return nil
-		end)
-		if okDestroy then
-			destroyingConn = destroyConn
-		end
+		stopDestroying = Handles.onDestroying(root, stop)
 		pluginWatches[root] = stop
 	end
 end
@@ -864,10 +838,7 @@ const function watchHostDestroy(frame: Frame, entry: Canvas, root: Instance, bas
 	end
 	const function onDestroy()
 		entry.dead = true
-		if entry.displayWatch ~= nil then
-			entry.displayWatch:Destroy()
-			entry.displayWatch = nil
-		end
+		clearDisplayWatch(entry)
 		isHost[frame] = nil
 		pinned[frame] = nil
 		activePortalHosts[frame] = nil
@@ -880,12 +851,7 @@ const function watchHostDestroy(frame: Frame, entry: Canvas, root: Instance, bas
 			end
 		end
 	end
-	const onceFn: any = destroySig.Once
-	if type(onceFn) == "function" then
-		(onceFn :: (any, () -> ()) -> any)(destroySig, onDestroy)
-	else
-		destroySig:Connect(onDestroy)
-	end
+	Handles.onDestroying(frame, onDestroy)
 end
 
 const function canvas(
@@ -897,7 +863,8 @@ const function canvas(
 	baseNum: number,
 	root: Instance,
 	key: string,
-	displayOverride: Flux.Reactive<Testing.DisplayOverride?>?
+	displayOverride: Flux.Reactive<Testing.DisplayOverride?>?,
+	backdrop: boolean?
 ): Frame
 	const frame = Flux.new "Frame" {
 		{ BackgroundTransparency = 1, BorderSizePixel = 0 },
@@ -909,13 +876,14 @@ const function canvas(
 		frame = frame,
 		layer = layer,
 		custom = custom == true,
+		backdrop = backdrop == true,
 		gui = gui,
 		insets = insets,
 		baseNum = baseNum,
 		display = displaySource,
 		displayWatch = nil,
 	}
-	if custom and displaySource ~= nil and Flux.isReactive(displaySource) then
+	if not backdrop and custom and displaySource ~= nil and Flux.isReactive(displaySource) then
 		local initialized = false
 		entry.displayWatch = Flux.withOwner(nil, function(): Flux.Node<nil>
 			return Flux.effect(function()
@@ -931,7 +899,9 @@ const function canvas(
 	end
 	watchHostDestroy(frame, entry, root, baseNum, key)
 	table.insert(canvases, entry)
-	place(entry)
+	if not backdrop then
+		place(entry)
+	end
 	follow()
 	return frame
 end
@@ -1021,34 +991,17 @@ const function createBackdrop(root: Instance, layer: LayerName, baseNum: number)
 	if layerOrder == nil then
 		error(`[FluxPrimitives] LayerHost: unknown layer "{layer}"`, 3)
 	end
-	if not root:IsA("BasePlayerGui") then
+	const isCustom = not root:IsA("BasePlayerGui")
+	if isCustom then
 		watchCustomRoot(root)
 	end
 	return Flux.withOwner(nil, function(): Frame
-		const below = baseNum + layerOrder - 1
-		const custom = not root:IsA("BasePlayerGui")
-		const gui = if custom then nil else collector(root, layer, baseNum)
-		const frame = Flux.new "Frame" {
+		const gui = if isCustom then nil else collector(root, layer, baseNum)
+		return canvas(layer, {
 			Name = `FluxPrimitives.{layer}.Backdrop`,
-			ZIndex = below,
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
+			ZIndex = baseNum + layerOrder - 1,
 			Parent = gui or root,
-		} :: Frame
-		isHost[frame] = true
-		const entry: Canvas = {
-			frame = frame,
-			layer = layer,
-			custom = custom,
-			backdrop = true,
-			gui = gui,
-			baseNum = baseNum,
-		}
-		watchHostDestroy(frame, entry, root, baseNum, `{layer}.backdrop`)
-		table.insert(canvases, entry)
-		follow()
-		return frame
+		}, isCustom, gui, nil, baseNum, root, `{layer}.backdrop`, nil, true)
 	end)
 end
 
@@ -1133,10 +1086,7 @@ const function pruneHost(host: Instance, root: Instance, baseNum: number, key: s
 	isHost[host] = nil
 	for index, entry in canvases do
 		if entry.frame == host then
-			if entry.displayWatch ~= nil then
-				entry.displayWatch:Destroy()
-				entry.displayWatch = nil
-			end
+			clearDisplayWatch(entry)
 			table.remove(canvases, index)
 			break
 		end
@@ -1280,10 +1230,7 @@ const function reset()
 		playerGuiSignal = nil
 	end
 	for _, entry in canvases do
-		if entry.displayWatch ~= nil then
-			entry.displayWatch:Destroy()
-			entry.displayWatch = nil
-		end
+		clearDisplayWatch(entry)
 	end
 	table.clear(canvases)
 	const stops: { () -> () } = {}

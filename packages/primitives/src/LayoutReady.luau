@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Holds a newly mounted surface hidden until its first layout settles (including nested automatic sizes and layouts),
 preventing single-frame flicker before bounds stabilize. `LayoutReady.reveal` returns a reactive boolean node driven by
@@ -57,7 +58,7 @@ export type Options = {
 }
 
 const gates: { [() -> boolean]: number } = {}
-const activeStops: { [() -> ()]: true } = {}
+const activeStops = Testing.tracker()
 
 const function anyGatePending(waitFor: (() -> boolean)?): boolean
 	if waitFor ~= nil and waitFor() then
@@ -91,7 +92,7 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 			return
 		end
 		stopped = true
-		activeStops[stop] = nil
+		activeStops.untrack(stop)
 		timerSlot:cancel()
 		for _, disconnect in disconnects do
 			disconnect()
@@ -198,9 +199,7 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 		end))
 	end
 
-	if Testing.isTracking() then
-		activeStops[stop] = true
-	end
+	activeStops.track(stop)
 	timerSlot:delay(timeout, function()
 		if not stopped then
 			ready()
@@ -260,10 +259,7 @@ end
 
 const function reset()
 	table.clear(gates)
-	for stop in table.clone(activeStops) do
-		stop()
-	end
-	table.clear(activeStops)
+	activeStops.reset()
 end
 
 --[[
@@ -276,13 +272,7 @@ LayoutReady.new = layoutReady
 
 Testing.register("LayoutReady", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in activeStops do
-			n += 1
-		end
-		return n
-	end,
+	tracked = activeStops.count,
 })
 
 return table.freeze(LayoutReady)

@@ -17,6 +17,7 @@ const Geometry = require("./Geometry")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const Internal = require("./Internal")
 const LayerHost = require("./LayerHost")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
@@ -79,8 +80,6 @@ export type Options = {
 	hoverSound: boolean?,
 	-- Custom feedback handler overriding any ambient `Pressable.provide` handler.
 	onFeedback: ((event: FeedbackEvent) -> ())?,
-	-- Unused by `Pressable.new` (kept for compatibility); set `hitTarget` via `Pressable.provide`, `Pressable.target`, or `Pressable.hitArea`.
-	hitTarget: Flux.Reactive<number>?,
 	-- When `true`, passes `within = true` to `Interact.hover` so descendant buttons do not break hover.
 	within: boolean?,
 	-- Optional alias `Instance` under which `Pressable.of(alias)` also resolves this handle.
@@ -201,17 +200,9 @@ const REPEAT_INTERVAL = 0.05
 const IS_ROBLOX = game ~= nil
 const SINK_ACTIVATE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.Activate else nil
 
-const function writeInputSink(gui: any, sink: any)
-	gui.InputSink = sink
-end
-
-const function writeInteractable(gui: any, value: boolean)
-	gui.Interactable = value
-end
-
 const function setInputSinkActivate(gui: GuiButton)
 	if IS_ROBLOX and SINK_ACTIVATE ~= nil then
-		pcall(writeInputSink, gui, SINK_ACTIVATE)
+		Internal.tryWriteProp(gui, "InputSink", SINK_ACTIVATE)
 	end
 end
 
@@ -238,7 +229,7 @@ type SecondaryTargetEntry = {
 const registry: { [Instance]: Pressable } = {}
 const secondaryTargetEntries: { [Instance]: SecondaryTargetEntry } = {}
 const releases: { [Pressable]: () -> () } = setmetatable({}, { __mode = "k" }) :: any
-const liveDestroys: { [() -> ()]: true } = {}
+const liveDestroys = Testing.tracker()
 const NOOP = function() end
 const EMPTY_OPTS: Options = (table.freeze({}) :: any) :: Options
 
@@ -364,6 +355,23 @@ function Pressable.target(
 	return target
 end
 
+const function emitFeedback(
+	handler: ((FeedbackEvent) -> ())?,
+	kind: "press" | "hover",
+	sound: boolean,
+	haptics: boolean,
+	token: string?
+)
+	if handler ~= nil then
+		handler({
+			kind = kind,
+			sound = sound,
+			haptics = haptics,
+			token = token,
+		})
+	end
+end
+
 const function pressable(button: GuiButton, options: Options?, held: Flux.Node<boolean>?): Pressable
 	if hasDestroying(button) then
 		const existing = registry[button]
@@ -430,7 +438,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 			return
 		end
 		destroyed = true
-		liveDestroys[destroy] = nil
+		liveDestroys.untrack(destroy)
 		const stopD = stopDestroy
 		if stopD ~= nil then
 			stopDestroy = nil
@@ -551,11 +559,11 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 			if hasReactiveDisabled then
 				syncInteractableEffect = Flux.withOwner(nil, function(): Flux.Node<nil>
 					return Flux.effect(function()
-						pcall(writeInteractable, button, not disabled:get())
+						Internal.tryWriteProp(button, "Interactable", not disabled:get())
 					end)
 				end)
 			else
-				pcall(writeInteractable, button, not disabled:peek())
+				Internal.tryWriteProp(button, "Interactable", not disabled:peek())
 			end
 		end
 
@@ -631,12 +639,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 				end
 			end
 			if hasFeedback then
-				(handler :: (FeedbackEvent) -> ())({
-					kind = "press",
-					sound = feedbackSound,
-					haptics = feedbackHaptics,
-					token = token,
-				})
+				emitFeedback(handler, "press", feedbackSound, feedbackHaptics, token)
 			end
 		end)
 
@@ -905,12 +908,13 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 					end
 					longPress(button)
 					if hasFeedback then
-						(handler :: (FeedbackEvent) -> ())({
-							kind = "press",
-							sound = feedbackSound,
-							haptics = feedbackHaptics,
-							token = if opts.soundToken ~= nil then Flux.read(opts.soundToken) else nil,
-						})
+						emitFeedback(
+							handler,
+							"press",
+							feedbackSound,
+							feedbackHaptics,
+							if opts.soundToken ~= nil then Flux.read(opts.soundToken) else nil
+						)
 					end
 				end
 			end))
@@ -921,12 +925,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 				return Flux.effect(function()
 					if hover:get() and not disabled:peek() then
 						Flux.untrack(function()
-							(handler :: (FeedbackEvent) -> ())({
-								kind = "hover",
-								sound = feedbackSound,
-								haptics = feedbackHaptics,
-								token = nil,
-							})
+							emitFeedback(handler, "hover", feedbackSound, feedbackHaptics, nil)
 						end)
 					end
 				end)
@@ -990,9 +989,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		destroy()
 		error(err, 0)
 	end
-	if Testing.isTracking() then
-		liveDestroys[destroy] = true
-	end
+	liveDestroys.track(destroy)
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
 	end
@@ -1159,6 +1156,7 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 	local boundPressable: Pressable? = nil
 	local stopPlugin: () -> () = NOOP
 	local syncBinding: () -> () = NOOP
+	local clearBindings: () -> () = NOOP
 
 	if IS_ROBLOX then
 		const function activated(input: InputObject)
@@ -1175,7 +1173,7 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 			fire(Vector2.new(input.Position.X, input.Position.Y))
 		end
 
-		const function clearBindings()
+		clearBindings = function()
 			const stopNative = nativeStop
 			if stopNative ~= nil then
 				nativeStop = nil
@@ -1249,18 +1247,9 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 			return
 		end
 		detached = true
-		liveDestroys[detach] = nil
-		const stopNative = nativeStop
-		if stopNative ~= nil then
-			nativeStop = nil
-			(stopNative :: () -> ())()
-		end
-		boundPressable = nil
+		liveDestroys.untrack(detach)
+		clearBindings()
 		stopPlugin()
-		for _, each in connections do
-			each:Disconnect()
-		end
-		table.clear(connections)
 		if secondaryTargetEntries[target] == entry then
 			secondaryTargetEntries[target] = nil
 			entry.stopDestroying()
@@ -1279,9 +1268,7 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 	secondaryTargetEntries[target] = entry
 	secondaryTargetCount += 1
 	listenSecondary()
-	if Testing.isTracking() then
-		liveDestroys[detach] = true
-	end
+	liveDestroys.track(detach)
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(detach)
 	end
@@ -1299,12 +1286,7 @@ function Pressable.new(button: GuiButton, options: Options?): Pressable
 end
 
 const function reset()
-	if next(liveDestroys) ~= nil then
-		for destroy in table.clone(liveDestroys) do
-			destroy()
-		end
-		table.clear(liveDestroys)
-	end
+	liveDestroys.reset()
 	if next(secondaryTargetEntries) ~= nil then
 		for _, entry in table.clone(secondaryTargetEntries) do
 			entry.detach()
@@ -1319,13 +1301,7 @@ end
 
 Testing.register("Pressable", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in liveDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = liveDestroys.count,
 	with = function(button: GuiButton, options: Options?, held: Flux.Node<boolean>): Pressable
 		return pressable(button, options, held)
 	end,

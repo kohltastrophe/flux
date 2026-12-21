@@ -18,6 +18,7 @@ const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 const Visible = require("./Visible")
@@ -242,14 +243,7 @@ export type RovingHandle = {
 const IS_ROBLOX = game ~= nil
 const TYPEAHEAD_RESET = 1
 const BEHAVIORS = { "SelectionBehaviorUp", "SelectionBehaviorDown", "SelectionBehaviorLeft", "SelectionBehaviorRight" }
-const PRESSES: { [any]: boolean } = if Enum ~= nil and Enum.UserInputType ~= nil
-	then {
-		[Enum.UserInputType.MouseButton1] = true,
-		[Enum.UserInputType.MouseButton2] = true,
-		[Enum.UserInputType.MouseButton3] = true,
-		[Enum.UserInputType.Touch] = true,
-	}
-	else {}
+const PRESSES = Internal.PRESS_TYPES
 
 const pluginGuiOf = PluginHost.of
 const getSelectionChangedSignal = PluginHost.selectionChangedSignal
@@ -257,7 +251,7 @@ const canSelect = PluginHost.canSelect
 const canSelectHost = PluginHost.canSelectHost
 const isDescendantOrSelf = PluginHost.isDescendantOrSelf
 
-const activeDestroys: { [() -> ()]: true } = {}
+const activeDestroys = Testing.tracker()
 local blankFrame: Frame? = nil
 
 const function noop(_self: any?) end
@@ -266,12 +260,8 @@ const function currentSelected(): GuiObject?
 	return if IS_ROBLOX then game:GetService("GuiService").SelectedObject else nil
 end
 
-const function writeSelected(guiService: GuiService, target: GuiObject?)
-	guiService.SelectedObject = target
-end
-
 const function setSelectedObject(guiService: GuiService, target: GuiObject?)
-	pcall(writeSelected, guiService, target)
+	Internal.tryWriteProp(guiService, "SelectedObject", target)
 end
 
 const function selectable(object: GuiObject, root: Instance?): boolean
@@ -546,7 +536,7 @@ const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHa
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		activeDestroys.untrack(destroy)
 		pendingFocus = false
 		releaseMounting()
 		if stopDestroying then
@@ -554,7 +544,8 @@ const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHa
 			stopDestroying = nil
 			stop()
 		end
-		pcall(function()
+		-- The container may already be destroyed or locked during teardown.
+		const _okRestore = pcall(function()
 			container.SelectionGroup = wasGroup
 			for property, behavior in wasBehavior do
 				directions[property] = behavior
@@ -563,9 +554,7 @@ const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHa
 		restoreSelection()
 	end
 
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	activeDestroys.track(destroy)
 	stopDestroying = Handles.onDestroying(container, destroy)
 	if Flux.getOwner() then
 		Flux.cleanup(destroy)
@@ -814,7 +803,7 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		activeDestroys.untrack(destroy)
 		leaveWithin(member)
 		const sConn = selectionConn
 		if sConn ~= nil then
@@ -834,9 +823,7 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 		stopPlugin()
 		focused:Destroy()
 	end
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	activeDestroys.track(destroy)
 	stopDestroying = Handles.onDestroying(root, destroy)
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
@@ -1043,7 +1030,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 			return
 		end
 		const kind = input.UserInputType
-		const isGamepad = kind ~= nil and string.sub(kind.Name, 1, 7) == "Gamepad"
+		const isGamepad = Internal.isGamepadKind(kind)
 		if kind ~= Enum.UserInputType.Keyboard and not isGamepad then
 			return
 		end
@@ -1176,20 +1163,10 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 								if destroyed then
 									return
 								end
-								if newSelection == nil then
-									if
-										follow
-										and (
-											previousSelection == nil
-											or isInsideContainer(previousSelection, container)
-											or focused:peek()
-										)
-									then
-										focused:set(false)
-									end
-									return
-								end
-								if not amISelected and not isInsideContainer(newSelection, container) then
+								if
+									newSelection == nil
+									or (not amISelected and not isInsideContainer(newSelection, container))
+								then
 									if
 										follow
 										and (
@@ -1256,30 +1233,34 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		end)
 	end
 
-	const keysOn = Flux.computed(function(): boolean
-		return enabled:get() and (gate == nil or gate.focused:get())
-	end)
+	local keysOn: Flux.Node<boolean>? = nil
+	if not follow and gate ~= nil then
+		const activeGate = gate
+		keysOn = Flux.computed(function(): boolean
+			return enabled:get() and activeGate.focused:get()
+		end)
+	end
 
 	const function destroy(_self: any?)
 		if destroyed then
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		activeDestroys.untrack(destroy)
 		for _, cleanup in cleanups do
 			cleanup()
 		end
 		if ownGate ~= nil then
 			ownGate:Destroy()
 		end
-		keysOn:Destroy()
+		if keysOn ~= nil then
+			keysOn:Destroy()
+		end
 		enabled:Destroy()
 		focused:Destroy()
 		active:Destroy()
 	end
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	activeDestroys.track(destroy)
 	if container ~= nil then
 		table.insert(cleanups, Handles.onDestroying(container, destroy))
 	end
@@ -1295,7 +1276,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		last = last,
 		activate = activate,
 		type = typeCharacter,
-		focused = if follow then focused :: Flux.Node<boolean> elseif gate ~= nil then keysOn else enabled,
+		focused = if follow then focused :: Flux.Node<boolean> elseif keysOn ~= nil then keysOn else enabled,
 		Destroy = destroy,
 	})
 end
@@ -1309,10 +1290,7 @@ const function pressed(x: number, y: number)
 end
 
 const function reset()
-	for destroy in table.clone(activeDestroys) do
-		destroy()
-	end
-	table.clear(activeDestroys)
+	activeDestroys.reset()
 	table.clear(withinMembers)
 	memberSnapshot = nil
 	withinCount = 0
@@ -1326,13 +1304,7 @@ end
 Testing.register("Focus", {
 	reset = reset,
 	pressed = pressed,
-	tracked = function(): number
-		local n = 0
-		for _ in activeDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = activeDestroys.count,
 })
 
 return table.freeze({

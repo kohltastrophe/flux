@@ -11,6 +11,7 @@ object destroy, or owning scope teardown.
 const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 const Ticker = require("./Ticker")
@@ -137,7 +138,7 @@ function Pointer.follow(
 	local stopRender: (() -> ())? = nil
 	local unwatchPlugin: (() -> ())? = nil
 	local focusReleased: (() -> ())? = nil
-	local targetDestroying: RBXScriptConnection? = nil
+	local targetDestroying: (() -> ())? = nil
 	local ended: RBXScriptConnection? = nil
 	local menuChanged: RBXScriptConnection? = nil
 
@@ -170,8 +171,9 @@ function Pointer.follow(
 			(stopUnwatch :: () -> ())()
 		end
 		if targetDestroying ~= nil then
-			targetDestroying:Disconnect()
+			const stopDestroy = targetDestroying
 			targetDestroying = nil
+			stopDestroy()
 		end
 		if ended ~= nil then
 			ended:Disconnect()
@@ -187,9 +189,7 @@ function Pointer.follow(
 				lease.count -= 1
 				if lease.count == 0 then
 					scrollLeases[frame] = nil
-					pcall(function()
-						frame.ScrollingEnabled = lease.enabled
-					end)
+					Internal.tryWriteProp(frame, "ScrollingEnabled", lease.enabled)
 				end
 			end
 		end
@@ -307,13 +307,7 @@ function Pointer.follow(
 		end)
 	end)
 	if optionTarget ~= nil then
-		const destroySig = (optionTarget :: any).Destroying
-		if destroySig ~= nil then
-			const onceFn: any = destroySig.Once
-			targetDestroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> RBXScriptConnection)(destroySig, cancel)
-				else destroySig:Connect(cancel) :: RBXScriptConnection
-		end
+		targetDestroying = Handles.onDestroying(optionTarget, cancel)
 	end
 	if
 		typeof(input) == "Instance"

@@ -13,7 +13,9 @@ Hotkeys.bind("Ctrl+K", openPalette, { description = "Search commands", group = "
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
 const Input = require("./Input")
+const Internal = require("./Internal")
 const LayerHost = require("./LayerHost")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
@@ -343,10 +345,6 @@ const HEADLESS_KEYS: { [string]: string } = {
 	f10 = "F10",
 	f11 = "F11",
 	f12 = "F12",
-	dpaddown = "DPadDown",
-	dpadleft = "DPadLeft",
-	dpadright = "DPadRight",
-	dpadup = "DPadUp",
 }
 for name in LABELS do
 	HEADLESS_KEYS[string.lower(name)] = name
@@ -436,46 +434,19 @@ function Hotkeys.parse(combo: string): Combo
 	return parsed
 end
 
---[[
-Formats a combo string or `Combo` into a human-readable shortcut label (for example, `"Ctrl+Shift+K"` or `"LB+A"`).
-
-[Open Documentation](https://flux.kohl.gg/api/Hotkeys#label)
-]]
-function Hotkeys.label(combo: string | Combo): string
-	const parsed = if type(combo) == "string" then parseCombo(combo, 3) else combo
+const function formatCombo(combo: Combo, human: boolean): string
 	const parts: { string } = {}
-	if parsed.ctrl or parsed.mod then
-		table.insert(parts, "Ctrl")
-	end
-	if parsed.alt then
-		table.insert(parts, "Alt")
-	end
-	if parsed.shift then
-		table.insert(parts, "Shift")
-	end
-	if parsed.meta then
-		table.insert(parts, "Meta")
-	end
-	for _, held in parsed.held do
-		table.insert(parts, LABELS[held] or held)
-	end
-	table.insert(parts, LABELS[parsed.key] or parsed.key)
-	return table.concat(parts, "+")
-end
-
---[[
-Formats a `Combo` into its canonical string form (`"Mod+Shift+K"`, `"ButtonL1+ButtonA"`) suitable for `Hotkeys.parse`
-and deduplication keys.
-
-[Open Documentation](https://flux.kohl.gg/api/Hotkeys#format)
-]]
-function Hotkeys.format(combo: Combo): string
-	const parts: { string } = {}
-	if combo.ctrl then
-		table.insert(parts, "Ctrl")
-	end
-	if combo.mod then
-		table.insert(parts, "Mod")
+	if human then
+		if combo.ctrl or combo.mod then
+			table.insert(parts, "Ctrl")
+		end
+	else
+		if combo.ctrl then
+			table.insert(parts, "Ctrl")
+		end
+		if combo.mod then
+			table.insert(parts, "Mod")
+		end
 	end
 	if combo.alt then
 		table.insert(parts, "Alt")
@@ -487,10 +458,29 @@ function Hotkeys.format(combo: Combo): string
 		table.insert(parts, "Meta")
 	end
 	for _, held in combo.held do
-		table.insert(parts, held)
+		table.insert(parts, if human then LABELS[held] or held else held)
 	end
-	table.insert(parts, combo.key)
+	table.insert(parts, if human then LABELS[combo.key] or combo.key else combo.key)
 	return table.concat(parts, "+")
+end
+
+--[[
+Formats a combo string or `Combo` into a human-readable shortcut label (for example, `"Ctrl+Shift+K"` or `"LB+A"`).
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#label)
+]]
+function Hotkeys.label(combo: string | Combo): string
+	return formatCombo(if type(combo) == "string" then parseCombo(combo, 3) else combo, true)
+end
+
+--[[
+Formats a `Combo` into its canonical string form (`"Mod+Shift+K"`, `"ButtonL1+ButtonA"`) suitable for `Hotkeys.parse`
+and deduplication keys.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#format)
+]]
+function Hotkeys.format(combo: Combo): string
+	return formatCombo(combo, false)
 end
 
 const function keyCodesEnum(): any
@@ -501,19 +491,19 @@ const function lookupKeyCode(keyCodes: any, name: string): EnumItem?
 	if keyCodes == nil then
 		return nil
 	end
-	const ok, item = pcall(function(): any
-		return keyCodes[name]
-	end)
+	const ok, item = Internal.readProp(keyCodes, name)
 	if not ok or Flux.Compat.typeof(item) ~= "EnumItem" then
 		return nil
 	end
 	return item
 end
 
+const function isEmptyKeyName(name: string): boolean
+	return name == "Unknown" or name == "None" or name == ""
+end
+
 const function readBindingKey(binding: any, field: string): EnumItem?
-	const ok, value = pcall(function(): any
-		return binding[field]
-	end)
+	const ok, value = Internal.readProp(binding, field)
 	if not ok or Flux.Compat.typeof(value) ~= "EnumItem" then
 		return nil
 	end
@@ -521,8 +511,7 @@ const function readBindingKey(binding: any, field: string): EnumItem?
 	if enumType ~= nil and tostring(enumType) ~= "KeyCode" then
 		return nil
 	end
-	const name = value.Name
-	if name == "Unknown" or name == "None" or name == "" then
+	if isEmptyKeyName(value.Name) then
 		return nil
 	end
 	return value
@@ -602,24 +591,21 @@ function Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo
 	const keyCodes = keyCodesEnum()
 	const unknownKey = lookupKeyCode(keyCodes, "Unknown") or lookupKeyCode(keyCodes, "None")
 	local parsed: Combo
-	if combo == nil then
+	const function writeBinding(key: EnumItem?, primary: EnumItem?, secondary: EnumItem?): boolean
 		const ok = pcall(function()
 			const target: any = binding
-			target.KeyCode = unknownKey
-			target.PrimaryModifier = unknownKey
-			target.SecondaryModifier = unknownKey
+			target.KeyCode = key
+			target.PrimaryModifier = primary
+			target.SecondaryModifier = secondary
 		end)
 		return ok
+	end
+	if combo == nil then
+		return writeBinding(unknownKey, unknownKey, unknownKey)
 	elseif type(combo) == "string" then
 		const trimmed = trimAscii(combo)
 		if trimmed == "" then
-			const ok = pcall(function()
-				const target: any = binding
-				target.KeyCode = unknownKey
-				target.PrimaryModifier = unknownKey
-				target.SecondaryModifier = unknownKey
-			end)
-			return ok
+			return writeBinding(unknownKey, unknownKey, unknownKey)
 		end
 		const okParse, result = pcall(Hotkeys.parse, trimmed)
 		if not okParse then
@@ -662,18 +648,12 @@ function Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo
 	const modifiers: { EnumItem } = {}
 	for _, name in modifierNames do
 		const modKey = lookupKeyCode(keyCodes, name)
-		if modKey == nil or modKey == unknownKey or modKey.Name == "Unknown" or modKey.Name == "None" then
+		if modKey == nil or modKey == unknownKey or isEmptyKeyName(modKey.Name) then
 			return false
 		end
 		table.insert(modifiers, modKey)
 	end
-	const okWrite = pcall(function()
-		const target: any = binding
-		target.KeyCode = keyCode
-		target.PrimaryModifier = modifiers[1] or unknownKey
-		target.SecondaryModifier = modifiers[2] or unknownKey
-	end)
-	return okWrite
+	return writeBinding(keyCode, modifiers[1] or unknownKey, modifiers[2] or unknownKey)
 end
 
 --[[
@@ -700,13 +680,7 @@ local rootWatch: Flux.Node<nil>? = nil
 local globalRootStop: (() -> ())? = nil
 const testDown: { [string]: boolean } = {}
 
-const function isGamepadInput(input: any): boolean
-	if input == nil then
-		return false
-	end
-	const kind = input.UserInputType
-	return kind ~= nil and type(kind.Name) == "string" and string.sub(kind.Name, 1, 7) == "Gamepad"
-end
+const isGamepadInput = Internal.isGamepadInput
 
 const KEYBOARD_INPUT = if Enum ~= nil and Enum.UserInputType ~= nil then Enum.UserInputType.Keyboard else nil
 const MOD_CTRL = if Enum ~= nil and Enum.ModifierKey ~= nil then Enum.ModifierKey.Ctrl else nil
@@ -743,13 +717,7 @@ const function modifiersOfInput(input: any): (boolean, boolean, boolean, boolean
 end
 
 const function enumKeyCode(name: string): any
-	if Enum == nil or Enum.KeyCode == nil then
-		return nil
-	end
-	const ok, item = pcall(function(): any
-		return (Enum.KeyCode :: any)[name]
-	end)
-	return if ok then item else nil
+	return lookupKeyCode(keyCodesEnum(), name)
 end
 
 const function isHeldDown(input: any, name: string, source: PluginGui?, gamepad: boolean): boolean
@@ -942,23 +910,7 @@ const function dispatch(input: any, processed: boolean, source: PluginGui?)
 	end
 end
 
-const function watchPluginTarget(target: any): () -> ()
-	const syncPlugin, stopPlugin = PluginHost.watch(target)
-	const ancestrySig = (target :: any).AncestryChanged
-	local ancestryConn: any = if ancestrySig ~= nil then ancestrySig:Connect(syncPlugin) else nil
-	local stopped = false
-	return function()
-		if stopped then
-			return
-		end
-		stopped = true
-		if ancestryConn ~= nil then
-			ancestryConn:Disconnect()
-			ancestryConn = nil
-		end
-		stopPlugin()
-	end
-end
+const watchPluginTarget = PluginHost.watchAncestry
 
 const function listen()
 	if inputStop == nil then
@@ -1073,13 +1025,8 @@ function Hotkeys.bind(combo: string | { string }, callback: (input: InputObject?
 	end
 
 	if opts.target ~= nil then
-		const destroySig = (opts.target :: any).Destroying
-		if destroySig ~= nil then
-			const onceFn = destroySig.Once
-			targetDestroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, destroy)
-				else destroySig:Connect(destroy)
-		end
+		const stopDestroy = Handles.onDestroying(opts.target, destroy)
+		targetDestroying = { Disconnect = stopDestroy } :: any
 	end
 
 	const keyIndices: { [string]: number } = {}

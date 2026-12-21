@@ -105,7 +105,7 @@ const MIN_MOVE_DT = 1 / 240
 const IS_ROBLOX = game ~= nil
 
 const registry = Handles.new() :: Handles.Handles<GuiObject, Swipe>
-const activeDestroys: { [() -> ()]: true } = {}
+const activeDestroys = Testing.tracker()
 
 const pluginGuiOf = PluginHost.of
 
@@ -315,7 +315,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		activeDestroys.untrack(destroy)
 		unregister(target)
 		stopPlugin()
 		if stopDestroying ~= nil then
@@ -337,37 +337,33 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			registry[target] = nil
 		end
 	end
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	activeDestroys.track(destroy)
 
 	if canStore then
 		stopDestroying = Handles.onDestroying(target, destroy)
 	end
 
 	if target and (typeof(target) == "Instance" or typeof(target) == "table") and (target :: any).TouchSwipe ~= nil then
-		const ok, conn = pcall(function()
-			return (target :: any).TouchSwipe:Connect(function(swipeDirection: any, touches: number)
-				if touches > 1 or next(trackingInputs) == nil then
-					return
+		const conn = InteractHit.tryConnect(target, "TouchSwipe", function(swipeDirection: any, touches: number)
+			if touches > 1 or next(trackingInputs) == nil then
+				return
+			end
+			const dir = dirFromEnum(swipeDirection)
+			if dir == nil or not canTrigger(dir) then
+				return
+			end
+			local shouldTrigger = false
+			for _, tracker in trackingInputs do
+				if not tracker.swiped then
+					tracker.swiped = true
+					shouldTrigger = true
 				end
-				const dir = dirFromEnum(swipeDirection)
-				if dir == nil or not canTrigger(dir) then
-					return
-				end
-				local shouldTrigger = false
-				for _, tracker in trackingInputs do
-					if not tracker.swiped then
-						tracker.swiped = true
-						shouldTrigger = true
-					end
-				end
-				if shouldTrigger then
-					trigger(dir)
-				end
-			end)
+			end
+			if shouldTrigger then
+				trigger(dir)
+			end
 		end)
-		if ok and conn then
+		if conn ~= nil then
 			table.insert(connections, conn)
 		end
 	end
@@ -465,20 +461,10 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			const absY = math.abs(dy)
 
 			local detected: Direction? = nil
-			if axis == "x" then
-				if absX >= minDistance and absX >= absY * 1.25 then
-					detected = if dx < 0 then "left" :: Direction else "right" :: Direction
-				end
-			elseif axis == "y" then
-				if absY >= minDistance and absY >= absX * 1.25 then
-					detected = if dy < 0 then "up" :: Direction else "down" :: Direction
-				end
-			else
-				if absX >= minDistance and absX >= absY * 1.25 then
-					detected = if dx < 0 then "left" :: Direction else "right" :: Direction
-				elseif absY >= minDistance and absY >= absX * 1.25 then
-					detected = if dy < 0 then "up" :: Direction else "down" :: Direction
-				end
+			if axis ~= "y" and absX >= minDistance and absX >= absY * 1.25 then
+				detected = if dx < 0 then "left" :: Direction else "right" :: Direction
+			elseif axis ~= "x" and absY >= minDistance and absY >= absX * 1.25 then
+				detected = if dy < 0 then "up" :: Direction else "down" :: Direction
 			end
 
 			const direction = detected
@@ -524,10 +510,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 
 	const targetAny = target :: any
 	if target and (typeof(target) == "Instance" or typeof(target) == "table") and targetAny.InputBegan ~= nil then
-		const ok, conn = pcall(function()
-			return targetAny.InputBegan:Connect(trackInput)
-		end)
-		if ok and conn then
+		const conn = InteractHit.tryConnect(targetAny, "InputBegan", trackInput)
+		if conn ~= nil then
 			table.insert(connections, conn)
 		end
 	end
@@ -568,10 +552,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 end
 
 const function reset()
-	for destroy in table.clone(activeDestroys) do
-		destroy()
-	end
-	table.clear(activeDestroys)
+	activeDestroys.reset()
 	table.clear(starts)
 	startsSnapshot = nil
 	if inputStop ~= nil then
@@ -585,13 +566,7 @@ end
 
 Testing.register("Swipe", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in activeDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = activeDestroys.count,
 	descendantClaims = descendantClaims,
 	swipe = function(handle: Swipe, direction: Direction)
 		seams[handle].swipe(direction)

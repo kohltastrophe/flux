@@ -33,6 +33,7 @@ TIERS = [
         "Core",
         [
             "Handles.luau",
+            "Internal.luau",
             "Visible.luau",
             "Controllable.luau",
             "Ticker.luau",

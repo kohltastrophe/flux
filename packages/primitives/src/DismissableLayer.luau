@@ -18,8 +18,10 @@ DismissableLayer.new(drawer, { onDismiss = close, passThrough = false, focus = t
 
 const Flux = require("./Flux")
 const Focus = require("./Focus")
+const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const Internal = require("./Internal")
 const LayerHost = require("./LayerHost")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
@@ -97,22 +99,7 @@ const ACTION = "FluxPrimitives.dismiss." .. string.sub(tostring({}), 8)
 const MAIN_STACK: any = table.freeze({})
 const SINK_ALL: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.All else nil
 
-const function writeInputSink(gui: any, sink: any)
-	gui.InputSink = sink
-end
-
-const function writeZIndex(gui: any, value: number)
-	gui.ZIndex = value
-end
-
-const PRESS_TYPES: { [any]: boolean } = if Enum ~= nil and Enum.UserInputType ~= nil
-	then {
-		[Enum.UserInputType.MouseButton1] = true,
-		[Enum.UserInputType.MouseButton2] = true,
-		[Enum.UserInputType.MouseButton3] = true,
-		[Enum.UserInputType.Touch] = true,
-	}
-	else {}
+const PRESS_TYPES = Internal.PRESS_TYPES
 
 const DismissableLayer = {}
 
@@ -240,9 +227,7 @@ const function syncGlobalListeners()
 							const keyCode = input.KeyCode
 							const kind = input.UserInputType
 							const isEsc = kind == Enum.UserInputType.Keyboard and keyCode == Enum.KeyCode.Escape
-							const isGamepad = kind ~= nil
-								and type(kind.Name) == "string"
-								and string.sub(kind.Name, 1, 7) == "Gamepad"
+							const isGamepad = Internal.isGamepadKind(kind)
 							const isButtonB = isGamepad and keyCode == Enum.KeyCode.ButtonB
 							if (isEsc and escape ~= "gamepad") or isButtonB then
 								markDismissInput(input)
@@ -301,7 +286,7 @@ const function syncGlobalListeners()
 	end
 end
 
-const function pushEntry(key: any, entry: Entry)
+const function attachToStack(key: any, entry: Entry)
 	local list = stacks[key]
 	if list == nil then
 		list = {}
@@ -309,56 +294,47 @@ const function pushEntry(key: any, entry: Entry)
 	end
 	entry.stackKey = key
 	table.insert(list, entry)
-	totalEntries += 1
 	refreshActive(list)
-	syncGlobalListeners()
 end
 
-const function removeEntry(entry: Entry)
+const function detachFromStack(entry: Entry): boolean
 	const key = entry.stackKey
 	const list = stacks[key]
 	if list == nil then
-		return
+		return false
 	end
 	const index = table.find(list, entry)
 	if index == nil then
-		return
+		return false
 	end
 	table.remove(list, index)
-	totalEntries -= 1
 	if #list == 0 then
 		stacks[key] = nil
 	else
 		refreshActive(list)
 	end
+	return true
+end
+
+const function pushEntry(key: any, entry: Entry)
+	attachToStack(key, entry)
+	totalEntries += 1
 	syncGlobalListeners()
 end
 
+const function removeEntry(entry: Entry)
+	if detachFromStack(entry) then
+		totalEntries -= 1
+		syncGlobalListeners()
+	end
+end
+
 const function moveEntry(entry: Entry, nextKey: any)
-	const prevKey = entry.stackKey
-	if prevKey == nextKey then
+	if entry.stackKey == nextKey then
 		return
 	end
-	const prevList = stacks[prevKey]
-	if prevList ~= nil then
-		const index = table.find(prevList, entry)
-		if index ~= nil then
-			table.remove(prevList, index)
-			if #prevList == 0 then
-				stacks[prevKey] = nil
-			else
-				refreshActive(prevList)
-			end
-		end
-	end
-	local nextList = stacks[nextKey]
-	if nextList == nil then
-		nextList = {}
-		stacks[nextKey] = nextList
-	end
-	entry.stackKey = nextKey
-	table.insert(nextList, entry)
-	refreshActive(nextList)
+	detachFromStack(entry)
+	attachToStack(nextKey, entry)
 	syncGlobalListeners()
 end
 
@@ -406,7 +382,7 @@ const function catch(branch: GuiObject, layer: Instance): (Frame, Flux.Scope)
 	local bumpedZ: number? = nil
 	if origZ <= minCatcherZ then
 		const candidateZ = minCatcherZ + 1
-		const okBump = pcall(writeZIndex, branch, candidateZ)
+		const okBump = Internal.tryWriteProp(branch, "ZIndex", candidateZ)
 		if okBump then
 			bumpedZ = candidateZ
 		end
@@ -417,7 +393,7 @@ const function catch(branch: GuiObject, layer: Instance): (Frame, Flux.Scope)
 				const targetZ = bumpedZ
 				Flux.cleanup(function()
 					if branch.Parent ~= nil and branch.ZIndex == targetZ then
-						pcall(writeZIndex, branch, origZ)
+						Internal.tryWriteProp(branch, "ZIndex", origZ)
 					end
 				end)
 			end
@@ -440,7 +416,7 @@ const function catch(branch: GuiObject, layer: Instance): (Frame, Flux.Scope)
 				end,
 			}) :: Frame
 			if SINK_ALL ~= nil then
-				pcall(writeInputSink, catcherFrame, SINK_ALL)
+				Internal.tryWriteProp(catcherFrame, "InputSink", SINK_ALL)
 			end
 			catcherFrame.Parent = hostParent
 			return catcherFrame
@@ -522,7 +498,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 	local catcherBranch: GuiObject? = nil
 	local catcherLayer: Instance? = nil
 	local catcherHasLayout = false
-	local boundPluginGui: PluginGui? = nil
+	local syncPluginWatch: (() -> ())? = nil
 	local pluginWatch: (() -> ())? = nil
 	local ancestryConn: RBXScriptConnection? = nil
 	local destroyingConn: any = nil
@@ -551,19 +527,14 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		if destroyed then
 			return
 		end
-		const pluginGui = pluginGuiOf(element)
-		if pluginGui ~= boundPluginGui then
-			if pluginWatch ~= nil then
-				pluginWatch()
-				pluginWatch = nil
-			end
-			boundPluginGui = pluginGui
-			if pluginGui ~= nil then
-				pluginWatch = Flux.withOwner(nil, function(): () -> ()
-					return Input.watchPluginGui(pluginGui)
-				end)
-			end
-			moveEntry(entry, pluginGui or MAIN_STACK)
+		if syncPluginWatch ~= nil then
+			syncPluginWatch()
+		else
+			syncPluginWatch, pluginWatch = PluginHost.watch(element, function(nextGui: PluginGui?)
+				if not destroyed then
+					moveEntry(entry, nextGui or MAIN_STACK)
+				end
+			end)
 		end
 		if options.passThrough ~= false or not IS_ROBLOX or typeof(element) ~= "Instance" then
 			clearCatcher()
@@ -613,7 +584,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 			pluginWatch()
 			pluginWatch = nil
 		end
-		boundPluginGui = nil
+		syncPluginWatch = nil
 		clearCatcher()
 		if focusRelease ~= nil then
 			focusRelease()
@@ -640,13 +611,8 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		error(errInit, 0)
 	end
 
-	const destroySig = (element :: any).Destroying
-	if destroySig ~= nil then
-		const onceFn = destroySig.Once
-		destroyingConn = if type(onceFn) == "function"
-			then (onceFn :: (any, () -> ()) -> any)(destroySig, destroy)
-			else destroySig:Connect(destroy)
-	end
+	const stopDestroy = Handles.onDestroying(element, destroy)
+	destroyingConn = { Disconnect = stopDestroy } :: any
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
 	end

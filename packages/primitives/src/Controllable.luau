@@ -61,50 +61,67 @@ const function sameValue<T>(a: T, b: T): boolean
 	return a == b or (type(a) == "number" and a ~= a and type(b) == "number" and b ~= b)
 end
 
-const function controllable<T>(props: Props<T>, fallback: T): Controllable<T>
-	const source = props.value
-	const onValueChange = props.onValueChange
-	local value: Flux.Node<T>
+const function createControllableState<T>(
+	source: any,
+	defaultValue: T,
+	onChange: ((T) -> ())?,
+	normalize: ((any) -> T)?
+): (Flux.Node<T>, boolean, (T) -> ())
 	const controlled = source ~= nil
-	local set: (T) -> ()
-
 	const model = Flux.modelNode(source)
-	if model then
-		const node: Flux.State<T> = model :: any
-		value = node
-		set = function(next: T)
-			if not sameValue(node:peek(), next) then
-				node:set(next)
-				if onValueChange then
-					onValueChange(next)
-				end
-			end
-		end
-	elseif controlled then
-		value = Flux.computed(function(): T
-			return Flux.read(source) :: T
-		end)
-		-- The caller decides what shows, so an equal value asks for nothing.
-		const shown = value
-		set = function(next: T)
-			if onValueChange and not sameValue(shown:peek(), next) then
-				onValueChange(next)
-			end
-		end
-	else
-		const initial: T = if props.defaultValue ~= nil then props.defaultValue :: T else fallback
-		const internal = Flux.signal(initial)
-		value = internal
-		set = function(next: T)
-			if not sameValue(internal:peek(), next) then
-				internal:set(next)
-				if onValueChange then
-					onValueChange(next)
-				end
-			end
+	const readVal: (any) -> T = normalize or function(v: any): T
+		return v
+	end
+	const function emit(nextValue: T)
+		if onChange then
+			onChange(nextValue)
 		end
 	end
+	if model then
+		const node: Flux.State<T> = model :: any
+		const value: Flux.Node<T> = if normalize
+			then Flux.computed(function(): T
+				return normalize(node:get())
+			end)
+			else node
+		return value,
+			true,
+			function(nextRaw: T)
+				const nextVal = readVal(nextRaw)
+				if not sameValue(value:peek(), nextVal) then
+					node:set(nextVal)
+					emit(nextVal)
+				end
+			end
+	elseif controlled then
+		const shown = Flux.computed(function(): T
+			return readVal(Flux.read(source))
+		end)
+		-- The caller decides what shows, so an equal value asks for nothing.
+		return shown,
+			true,
+			function(nextRaw: T)
+				const nextVal = readVal(nextRaw)
+				if onChange and not sameValue(shown:peek(), nextVal) then
+					onChange(nextVal)
+				end
+			end
+	end
+	const internal = Flux.signal(defaultValue)
+	return internal,
+		false,
+		function(nextRaw: T)
+			const nextVal = readVal(nextRaw)
+			if not sameValue(internal:peek(), nextVal) then
+				internal:set(nextVal)
+				emit(nextVal)
+			end
+		end
+end
 
+const function controllable<T>(props: Props<T>, fallback: T): Controllable<T>
+	const initial: T = if props.defaultValue ~= nil then props.defaultValue :: T else fallback
+	const value, controlled, set = createControllableState(props.value, initial, props.onValueChange, nil)
 	return table.freeze({
 		value = value,
 		controlled = controlled,
@@ -323,6 +340,19 @@ function listHelpers.order(list: { string }, canonical: { string }): { string }
 	return orderList(list, canonical)
 end
 
+const function filterWithout(list: { string }, entry: string): ({ string }, boolean)
+	const remaining: { string } = {}
+	local found = false
+	for _, item in list do
+		if item == entry then
+			found = true
+		else
+			table.insert(remaining, item)
+		end
+	end
+	return remaining, found
+end
+
 --[[
 Removes all occurrences of `entry` from `current` according to `options`, returning `current` unchanged if `entry` is
 absent or `options.required` blocks removing the last value.
@@ -333,15 +363,7 @@ function listHelpers.remove(current: ListValue, entry: string, options: ListOpti
 	const opts: ListOptions = options or EMPTY_LIST_OPTIONS
 	if not opts.multiple then
 		if type(current) == "table" then
-			const remaining: { string } = {}
-			local found = false
-			for _, item in current do
-				if item == entry then
-					found = true
-				else
-					table.insert(remaining, item)
-				end
-			end
+			const remaining, found = filterWithout(current, entry)
 			if not found then
 				return current
 			end
@@ -355,20 +377,8 @@ function listHelpers.remove(current: ListValue, entry: string, options: ListOpti
 		end
 		return current
 	end
-	const list = listHelpers.of(current)
-	const remaining: { string } = {}
-	local removed = false
-	for _, item in list do
-		if item == entry then
-			removed = true
-		else
-			table.insert(remaining, item)
-		end
-	end
-	if not removed then
-		return current
-	end
-	if opts.required and #remaining == 0 then
+	const remaining, removed = filterWithout(listHelpers.of(current), entry)
+	if not removed or (opts.required and #remaining == 0) then
 		return current
 	end
 	return remaining
@@ -406,15 +416,7 @@ function listHelpers.toggle(current: ListValue, entry: string, options: ListOpti
 		return entry
 	end
 	const list = listHelpers.of(current)
-	const remaining: { string } = {}
-	local found = false
-	for _, item in list do
-		if item == entry then
-			found = true
-		else
-			table.insert(remaining, item)
-		end
-	end
+	const remaining, found = filterWithout(list, entry)
 	if found then
 		if opts.required and #remaining == 0 then
 			return current
@@ -454,7 +456,8 @@ type function FieldKeys(props: type, source: type, default: type, callback: type
 				end
 			end
 			if #nonNil == 1 then
-				return flatten(nonNil[1])
+				const flat: type? = flatten(nonNil[1])
+				return flat
 			end
 			return nil
 		elseif not src:is("intersection") then
@@ -536,59 +539,18 @@ function Controllable.field<P, T>(
 	}, fallback)
 end
 
+const function asBoolean(v: any): boolean
+	return v == true
+end
+
 --[[
 Creates an `Open` handle from `options.open`, `options.defaultOpen`, and `options.onOpenChange`, defaulting to `false`.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#open-1)
 ]]
 function Controllable.open(options: OpenProps): Open
-	const source = options.open
-	const onOpenChange = options.onOpenChange
-	const controlled = source ~= nil
-	local open: Flux.Node<boolean>
-	local setOpen: (boolean) -> ()
-
-	const model = Flux.modelNode(source)
-	if model then
-		const node: Flux.State<boolean> = model :: any
-		const shown = Flux.computed(function(): boolean
-			return node:get() == true
-		end)
-		open = shown
-		setOpen = function(value: boolean)
-			const nextBool = value == true
-			if shown:peek() ~= nextBool then
-				node:set(nextBool)
-				if onOpenChange then
-					onOpenChange(nextBool)
-				end
-			end
-		end
-	elseif controlled then
-		const shown = Flux.computed(function(): boolean
-			return Flux.read(source) == true
-		end)
-		open = shown
-		setOpen = function(value: boolean)
-			const nextBool = value == true
-			if onOpenChange and shown:peek() ~= nextBool then
-				onOpenChange(nextBool)
-			end
-		end
-	else
-		const internal = Flux.signal(options.defaultOpen == true)
-		open = internal
-		setOpen = function(value: boolean)
-			const nextBool = value == true
-			if internal:peek() ~= nextBool then
-				internal:set(nextBool)
-				if onOpenChange then
-					onOpenChange(nextBool)
-				end
-			end
-		end
-	end
-
+	const open, controlled, setOpen =
+		createControllableState(options.open, options.defaultOpen == true, options.onOpenChange, asBoolean)
 	return table.freeze({
 		open = open,
 		controlled = controlled,
@@ -692,18 +654,16 @@ function Controllable.draft(options: DraftOptions): Draft
 			end
 			focused = false
 			const canonical = formatted:peek()
+			local committed, changed = canonical, false
 			if not dirty:peek() then
 				if text:peek() ~= canonical then
 					text:set(canonical)
 				end
-				const keep = if options.commit then options.commit(canonical, false) else nil
-				if keep ~= true then
-					reset()
-				end
-				return
+			else
+				committed = text:peek()
+				changed = committed ~= canonical
 			end
-			const current = text:peek()
-			const keep = if options.commit then options.commit(current, current ~= canonical) else nil
+			const keep = if options.commit then options.commit(committed, changed) else nil
 			if keep ~= true then
 				reset()
 			end

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Shared `Flux.Clock.connect` coordinator for continuous animations, pulses, and periodic updates. Keeps a single frame
 connection per phase only while active subscribers exist, and skips subscribers whose `anchor` is off-screen or whose
@@ -12,6 +13,8 @@ const stop = Ticker.frame(frame, function(step) spin(step) end)
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 const Visible = require("./Visible")
 
@@ -40,7 +43,7 @@ type Subscriber = {
 	startedAt: number?,
 	stopped: boolean?,
 	ancestry: any?,
-	destroying: any?,
+	destroying: (() -> ())?,
 	unlistenActive: (() -> ())?,
 	visNode: Flux.Node<boolean>?,
 	unlistenVis: (() -> ())?,
@@ -112,8 +115,8 @@ const function release(subscriber: Subscriber)
 		subscriber.ancestry = nil
 	end
 	if destroying ~= nil then
-		destroying:Disconnect()
 		subscriber.destroying = nil
+		destroying()
 	end
 	if subscriber.unlistenActive ~= nil then
 		subscriber.unlistenActive()
@@ -181,19 +184,19 @@ const function tick(on: Phase, step: number)
 			end
 		end
 		const period = subscriber.period
+		local ok, err
 		if period ~= nil then
 			if clock >= subscriber.due then
 				subscriber.due = clock + period
-				const ok, err = pcall(subscriber.fn, clock, step)
-				if not ok then
-					warn(`[FluxPrimitives] Ticker subscriber failed: {err}`)
-				end
+				ok, err = pcall(subscriber.fn, clock, step)
+			else
+				ok = true
 			end
 		else
-			const ok, err = pcall(subscriber.fn, step, clock)
-			if not ok then
-				warn(`[FluxPrimitives] Ticker subscriber failed: {err}`)
-			end
+			ok, err = pcall(subscriber.fn, step, clock)
+		end
+		if not ok then
+			warn(`[FluxPrimitives] Ticker subscriber failed: {err}`)
 		end
 	end
 	for index = count + 1, #scratch do
@@ -226,10 +229,7 @@ end
 const function watchAnchorGeometry(subscriber: Subscriber, refresh: () -> ())
 	const conns = subscriber.geomConns
 	if conns ~= nil then
-		for _, conn in conns do
-			conn:Disconnect()
-		end
-		table.clear(conns)
+		Internal.disconnectList(conns)
 	end
 	const anchor = subscriber.anchor
 	if not IS_ROBLOX or anchor == nil or not anchor:IsA("GuiObject") then
@@ -237,34 +237,14 @@ const function watchAnchorGeometry(subscriber: Subscriber, refresh: () -> ())
 	end
 	const list = conns or {}
 	subscriber.geomConns = list
-	table.insert(list, anchor:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
-	table.insert(list, anchor:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh))
-	local current: Instance? = anchor.Parent
-	while current ~= nil and not current:IsA("LayerCollector") do
-		if current:IsA("ScrollingFrame") then
-			table.insert(list, current:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
-			table.insert(list, current:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(refresh))
-		elseif current:IsA("GuiObject") then
-			table.insert(
-				list,
-				current:GetPropertyChangedSignal("ClipsDescendants"):Connect(function()
-					if not subscriber.stopped then
-						watchAnchorGeometry(subscriber, refresh)
-						refresh()
-					end
-				end)
-			)
-			if current.ClipsDescendants or current:IsA("CanvasGroup") then
-				table.insert(list, current:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
-				table.insert(list, current:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh))
-			end
+	Internal.tryConnectProp(anchor, "AbsolutePosition", refresh, list)
+	Internal.tryConnectProp(anchor, "AbsoluteSize", refresh, list)
+	Internal.watchClipAncestors(anchor, nil, list, refresh, function()
+		if not subscriber.stopped then
+			watchAnchorGeometry(subscriber, refresh)
+			refresh()
 		end
-		current = current.Parent
-	end
-	if current ~= nil and current:IsA("LayerCollector") then
-		table.insert(list, current:GetPropertyChangedSignal("AbsolutePosition"):Connect(refresh))
-		table.insert(list, current:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh))
-	end
+	end, false)
 end
 
 const function attachWatchers(subscriber: Subscriber, onActiveChange: () -> (), refreshShown: () -> (), stop: () -> ())
@@ -296,13 +276,7 @@ const function attachWatchers(subscriber: Subscriber, onActiveChange: () -> (), 
 				refreshShown()
 			end)
 		end
-		if (anchor :: any).Destroying ~= nil then
-			const destroySig = (anchor :: any).Destroying
-			const onceFn = destroySig.Once
-			subscriber.destroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
-				else destroySig:Connect(stop)
-		end
+		subscriber.destroying = Handles.onDestroying(anchor, stop)
 	end
 	if Flux.getOwner() then
 		Flux.cleanup(stop)

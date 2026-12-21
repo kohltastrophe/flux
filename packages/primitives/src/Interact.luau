@@ -11,6 +11,7 @@ const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const InteractHit = require("./InteractHit")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 
@@ -342,15 +343,7 @@ const function rootCursor(tracker: Tracker, root: any): (number?, number?)
 end
 
 const function leavesMouse(kind: any): boolean
-	if kind == nil then
-		return false
-	elseif TOUCH ~= nil and kind == TOUCH then
-		return true
-	elseif type(kind) ~= "userdata" and type(kind) ~= "table" then
-		return false
-	end
-	const name = kind.Name
-	return type(name) == "string" and string.sub(name, 1, 7) == "Gamepad"
+	return kind ~= nil and ((TOUCH ~= nil and kind == TOUCH) or Internal.isGamepadKind(kind))
 end
 
 const function settleTouch(tracker: Tracker, entry: Entry)
@@ -1106,6 +1099,24 @@ type ObjectMux = {
 
 const objectMuxes: { [any]: ObjectMux } = setmetatable({} :: any, { __mode = "k" }) :: any
 
+const function fireSlots(f1: ((any) -> ())?, f2: ((any) -> ())?, extra: { (any) -> () }?, arg: any)
+	if f1 ~= nil then
+		f1(arg)
+	end
+	if f2 ~= nil then
+		f2(arg)
+	end
+	if extra ~= nil and #extra > 0 then
+		const snapshot = table.clone(extra)
+		for i = 1, #snapshot do
+			const cb = snapshot[i]
+			if table.find(extra, cb) ~= nil then
+				cb(arg)
+			end
+		end
+	end
+end
+
 const function acquireMux(events: any): ObjectMux
 	local mux = objectMuxes[events]
 	if mux == nil then
@@ -1130,24 +1141,7 @@ end
 const function muxAddBegan(events: any, mux: ObjectMux, fn: (InputObject) -> ())
 	if mux.beganConn == nil then
 		mux.beganConn = events.InputBegan:Connect(function(input: InputObject)
-			const f1 = mux.b1
-			if f1 ~= nil then
-				f1(input)
-			end
-			const f2 = mux.b2
-			if f2 ~= nil then
-				f2(input)
-			end
-			const extra = mux.bExtra
-			if extra ~= nil and #extra > 0 then
-				const snapshot = table.clone(extra)
-				for i = 1, #snapshot do
-					const cb = snapshot[i]
-					if table.find(extra, cb) ~= nil then
-						cb(input)
-					end
-				end
-			end
+			fireSlots(mux.b1 :: any, mux.b2 :: any, mux.bExtra :: any, input)
 		end)
 	end
 	if mux.b1 == nil then
@@ -1188,24 +1182,7 @@ end
 const function muxAddAncestry(object: any, mux: ObjectMux, fn: () -> ()): boolean
 	if mux.ancestryConn == nil then
 		mux.ancestryConn = tryConnect(object, "AncestryChanged", function()
-			const f1 = mux.a1
-			if f1 ~= nil then
-				f1()
-			end
-			const f2 = mux.a2
-			if f2 ~= nil then
-				f2()
-			end
-			const extra = mux.aExtra
-			if extra ~= nil and #extra > 0 then
-				const snapshot = table.clone(extra)
-				for i = 1, #snapshot do
-					const cb = snapshot[i]
-					if table.find(extra, cb) ~= nil then
-						cb()
-					end
-				end
-			end
+			fireSlots(mux.a1 :: any, mux.a2 :: any, mux.aExtra :: any, nil)
 		end)
 		if mux.ancestryConn == nil then
 			return false

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Shared refcounted owner for Roblox's CoreGui, topbar, chat, reset button, and touch controls. Snapshots the engine
 state on the first request and restores it when the last holder releases. Off a client, counts still update without

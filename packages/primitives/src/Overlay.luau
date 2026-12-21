@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Global overlay coordinator: tracks open modal surfaces and overlay groups, hides `CoreGui` touch controls while modals
 are open, tracks open floats so modals or newer floats can dismiss older ones, and retires transient watches.

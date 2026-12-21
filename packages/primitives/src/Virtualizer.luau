@@ -13,6 +13,8 @@ const list = Virtualizer.mount(scroller, { count = function() return #rows:get()
 
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
+const Handles = require("./Handles")
+const Internal = require("./Internal")
 
 const Compat = Flux.Compat
 const Enum = Compat.Enum
@@ -296,6 +298,7 @@ function Virtualizer.layout(options: LayoutOptions): Layout
 	local cursor: number
 	local shared: PrefixShared
 
+	local fromRow = 1
 	if
 		prevCache ~= nil
 		and prevCache.size == sizeOfRow
@@ -311,19 +314,13 @@ function Virtualizer.layout(options: LayoutOptions): Layout
 			lengths = prevShared.lengths
 			cursor = prevShared.cursor
 			shared = prevShared
+			fromRow = rows + 1
 		elseif rows > prevRows and linear then
 			starts = prevShared.starts
 			lengths = prevShared.lengths
 			cursor = prevShared.cursor
 			shared = prevShared
-			for row = prevRows + 1, rows do
-				const length = math.max(0, finiteOr(sizeOfRow(row), 0))
-				starts[row] = cursor
-				lengths[row] = length
-				cursor += length + gap
-			end
-			shared.tailRow = rows
-			shared.cursor = cursor
+			fromRow = prevRows + 1
 		else
 			const keepRows = math.min(rows, prevRows)
 			starts = table.create(rows) :: any
@@ -335,12 +332,7 @@ function Virtualizer.layout(options: LayoutOptions): Layout
 			else
 				cursor = paddingStart
 			end
-			for row = keepRows + 1, rows do
-				const length = math.max(0, finiteOr(sizeOfRow(row), 0))
-				starts[row] = cursor
-				lengths[row] = length
-				cursor += length + gap
-			end
+			fromRow = keepRows + 1
 			shared = {
 				starts = starts,
 				lengths = lengths,
@@ -352,12 +344,6 @@ function Virtualizer.layout(options: LayoutOptions): Layout
 		starts = table.create(rows) :: any
 		lengths = table.create(rows) :: any
 		cursor = paddingStart
-		for row = 1, rows do
-			const length = math.max(0, finiteOr(sizeOfRow(row), 0))
-			starts[row] = cursor
-			lengths[row] = length
-			cursor += length + gap
-		end
 		shared = {
 			starts = starts,
 			lengths = lengths,
@@ -365,6 +351,14 @@ function Virtualizer.layout(options: LayoutOptions): Layout
 			cursor = cursor,
 		}
 	end
+	for row = fromRow, rows do
+		const length = math.max(0, finiteOr(sizeOfRow(row), 0))
+		starts[row] = cursor
+		lengths[row] = length
+		cursor += length + gap
+	end
+	shared.tailRow = rows
+	shared.cursor = cursor
 
 	const total = if rows > 0 then cursor - gap + paddingEnd else 0
 	const built = table.freeze({
@@ -555,7 +549,7 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 	const prevAutoSize = scroller.AutomaticCanvasSize
 	const prevCanvasSize = scroller.CanvasSize
 	local destroyed = false
-	local destroyingConn: any = nil
+	local destroyingConn: (() -> ())? = nil
 	local scope: Flux.Scope
 	local handle: Virtualizer
 
@@ -565,14 +559,13 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 		end
 		destroyed = true
 		if destroyingConn ~= nil then
-			destroyingConn:Disconnect()
+			const stopDestroy = destroyingConn
 			destroyingConn = nil
+			stopDestroy()
 		end
 		scope:Destroy()
-		pcall(function()
-			scroller.AutomaticCanvasSize = prevAutoSize
-			scroller.CanvasSize = prevCanvasSize
-		end)
+		Internal.tryWriteProp(scroller, "AutomaticCanvasSize", prevAutoSize)
+		Internal.tryWriteProp(scroller, "CanvasSize", prevCanvasSize)
 	end
 
 	const keyOf = if options.key ~= nil then Flux.bindContext(options.key) else nil
@@ -649,94 +642,19 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 				scaleDirty = true
 				readView()
 			end)
-			const scaleConns: { RBXScriptConnection } = {}
-			local scaleWatchStopped = false
-			const function clearScaleConns()
-				for _, conn in scaleConns do
-					conn:Disconnect()
-				end
-				table.clear(scaleConns)
-			end
-			const function onScaleChange()
+			Flux.cleanup(Internal.watchScale(scroller, function()
 				scaleDirty = true
 				if
 					not destroyed
-					and (if IS_ROBLOX and typeof(scroller) == "Instance" then scroller:IsDescendantOf(game) else true)
+					and (
+						if IS_ROBLOX and typeof(scroller) == "Instance"
+							then scroller:IsDescendantOf(game)
+							else (scroller :: any).Parent ~= nil
+					)
 				then
 					readView()
 				end
-			end
-			local rewatchScales: () -> ()
-			rewatchScales = function()
-				clearScaleConns()
-				if scaleWatchStopped then
-					return
-				end
-				local current: Instance? = scroller
-				while current ~= nil do
-					const ancestor: Instance = current
-					const raw: any = ancestor
-					const isA = raw.IsA
-					if type(isA) ~= "function" or (isA :: (any, string) -> boolean)(ancestor, "LayerCollector") then
-						break
-					end
-					if raw.ChildAdded ~= nil then
-						table.insert(
-							scaleConns,
-							ancestor.ChildAdded:Connect(function(child: Instance)
-								if not scaleWatchStopped and child:IsA("UIScale") then
-									rewatchScales()
-									onScaleChange()
-								end
-							end)
-						)
-					end
-					if raw.ChildRemoved ~= nil then
-						table.insert(
-							scaleConns,
-							ancestor.ChildRemoved:Connect(function(child: Instance)
-								if not scaleWatchStopped and child:IsA("UIScale") then
-									rewatchScales()
-									onScaleChange()
-								end
-							end)
-						)
-					end
-					if type(raw.GetChildren) == "function" then
-						for _, child in ancestor:GetChildren() do
-							if child:IsA("UIScale") then
-								table.insert(scaleConns, child:GetPropertyChangedSignal("Scale"):Connect(onScaleChange))
-							end
-						end
-					end
-					current = raw.Parent
-				end
-			end
-			rewatchScales()
-			Flux.cleanup(function()
-				if scaleWatchStopped then
-					return
-				end
-				scaleWatchStopped = true
-				clearScaleConns()
-			end)
-			const ancestrySig = (scroller :: any).AncestryChanged
-			if ancestrySig ~= nil then
-				Flux.cleanup(ancestrySig:Connect(function()
-					scaleDirty = true
-					rewatchScales()
-					if
-						not destroyed
-						and (
-							if IS_ROBLOX and typeof(scroller) == "Instance"
-								then scroller:IsDescendantOf(game)
-								else (scroller :: any).Parent ~= nil
-						)
-					then
-						readView()
-					end
-				end))
-			end
+			end))
 
 			local layoutGen = 0
 			local placedLayoutGen = -1
@@ -784,6 +702,27 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 				seg.seenVersion = watch:get()
 				return seg
 			end
+			const function snapshotLengths(fromRow: number, checkEnd: number, invalidated: boolean): { number }?
+				if invalidated or checkEnd < fromRow then
+					return nil
+				end
+				const checkCount = checkEnd - fromRow + 1
+				const snapshot = table.create(checkCount) :: { number }
+				for offsetIndex = 1, checkCount do
+					snapshot[offsetIndex] = cachedLengths[fromRow + offsetIndex - 1]
+				end
+				return snapshot
+			end
+			const function lengthsChanged(fromRow: number, priorLengths: { number }?): boolean
+				if priorLengths ~= nil then
+					for offsetIndex = 1, #priorLengths do
+						if cachedLengths[fromRow + offsetIndex - 1] ~= priorLengths[offsetIndex] then
+							return true
+						end
+					end
+				end
+				return false
+			end
 			const function mergeSmallestSegments(prevRows: number, invalidated: boolean): boolean
 				local nextInvalidated = invalidated
 				while #segments >= 24 do
@@ -799,27 +738,13 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 					const leftSeg = segments[bestIndex]
 					const rightSeg = segments[bestIndex + 1]
 					const fromRow, toRow = leftSeg.fromRow, rightSeg.toRow
-					const checkEnd = math.min(toRow, prevRows)
-					local priorLengths: { number }? = nil
-					if not nextInvalidated and checkEnd >= fromRow then
-						const checkCount = checkEnd - fromRow + 1
-						const snapshot = table.create(checkCount) :: { number }
-						for offsetIndex = 1, checkCount do
-							snapshot[offsetIndex] = cachedLengths[fromRow + offsetIndex - 1]
-						end
-						priorLengths = snapshot
-					end
+					const priorLengths = snapshotLengths(fromRow, math.min(toRow, prevRows), nextInvalidated)
 					leftSeg.watch:Destroy()
 					rightSeg.watch:Destroy()
 					table.remove(segments, bestIndex + 1)
 					segments[bestIndex] = createSegment(fromRow, toRow)
-					if priorLengths ~= nil then
-						for offsetIndex = 1, #priorLengths do
-							if cachedLengths[fromRow + offsetIndex - 1] ~= priorLengths[offsetIndex] then
-								nextInvalidated = true
-								break
-							end
-						end
+					if lengthsChanged(fromRow, priorLengths) then
+						nextInvalidated = true
 					end
 				end
 				return nextInvalidated
@@ -838,25 +763,12 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 						seg.watch:Destroy()
 					elseif seg.toRow > rows then
 						const fromRow = seg.fromRow
-						const countInSeg = rows - fromRow + 1
-						local priorLengths: { number }? = nil
-						if not nextInvalidated then
-							const snapshot = table.create(countInSeg) :: { number }
-							for offsetIndex = 1, countInSeg do
-								snapshot[offsetIndex] = cachedLengths[fromRow + offsetIndex - 1]
-							end
-							priorLengths = snapshot
-						end
+						const priorLengths = snapshotLengths(fromRow, rows, nextInvalidated)
 						table.remove(segments, i)
 						seg.watch:Destroy()
 						table.insert(segments, createSegment(fromRow, rows))
-						if priorLengths ~= nil then
-							for offsetIndex = 1, countInSeg do
-								if cachedLengths[fromRow + offsetIndex - 1] ~= priorLengths[offsetIndex] then
-									nextInvalidated = true
-									break
-								end
-							end
+						if lengthsChanged(fromRow, priorLengths) then
+							nextInvalidated = true
 						end
 					else
 						break
@@ -1289,13 +1201,7 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 	end)
 	scope, handle = Flux.withOwner(nil, buildMount)
 
-	const destroySig = (scroller :: any).Destroying
-	if destroySig ~= nil then
-		const onceFn = destroySig.Once
-		destroyingConn = if type(onceFn) == "function"
-			then (onceFn :: (any, () -> ()) -> any)(destroySig, destroy)
-			else destroySig:Connect(destroy)
-	end
+	destroyingConn = Handles.onDestroying(scroller, destroy)
 	if outerOwner ~= nil then
 		Flux.cleanup(destroy)
 	end

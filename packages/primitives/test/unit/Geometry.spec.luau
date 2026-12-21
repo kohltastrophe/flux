@@ -271,24 +271,24 @@ test("geometry · measure hooks Handles.onDestroying and cleans up on object Des
 
 	-- Verify Geometry.measure registers its own Handles.onDestroying watcher in addition to Flux.property.
 	const baseline = Flux.property(propOnly :: any, "AbsoluteSize")
-	const baselineListeners = propOnly.Destroying:listeners()
+	expect.eq(propOnly.Destroying:listeners(), 1)
 	baseline:Destroy()
 	expect.eq(propOnly.Destroying:listeners(), 0)
 
-	-- Destroying measured disconnects both Flux.property and Handles.onDestroying watchers cleanly.
+	-- Handles.onDestroying multiplexes Geometry.measure and Flux.property onto one Destroying listener.
 	const measuredLive = Geometry.measure(live :: any)
 	expect.eq(measuredLive:get(), Compat.Vector2.new(120, 60))
 	expect.eq(
 		live.Destroying:listeners(),
-		baselineListeners + 1,
-		"Geometry.measure attaches Handles.onDestroying watcher"
+		1,
+		"Geometry.measure multiplexes onto a single Handles.onDestroying listener"
 	)
 	measuredLive:Destroy()
 	expect.eq(live.Destroying:listeners(), 0, "measured:Destroy() disconnects Destroying watchers")
 
 	-- Firing object.Destroying cleans up watchers even if measured:Destroy() was not called yet.
 	const measuredOrphan = Geometry.measure(orphaned :: any)
-	expect.eq(orphaned.Destroying:listeners(), baselineListeners + 1)
+	expect.eq(orphaned.Destroying:listeners(), 1)
 	orphaned.Destroying:Fire()
 	expect.eq(orphaned.Destroying:listeners(), 0, "object.Destroying clears watchers without measured:Destroy()")
 	measuredOrphan:Destroy()

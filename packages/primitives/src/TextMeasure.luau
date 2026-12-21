@@ -11,6 +11,7 @@ const width = TextMeasure.width("Ctrl+Shift+K", { font = font, size = 14 })
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const LookupCache = require("./LookupCache")
 const Testing = require("./Testing")
 
@@ -75,7 +76,6 @@ const function spawnAsync(fn: (...any) -> ...any, ...: any)
 	end
 end
 
-@native
 const function normalizeSize(raw: number?): number
 	if raw ~= nil and math.isfinite(raw) and raw > 0 then
 		return math.clamp(math.round(raw), 1, 100)
@@ -98,7 +98,6 @@ const function keyOf(text: string, options: Options?, textSize: any): string
 	return `{textSize}|{face}|{normalizeSize(opts.size)}|{widthKeyOf(opts.width)}|{opts.rich == true}|{text}`
 end
 
-@native
 const function stripRichTags(text: string): string
 	const firstLt = string.find(text, "<", 1, true)
 	if firstLt == nil then
@@ -131,7 +130,6 @@ engine measurement completes.
 
 [Open Documentation](https://flux.kohl.gg/api/TextMeasure#guess)
 ]]
-@native
 function TextMeasure.guess(text: string, options: Options?): Vector2
 	if text == "" then
 		return Vector2.zero
@@ -238,7 +236,7 @@ const function releaseParams(params: GetTextBoundsParams, generation: number)
 			return
 		end
 	end
-	pcall(params.Destroy, params)
+	Internal.safeDestroy(params)
 end
 
 const function warnMeasureFallback(err: any)
@@ -272,7 +270,7 @@ const function measureNow(text: string, options: Options?): Vector2?
 	const generation = poolGeneration
 	const okSetup, serviceOrErr = pcall(configureBoundsParams, params, text, opts)
 	if not okSetup or serviceOrErr == nil then
-		pcall(params.Destroy, params)
+		Internal.safeDestroy(params)
 		warnMeasureFallback(serviceOrErr)
 		return nil
 	end
@@ -287,7 +285,7 @@ const function measureNow(text: string, options: Options?): Vector2?
 		attempt += 1
 		const waitSeconds = RETRY_DELAYS[attempt]
 		if waitSeconds == nil then
-			pcall(params.Destroy, params)
+			Internal.safeDestroy(params)
 			warnMeasureFallback(bounds)
 			return nil
 		end
@@ -656,7 +654,7 @@ function TextMeasure.clear()
 	warnedFallback = false
 	poolGeneration += 1
 	for i = #paramsPool, 1, -1 do
-		pcall(paramsPool[i].Destroy, paramsPool[i])
+		Internal.safeDestroy(paramsPool[i])
 		paramsPool[i] = nil
 	end
 	cache.clear()

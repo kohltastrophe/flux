@@ -14,6 +14,7 @@ const drag = Drag.new({ size = panelSize, area = hostSize, position = Flux.model
 const Controllable = require("./Controllable")
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
+const Handles = require("./Handles")
 const Interact = require("./Interact")
 const Pointer = require("./Pointer")
 const Testing = require("./Testing")
@@ -112,7 +113,7 @@ export type Drag = {
 const SNAP = 24
 
 const gestures: { [Drag]: (from: Vector2, to: Vector2, release: boolean?) -> () } = setmetatable({}, { __mode = "k" }) :: any
-const activeDestroys: { [() -> ()]: true } = {}
+const dragTracker = Testing.tracker()
 
 const Drag = {}
 
@@ -154,18 +155,15 @@ function Drag.new(options: Options): Drag
 	const onDragStart = if options.onDragStart then Flux.bindContext(options.onDragStart) else nil
 	const onDragEnd = if options.onDragEnd then Flux.bindContext(options.onDragEnd) else nil
 	const isModel = Flux.modelNode(options.position) ~= nil
+	const controlProps = {
+		value = options.position,
+		defaultValue = options.defaultPosition,
+		onValueChange = onPositionChange,
+	}
 	const control = if isModel
-		then Controllable.value<<Vector2>>({
-			value = options.position,
-			defaultValue = options.defaultPosition,
-			onValueChange = onPositionChange,
-		}, Vector2.new(0, 0))
+		then Controllable.value<<Vector2>>(controlProps, Vector2.new(0, 0))
 		else Flux.withOwner(nil, function(): Controllable.Controllable<Vector2>
-			return Controllable.value<<Vector2>>({
-				value = options.position,
-				defaultValue = options.defaultPosition,
-				onValueChange = onPositionChange,
-			}, Vector2.new(0, 0))
+			return Controllable.value<<Vector2>>(controlProps, Vector2.new(0, 0))
 		end)
 	const position = control.value
 	const dragging = Flux.signal(false)
@@ -351,13 +349,8 @@ function Drag.new(options: Options): Drag
 			end
 		end)
 		table.insert(connections, began :: RBXScriptConnection)
-		const destroySig = (target :: any).Destroying
-		if destroySig ~= nil then
-			const onceFn = destroySig.Once
-			targetDestroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, detach)
-				else destroySig:Connect(detach)
-		end
+		const stopDestroy = Handles.onDestroying(target, detach)
+		targetDestroying = { Disconnect = stopDestroy } :: any
 		detaches[detach] = true
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(detach)
@@ -371,7 +364,7 @@ function Drag.new(options: Options): Drag
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		dragTracker.untrack(destroy)
 		for detach in table.clone(detaches) do
 			detach()
 		end
@@ -398,9 +391,7 @@ function Drag.new(options: Options): Drag
 			position:Destroy()
 		end
 	end
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	dragTracker.track(destroy)
 	if Flux.getOwner() then
 		Flux.cleanup(destroy)
 	end
@@ -455,21 +446,12 @@ function Drag.new(options: Options): Drag
 end
 
 const function reset()
-	for destroy in table.clone(activeDestroys) do
-		destroy()
-	end
-	table.clear(activeDestroys)
+	dragTracker.reset()
 end
 
 Testing.register("Drag", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in activeDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = dragTracker.count,
 	gesture = function(drag: Drag, from: Vector2, to: Vector2, release: boolean?)
 		gestures[drag](from, to, release)
 	end,

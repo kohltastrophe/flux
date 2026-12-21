@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Scaled UI geometry measurement and synchronous refresh coordinator. Reads `UIScale` multipliers, tracks absolute
 properties synchronously, and returns consistently caller-owned `measure` and `viewport` nodes.
@@ -8,6 +9,7 @@ properties synchronously, and returns consistently caller-owned `measure` and `v
 
 const Flux = require("./Flux")
 const Handles = require("./Handles")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 
 const warn: (string) -> () = (warn :: any) or print
@@ -185,7 +187,7 @@ const function createPropertySignal(object: Instance, property: string, caller: 
 	local propConn: RBXScriptConnection? = nil
 	local ancestryConn: RBXScriptConnection? = nil
 	local postLayoutConn: RBXScriptConnection? = nil
-	local destroyConn: any = nil
+	local destroyConn: (() -> ())? = nil
 
 	const function stop()
 		if stopped then
@@ -206,8 +208,9 @@ const function createPropertySignal(object: Instance, property: string, caller: 
 			postLayoutConn = nil
 		end
 		if destroyConn ~= nil then
-			destroyConn:Disconnect()
+			const stopDestroy = destroyConn
 			destroyConn = nil
+			stopDestroy()
 		end
 	end
 
@@ -269,13 +272,7 @@ const function createPropertySignal(object: Instance, property: string, caller: 
 		end
 	end
 
-	const destroySig = rawInst.Destroying
-	if destroySig ~= nil then
-		const onceFn = destroySig.Once
-		destroyConn = if type(onceFn) == "function"
-			then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
-			else destroySig:Connect(stop)
-	end
+	destroyConn = Handles.onDestroying(object, stop)
 
 	tracked[raw] = { object = object, property = property }
 	raw:onDestroy(stop)
@@ -307,73 +304,7 @@ const function watchScales(object: Instance, onScaleChange: () -> ()): () -> ()
 	if game == nil or object:IsA("LayerCollector") then
 		return function() end
 	end
-	const scaleConns: { RBXScriptConnection } = {}
-	local stopped = false
-	const function clearScaleConns()
-		for _, conn in scaleConns do
-			conn:Disconnect()
-		end
-		table.clear(scaleConns)
-	end
-	local rewatch: () -> ()
-	rewatch = function()
-		clearScaleConns()
-		if stopped then
-			return
-		end
-		local current: Instance? = object
-		while current ~= nil and not current:IsA("LayerCollector") do
-			const ancestor = current
-			table.insert(
-				scaleConns,
-				ancestor.ChildAdded:Connect(function(child: Instance)
-					if not stopped and child:IsA("UIScale") then
-						rewatch()
-						onScaleChange()
-					end
-				end)
-			)
-			table.insert(
-				scaleConns,
-				ancestor.ChildRemoved:Connect(function(child: Instance)
-					if not stopped and child:IsA("UIScale") then
-						rewatch()
-						onScaleChange()
-					end
-				end)
-			)
-			for _, child in ancestor:GetChildren() do
-				if child:IsA("UIScale") then
-					table.insert(scaleConns, child:GetPropertyChangedSignal("Scale"):Connect(onScaleChange))
-				end
-			end
-			current = ancestor.Parent
-		end
-	end
-	rewatch()
-	local ancestryConn: RBXScriptConnection? = nil
-	const ancestrySig = (object :: any).AncestryChanged
-	if ancestrySig ~= nil then
-		ancestryConn = (
-			ancestrySig:Connect(function()
-				if not stopped then
-					rewatch()
-					onScaleChange()
-				end
-			end) :: any
-		) :: RBXScriptConnection
-	end
-	return function()
-		if stopped then
-			return
-		end
-		stopped = true
-		if ancestryConn ~= nil then
-			ancestryConn:Disconnect()
-			ancestryConn = nil
-		end
-		clearScaleConns()
-	end
+	return Internal.watchScale(object, onScaleChange)
 end
 
 --[[

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Tracks Roblox's touch controls (`TouchGui` and Input Action System `InputBinding.UIButton` controls) and on-screen
 keyboard as screen-pixel rectangles so floating UI can avoid overlapping them.
@@ -12,6 +13,7 @@ const keyboard = TouchControls.keyboard() -- caller-owned node of Area?, while t
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const LayerHost = require("./LayerHost")
 const Testing = require("./Testing")
 const Visible = require("./Visible")
@@ -76,49 +78,34 @@ const function bump()
 	end)
 end
 
-const function clearDescendant(instance: Instance)
-	const list = descendantConns[instance]
+const function clearConnMap(map: { [Instance]: { RBXScriptConnection } }, key: Instance)
+	const list = map[key]
 	if list ~= nil then
-		descendantConns[instance] = nil
-		for _, conn in list do
-			conn:Disconnect()
-		end
+		map[key] = nil
+		Internal.disconnectList(list)
 	end
 end
 
+const function clearDescendant(instance: Instance)
+	clearConnMap(descendantConns, instance)
+end
+
 const function clearTouchGuiConns()
-	for _, conn in guiConns do
-		conn:Disconnect()
-	end
-	table.clear(guiConns)
+	Internal.disconnectList(guiConns)
 	for instance, list in descendantConns do
-		for _, conn in list do
-			conn:Disconnect()
-		end
+		Internal.disconnectList(list)
 		descendantConns[instance] = nil
 	end
 end
 
 const function clearBindingButton(binding: Instance)
-	const list = bindingButtonConns[binding]
-	if list ~= nil then
-		bindingButtonConns[binding] = nil
-		for _, conn in list do
-			conn:Disconnect()
-		end
-	end
+	clearConnMap(bindingButtonConns, binding)
 end
 
 const function clearBinding(binding: Instance)
 	trackedBindings[binding] = nil
 	clearBindingButton(binding)
-	const list = bindingConns[binding]
-	if list ~= nil then
-		bindingConns[binding] = nil
-		for _, conn in list do
-			conn:Disconnect()
-		end
-	end
+	clearConnMap(bindingConns, binding)
 end
 
 const function clearAllBindings()
@@ -129,9 +116,7 @@ const function clearAllBindings()
 end
 
 const function readBindingUIButton(binding: Instance): GuiButton?
-	const ok, button = pcall(function(): any
-		return (binding :: any).UIButton
-	end)
+	const ok, button = Internal.readProp(binding, "UIButton")
 	if ok and button ~= nil and Flux.Compat.typeof(button) == "Instance" and (button :: Instance):IsA("GuiButton") then
 		return button :: GuiButton
 	end
@@ -191,29 +176,17 @@ followBinding = function(instance: Instance)
 	end
 	trackedBindings[instance] = true
 	const list: { RBXScriptConnection } = {}
-	const okSig, uiButtonSig = pcall(instance.GetPropertyChangedSignal, instance, "UIButton")
-	if okSig and uiButtonSig ~= nil then
-		table.insert(
-			list,
-			uiButtonSig:Connect(function()
-				watchBindingButton(instance)
-				bump()
-			end)
-		)
-	end
+	Internal.tryConnectProp(instance, "UIButton", function()
+		watchBindingButton(instance)
+		bump()
+	end, list)
 	const parent = instance.Parent
 	if parent ~= nil and parent:IsA("InputAction") then
-		const okAct, actSig = pcall(parent.GetPropertyChangedSignal, parent, "Enabled")
-		if okAct and actSig ~= nil then
-			table.insert(list, actSig:Connect(bump))
-		end
+		Internal.tryConnectProp(parent, "Enabled", bump, list)
 	end
 	const context = instance:FindFirstAncestorOfClass("InputContext")
 	if context ~= nil then
-		const okCtx, ctxSig = pcall(context.GetPropertyChangedSignal, context, "Enabled")
-		if okCtx and ctxSig ~= nil then
-			table.insert(list, ctxSig:Connect(bump))
-		end
+		Internal.tryConnectProp(context, "Enabled", bump, list)
 	end
 	table.insert(
 		list,
@@ -460,6 +433,13 @@ const function readRealAreas(on: boolean): { Area }
 	return out
 end
 
+const function areaFromExtent(corner: Vector2, extent: Vector2): Area?
+	if extent.X <= 0 or extent.Y <= 0 then
+		return nil
+	end
+	return { left = corner.X, top = corner.Y, right = corner.X + extent.X, bottom = corner.Y + extent.Y }
+end
+
 const function readRealKeyboard(): Area?
 	if game == nil then
 		return nil
@@ -468,11 +448,7 @@ const function readRealKeyboard(): Area?
 	if not uis.OnScreenKeyboardVisible then
 		return nil
 	end
-	const corner, extent = uis.OnScreenKeyboardPosition, uis.OnScreenKeyboardSize
-	if extent.X <= 0 or extent.Y <= 0 then
-		return nil
-	end
-	return { left = corner.X, top = corner.Y, right = corner.X + extent.X, bottom = corner.Y + extent.Y }
+	return areaFromExtent(uis.OnScreenKeyboardPosition, uis.OnScreenKeyboardSize)
 end
 
 --[[
@@ -591,11 +567,7 @@ function TouchControls.keyboard(): Flux.Node<Area?>
 		if own == nil or not own.shown:get() then
 			return nil
 		end
-		const corner, extent = own.at:get(), own.size:get()
-		if extent.X <= 0 or extent.Y <= 0 then
-			return nil
-		end
-		return { left = corner.X, top = corner.Y, right = corner.X + extent.X, bottom = corner.Y + extent.Y }
+		return areaFromExtent(own.at:get(), own.size:get())
 	end, sameArea)
 end
 
@@ -614,10 +586,7 @@ Testing.register("TouchControls", {
 	reset = function()
 		clearTouchGuiConns()
 		clearAllBindings()
-		for _, conn in playerGuiConns do
-			conn:Disconnect()
-		end
-		table.clear(playerGuiConns)
+		Internal.disconnectList(playerGuiConns)
 		if waitConn ~= nil then
 			waitConn:Disconnect()
 			waitConn = nil
