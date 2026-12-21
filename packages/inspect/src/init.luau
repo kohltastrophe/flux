@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Roblox Instance reflection, explorer/property adapters, Studio property semantics, and value codecs for Flux.
 Zero UI dependencies so server tools and non-UI plugins can depend on it directly.
@@ -74,7 +75,7 @@ Incremental child/node delta payload emitted by `watchDelta`.
 ]]
 export type TreeDelta = ExplorerTypes.TreeDelta
 --[[
-Optional parameters accepted by `searchPaged`.
+Optional parameters accepted by `search` and `searchAsync`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxInspect#searchoptions)
 ]]

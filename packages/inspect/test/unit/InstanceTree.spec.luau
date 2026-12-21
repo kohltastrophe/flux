@@ -3438,7 +3438,7 @@ test("instance tree · watchDelta emits targeted changes and ignores grandchild 
 	env:destroy()
 end)
 
-test("instance tree · searchPaged enforces limit + capped flag and setSearchPaused defers live bumps", function()
+test("instance tree · search enforces limit + capped flag and setSearchPaused defers live bumps", function()
 	const seam = Helpers.Testing.seam("InstanceTree")
 	const env = Helpers.sert.env.new()
 	const root = env.Instance.new("Folder")
@@ -3452,14 +3452,17 @@ test("instance tree · searchPaged enforces limit + capped flag and setSearchPau
 		root = root,
 		interval = 0.05,
 	})
-	const pagedFn: any = tree.searchPaged
-	const cappedHits, wasCapped = pagedFn("Crate", { limit = 10, yieldSlices = false, live = false })
-	expect.eq(#cappedHits, 10, "searchPaged respects requested limit")
-	expect.eq(wasCapped, true, "searchPaged reports capped = true when extra matches exist")
+	const cappedHits, wasCapped = tree.search("Crate", { limit = 10, live = false })
+	expect.eq(#cappedHits, 10, "search respects requested limit")
+	expect.eq(wasCapped, true, "search reports capped = true when extra matches exist")
 
-	const allHits, allCapped = pagedFn("Crate", { limit = 50, yieldSlices = false, live = false })
-	expect.eq(#allHits, 25, "searchPaged returns all matches when under limit")
-	expect.eq(allCapped, false, "searchPaged reports capped = false when not truncated")
+	const allHits, allCapped = tree.search("Crate", { limit = 50, live = false })
+	expect.eq(#allHits, 25, "search returns all matches when under limit")
+	expect.eq(allCapped, false, "search reports capped = false when not truncated")
+
+	const asyncHits, asyncCapped = tree.searchAsync("Crate", { limit = 10, live = false })
+	expect.eq(#asyncHits, 10, "searchAsync respects requested limit")
+	expect.eq(asyncCapped, true, "searchAsync reports capped = true when extra matches exist")
 
 	-- setSearchPaused defers live collection bumps until unpaused.
 	local fakeCol: any = nil
@@ -3473,9 +3476,9 @@ test("instance tree · searchPaged enforces limit + capped flag and setSearchPau
 	end)
 	tree.setSearchPaused(true)
 	const v0 = tree.searchVersion:peek()
-	const liveHits, _ = pagedFn("Part", { limit = 50, yieldSlices = false, live = true })
-	expect.eq(#liveHits, 25, "searchPaged still returns matches while paused")
-	expect.eq(seam.hasSearchCollection(tree), false, "searchPaged skips live collection when paused")
+	const liveHits, _ = tree.search("Part", { limit = 50, live = true })
+	expect.eq(#liveHits, 25, "search still returns matches while paused")
+	expect.eq(seam.hasSearchCollection(tree), false, "search skips live collection when paused")
 	tree.setSearchPaused(false)
 	expect.eq(tree.searchVersion:peek(), v0, "no deferred bump when nothing mutated")
 	seam.setCollectionFactory(nil)

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Bare-Luau compatibility smoke suite for FluxInspect (runs directly under `luau` without sert mocks).
 
 assert(

@@ -15,6 +15,7 @@ const properties = InstanceProperties.adapter({
 
 const ExplorerTypes = require("./ExplorerTypes")
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 const ValueTypes = require("./ValueTypes")
 
@@ -258,7 +259,6 @@ InstanceProperties.PARENT = "Parent cannot be modified from properties"
 
 const READ_ONLY = "Property is read-only"
 const NEEDS_MORE = "Insufficient security capability to write property"
-const EDITING_DISABLED = "Editing is disabled"
 const WRITE_GUARD_FAILED = "Write guard failed"
 const NIL_SENTINEL: any = newproxy(false)
 
@@ -399,8 +399,83 @@ local prevCaps: any = nil
 local prevCapsKey: string? = nil
 const EMPTY_PROPERTIES: { PropertyInfo } = table.freeze({}) :: { PropertyInfo }
 
-const function readProp(instance: Instance, prop: string): any
-	return (instance :: any)[prop]
+const readProp = Internal.readProp
+const safeDestroy = Internal.safeDestroy
+
+const function readClassName(instance: Instance): string?
+	const okClass, className = pcall(readProp, instance, "ClassName")
+	return if okClass and type(className) == "string" then className else nil
+end
+
+const function encodePoll(value: any): any
+	return if value == nil then NIL_SENTINEL else value
+end
+
+const function decodePoll(stored: any): any
+	return if stored == NIL_SENTINEL then nil else stored
+end
+
+const function currentSecurityCapabilities(): any
+	if (SecurityCapabilities :: any) ~= nil then
+		const okCaps, current = pcall((SecurityCapabilities :: any).fromCurrent)
+		return if okCaps then current else nil
+	elseif game == nil and mockSecurity ~= nil then
+		return if type(mockSecurity) == "function" then (mockSecurity :: () -> any)() else mockSecurity
+	end
+	return nil
+end
+
+const function getReflectionService(): any
+	if game ~= nil then
+		const okService, foundService = pcall(function(): any
+			return game:GetService("ReflectionService")
+		end)
+		return if okService then foundService else nil
+	end
+	return mockReflectionService
+end
+
+const function buildPropertyInfo(className: string, property: any, caps: any, hasClassRange: boolean): PropertyInfo?
+	const display = property.Display
+	const permits = property.Permits or {}
+	const name: string = property.Name
+	const firstByte = string.byte(name, 1)
+	if
+		display == nil
+		or permits.Read == nil
+		or (caps ~= nil and not contains(caps, permits.Read))
+		or (firstByte ~= nil and firstByte >= 97 and firstByte <= 122)
+		or string.find(name, " ", 1, true) ~= nil
+		or InstanceProperties.HIDDEN_CATEGORIES[display.Category] ~= nil
+	then
+		return nil
+	end
+	const valueType = InstanceProperties.valueType(property.Type, property.ContentType)
+	const range = (if hasClassRange then InstanceProperties.RANGES[`{className}.{name}`] else nil)
+		or InstanceProperties.RANGES[name]
+	if range ~= nil and valueType.kind == "number" then
+		valueType.min, valueType.max = range[1], range[2]
+	end
+	table.freeze(valueType)
+	local readOnly: string? = nil
+	if name == "Parent" then
+		readOnly = InstanceProperties.PARENT
+	elseif permits.Write == nil or not ValueTypes.editable(valueType) then
+		readOnly = READ_ONLY
+	elseif caps ~= nil and not contains(caps, permits.Write) then
+		readOnly = NEEDS_MORE
+	end
+	const deprecated = display.DeprecationMessage
+	const info: PropertyInfo = {
+		name = name,
+		category = if type(display.Category) == "string" and display.Category ~= "" then display.Category else nil,
+		type = valueType,
+		readOnly = readOnly,
+		deprecated = if type(deprecated) == "string"
+			then (if deprecated == "" then "Deprecated" else deprecated)
+			else nil,
+	}
+	return (table.freeze(info) :: any) :: PropertyInfo
 end
 
 const function readTags(instance: Instance): { string }
@@ -421,16 +496,6 @@ end
 
 const function isValueBaseInstance(instance: Instance): boolean
 	return instance:IsA("ValueBase")
-end
-
-const function destroyRaw(obj: any)
-	obj:Destroy()
-end
-
-const function safeDestroy(obj: any)
-	if obj ~= nil then
-		const _ok = pcall(destroyRaw, obj)
-	end
 end
 
 const function securityCacheKey(caps: any): string
@@ -482,15 +547,7 @@ When `sample` is provided, filters out properties that error when read on `sampl
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#reflect)
 ]]
 function InstanceProperties.reflect(className: string, security: unknown?, sample: Instance?): { PropertyInfo }
-	local currentCaps: any = nil
-	if security == nil or sample ~= nil then
-		if (SecurityCapabilities :: any) ~= nil then
-			const okCaps, current = pcall((SecurityCapabilities :: any).fromCurrent)
-			currentCaps = if okCaps then current else nil
-		elseif game == nil and mockSecurity ~= nil then
-			currentCaps = if type(mockSecurity) == "function" then (mockSecurity :: () -> any)() else mockSecurity
-		end
-	end
+	const currentCaps = if security == nil or sample ~= nil then currentSecurityCapabilities() else nil
 	const caps: any = if security ~= nil then security else currentCaps
 	const cacheKey = securityCacheKey(caps)
 	local readableKey = cacheKey
@@ -500,18 +557,12 @@ function InstanceProperties.reflect(className: string, security: unknown?, sampl
 			readableKey = `{currentKey}|{cacheKey}`
 		end
 	end
-	local sampleClass: string? = nil
-	if sample ~= nil then
-		const okSampleClass, sc = pcall(readProp, sample, "ClassName")
-		if okSampleClass and type(sc) == "string" then
-			sampleClass = sc
-		end
-		if sampleClass == className then
-			const byReadable = readableCache[readableKey]
-			const cachedReadable = if byReadable ~= nil then byReadable[className] else nil
-			if cachedReadable ~= nil then
-				return cachedReadable
-			end
+	const sampleClass = if sample ~= nil then readClassName(sample) else nil
+	if sample ~= nil and sampleClass == className then
+		const byReadable = readableCache[readableKey]
+		const cachedReadable = if byReadable ~= nil then byReadable[className] else nil
+		if cachedReadable ~= nil then
+			return cachedReadable
 		end
 	end
 
@@ -537,17 +588,7 @@ function InstanceProperties.reflect(className: string, security: unknown?, sampl
 		return finishSample(cached)
 	end
 
-	local reflectionService: any = nil
-	if game ~= nil then
-		const okService, foundService = pcall(function(): any
-			return game:GetService("ReflectionService")
-		end)
-		if okService then
-			reflectionService = foundService
-		end
-	elseif mockReflectionService ~= nil then
-		reflectionService = mockReflectionService
-	end
+	const reflectionService = getReflectionService()
 	if reflectionService == nil then
 		return EMPTY_PROPERTIES
 	end
@@ -564,46 +605,10 @@ function InstanceProperties.reflect(className: string, security: unknown?, sampl
 	const out: { PropertyInfo } = {}
 	const hasClassRange = RANGED_CLASSES[className] == true
 	for _, property in reflected do
-		const display = property.Display
-		const permits = property.Permits or {}
-		const name: string = property.Name
-		const firstByte = string.byte(name, 1)
-		if
-			display == nil
-			or permits.Read == nil
-			or (caps ~= nil and not contains(caps, permits.Read))
-			or (firstByte ~= nil and firstByte >= 97 and firstByte <= 122)
-			or string.find(name, " ", 1, true) ~= nil
-			or InstanceProperties.HIDDEN_CATEGORIES[display.Category] ~= nil
-		then
-			continue
+		const info = buildPropertyInfo(className, property, caps, hasClassRange)
+		if info ~= nil then
+			table.insert(out, info)
 		end
-		const valueType = InstanceProperties.valueType(property.Type, property.ContentType)
-		const range = (if hasClassRange then InstanceProperties.RANGES[`{className}.{name}`] else nil)
-			or InstanceProperties.RANGES[name]
-		if range ~= nil and valueType.kind == "number" then
-			valueType.min, valueType.max = range[1], range[2]
-		end
-		table.freeze(valueType)
-		local readOnly: string? = nil
-		if name == "Parent" then
-			readOnly = InstanceProperties.PARENT
-		elseif permits.Write == nil or not ValueTypes.editable(valueType) then
-			readOnly = READ_ONLY
-		elseif caps ~= nil and not contains(caps, permits.Write) then
-			readOnly = NEEDS_MORE
-		end
-		const deprecated = display.DeprecationMessage
-		const info: PropertyInfo = {
-			name = name,
-			category = if type(display.Category) == "string" and display.Category ~= "" then display.Category else nil,
-			type = valueType,
-			readOnly = readOnly,
-			deprecated = if type(deprecated) == "string"
-				then (if deprecated == "" then "Deprecated" else deprecated)
-				else nil,
-		}
-		table.insert(out, (table.freeze(info) :: any) :: PropertyInfo)
 	end
 	table.sort(out, byPropertyName)
 	const list = table.freeze(out)
@@ -692,14 +697,13 @@ function InstanceProperties.adapter(options: Options): Adapter
 	local scope: Flux.Scope
 	local adapter: Adapter
 	scope, adapter = Flux.scope(function(): Adapter
-		const rawInterval = options.interval
-		const interval = if type(rawInterval) == "number"
-				and math.isfinite(rawInterval)
-				and rawInterval > 0
-			then rawInterval
-			else 1
+		const interval = Internal.positiveFinite(options.interval, 1)
 		const security = options.security
 		local alive, active = true, true
+
+		const function resolveOne(id: string): Instance?
+			return if alive then options.instance(id) else nil
+		end
 
 		const function resolve(ids: { string }): ({ Instance }, { string })
 			if not alive then
@@ -743,15 +747,12 @@ function InstanceProperties.adapter(options: Options): Adapter
 		end
 
 		const function properties(id: string): { PropertyInfo }
-			if not alive then
-				return {}
-			end
-			const instance = options.instance(id)
+			const instance = resolveOne(id)
 			if instance == nil then
 				return {}
 			end
-			const okClass, className = pcall(readProp, instance, "ClassName")
-			if not okClass or type(className) ~= "string" then
+			const className = readClassName(instance)
+			if className == nil then
 				return {}
 			end
 			const list = InstanceProperties.reflect(className, security, instance)
@@ -789,10 +790,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 		end
 
 		const function get(id: string, name: string): ValueTypes.Value
-			if not alive then
-				return nil
-			end
-			const instance = options.instance(id)
+			const instance = resolveOne(id)
 			if instance == nil then
 				return nil
 			end
@@ -817,14 +815,6 @@ function InstanceProperties.adapter(options: Options): Adapter
 		local waitTail = 0
 		const pollSlot = Flux.Clock.slot()
 		const watchStops: { [() -> ()]: boolean } = {}
-
-		const function encodePoll(value: any): any
-			return if value == nil then NIL_SENTINEL else value
-		end
-
-		const function decodePoll(stored: any): any
-			return if stored == NIL_SENTINEL then nil else stored
-		end
 
 		local promoteNext: () -> ()
 		const function evictPoll(entry: PollEntry)
@@ -980,35 +970,36 @@ function InstanceProperties.adapter(options: Options): Adapter
 			const okValueBase, isValueBase = pcall(isValueBaseInstance, instance)
 			const valueObject = okValueBase and isValueBase == true
 			const connections: { RBXScriptConnection } = {}
-			const okChanged, changedConn = pcall(function(): RBXScriptConnection
+			const function connectSafe(fn: () -> RBXScriptConnection?)
+				const ok, conn = pcall(fn)
+				if ok and conn ~= nil then
+					if stopped then
+						conn:Disconnect()
+					else
+						table.insert(connections, conn)
+					end
+				end
+			end
+			connectSafe(function()
 				return instance.Changed:Connect(function(name: any)
 					notify(if valueObject or type(name) ~= "string" then "Value" else name)
 				end)
 			end)
-			if okChanged and changedConn ~= nil then
-				table.insert(connections, changedConn)
-			end
-			const okAttr, attrConn = pcall(function(): RBXScriptConnection
+			connectSafe(function()
 				return instance.AttributeChanged:Connect(function()
 					notify(ExplorerTypes.ATTRIBUTES)
 				end)
 			end)
-			if okAttr and attrConn ~= nil then
-				table.insert(connections, attrConn)
-			end
 			if valueObject then
 				for _, propName in { "Name", "Parent", "Archivable" } do
-					const okPropConn, propConn = pcall(function(): RBXScriptConnection
+					connectSafe(function()
 						return instance:GetPropertyChangedSignal(propName :: any):Connect(function()
 							notify(propName)
 						end)
 					end)
-					if okPropConn and propConn ~= nil then
-						table.insert(connections, propConn)
-					end
 				end
 			end
-			if #connections == 0 and not pcall(readProp, instance, "ClassName") then
+			if #connections == 0 and readClassName(instance) == nil then
 				return function() end
 			end
 
@@ -1041,10 +1032,8 @@ function InstanceProperties.adapter(options: Options): Adapter
 				if pollEntry ~= nil then
 					return
 				end
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				const list = if okClass and type(className) == "string"
-					then InstanceProperties.reflect(className, security, instance)
-					else {}
+				const className = readClassName(instance)
+				const list = if className ~= nil then InstanceProperties.reflect(className, security, instance) else {}
 				const pollNames: { string } = {}
 				const pollSet: { [string]: boolean } = {}
 				const last: { [string]: any } = {}
@@ -1106,7 +1095,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 			-- reparent before disconnecting a detached subtree.
 			const okAncestry, ancestry = pcall(readProp, instance, "AncestryChanged")
 			if not stopped and okAncestry and ancestry ~= nil then
-				const okAncestryConn, connection = pcall(function(): RBXScriptConnection
+				connectSafe(function()
 					return (ancestry :: any):Connect(function()
 						if stopped then
 							return
@@ -1125,26 +1114,14 @@ function InstanceProperties.adapter(options: Options): Adapter
 						end
 					end)
 				end)
-				if okAncestryConn and connection ~= nil then
-					if stopped then
-						connection:Disconnect()
-					else
-						table.insert(connections, connection)
-					end
-				end
 			end
-			const okDestroying, destroyingSignal = pcall(readProp, instance, "Destroying")
-			if not stopped and okDestroying and destroyingSignal ~= nil then
-				const okOnce, conn = pcall(function()
-					return if type((destroyingSignal :: any).Once) == "function"
-						then (destroyingSignal :: any):Once(stop)
-						else (destroyingSignal :: any):Connect(stop)
-				end)
-				if okOnce and conn ~= nil then
+			if not stopped then
+				const destroyingConn = Internal.connectDestroying(instance, stop)
+				if destroyingConn ~= nil then
 					if stopped then
-						conn:Disconnect()
+						destroyingConn:Disconnect()
 					else
-						table.insert(connections, conn)
+						table.insert(connections, destroyingConn)
 					end
 				end
 			end
@@ -1155,12 +1132,36 @@ function InstanceProperties.adapter(options: Options): Adapter
 		end
 
 		const function checkCanEdit(): string?
-			const canEdit = options.canEdit
-			if canEdit ~= nil then
-				const okCanEdit, allowed = pcall(Flux.raw, canEdit)
-				if not okCanEdit or not allowed then
-					return EDITING_DISABLED
+			return Internal.checkCanEdit(options.canEdit, function()
+				return true
+			end, ExplorerTypes.GONE)
+		end
+
+		const function checkLockedOne(instance: Instance): string?
+			const locked = options.locked
+			if locked == nil then
+				return nil
+			end
+			const ok, why = pcall(locked, instance)
+			if not ok then
+				return WRITE_GUARD_FAILED
+			elseif type(why) == "string" then
+				return why
+			end
+			return nil
+		end
+
+		const function checkWriteAccessOne(instance: Instance): string?
+			const initialDenied = checkCanEdit()
+			if initialDenied ~= nil then
+				return initialDenied
+			end
+			if options.locked ~= nil then
+				const lockedDenied = checkLockedOne(instance)
+				if lockedDenied ~= nil then
+					return lockedDenied
 				end
+				return checkCanEdit()
 			end
 			return nil
 		end
@@ -1170,66 +1171,71 @@ function InstanceProperties.adapter(options: Options): Adapter
 			if initialDenied ~= nil then
 				return initialDenied
 			end
-			const locked = options.locked
-			if locked ~= nil then
+			if options.locked ~= nil then
 				for _, instance in instances do
-					const ok, why = pcall(locked, instance)
-					if not ok then
-						return WRITE_GUARD_FAILED
-					elseif type(why) == "string" then
-						return why
+					const denied = checkLockedOne(instance)
+					if denied ~= nil then
+						return denied
 					end
 				end
-				const afterLockedDenied = checkCanEdit()
-				if afterLockedDenied ~= nil then
-					return afterLockedDenied
+				return checkCanEdit()
+			end
+			return nil
+		end
+
+		const function checkInstancePropertyWritable(
+			instance: Instance,
+			name: string,
+			byClass: { [string]: { info: PropertyInfo?, hasMetadata: boolean } }?
+		): string?
+			const className = readClassName(instance)
+			local info: PropertyInfo? = nil
+			local hasMetadata = false
+			if className ~= nil then
+				const cached = if byClass ~= nil then byClass[className] else nil
+				if cached == nil then
+					const list = InstanceProperties.reflect(className, security, instance)
+					hasMetadata = #list > 0
+					info = getPropertyMap(list)[name]
+					if byClass ~= nil then
+						byClass[className] = { info = info, hasMetadata = hasMetadata }
+					end
+				else
+					info = cached.info
+					hasMetadata = cached.hasMetadata
+				end
+			end
+			if info ~= nil and info.readOnly ~= nil then
+				return info.readOnly
+			elseif info == nil and hasMetadata then
+				return READ_ONLY
+			end
+			const rule = options.writable
+			if rule ~= nil then
+				local targetInfo: PropertyInfo
+				if info ~= nil then
+					targetInfo = info
+				else
+					const okVal, val = pcall(readProp, instance, name)
+					const fallbackType: ValueType = if okVal then ValueTypes.typeOf(val) else { kind = "unknown" }
+					targetInfo = { name = name, type = fallbackType } :: PropertyInfo
+				end
+				const ok, why = pcall(rule, instance, targetInfo)
+				if not ok then
+					return WRITE_GUARD_FAILED
+				elseif type(why) == "string" then
+					return why
 				end
 			end
 			return nil
 		end
 
 		const function checkPropertyWritable(instances: { Instance }, name: string): string?
-			const rule = options.writable
 			const byClass: { [string]: { info: PropertyInfo?, hasMetadata: boolean } } = {}
 			for _, instance in instances do
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				local info: PropertyInfo? = nil
-				local hasMetadata = false
-				if okClass and type(className) == "string" then
-					const cached = byClass[className]
-					if cached == nil then
-						const list = InstanceProperties.reflect(className, security, instance)
-						hasMetadata = #list > 0
-						info = getPropertyMap(list)[name]
-						byClass[className] = { info = info, hasMetadata = hasMetadata }
-					else
-						info = cached.info
-						hasMetadata = cached.hasMetadata
-					end
-				end
-				if info ~= nil and info.readOnly ~= nil then
-					return info.readOnly
-				elseif info == nil and hasMetadata then
-					return READ_ONLY
-				end
-				if rule ~= nil then
-					local targetInfo: PropertyInfo
-					if info ~= nil then
-						targetInfo = info
-					else
-						const okVal, val = pcall(readProp, instance, name)
-						const fallbackType: ValueType = if okVal then ValueTypes.typeOf(val) else { kind = "unknown" }
-						targetInfo = {
-							name = name,
-							type = fallbackType,
-						} :: PropertyInfo
-					end
-					const ok, why = pcall(rule, instance, targetInfo)
-					if not ok then
-						return WRITE_GUARD_FAILED
-					elseif type(why) == "string" then
-						return why
-					end
+				const denied = checkInstancePropertyWritable(instance, name, byClass)
+				if denied ~= nil then
+					return denied
 				end
 			end
 			return nil
@@ -1237,7 +1243,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 
 		-- Immediate change listeners can withdraw a target between writes, even during a rename.
 		const function checkTarget(instance: Instance, id: string)
-			const current = if alive then options.instance(id) else nil
+			const current = resolveOne(id)
 			if not alive or current ~= instance then
 				error(ExplorerTypes.GONE, 0)
 			end
@@ -1248,12 +1254,11 @@ function InstanceProperties.adapter(options: Options): Adapter
 			if options.canEdit == nil and options.locked == nil and (property == nil or options.writable == nil) then
 				return
 			end
-			const target = { instance }
-			local denied = checkWriteAccess(target)
+			local denied = checkWriteAccessOne(instance)
 			if denied == nil and property ~= nil and options.writable ~= nil then
-				denied = checkPropertyWritable(target, property)
+				denied = checkInstancePropertyWritable(instance, property, nil)
 				if denied == nil and (options.canEdit ~= nil or options.locked ~= nil) then
-					denied = checkWriteAccess(target)
+					denied = checkWriteAccessOne(instance)
 				end
 			end
 			if denied ~= nil then
@@ -1289,32 +1294,40 @@ function InstanceProperties.adapter(options: Options): Adapter
 			return false, `{failed} of {#instances} writes failed: {why}`
 		end
 
-		const function setProp(ids: { string }, name: string, value: ValueTypes.Value): (boolean, string?)
+		const function prepareWrite(ids: { string }, hasCustom: boolean): ({ Instance }?, { string }?, string?)
 			if not alive then
-				return false, ExplorerTypes.GONE
+				return nil, nil, ExplorerTypes.GONE
 			end
-			const custom = options.set
-			if custom == nil then
+			if not hasCustom then
 				const initialDenied = checkCanEdit()
 				if initialDenied ~= nil then
-					return false, initialDenied
+					return nil, nil, initialDenied
 				end
 				if not alive then
-					return false, ExplorerTypes.GONE
+					return nil, nil, ExplorerTypes.GONE
 				end
 			end
 			const instances, matched = resolve(ids)
 			if #instances == 0 then
-				return false, ExplorerTypes.GONE
+				return nil, nil, ExplorerTypes.GONE
 			end
-			if custom ~= nil then
+			if not hasCustom then
+				const accessDenied = checkWriteAccess(instances)
+				if accessDenied ~= nil then
+					return nil, nil, accessDenied
+				end
+			end
+			return instances, matched, nil
+		end
+
+		const function setProp(ids: { string }, name: string, value: ValueTypes.Value): (boolean, string?)
+			const custom = options.set
+			const instances, matched, denied = prepareWrite(ids, custom ~= nil)
+			if denied ~= nil or instances == nil or matched == nil then
+				return false, denied
+			elseif custom ~= nil then
 				return custom(instances, name, value)
-			end
-			const accessDenied = checkWriteAccess(instances)
-			if accessDenied ~= nil then
-				return false, accessDenied
-			end
-			if string.lower(name) == "parent" then
+			elseif string.lower(name) == "parent" then
 				return false, InstanceProperties.PARENT
 			end
 			const propDenied = checkPropertyWritable(instances, name)
@@ -1357,28 +1370,11 @@ function InstanceProperties.adapter(options: Options): Adapter
 			apply: (Instance, string) -> (),
 			...: any
 		): (boolean, string?)
-			if not alive then
-				return false, ExplorerTypes.GONE
-			end
-			if custom == nil then
-				const initialDenied = checkCanEdit()
-				if initialDenied ~= nil then
-					return false, initialDenied
-				end
-				if not alive then
-					return false, ExplorerTypes.GONE
-				end
-			end
-			const instances, matched = resolve(ids)
-			if #instances == 0 then
-				return false, ExplorerTypes.GONE
-			end
-			if custom ~= nil then
+			const instances, matched, denied = prepareWrite(ids, custom ~= nil)
+			if denied ~= nil or instances == nil or matched == nil then
+				return false, denied
+			elseif custom ~= nil then
 				return custom(instances, ...)
-			end
-			const accessDenied = checkWriteAccess(instances)
-			if accessDenied ~= nil then
-				return false, accessDenied
 			end
 			return each(instances, matched, apply)
 		end
@@ -1389,15 +1385,12 @@ function InstanceProperties.adapter(options: Options): Adapter
 			watch = watch,
 			set = setProp,
 			default = function(id: string, name: string): (boolean, ValueTypes.Value)
-				if not alive then
-					return false, nil
-				end
-				const instance = options.instance(id)
+				const instance = resolveOne(id)
 				if instance == nil or string.lower(name) == "parent" or name == "Name" then
 					return false, nil
 				end
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				if not okClass or type(className) ~= "string" then
+				const className = readClassName(instance)
+				if className == nil then
 					return false, nil
 				end
 				const made = freshOf(className)
@@ -1414,10 +1407,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 				return nil
 			end,
 			attributes = function(id: string): { [string]: ValueTypes.Value }
-				if not alive then
-					return {}
-				end
-				const instance = options.instance(id)
+				const instance = resolveOne(id)
 				if instance == nil then
 					return {}
 				end
@@ -1430,28 +1420,10 @@ function InstanceProperties.adapter(options: Options): Adapter
 				end, name, value)
 			end,
 			renameAttribute = function(ids: { string }, from: string, to: string): (boolean, string?)
-				if not alive then
-					return false, ExplorerTypes.GONE
-				end
 				const custom = options.renameAttribute
-				if custom == nil then
-					const initialDenied = checkCanEdit()
-					if initialDenied ~= nil then
-						return false, initialDenied
-					end
-					if not alive then
-						return false, ExplorerTypes.GONE
-					end
-				end
-				const instances, matched = resolve(ids)
-				if #instances == 0 then
-					return false, ExplorerTypes.GONE
-				end
-				if custom == nil then
-					const accessDenied = checkWriteAccess(instances)
-					if accessDenied ~= nil then
-						return false, accessDenied
-					end
+				const instances, matched, denied = prepareWrite(ids, custom ~= nil)
+				if denied ~= nil or instances == nil or matched == nil then
+					return false, denied
 				end
 				const nameProblem = ExplorerTypes.validateAttributeName(to)
 				if nameProblem ~= nil then
@@ -1503,10 +1475,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 				end)
 			end,
 			tags = function(id: string): { string }
-				if not alive then
-					return {}
-				end
-				const instance = options.instance(id)
+				const instance = resolveOne(id)
 				if instance == nil then
 					return {}
 				end
@@ -1523,9 +1492,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 					instance:RemoveTag(tag)
 				end, tag)
 			end,
-			resolve = function(id: string): Instance?
-				return if alive then options.instance(id) else nil
-			end,
+			resolve = resolveOne,
 			describe = function(value: ValueTypes.Value): string
 				if Flux.Compat.typeof(value) ~= "Instance" then
 					return tostring(value)
@@ -1542,17 +1509,12 @@ function InstanceProperties.adapter(options: Options): Adapter
 				return if okName and type(fullName) == "string" then fullName else "?"
 			end,
 			label = function(id: string): (string, string?)
-				if not alive then
-					return id, nil
-				end
-				const instance = options.instance(id)
+				const instance = resolveOne(id)
 				if instance == nil then
 					return id, nil
 				end
 				const okName, name = pcall(readProp, instance, "Name")
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				return if okName and type(name) == "string" then name else id,
-					if okClass and type(className) == "string" then className else nil
+				return if okName and type(name) == "string" then name else id, readClassName(instance)
 			end,
 			canEdit = options.canEdit,
 			setActive = setActive,

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 	Generalized seam and reset registry for specs (`register`, `seam`, `has`, `reset`). Modules register their
 	internal caches or test seams here without creating upward requires, and test hooks tear everything down in reverse

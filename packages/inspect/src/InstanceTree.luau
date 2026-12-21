@@ -15,21 +15,10 @@ const tree = InstanceTree.adapter({
 [Open Documentation](https://flux.kohl.gg/guide/packages/inspect)
 ]]
 
-const lowerClassCache: { [string]: string } = {}
-
-const function lowerClassName(className: string): string
-	const cached = lowerClassCache[className]
-	if cached ~= nil then
-		return cached
-	end
-	const lowered = string.lower(className)
-	lowerClassCache[className] = lowered
-	return lowered
-end
-
 const ExplorerTypes = require("./ExplorerTypes")
 const Flux = require("./Flux")
 const InstanceProperties = require("./InstanceProperties")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 
 --- @ignore
@@ -93,6 +82,8 @@ export type Options = {
 	--[[
 	Whether the adapter starts active and attaches `root` listeners immediately (defaults to `true`).
 	When `false`, zero engine listeners are attached until `setActive(true)` is called.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#options)
 	]]
 	active: boolean?,
 	--[[
@@ -175,17 +166,17 @@ export type Adapter = {
 	]]
 	read children: (id: string) -> { ExplorerNode },
 	--[[
-	Searches the tree synchronously for nodes matching `query` (`nil` when `options.search == false`).
+	Searches the tree synchronously for nodes matching `query`, returning `(nodes, capped)` (`nil` when `options.search == false`).
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
-	read search: ((query: string) -> { ExplorerNode })?,
+	read search: ((query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean))?,
 	--[[
-	Searches the tree asynchronously for nodes matching `query`, yielding between scan slices (`nil` when `options.search == false`).
+	Searches the tree asynchronously for nodes matching `query`, yielding between scan slices and returning `(nodes, capped)` (`nil` when `options.search == false`).
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
-	read searchAsync: ((query: string) -> { ExplorerNode })?,
+	read searchAsync: ((query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean))?,
 	--[[
 	Monotonic version node bumped when live search matches change.
 
@@ -248,14 +239,14 @@ export type Adapter = {
 	read watch: (id: string, changed: () -> ()) -> () -> (),
 	--[[
 	Subscribes to incremental child and property deltas under `id`, returning an unsubscribe callback.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
 	read watchDelta: (id: string, onDelta: (delta: ExplorerTypes.TreeDelta) -> ()) -> () -> (),
 	--[[
-	Searches the tree with an optional match limit, slice yielding toggle, and live-collection toggle, returning `(nodes, capped)`.
-	]]
-	read searchPaged: ((query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean))?,
-	--[[
 	Pauses or resumes live search version bumps without tearing down the active query.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
 	read setSearchPaused: (paused: boolean) -> (),
 	--[[
@@ -358,9 +349,9 @@ local lowerCount = 0
 local collectionFactory: ((query: string, root: Instance) -> any)? = nil
 const activeAdapters: { [Adapter]: ActiveEntry } = setmetatable({} :: any, { __mode = "k" }) :: any
 
-const function readProp(target: any, prop: string): any
-	return target[prop]
-end
+const readProp = Internal.readProp
+const safeDestroy = Internal.safeDestroy
+const trim = Internal.trim
 
 const function getChildrenOf(instance: Instance): { Instance }
 	return instance:GetChildren()
@@ -390,16 +381,6 @@ end
 const function safeDisconnect(conn: any)
 	if conn ~= nil then
 		const _ok = pcall(disconnectRaw, conn)
-	end
-end
-
-const function destroyRaw(obj: any)
-	obj:Destroy()
-end
-
-const function safeDestroy(obj: any)
-	if obj ~= nil then
-		const _ok = pcall(destroyRaw, obj)
 	end
 end
 
@@ -449,22 +430,6 @@ const function isClass(text: string): boolean
 	return false
 end
 
-const function trim(text: string): string
-	const first = string.find(text, "%S")
-	if first == nil then
-		return ""
-	end
-	local last = #text
-	while last > first do
-		const b = string.byte(text, last)
-		if b ~= 32 and (b < 9 or b > 13) then
-			break
-		end
-		last -= 1
-	end
-	return if first == 1 and last == #text then text else string.sub(text, first, last)
-end
-
 const function isSelector(text: string): boolean
 	return string.find(text, "^[%.#>%[:]") ~= nil
 		or string.find(text, "[>%[%]]") ~= nil
@@ -497,6 +462,162 @@ const function getDescendants(container: Instance): { Instance }
 	return out
 end
 
+type DeltaState = {
+	full: boolean,
+	forceNotify: boolean,
+	count: number,
+	added: { [Instance]: true },
+	removed: { [Instance]: string | true },
+	updated: { [Instance]: true },
+}
+
+const function newDeltaState(): DeltaState
+	return {
+		full = false,
+		forceNotify = false,
+		count = 0,
+		added = {},
+		removed = {},
+		updated = {},
+	}
+end
+
+const function clearDeltaState(delta: DeltaState)
+	delta.full = false
+	delta.forceNotify = false
+	delta.count = 0
+	table.clear(delta.added)
+	table.clear(delta.removed)
+	table.clear(delta.updated)
+end
+
+const function bumpDeltaCount(delta: DeltaState)
+	delta.count += 1
+	if delta.count > DELTA_OVERFLOW then
+		delta.full = true
+	end
+end
+
+const function markDeltaAdded(delta: DeltaState, child: Instance)
+	if delta.full then
+		return
+	end
+	if delta.removed[child] then
+		delta.removed[child] = nil
+		delta.count = math.max(0, delta.count - 1)
+		return
+	end
+	if not delta.added[child] then
+		delta.added[child] = true
+		bumpDeltaCount(delta)
+	end
+end
+
+const function markDeltaRemoved(delta: DeltaState, child: Instance, knownId: string?)
+	if delta.full then
+		return
+	end
+	if delta.updated[child] then
+		delta.updated[child] = nil
+		delta.count = math.max(0, delta.count - 1)
+	end
+	if delta.added[child] then
+		delta.added[child] = nil
+		delta.count = math.max(0, delta.count - 1)
+		return
+	end
+	if delta.removed[child] == nil then
+		delta.removed[child] = if knownId ~= nil then knownId else true
+		bumpDeltaCount(delta)
+	end
+end
+
+const function markDeltaUpdated(delta: DeltaState, child: Instance, force: boolean?)
+	if force then
+		delta.forceNotify = true
+	end
+	if delta.full or delta.added[child] or delta.removed[child] then
+		return
+	end
+	if not delta.updated[child] then
+		delta.updated[child] = true
+		bumpDeltaCount(delta)
+	end
+end
+
+const function createThrottled(isRunning: () -> boolean, interval: number, fn: () -> ()): (() -> (), () -> (), () -> ())
+	local pending, last = false, -math.huge
+	local deferred: thread? = nil
+	const function run()
+		deferred = nil
+		pending = false
+		if isRunning() then
+			last = Flux.Clock.now()
+			fn()
+		end
+	end
+	const function cancel()
+		if deferred ~= nil and deferred ~= coroutine.running() then
+			const _ok = pcall(Flux.Clock.cancel, deferred)
+		end
+		deferred = nil
+		pending = false
+	end
+	const function flushNow()
+		cancel()
+		if isRunning() then
+			last = Flux.Clock.now()
+			fn()
+		end
+	end
+	return function()
+		if pending or not isRunning() then
+			return
+		end
+		pending = true
+		const wait = last + interval - Flux.Clock.now()
+		if wait > 0 then
+			deferred = Flux.Clock.delay(wait, run)
+		else
+			deferred = Flux.Clock.defer(run)
+		end
+	end,
+		cancel,
+		flushNow
+end
+
+const function buildPath(instance: Instance, root: Instance): string?
+	const chain: { string } = {}
+	local depth = 0
+	local ok, parent: Instance? = pcall(readProp, instance, "Parent")
+	if not ok then
+		return nil
+	end
+	while parent ~= nil and parent ~= root do
+		const okName, name = pcall(readProp, parent, "Name")
+		if not okName or type(name) ~= "string" then
+			return nil
+		end
+		depth += 1
+		chain[depth] = name
+		const okParent, nextParent: Instance? = pcall(readProp, parent, "Parent")
+		if not okParent then
+			return nil
+		end
+		parent = nextParent
+	end
+	if parent ~= root or depth == 0 then
+		return nil
+	end
+	local lo, hi = 1, depth
+	while lo < hi do
+		chain[lo], chain[hi] = chain[hi], chain[lo]
+		lo += 1
+		hi -= 1
+	end
+	return table.concat(chain, " › ")
+end
+
 --[[
 Creates a live `ExplorerAdapter` over `options.root`. Assigns stable ids while instances stay descendants of `root`,
 attaches property and `ChildAdded`/`ChildRemoved` listeners only on root children and actively watched branches,
@@ -512,18 +633,19 @@ function InstanceTree.adapter(options: Options): Adapter
 	scope, adapter = Flux.scope(function(): Adapter
 		const root = options.root
 		const include = options.include
-		const rawInterval = options.interval
-		const interval = if type(rawInterval) == "number"
-				and math.isfinite(rawInterval)
-				and rawInterval > 0
-			then rawInterval
-			else 0.2
+		const interval = Internal.positiveFinite(options.interval, 0.2)
 		const watched = options.watch or { "Name" }
 		local alive, active = true, options.active ~= false
 		local searchGen = 0
 		local searchPaused = false
 		local searchDirtyWhilePaused = false
 		const watchStops: { [() -> ()]: boolean } = {}
+		const function isRunning(): boolean
+			return alive and active
+		end
+		const function throttled(fn: () -> ()): (() -> (), () -> (), () -> ())
+			return createThrottled(isRunning, interval, fn)
+		end
 
 		const ids: { [Instance]: string } = {}
 		const instances: { [string]: Instance } = {}
@@ -542,151 +664,26 @@ function InstanceTree.adapter(options: Options): Adapter
 			return ok and yes == true
 		end
 
-		const function throttled(fn: () -> ()): (() -> (), () -> (), () -> ())
-			local pending, last = false, -math.huge
-			local deferred: thread? = nil
-			const function run()
-				deferred = nil
-				pending = false
-				if alive and active then
-					last = Flux.Clock.now()
-					fn()
-				end
-			end
-			const function cancel()
-				if deferred ~= nil and deferred ~= coroutine.running() then
-					const _ok = pcall(Flux.Clock.cancel, deferred)
-				end
-				deferred = nil
-				pending = false
-			end
-			const function flushNow()
-				cancel()
-				if alive and active then
-					last = Flux.Clock.now()
-					fn()
-				end
-			end
-			return function()
-				if pending or not alive or not active then
-					return
-				end
-				pending = true
-				const wait = last + interval - Flux.Clock.now()
-				if wait > 0 then
-					deferred = Flux.Clock.delay(wait, run)
-				else
-					deferred = Flux.Clock.defer(run)
-				end
-			end,
-				cancel,
-				flushNow
-		end
-
-		type DeltaState = {
-			full: boolean,
-			forceNotify: boolean,
-			count: number,
-			added: { [Instance]: true },
-			removed: { [Instance]: string | true },
-			updated: { [Instance]: true },
+		type ParentChannel = {
+			instance: Instance,
+			delta: DeltaState,
+			schedule: () -> (),
+			cancel: () -> (),
+			flush: () -> (),
+			watchers: { [() -> ()]: () -> () },
+			deltas: { [(delta: ExplorerTypes.TreeDelta) -> ()]: () -> () },
+			children: { [Instance]: true },
+			addedConn: RBXScriptConnection?,
+			removedConn: RBXScriptConnection?,
 		}
-		type WatchRecord = {
-			attach: () -> (),
-			detach: () -> (),
-		}
-
-		const function newDeltaState(): DeltaState
-			return {
-				full = false,
-				forceNotify = false,
-				count = 0,
-				added = {},
-				removed = {},
-				updated = {},
-			}
-		end
-
-		const function clearDeltaState(delta: DeltaState)
-			delta.full = false
-			delta.forceNotify = false
-			delta.count = 0
-			table.clear(delta.added)
-			table.clear(delta.removed)
-			table.clear(delta.updated)
-		end
-
-		const function markDeltaAdded(delta: DeltaState, child: Instance)
-			if delta.full then
-				return
-			end
-			if delta.removed[child] then
-				delta.removed[child] = nil
-				delta.count = math.max(0, delta.count - 1)
-				return
-			end
-			if not delta.added[child] then
-				delta.added[child] = true
-				delta.count += 1
-				if delta.count > DELTA_OVERFLOW then
-					delta.full = true
-				end
-			end
-		end
-
-		const function markDeltaRemoved(delta: DeltaState, child: Instance)
-			if delta.full then
-				return
-			end
-			if delta.updated[child] then
-				delta.updated[child] = nil
-				delta.count = math.max(0, delta.count - 1)
-			end
-			if delta.added[child] then
-				delta.added[child] = nil
-				delta.count = math.max(0, delta.count - 1)
-				return
-			end
-			if delta.removed[child] == nil then
-				const knownId = ids[child]
-				delta.removed[child] = if knownId ~= nil then knownId else true
-				delta.count += 1
-				if delta.count > DELTA_OVERFLOW then
-					delta.full = true
-				end
-			end
-		end
-
-		const function markDeltaUpdated(delta: DeltaState, child: Instance, force: boolean?)
-			if force then
-				delta.forceNotify = true
-			end
-			if delta.full or delta.added[child] or delta.removed[child] then
-				return
-			end
-			if not delta.updated[child] then
-				delta.updated[child] = true
-				delta.count += 1
-				if delta.count > DELTA_OVERFLOW then
-					delta.full = true
-				end
-			end
-		end
 
 		const roots = Flux.signal({} :: { ExplorerNode })
 		const rootDelta = newDeltaState()
 		const currentRootNodes: { [Instance]: ExplorerNode } = {}
 		local rootsInitialized = false
-		const watchers: { [string]: { [() -> ()]: () -> () } } = {}
-		const deltaWatchers: { [string]: { [(delta: ExplorerTypes.TreeDelta) -> ()]: () -> () } } = {}
-		const parentDeltas: { [string]: DeltaState } = {}
-		const parentFlushes: { [string]: () -> () } = {}
-		const parentSchedules: { [string]: () -> () } = {}
-		const parentCancels: { [string]: () -> () } = {}
-		const watchedChildren: { [string]: { [Instance]: true } } = {}
+		const channels: { [string]: ParentChannel } = {}
 		const watchFlushes: { [() -> ()]: () -> () } = {}
 		const watchCancels: { [() -> ()]: () -> () } = {}
-		const watchRecords: { [WatchRecord]: boolean } = {}
 		const rootWatchers: { [() -> ()]: number } = {}
 		const rootDeltaWatchers: { [(delta: ExplorerTypes.TreeDelta) -> ()]: number } = {}
 
@@ -833,13 +830,6 @@ function InstanceTree.adapter(options: Options): Adapter
 			flushRoots()
 		end
 
-		const function scheduleParentDelta(parentId: string)
-			const schedule = parentSchedules[parentId]
-			if schedule ~= nil then
-				schedule()
-			end
-		end
-
 		const function changedAbove(instance: Instance, force: boolean?)
 			if instance == root then
 				queueFullRoots()
@@ -855,17 +845,10 @@ function InstanceTree.adapter(options: Options): Adapter
 				return
 			end
 			const id = ids[parent]
-			if id == nil then
-				return
-			end
-			const delta = parentDeltas[id]
-			if delta ~= nil then
-				markDeltaUpdated(delta, instance, force)
-				scheduleParentDelta(id)
-			elseif watchers[id] ~= nil then
-				for fire in watchers[id] do
-					fire()
-				end
+			const channel = if id ~= nil then channels[id] else nil
+			if channel ~= nil then
+				markDeltaUpdated(channel.delta, instance, force)
+				channel.schedule()
 			end
 		end
 
@@ -890,46 +873,39 @@ function InstanceTree.adapter(options: Options): Adapter
 			if id ~= nil then
 				ids[instance] = nil
 				instances[id] = nil
-				const set = watchers[id]
-				if set ~= nil then
-					for _, stop in table.clone(set) do
+				const channel = channels[id]
+				if channel ~= nil then
+					channels[id] = nil
+					safeDisconnect(channel.addedConn)
+					channel.addedConn = nil
+					safeDisconnect(channel.removedConn)
+					channel.removedConn = nil
+					channel.cancel()
+					for _, stop in table.clone(channel.watchers) do
 						stop()
 					end
-					if watchers[id] == set then
-						watchers[id] = nil
-					end
-				end
-				const dset = deltaWatchers[id]
-				if dset ~= nil then
-					for _, stop in table.clone(dset) do
+					for _, stop in table.clone(channel.deltas) do
 						stop()
 					end
-					if deltaWatchers[id] == dset then
-						deltaWatchers[id] = nil
-					end
 				end
-				parentDeltas[id] = nil
-				parentFlushes[id] = nil
-				parentSchedules[id] = nil
-				const cancelParent = parentCancels[id]
-				if cancelParent ~= nil then
-					parentCancels[id] = nil
-					cancelParent()
-				end
-				watchedChildren[id] = nil
 			end
 			order[instance] = nil
 		end
 
-		const function isWatchedRow(instance: Instance): boolean
+		const function watchedParentId(instance: Instance): (string?, boolean)
 			const okParent, parent = pcall(readProp, instance, "Parent")
 			if not okParent or parent == nil then
-				return false
+				return nil, false
 			elseif parent == root then
-				return true
+				return nil, true
 			end
 			const parentId = ids[parent]
-			return parentId ~= nil and (watchers[parentId] ~= nil or deltaWatchers[parentId] ~= nil)
+			return if parentId ~= nil and channels[parentId] ~= nil then parentId else nil, false
+		end
+
+		const function isWatchedRow(instance: Instance): boolean
+			const parentId, isRootChild = watchedParentId(instance)
+			return isRootChild or parentId ~= nil
 		end
 
 		const function isBranch(instance: Instance): boolean
@@ -953,17 +929,13 @@ function InstanceTree.adapter(options: Options): Adapter
 			if listening[instance] ~= nil or not alive or not active then
 				return
 			end
-			const okParent, parent = pcall(readProp, instance, "Parent")
-			if not okParent or parent == nil then
-				return
-			end
+			const parentId, isRootChild = watchedParentId(instance)
 			local parentTracked: { [Instance]: true }? = nil
-			if parent ~= root then
-				const parentId = ids[parent]
-				if parentId == nil or (watchers[parentId] == nil and deltaWatchers[parentId] == nil) then
+			if not isRootChild then
+				if parentId == nil then
 					return
 				end
-				parentTracked = watchedChildren[parentId]
+				parentTracked = channels[parentId].children
 			end
 			const connections: { RBXScriptConnection } = {}
 			const function onPropChanged()
@@ -1081,7 +1053,7 @@ function InstanceTree.adapter(options: Options): Adapter
 				const id = ids[instance]
 				if id == nil then
 					searchIds[instance] = nil
-				elseif not isWatchedRow(instance) and watchers[id] == nil and listening[instance] == nil then
+				elseif not isWatchedRow(instance) and channels[id] == nil and listening[instance] == nil then
 					forget(instance)
 				end
 			end
@@ -1302,16 +1274,8 @@ function InstanceTree.adapter(options: Options): Adapter
 
 		local properties: ExplorerTypes.PropertyAdapter? = nil
 		local ownedProperties: InstanceProperties.Adapter? = nil
-		if options.properties == true then
-			const created = InstanceProperties.adapter({ instance = lookup, canEdit = options.canEdit })
-			ownedProperties = created
-			properties = created
-		elseif type(options.properties) == "function" then
-			properties = (options.properties :: (instance: (id: string) -> Instance?) -> ExplorerTypes.PropertyAdapter)(
-				lookup
-			)
-		elseif type(options.properties) == "table" then
-			const propOptions = table.clone(options.properties :: any)
+		if options.properties == true or type(options.properties) == "table" then
+			const propOptions = if options.properties == true then {} else table.clone(options.properties :: any)
 			propOptions.instance = lookup
 			if propOptions.canEdit == nil then
 				propOptions.canEdit = options.canEdit
@@ -1319,6 +1283,10 @@ function InstanceTree.adapter(options: Options): Adapter
 			const created = InstanceProperties.adapter(propOptions)
 			ownedProperties = created
 			properties = created
+		elseif type(options.properties) == "function" then
+			properties = (options.properties :: (instance: (id: string) -> Instance?) -> ExplorerTypes.PropertyAdapter)(
+				lookup
+			)
 		end
 
 		const function runSearch(
@@ -1519,7 +1487,7 @@ function InstanceTree.adapter(options: Options): Adapter
 					const okClass, className = pcall(readProp, instance, "ClassName")
 					matched = okClass
 						and type(className) == "string"
-						and string.find(lowerClassName(className), wanted, 1, true) ~= nil
+						and string.find(lowerOf(className), wanted, 1, true) ~= nil
 				end
 				if matched then
 					if add(instance, true) then
@@ -1533,32 +1501,22 @@ function InstanceTree.adapter(options: Options): Adapter
 			return finishSearch(selectorOk)
 		end
 
-		const function search(query: string): { ExplorerNode }
-			const out = runSearch(query, false)
-			return out
+		const function search(query: string, searchOpts: ExplorerTypes.SearchOptions?): ({ ExplorerNode }, boolean)
+			const limit = if searchOpts ~= nil then searchOpts.limit else nil
+			const live = if searchOpts ~= nil then searchOpts.live else nil
+			return runSearch(query, false, limit, live)
 		end
 
-		const function searchAsync(query: string): { ExplorerNode }
+		const function searchAsync(query: string, searchOpts: ExplorerTypes.SearchOptions?): ({ ExplorerNode }, boolean)
 			if Flux.isTracking() then
 				error(
 					"[FluxInspect] InstanceTree.searchAsync: cannot yield inside a reactive computation (use adapter.search instead)",
 					2
 				)
 			end
-			const out = runSearch(query, true)
-			return out
-		end
-
-		const function searchPaged(query: string, searchOpts: ExplorerTypes.SearchOptions?): ({ ExplorerNode }, boolean)
-			const yieldSlices = if searchOpts ~= nil and searchOpts.yieldSlices ~= nil
-				then searchOpts.yieldSlices
-				else true
-			if yieldSlices and Flux.isTracking() then
-				error("[FluxInspect] InstanceTree.searchPaged: cannot yield inside a reactive computation", 2)
-			end
 			const limit = if searchOpts ~= nil then searchOpts.limit else nil
 			const live = if searchOpts ~= nil then searchOpts.live else nil
-			return runSearch(query, yieldSlices, limit, live)
+			return runSearch(query, true, limit, live)
 		end
 
 		const function resolveTarget(targetId: string): Instance?
@@ -1576,15 +1534,11 @@ function InstanceTree.adapter(options: Options): Adapter
 			if not alive then
 				return false, InstanceTree.GONE
 			end
-			const canEdit = options.canEdit
-			if canEdit ~= nil then
-				const ok, allowed = pcall(Flux.raw, canEdit)
-				if not ok or not allowed then
-					return false, "Editing is disabled"
-				end
-				if not alive then
-					return false, InstanceTree.GONE
-				end
+			const denied = Internal.checkCanEdit(options.canEdit, function()
+				return alive
+			end, InstanceTree.GONE)
+			if denied ~= nil then
+				return false, denied
 			end
 			const found = resolve(list)
 			if #found == 0 then
@@ -1602,24 +1556,19 @@ function InstanceTree.adapter(options: Options): Adapter
 				return
 			end
 			const _okRoots = pcall(flushRootsFull)
-			for id, flushParent in table.clone(parentFlushes) do
+			for _, channel in table.clone(channels) do
 				if not alive or not active then
 					return
 				end
-				if deltaWatchers[id] ~= nil then
-					const delta = parentDeltas[id]
-					if delta ~= nil then
-						delta.full = true
-					end
-					const _okParent = pcall(flushParent)
+				if next(channel.deltas) ~= nil then
+					channel.delta.full = true
+					const _okParent = pcall(channel.flush)
 				end
-			end
-			for _, set in table.clone(watchers) do
-				for fire in table.clone(set) do
+				for fire in table.clone(channel.watchers) do
 					if not alive or not active then
 						return
 					end
-					if set[fire] ~= nil then
+					if channel.watchers[fire] ~= nil then
 						const flushFire = watchFlushes[fire]
 						if flushFire ~= nil then
 							const _okWatch = pcall(flushFire)
@@ -1667,7 +1616,7 @@ function InstanceTree.adapter(options: Options): Adapter
 			end
 			table.insert(
 				rootConnections,
-				root.ChildAdded:Connect(function(child: Instance)
+				connectSignalProp(root, "ChildAdded", function(child: Instance)
 					if not alive or not active then
 						return
 					end
@@ -1680,7 +1629,7 @@ function InstanceTree.adapter(options: Options): Adapter
 			)
 			table.insert(
 				rootConnections,
-				root.ChildRemoved:Connect(function(child: Instance)
+				connectSignalProp(root, "ChildRemoved", function(child: Instance)
 					if not alive or not active then
 						return
 					end
@@ -1688,14 +1637,14 @@ function InstanceTree.adapter(options: Options): Adapter
 						unlistenInstance(child)
 					end
 					if currentRootNodes[child] ~= nil or ids[child] ~= nil then
-						markDeltaRemoved(rootDelta, child)
+						markDeltaRemoved(rootDelta, child, ids[child])
 						readRoots()
 					end
 				end)
 			)
 			table.insert(
 				rootConnections,
-				root.DescendantRemoving:Connect(function(descendant: Instance)
+				connectSignalProp(root, "DescendantRemoving", function(descendant: Instance)
 					if not alive or not active or (ids[descendant] == nil and listening[descendant] == nil) then
 						return
 					end
@@ -1708,53 +1657,127 @@ function InstanceTree.adapter(options: Options): Adapter
 			)
 		end
 
-		const function ensureParentChannel(id: string, instance: Instance): (DeltaState, () -> (), () -> ())
-			const existingDelta = parentDeltas[id]
-			if existingDelta ~= nil then
-				return existingDelta, parentSchedules[id], parentFlushes[id]
+		const function detachChannel(channel: ParentChannel)
+			safeDisconnect(channel.addedConn)
+			channel.addedConn = nil
+			safeDisconnect(channel.removedConn)
+			channel.removedConn = nil
+			channel.cancel()
+		end
+
+		const function attachChannel(channel: ParentChannel): boolean
+			if not alive or not active or channel.addedConn ~= nil then
+				return true
+			end
+			const instance, delta = channel.instance, channel.delta
+			const okAdded, added = pcall(connectSignalProp, instance, "ChildAdded", function(child: Instance)
+				if not alive or not active or channel.addedConn == nil then
+					return
+				end
+				if shows(child) then
+					channel.children[child] = true
+					listenInstance(child)
+					markDeltaAdded(delta, child)
+					channel.schedule()
+				end
+			end)
+			if not okAdded or added == nil then
+				return false
+			end
+			const okRemoved, removed = pcall(connectSignalProp, instance, "ChildRemoved", function(child: Instance)
+				if not alive or not active or channel.removedConn == nil then
+					return
+				end
+				const okParent, parent = pcall(readProp, child, "Parent")
+				if not okParent or parent ~= instance then
+					channel.children[child] = nil
+				end
+				if not isWatchedRow(child) then
+					unlistenInstance(child)
+				end
+				markDeltaRemoved(delta, child, ids[child])
+				channel.schedule()
+			end)
+			if not okRemoved or removed == nil or not alive then
+				safeDisconnect(added)
+				if okRemoved then
+					safeDisconnect(removed)
+				end
+				return false
+			end
+			channel.addedConn = added
+			channel.removedConn = removed
+			const okKids, children = pcall(getChildrenOf, instance)
+			for _, child in if okKids and type(children) == "table" then children else {} do
+				if shows(child) then
+					channel.children[child] = true
+					listenInstance(child)
+				end
+			end
+			return true
+		end
+
+		const function ensureParentChannel(id: string, instance: Instance): ParentChannel
+			const existing = channels[id]
+			if existing ~= nil then
+				return existing
 			end
 			const delta = newDeltaState()
-			parentDeltas[id] = delta
+			local channel: ParentChannel
 			const schedule, cancel, flush = throttled(function()
 				const payload = buildDeltaPayload(id, instance, delta, false)
 				if payload == nil then
 					return
 				end
-				const dset = deltaWatchers[id]
-				if dset ~= nil then
-					for cb in table.clone(dset) do
-						if alive and dset[cb] ~= nil then
-							const _ok = pcall(cb, payload)
-						end
+				for cb in table.clone(channel.deltas) do
+					if alive and channel.deltas[cb] ~= nil then
+						const _ok = pcall(cb, payload)
 					end
 				end
-				const wset = watchers[id]
-				if wset ~= nil then
-					for fire in table.clone(wset) do
-						if alive and wset[fire] ~= nil then
-							const _ok = pcall(fire)
-						end
+				for fire in table.clone(channel.watchers) do
+					if alive and channel.watchers[fire] ~= nil then
+						const _ok = pcall(fire)
 					end
 				end
 			end)
-			parentSchedules[id] = schedule
-			parentCancels[id] = cancel
-			parentFlushes[id] = flush
-			return delta, schedule, flush
+			const builtChannel: ParentChannel = {
+				instance = instance,
+				delta = delta,
+				schedule = schedule,
+				cancel = cancel,
+				flush = flush,
+				watchers = {},
+				deltas = {},
+				children = {},
+				addedConn = nil,
+				removedConn = nil,
+			}
+			channel = builtChannel
+			channels[id] = builtChannel
+			return builtChannel
 		end
 
-		const function releaseParentChannelIfEmpty(id: string)
-			if watchers[id] ~= nil or deltaWatchers[id] ~= nil then
+		const function releaseChannelIfEmpty(id: string, channel: ParentChannel)
+			if next(channel.watchers) ~= nil or next(channel.deltas) ~= nil then
 				return
 			end
-			parentDeltas[id] = nil
-			parentSchedules[id] = nil
-			parentFlushes[id] = nil
-			const cancel = parentCancels[id]
-			if cancel ~= nil then
-				parentCancels[id] = nil
-				cancel()
+			if channels[id] == channel then
+				channels[id] = nil
 			end
+			detachChannel(channel)
+			if alive and active then
+				for child in channel.children do
+					const parentId, isRootChild = watchedParentId(child)
+					if isRootChild then
+						continue
+					elseif parentId ~= nil then
+						channels[parentId].children[child] = true
+					else
+						unlistenInstance(child)
+					end
+				end
+			end
+			table.clear(channel.children)
 		end
 
 		const function watchBranch(
@@ -1763,7 +1786,7 @@ function InstanceTree.adapter(options: Options): Adapter
 			onLegacy: (() -> ())?,
 			onDelta: ((delta: ExplorerTypes.TreeDelta) -> ())?
 		): () -> ()
-			const delta, scheduleDelta = ensureParentChannel(id, instance)
+			const channel = ensureParentChannel(id, instance)
 			local fire: (() -> ())? = nil
 			local cancelFire: (() -> ())? = nil
 			local flushFire: (() -> ())? = nil
@@ -1771,123 +1794,6 @@ function InstanceTree.adapter(options: Options): Adapter
 				fire, cancelFire, flushFire = throttled(onLegacy)
 			end
 			local stopped = false
-			local addedConn: RBXScriptConnection? = nil
-			local removedConn: RBXScriptConnection? = nil
-
-			const function detach()
-				if addedConn ~= nil then
-					safeDisconnect(addedConn)
-					addedConn = nil
-				end
-				if removedConn ~= nil then
-					safeDisconnect(removedConn)
-					removedConn = nil
-				end
-				const cancelFn: any = cancelFire
-				if cancelFn ~= nil then
-					(cancelFn :: () -> ())()
-				end
-			end
-
-			const function attach(): boolean
-				if stopped or not alive or not active or addedConn ~= nil then
-					return true
-				end
-				const okAdded, added = pcall(function(): RBXScriptConnection
-					return instance.ChildAdded:Connect(function(child: Instance)
-						if stopped or not alive or not active then
-							return
-						end
-						if shows(child) then
-							const currentTracked = watchedChildren[id]
-							if currentTracked ~= nil then
-								currentTracked[child] = true
-							end
-							listenInstance(child)
-							markDeltaAdded(delta, child)
-							scheduleDelta()
-						end
-					end)
-				end)
-				if not okAdded or added == nil then
-					return false
-				end
-				const okRemoved, removed = pcall(function(): RBXScriptConnection
-					return instance.ChildRemoved:Connect(function(child: Instance)
-						if stopped or not alive or not active then
-							return
-						end
-						const okParent, parent = pcall(readProp, child, "Parent")
-						if not okParent or parent ~= instance then
-							const currentTracked = watchedChildren[id]
-							if currentTracked ~= nil then
-								currentTracked[child] = nil
-							end
-						end
-						if not isWatchedRow(child) then
-							unlistenInstance(child)
-						end
-						markDeltaRemoved(delta, child)
-						scheduleDelta()
-					end)
-				end)
-				if not okRemoved or removed == nil or not alive then
-					safeDisconnect(added)
-					if okRemoved then
-						safeDisconnect(removed)
-					end
-					return false
-				end
-				addedConn = added
-				removedConn = removed
-				const tracked = watchedChildren[id] or {}
-				watchedChildren[id] = tracked
-				const okKids, children = pcall(getChildrenOf, instance)
-				for _, child in if okKids and type(children) == "table" then children else {} do
-					if shows(child) then
-						tracked[child] = true
-						listenInstance(child)
-					end
-				end
-				return true
-			end
-
-			const wset = if fire ~= nil then (watchers[id] or {}) else nil
-			if wset ~= nil then
-				watchers[id] = wset
-			end
-			const dset = if onDelta ~= nil then (deltaWatchers[id] or {}) else nil
-			if dset ~= nil then
-				deltaWatchers[id] = dset
-			end
-			if watchedChildren[id] == nil then
-				watchedChildren[id] = {}
-			end
-
-			const record: WatchRecord = {
-				attach = function()
-					attach()
-				end,
-				detach = detach,
-			}
-
-			if active then
-				if not attach() then
-					stopped = true
-					detach()
-					if wset ~= nil and next(wset) == nil and watchers[id] == wset then
-						watchers[id] = nil
-					end
-					if dset ~= nil and next(dset) == nil and deltaWatchers[id] == dset then
-						deltaWatchers[id] = nil
-					end
-					if watchers[id] == nil and deltaWatchers[id] == nil then
-						watchedChildren[id] = nil
-						releaseParentChannelIfEmpty(id)
-					end
-					return function() end
-				end
-			end
 
 			const function stop()
 				if stopped then
@@ -1895,105 +1801,86 @@ function InstanceTree.adapter(options: Options): Adapter
 				end
 				stopped = true
 				watchStops[stop] = nil
-				watchRecords[record] = nil
-				detach()
-				if fire ~= nil and wset ~= nil then
+				if fire ~= nil then
 					watchFlushes[fire] = nil
 					watchCancels[fire] = nil
-					wset[fire] = nil :: any
-					if next(wset) == nil and watchers[id] == wset then
-						watchers[id] = nil
-					end
+					channel.watchers[fire] = nil :: any
 				end
-				if onDelta ~= nil and dset ~= nil then
-					dset[onDelta] = nil :: any
-					if next(dset) == nil and deltaWatchers[id] == dset then
-						deltaWatchers[id] = nil
-					end
+				const cancelFn: any = cancelFire
+				if cancelFn ~= nil then
+					(cancelFn :: () -> ())()
 				end
-				if watchers[id] == nil and deltaWatchers[id] == nil then
-					const trackedChildren = watchedChildren[id]
-					watchedChildren[id] = nil
-					if alive and active then
-						const function releaseChild(child: Instance)
-							const okParent, parent = pcall(readProp, child, "Parent")
-							if okParent and parent ~= nil then
-								if parent == root then
-									return
-								end
-								const parentId = ids[parent]
-								if
-									parentId ~= nil and (watchers[parentId] ~= nil or deltaWatchers[parentId] ~= nil)
-								then
-									const parentTracked = watchedChildren[parentId]
-									if parentTracked ~= nil then
-										parentTracked[child] = true
-									end
-									return
-								end
-							end
-							unlistenInstance(child)
-						end
-						if trackedChildren ~= nil then
-							for child in trackedChildren do
-								releaseChild(child)
-							end
-						end
-					end
-					if trackedChildren ~= nil then
-						table.clear(trackedChildren)
-					end
-					releaseParentChannelIfEmpty(id)
+				if onDelta ~= nil then
+					channel.deltas[onDelta] = nil :: any
 				end
+				releaseChannelIfEmpty(id, channel)
 			end
 
-			if fire ~= nil and flushFire ~= nil and cancelFire ~= nil and wset ~= nil then
+			if fire ~= nil and flushFire ~= nil and cancelFire ~= nil then
 				watchFlushes[fire] = flushFire
 				watchCancels[fire] = cancelFire
-				wset[fire] = stop
+				channel.watchers[fire] = stop
 			end
-			if onDelta ~= nil and dset ~= nil then
-				dset[onDelta] = stop
+			if onDelta ~= nil then
+				channel.deltas[onDelta] = stop
+			end
+			if active and not attachChannel(channel) then
+				stop()
+				return function() end
 			end
 			watchStops[stop] = true
-			watchRecords[record] = true
 			return stop
 		end
 
 		const function path(id: string): string?
 			const instance = lookup(id)
-			if instance == nil then
-				return nil
-			end
-			const chain: { string } = {}
-			local depth = 0
-			local ok, parent: Instance? = pcall(readProp, instance, "Parent")
-			if not ok then
-				return nil
-			end
-			while parent ~= nil and parent ~= root do
-				const okName, name = pcall(readProp, parent, "Name")
-				if not okName or type(name) ~= "string" then
-					return nil
+			return if instance ~= nil then buildPath(instance, root) else nil
+		end
+
+		const function watchRoot(registry: { [any]: number }, cb: any): () -> ()
+			registry[cb] = (registry[cb] or 0) + 1
+			local stopped = false
+			const function stopRoot()
+				if stopped then
+					return
 				end
-				depth += 1
-				chain[depth] = name
-				const okParent, nextParent: Instance? = pcall(readProp, parent, "Parent")
-				if not okParent then
-					return nil
+				stopped = true
+				watchStops[stopRoot] = nil
+				const remaining = (registry[cb] or 1) - 1
+				registry[cb] = if remaining <= 0 then nil else remaining
+			end
+			watchStops[stopRoot] = true
+			return stopRoot
+		end
+
+		const function watchEntry(
+			id: string,
+			onLegacy: (() -> ())?,
+			onDelta: ((delta: ExplorerTypes.TreeDelta) -> ())?
+		): () -> ()
+			if not alive then
+				return function() end
+			elseif id == InstanceTree.ROOT then
+				return if onDelta ~= nil
+					then watchRoot(rootDeltaWatchers, onDelta)
+					else watchRoot(rootWatchers, onLegacy)
+			end
+			const instance = lookup(id)
+			return if instance ~= nil then watchBranch(id, instance, onLegacy, onDelta) else function() end
+		end
+
+		const function targetRequest(
+			list: { string },
+			targetId: string,
+			op: (instances: { Instance }, target: Instance) -> (boolean, string?)
+		): (boolean, string?)
+			return request(list, function(found: { Instance }): (boolean, string?)
+				const target = resolveTarget(targetId)
+				if target == nil then
+					return false, InstanceTree.GONE
 				end
-				parent = nextParent
-			end
-			if parent ~= root or depth == 0 then
-				return nil
-			end
-			local lo, hi = 1, depth
-			while lo < hi do
-				chain[lo], chain[hi] = chain[hi], chain[lo]
-				lo += 1
-				hi -= 1
-			end
-			return table.concat(chain, " › ")
+				return op(found, target)
+			end)
 		end
 
 		local built: Adapter
@@ -2014,7 +1901,6 @@ function InstanceTree.adapter(options: Options): Adapter
 				stop()
 			end
 			table.clear(watchStops)
-			table.clear(watchRecords)
 			table.clear(rootWatchers)
 			table.clear(rootDeltaWatchers)
 			table.clear(currentRootNodes)
@@ -2025,13 +1911,7 @@ function InstanceTree.adapter(options: Options): Adapter
 			for instance in table.clone(listening) do
 				unlistenInstance(instance)
 			end
-			table.clear(watchers)
-			table.clear(deltaWatchers)
-			table.clear(parentDeltas)
-			table.clear(parentSchedules)
-			table.clear(parentFlushes)
-			table.clear(parentCancels)
-			table.clear(watchedChildren)
+			table.clear(channels)
 			table.clear(watchFlushes)
 			table.clear(watchCancels)
 			const release: any = if properties ~= nil then properties.Destroy else nil
@@ -2047,14 +1927,11 @@ function InstanceTree.adapter(options: Options): Adapter
 				if not alive then
 					return {}
 				end
-				const instance = if id == InstanceTree.ROOT then root else instances[id]
-				return if instance ~= nil and (instance == root or isDescendantOf(instance, root))
-					then rows(instance)
-					else {}
+				const instance = resolveTarget(id)
+				return if instance ~= nil then rows(instance) else {}
 			end,
 			search = if options.search ~= false then search else nil,
 			searchAsync = if options.search ~= false then searchAsync else nil,
-			searchPaged = if options.search ~= false then searchPaged else nil,
 			searchVersion = searchVersion,
 			setSearchPaused = function(paused: boolean)
 				if paused == searchPaused or not alive then
@@ -2099,62 +1976,10 @@ function InstanceTree.adapter(options: Options): Adapter
 				end
 				else nil,
 			watch = function(id: string, changed: () -> ()): () -> ()
-				if not alive then
-					return function() end
-				end
-				if id == InstanceTree.ROOT then
-					rootWatchers[changed] = (rootWatchers[changed] or 0) + 1
-					local stopped = false
-					const function stopRoot()
-						if stopped then
-							return
-						end
-						stopped = true
-						watchStops[stopRoot] = nil
-						const remaining = (rootWatchers[changed] or 1) - 1
-						if remaining <= 0 then
-							rootWatchers[changed] = nil
-						else
-							rootWatchers[changed] = remaining
-						end
-					end
-					watchStops[stopRoot] = true
-					return stopRoot
-				end
-				const instance = instances[id]
-				if instance == nil or not isDescendantOf(instance, root) then
-					return function() end
-				end
-				return watchBranch(id, instance, changed, nil)
+				return watchEntry(id, changed, nil)
 			end,
 			watchDelta = function(id: string, onDelta: (delta: ExplorerTypes.TreeDelta) -> ()): () -> ()
-				if not alive then
-					return function() end
-				end
-				if id == InstanceTree.ROOT then
-					rootDeltaWatchers[onDelta] = (rootDeltaWatchers[onDelta] or 0) + 1
-					local stopped = false
-					const function stopRoot()
-						if stopped then
-							return
-						end
-						stopped = true
-						watchStops[stopRoot] = nil
-						const remaining = (rootDeltaWatchers[onDelta] or 1) - 1
-						if remaining <= 0 then
-							rootDeltaWatchers[onDelta] = nil
-						else
-							rootDeltaWatchers[onDelta] = remaining
-						end
-					end
-					watchStops[stopRoot] = true
-					return stopRoot
-				end
-				const instance = instances[id]
-				if instance == nil or not isDescendantOf(instance, root) then
-					return function() end
-				end
-				return watchBranch(id, instance, nil, onDelta)
+				return watchEntry(id, nil, onDelta)
 			end,
 			rename = if rename ~= nil
 				then function(id: string, name: string): (boolean, string?)
@@ -2165,13 +1990,7 @@ function InstanceTree.adapter(options: Options): Adapter
 				else nil,
 			move = if move ~= nil
 				then function(list: { string }, parentId: string): (boolean, string?)
-					return request(list, function(found: { Instance }): (boolean, string?)
-						const parent = resolveTarget(parentId)
-						if parent == nil then
-							return false, InstanceTree.GONE
-						end
-						return move(found, parent)
-					end)
+					return targetRequest(list, parentId, move)
 				end
 				else nil,
 			delete = if delete ~= nil
@@ -2181,13 +2000,7 @@ function InstanceTree.adapter(options: Options): Adapter
 				else nil,
 			paste = if paste ~= nil
 				then function(list: { string }, targetId: string): (boolean, string?)
-					return request(list, function(found: { Instance }): (boolean, string?)
-						const target = resolveTarget(targetId)
-						if target == nil then
-							return false, InstanceTree.GONE
-						end
-						return paste(found, target)
-					end)
+					return targetRequest(list, targetId, paste)
 				end
 				else nil,
 			copy = if copyable ~= nil
@@ -2197,8 +2010,8 @@ function InstanceTree.adapter(options: Options): Adapter
 					end
 					const kept: { string } = {}
 					for _, id in list do
-						const instance = instances[id]
-						if instance == nil or not isDescendantOf(instance, root) then
+						const instance = lookup(id)
+						if instance == nil then
 							continue
 						end
 						const ok, yes = pcall(copyable, instance)
@@ -2240,8 +2053,8 @@ function InstanceTree.adapter(options: Options): Adapter
 				end
 				if value then
 					attachRootConnections()
-					for record in table.clone(watchRecords) do
-						record.attach()
+					for _, channel in table.clone(channels) do
+						attachChannel(channel)
 					end
 					searchVersion:update(function(n)
 						return n + 1
@@ -2250,16 +2063,13 @@ function InstanceTree.adapter(options: Options): Adapter
 				else
 					searchGen += 1
 					detachRootConnections()
-					for record in table.clone(watchRecords) do
-						record.detach()
+					for _, channel in table.clone(channels) do
+						detachChannel(channel)
 					end
 					for instance in table.clone(listening) do
 						unlistenInstance(instance)
 					end
 					cancelRoots()
-					for _, cancelParent in parentCancels do
-						cancelParent()
-					end
 					for _, cancelFire in watchCancels do
 						cancelFire()
 					end
@@ -2274,21 +2084,9 @@ function InstanceTree.adapter(options: Options): Adapter
 			end,
 		})
 
-		const function destroySelf()
+		destroyingConn = Internal.connectDestroying(root, function()
 			built:Destroy()
-		end
-
-		const okDestroying, destroyingSignal = pcall(readProp, root, "Destroying")
-		if okDestroying and destroyingSignal ~= nil then
-			const okOnce, conn = pcall(function()
-				return if type((destroyingSignal :: any).Once) == "function"
-					then (destroyingSignal :: any):Once(destroySelf)
-					else (destroyingSignal :: any):Connect(destroySelf)
-			end)
-			if okOnce and conn ~= nil then
-				destroyingConn = conn
-			end
-		end
+		end)
 
 		activeAdapters[built] = {
 			listenerCount = function(): number

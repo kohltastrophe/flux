@@ -9,6 +9,7 @@ property intersection (`merge`), and attribute name validation (`validateAttribu
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const ValueTypes = require("./ValueTypes")
 
 --[[
@@ -64,13 +65,14 @@ export type TreeDelta = {
 }
 
 --[[
-Optional parameters for `searchPaged`.
+Optional parameters for `search` and `searchAsync`.
 
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#searchoptions)
 ]]
 export type SearchOptions = {
+	-- Maximum number of matching nodes to return (capped at `InstanceTree.SEARCH_LIMIT`).
 	limit: number?,
-	yieldSlices: boolean?,
+	-- Whether live collection tracking attaches for selector/class queries (defaults to `true`).
 	live: boolean?,
 }
 
@@ -268,17 +270,17 @@ export type ExplorerAdapterBase = {
 	]]
 	read children: ((id: string) -> { ExplorerNode })?,
 	--[[
-	Searches the tree synchronously for nodes matching `query`.
+	Searches the tree synchronously for nodes matching `query`, returning `(nodes, capped)`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#exploreradapterbase)
 	]]
-	read search: ((query: string) -> { ExplorerNode })?,
+	read search: ((query: string, options: SearchOptions?) -> ({ ExplorerNode }, boolean))?,
 	--[[
-	Searches the tree asynchronously for nodes matching `query`, yielding between scan slices on large trees.
+	Searches the tree asynchronously for nodes matching `query`, yielding between scan slices on large trees and returning `(nodes, capped)`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#exploreradapterbase)
 	]]
-	read searchAsync: ((query: string) -> { ExplorerNode })?,
+	read searchAsync: ((query: string, options: SearchOptions?) -> ({ ExplorerNode }, boolean))?,
 	--[[
 	Monotonic version node bumped when live search matches change.
 
@@ -341,14 +343,14 @@ export type ExplorerAdapterBase = {
 	read watch: ((id: string, changed: () -> ()) -> () -> ())?,
 	--[[
 	Subscribes to incremental child and property deltas under `id`, returning an unsubscribe callback.
+
+	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#exploreradapterbase)
 	]]
 	read watchDelta: ((id: string, onDelta: (delta: TreeDelta) -> ()) -> () -> ())?,
 	--[[
-	Searches the tree with an optional match limit, slice yielding toggle, and live-collection toggle, returning `(nodes, capped)`.
-	]]
-	read searchPaged: ((query: string, options: SearchOptions?) -> ({ ExplorerNode }, boolean))?,
-	--[[
 	Pauses or resumes live search version bumps without tearing down the active query.
+
+	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#exploreradapterbase)
 	]]
 	read setSearchPaused: ((paused: boolean) -> ())?,
 	--[[
@@ -508,10 +510,11 @@ Callbacks that error are ignored safely without dropping items or throwing.
 function ExplorerTypes.arrange(list: { ExplorerNode }, options: ArrangeOptions?): { ExplorerNode }
 	const opts: ArrangeOptions = options or {}
 	const hide = if opts.showHidden == true then nil else opts.hidden
-	local out: { ExplorerNode } = {}
+	local out: { ExplorerNode }
 	if hide == nil then
 		out = table.clone(list)
 	else
+		out = {}
 		local n = 0
 		const okAll = pcall(function()
 			for i = 1, #list do
@@ -557,7 +560,7 @@ const function enumsMatch(a: ValueTypes.ValueType, b: ValueTypes.ValueType): boo
 	return a.enum == b.enum
 end
 
-const FLOAT32_MAX = 3.4028234663852886e38
+const FLOAT32_MAX = Internal.FLOAT32_MAX
 
 const function mergeNumericConstraints(
 	aType: ValueTypes.ValueType,
@@ -606,6 +609,10 @@ const function mergeNumericConstraints(
 	return true
 end
 
+const function mergeStrictBool(a: boolean?, b: boolean?): boolean?
+	return if a == false or b == false then false elseif a == true and b == true then true else nil
+end
+
 const function mergeCommonConstraints(
 	aType: ValueTypes.ValueType,
 	bType: ValueTypes.ValueType,
@@ -617,19 +624,13 @@ const function mergeCommonConstraints(
 	then
 		return false
 	end
-	const nextOptional: boolean? = if aType.optional == false or bType.optional == false
-		then false
-		elseif aType.optional == true and bType.optional == true then true
-		else nil
+	const nextOptional = mergeStrictBool(aType.optional, bType.optional)
 	const nextAsset = if aType.asset == bType.asset then aType.asset else nil
 	const nextMaxLength = if aType.maxLength ~= nil and bType.maxLength ~= nil
 		then math.min(aType.maxLength, bType.maxLength)
 		else aType.maxLength or bType.maxLength
 	const nextStep = if aType.step == bType.step then aType.step else nil
-	const nextMultiline: boolean? = if aType.multiline == false or bType.multiline == false
-		then false
-		elseif aType.multiline == true and bType.multiline == true then true
-		else nil
+	const nextMultiline = mergeStrictBool(aType.multiline, bType.multiline)
 	if
 		nextOptional ~= aType.optional
 		or nextAsset ~= aType.asset
@@ -647,6 +648,52 @@ const function mergeCommonConstraints(
 	return true
 end
 
+const function intersectProperty(info: PropertyInfo, others: { { [string]: PropertyInfo } }): PropertyInfo?
+	local merged = info
+	local clonedInfo = false
+	local clonedType = false
+	const function mutableInfo(): PropertyInfo
+		if not clonedInfo then
+			clonedInfo = true
+			merged = table.clone(merged)
+		end
+		return merged
+	end
+	const function mutableType(): ValueTypes.ValueType
+		const copy = mutableInfo()
+		if not clonedType then
+			clonedType = true
+			copy.type = table.clone(copy.type)
+		end
+		return copy.type
+	end
+	for _, byName in others do
+		const other = byName[info.name]
+		if
+			other == nil
+			or other.type.kind ~= merged.type.kind
+			or not enumsMatch(merged.type, other.type)
+			or (merged.type.kind == "Instance" and merged.type.className ~= other.type.className)
+		then
+			return nil
+		end
+		const aType, bType = merged.type, other.type
+		if aType.kind == "number" and not mergeNumericConstraints(aType, bType, mutableType) then
+			return nil
+		end
+		if not mergeCommonConstraints(merged.type, bType, mutableType) then
+			return nil
+		end
+		if merged.readOnly == nil and other.readOnly ~= nil then
+			mutableInfo().readOnly = other.readOnly
+		end
+		if merged.deprecated == nil and other.deprecated ~= nil then
+			mutableInfo().deprecated = other.deprecated
+		end
+	end
+	return merged
+end
+
 --[[
 Intersects property metadata across multiple selected items, keeping properties shared with compatible type
 (`kind`, `enum`, `className`, and overlapping numeric bounds), propagating `readOnly` and `deprecated`, and
@@ -655,6 +702,9 @@ cloning before mutating nested tables.
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#merge)
 ]]
 function ExplorerTypes.merge(lists: { { PropertyInfo } }): { PropertyInfo }
+	if #lists <= 1 then
+		return lists[1] or {}
+	end
 	const unique: { { PropertyInfo } } = {}
 	const seen: { [{ PropertyInfo }]: boolean } = {}
 	for _, list in lists do
@@ -664,9 +714,6 @@ function ExplorerTypes.merge(lists: { { PropertyInfo } }): { PropertyInfo }
 		end
 	end
 	const first = unique[1]
-	if first == nil then
-		return {}
-	end
 	if #unique == 1 then
 		return first
 	end
@@ -680,57 +727,17 @@ function ExplorerTypes.merge(lists: { { PropertyInfo } }): { PropertyInfo }
 	end
 	const out: { PropertyInfo } = {}
 	for _, info in first do
-		local merged = info
-		local clonedInfo = false
-		local clonedType = false
-		const function mutableInfo(): PropertyInfo
-			if not clonedInfo then
-				clonedInfo = true
-				merged = table.clone(merged)
-			end
-			return merged
-		end
-		const function mutableType(): ValueTypes.ValueType
-			const copy = mutableInfo()
-			if not clonedType then
-				clonedType = true
-				copy.type = table.clone(copy.type)
-			end
-			return copy.type
-		end
-		local shared = true
-		for _, byName in others do
-			const other = byName[info.name]
-			if
-				other == nil
-				or other.type.kind ~= merged.type.kind
-				or not enumsMatch(merged.type, other.type)
-				or (merged.type.kind == "Instance" and merged.type.className ~= other.type.className)
-			then
-				shared = false
-				break
-			end
-			const aType, bType = merged.type, other.type
-			if aType.kind == "number" and not mergeNumericConstraints(aType, bType, mutableType) then
-				shared = false
-				break
-			end
-			if not mergeCommonConstraints(merged.type, bType, mutableType) then
-				shared = false
-				break
-			end
-			if merged.readOnly == nil and other.readOnly ~= nil then
-				mutableInfo().readOnly = other.readOnly
-			end
-			if merged.deprecated == nil and other.deprecated ~= nil then
-				mutableInfo().deprecated = other.deprecated
-			end
-		end
-		if shared then
+		const merged = intersectProperty(info, others)
+		if merged ~= nil then
 			table.insert(out, merged)
 		end
 	end
 	return out
+end
+
+const DEFAULT_CATEGORY_RANK: { [string]: number } = {}
+for index, category in ExplorerTypes.CATEGORIES do
+	DEFAULT_CATEGORY_RANK[category] = index
 end
 
 --[[
@@ -740,9 +747,14 @@ first-seen order for unlisted categories and defaulting missing `category` field
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#group)
 ]]
 function ExplorerTypes.group(infos: { PropertyInfo }, order: { string }?): { PropertySectionGroup }
-	const rank: { [string]: number } = {}
-	for index, category in order or ExplorerTypes.CATEGORIES do
-		rank[category] = index
+	local rank: { [string]: number }
+	if order == nil then
+		rank = DEFAULT_CATEGORY_RANK
+	else
+		rank = {}
+		for index, category in order do
+			rank[category] = index
+		end
 	end
 	const sections: { PropertySectionGroup } = {}
 	const byCategory: { [string]: PropertySectionGroup } = {}

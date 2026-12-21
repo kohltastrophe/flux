@@ -18,22 +18,18 @@ const X_AXIS = vector.create(1, 0, 0)
 const Y_AXIS = vector.create(0, 1, 0)
 const Z_AXIS = vector.create(0, 0, 1)
 
-@native
 const function vecOf(value: Vector3): vector
 	return vector.create(value.X, value.Y, value.Z)
 end
 
-@native
 const function toVector3(value: vector): Vector3
 	return Vector3.new(value.x, value.y, value.z)
 end
 
-@native
 const function isFiniteVec(value: vector): boolean
 	return math.isfinite(value.x) and math.isfinite(value.y) and math.isfinite(value.z)
 end
 
-@native
 const function unitOf(value: vector): vector?
 	if not isFiniteVec(value) then
 		return nil
@@ -45,7 +41,6 @@ const function unitOf(value: vector): vector?
 	return value / magnitude
 end
 
-@native
 const function pickHint(primary: vector, preferred: vector?, fallbackA: vector, fallbackB: vector): vector
 	const prefUnit = if preferred ~= nil then unitOf(preferred) else nil
 	if prefUnit ~= nil and math.abs(vector.dot(primary, prefUnit)) <= COLLINEAR then
@@ -58,14 +53,20 @@ end
 
 const CFrameHelpers = {}
 
+const HAS_CFRAME = (CFrame :: any) ~= nil and (Vector3 :: any) ~= nil
+
+const function finitePosition(current: CFrame): vector
+	const pos = vecOf(current.Position)
+	return if isFiniteVec(pos) then pos else vector.zero
+end
+
 --[[
 Returns whether all twelve matrix components of `frame` are finite (neither `NaN` nor `±inf`).
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#isfinite)
 ]]
-@native
 function CFrameHelpers.isFinite(frame: CFrame): boolean
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	const c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12 = frame:GetComponents()
@@ -83,7 +84,6 @@ function CFrameHelpers.isFinite(frame: CFrame): boolean
 		and math.isfinite(c12)
 end
 
-@native
 const function fromOrtho(position: vector, right: vector, up: vector, back: vector): CFrame?
 	const frame = CFrame.fromMatrix(toVector3(position), toVector3(right), toVector3(up), toVector3(back))
 	return if CFrameHelpers.isFinite(frame) then frame else nil
@@ -95,9 +95,8 @@ or `+Z` when `direction` is collinear (`|dot| > 0.9999`), and returns `nil` for 
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#lookat)
 ]]
-@native
 function CFrameHelpers.lookAt(at: Vector3, direction: Vector3, preferredUp: Vector3?): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	const atVec = vecOf(at)
@@ -127,9 +126,8 @@ Returns `nil` when `position` or the resulting frame is non-finite.
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withposition)
 ]]
-@native
 function CFrameHelpers.withPosition(current: CFrame, position: Vector3): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	if not isFiniteVec(vecOf(position)) then
@@ -146,15 +144,15 @@ Returns `nil` when `degrees` or the resulting frame is non-finite.
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withorientation)
 ]]
-@native
 function CFrameHelpers.withOrientation(current: CFrame, degrees: Vector3): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	if not isFiniteVec(vecOf(degrees)) then
 		return nil
 	end
-	const origin = if isFiniteVec(vecOf(current.Position)) then current.Position else Vector3.zero
+	const pos = finitePosition(current)
+	const origin = Vector3.new(pos.x, pos.y, pos.z)
 	const frame = CFrame.new(origin)
 		* CFrame.fromOrientation(math.rad(degrees.X), math.rad(degrees.Y), math.rad(degrees.Z))
 	return if CFrameHelpers.isFinite(frame) then frame else nil
@@ -166,16 +164,14 @@ Returns `nil` when `look` is non-finite or near-zero.
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withlook)
 ]]
-@native
 function CFrameHelpers.withLook(current: CFrame, look: Vector3): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
-	const origin = if isFiniteVec(vecOf(current.Position)) then current.Position else Vector3.zero
-	return CFrameHelpers.lookAt(origin, look, current.UpVector)
+	const pos = finitePosition(current)
+	return CFrameHelpers.lookAt(Vector3.new(pos.x, pos.y, pos.z), look, current.UpVector)
 end
 
-@native
 const function withAxis(current: CFrame, axis: Vector3, isUp: boolean): CFrame?
 	const unit = unitOf(vecOf(axis))
 	if unit == nil then
@@ -192,8 +188,7 @@ const function withAxis(current: CFrame, axis: Vector3, isUp: boolean): CFrame?
 	if ortho == nil then
 		return nil
 	end
-	const pos = vecOf(current.Position)
-	const origin = if isFiniteVec(pos) then pos else vector.zero
+	const origin = finitePosition(current)
 	return if isUp then fromOrtho(origin, ortho, unit, back) else fromOrtho(origin, unit, ortho, back)
 end
 
@@ -203,9 +198,8 @@ using `current.UpVector` (`+Y` / `+Z` fallback) to resolve the remaining axes. R
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withright)
 ]]
-@native
 function CFrameHelpers.withRight(current: CFrame, right: Vector3): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	return withAxis(current, right, false)
@@ -217,9 +211,8 @@ using `current.RightVector` (`+X` / `+Z` fallback) to resolve the remaining axes
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#withup)
 ]]
-@native
 function CFrameHelpers.withUp(current: CFrame, up: Vector3): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	return withAxis(current, up, true)
@@ -231,9 +224,8 @@ Returns `nil` when any vector is non-finite or near-zero (`< 1e-6`), or when `ri
 
 [Open Documentation](https://flux.kohl.gg/api/CFrame#orthonormalize)
 ]]
-@native
 function CFrameHelpers.orthonormalize(position: Vector3, right: Vector3, up: Vector3): CFrame?
-	if (CFrame :: any) == nil or (Vector3 :: any) == nil then
+	if not HAS_CFRAME then
 		error(UNAVAILABLE, 2)
 	end
 	const posVec = vecOf(position)

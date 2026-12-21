@@ -56,10 +56,21 @@ const _propAdapter: FluxInspect.PropertyAdapter = {
 	Destroy = function(_self: any) end,
 }
 
+const _searchOpts: FluxInspect.SearchOptions = { limit = 50, live = false }
+const _delta: FluxInspect.TreeDelta = {
+	parentId = _rootId,
+	added = { _node },
+	removed = {},
+	updated = {},
+	full = false,
+}
 const _explorerAdapter: FluxInspect.ExplorerAdapter = {
 	roots = Flux.signal({ _node }),
-	searchAsync = function(_query: string): { FluxInspect.ExplorerNode }
-		return {}
+	searchAsync = function(
+		_query: string,
+		_options: FluxInspect.SearchOptions?
+	): ({ FluxInspect.ExplorerNode }, boolean)
+		return {}, false
 	end,
 	properties = _propAdapter,
 	Destroy = function(_self: any) end,
@@ -84,8 +95,9 @@ function MyExplorer:Destroy() end
 const _idiomaticExplorer: FluxInspect.ExplorerAdapter = MyExplorer
 
 -- Live InstanceTree and InstanceProperties adapters.
-const _treeOpts: FluxInspect.InstanceTreeOptions = { root = workspace, properties = true }
-const _treeWithPropOpts: FluxInspect.InstanceTreeOptions = { root = workspace, properties = { interval = 0.5 } }
+const _treePropOpts: FluxInspect.InstancePropertiesTreeOptions = { interval = 0.5 }
+const _treeOpts: FluxInspect.InstanceTreeOptions = { root = workspace, properties = true, active = false }
+const _treeWithPropOpts: FluxInspect.InstanceTreeOptions = { root = workspace, properties = _treePropOpts }
 const _treeAdapter: FluxInspect.InstanceTreeAdapter = FluxInspect.InstanceTree.adapter(_treeOpts)
 const _destroyTree: (self: any) -> () = _treeAdapter.Destroy
 const _cleanTree: Flux.Cleanable = _treeAdapter
@@ -94,7 +106,17 @@ const _treeSearchVersion: Flux.Node<number> = _treeAdapter.searchVersion
 const _treePath: (id: string) -> string? = _treeAdapter.path
 const _treeSort: (a: FluxInspect.ExplorerNode, b: FluxInspect.ExplorerNode) -> boolean = _treeAdapter.sort
 const _treeWatch: (id: string, changed: () -> ()) -> () -> () = _treeAdapter.watch
-const _searchAsync: ((query: string) -> { FluxInspect.ExplorerNode })? = _treeAdapter.searchAsync
+const _treeWatchDelta: (id: string, onDelta: (delta: FluxInspect.TreeDelta) -> ()) -> () -> () = _treeAdapter.watchDelta
+const _treeSetSearchPaused: (paused: boolean) -> () = _treeAdapter.setSearchPaused
+const _treeSearch: ((query: string, options: FluxInspect.SearchOptions?) -> ({ FluxInspect.ExplorerNode }, boolean))? =
+	_treeAdapter.search
+const _searchAsync: ((query: string, options: FluxInspect.SearchOptions?) -> ({ FluxInspect.ExplorerNode }, boolean))? =
+	_treeAdapter.searchAsync
+if _treeSearch ~= nil then
+	const _hits: { FluxInspect.ExplorerNode }, _capped: boolean = _treeSearch("Part", _searchOpts)
+	const _keepSearch = { _hits, _capped }
+	local _ = _keepSearch
+end
 const _propsOpts: FluxInspect.InstancePropertiesOptions = {
 	instance = function(_id: string): Instance?
 		return workspace
@@ -167,7 +189,11 @@ const _keep = {
 	_treePath,
 	_treeSort,
 	_treeWatch,
+	_treeWatchDelta,
+	_treeSetSearchPaused,
+	_treeSearch,
 	_searchAsync,
+	_delta,
 	_propsAdapter,
 	_propsSetActive,
 	_destroyProps,

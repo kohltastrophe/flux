@@ -38,5 +38,6 @@ const _propsAdapter: FluxInspect.InstancePropertiesAdapter = FluxInspect.Instanc
 	end,
 })
 const _oldPropsDestroy = _propsAdapter.destroy -- expect-error: adapters use :Destroy(), not .destroy
+const _noSearchPaged = _treeAdapter.searchPaged -- expect-error: searchPaged was folded into search/searchAsync
 
 return nil

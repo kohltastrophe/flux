@@ -8,6 +8,7 @@ Roblox datatype schema types, codecs, parsers, formatters, part splitters, flag 
 
 const CFrameHelpers = require("./CFrame")
 const Flux = require("../Flux")
+const Internal = require("../Internal")
 const Testing = require("../Testing")
 
 const CFrame = Flux.Compat.CFrame
@@ -52,151 +53,46 @@ const SecurityCapabilities = resolveGlobal("SecurityCapabilities", SecurityCapab
 const Vector2int16 = resolveGlobal("Vector2int16", Vector2int16)
 const Vector3int16 = resolveGlobal("Vector3int16", Vector3int16)
 
---[[
-Opaque value accepted and returned by codec formatters, parsers, defaults, and equality checks.
-]]
+-- Canonical public docblocks live in `ValueTypes/init.luau` (this module is excluded from LuauDocs).
 export type Value = unknown
---[[
-Asset kind hint (`"image"`, `"audio"`, `"mesh"`, `"animation"`, or `"other"`) attached to asset-backed `ValueType` entries.
-]]
 export type AssetKind = "image" | "audio" | "mesh" | "animation" | "other"
-
---[[
-Optional schema metadata (enum reference, class constraint, asset kind, numeric bounds, and string/nullability hints) on a `ValueType`.
-]]
 export type ValueTypeOptions = {
-	--[[
-	Enum reference or enum name restricting an `EnumItem` value.
-	]]
 	enum: (Enum | string)?,
-	--[[
-	Required Roblox class name for an `Instance` reference value.
-	]]
 	className: string?,
-	--[[
-	Asset category hint (`"image"`, `"audio"`, `"mesh"`, `"animation"`, or `"other"`) for content properties.
-	]]
 	asset: AssetKind?,
-	--[[
-	Whether numeric parsing requires whole integers.
-	]]
 	integer: boolean?,
-	--[[
-	Inclusive lower bound enforced during numeric parsing.
-	]]
 	min: number?,
-	--[[
-	Inclusive upper bound enforced during numeric parsing.
-	]]
 	max: number?,
-	--[[
-	Suggested increment step for numeric sliders or spinboxes.
-	]]
 	step: number?,
-	--[[
-	Whether string inputs should allow multiple lines.
-	]]
 	multiline: boolean?,
-	--[[
-	Maximum allowed character length enforced during string parsing.
-	]]
 	maxLength: number?,
-	--[[
-	Whether empty input or `nil` is accepted (for example `OptionalCoordinateFrame` or `Instance`).
-	]]
 	optional: boolean?,
-	--[[
-	Original engine or alias type name preserved when `typeFor` normalizes an alias (such as `"int"` or `"float"`).
-	]]
 	name: string?,
 }
-
---[[
-Schema descriptor for a Roblox datatype or primitive (`kind` plus optional constraints from `ValueTypeOptions`).
-]]
-export type ValueType = {
-	kind: string,
-} & ValueTypeOptions
-
---[[
-Formatting, text parsing, default construction, and equality contract for a single `ValueType` kind `T`.
-]]
+export type ValueType = { kind: string } & ValueTypeOptions
 export type Codec<T> = {
-	--[[
-	Formats `value` as display text, optionally using `describe` for referenced `Instance` values.
-	]]
 	format: (value: T, describe: ((instance: Instance) -> string)?) -> string,
-	--[[
-	Display label returned by `ValueTypes.format` when `value` is `nil` (for example `"None"` or `"Default"`).
-	]]
 	none: string?,
-	--[[
-	Parses typed `text` into `(true, value)` or `(false, reason)`, using `current` when preserving partial fields.
-	]]
 	parse: ((text: string, valueType: ValueType, current: Value) -> (boolean, (T | string)?))?,
-	--[[
-	Whether the datatype supports direct typed text editing in property inputs.
-	]]
 	typed: boolean?,
-	--[[
-	Returns a default starting value for `valueType`, or `nil` if none applies.
-	]]
 	default: ((valueType: ValueType) -> T?)?,
-	--[[
-	Custom equality predicate (for `NaN`-safe numeric comparisons, `Content`, or composite datatypes).
-	]]
 	equal: ((a: T, b: T) -> boolean)?,
 }
-
---[[
-Numeric validation constraints (`integer`, `min`, `max`) shared by number codecs and `Parts<T>` descriptors.
-]]
 export type Bounds = { read integer: boolean?, read min: number?, read max: number? }
-
---[[
-Component splitter and joiner for multi-number datatypes (such as `Vector3`, `UDim2`, `Rect`, `Ray`, `Region3`).
-]]
 export type Parts<T> = {
-	--[[
-	Number of numeric components returned by `split` and expected by `join`.
-	]]
 	count: number,
-	--[[
-	Numeric range and integer constraints enforced across components.
-	]]
 	bounds: Bounds?,
-	--[[
-	Extracts the numeric components of `value` in order.
-	]]
 	split: (value: T) -> { number },
-	--[[
-	Reconstructs a `T` from `parts` in the order produced by `split`.
-	]]
 	join: (parts: { number }) -> T,
 }
-
---- @ignore
 type Numeric<T> = Parts<T> & {
 	format: ((value: T) -> string)?,
 	parse: (((text: string, valueType: ValueType) -> (boolean, (T | string)?)) | false)?,
 	default: (() -> T)?,
 }
-
---[[
-Bitmask and flag-set inspection and construction contract for `Faces`, `Axes`, and `SecurityCapabilities`.
-]]
 export type Flags<T> = {
-	--[[
-	Returns the ordered list of flag names supported by `T`.
-	]]
 	names: () -> { string },
-	--[[
-	Returns whether `value` has the named flag set.
-	]]
 	holds: (value: T, name: string) -> boolean,
-	--[[
-	Constructs a `T` value with only `names` enabled.
-	]]
 	make: (names: { string }) -> T,
 }
 
@@ -204,7 +100,7 @@ const INT16 = 32768
 const INT32 = 2 ^ 31
 const INT32_MAX = INT32 - 1
 const INT53 = 2 ^ 53
-const FLOAT32_MAX = 3.4028234663852886e38
+const FLOAT32_MAX = Internal.FLOAT32_MAX
 const INT16_BOUNDS: Bounds = table.freeze({ integer = true, min = -INT16, max = INT16 - 1 })
 const FLOAT32_BOUNDS: Bounds = table.freeze({ min = -FLOAT32_MAX, max = FLOAT32_MAX } :: Bounds)
 const OPAQUE_CONTENT_SOURCE: any = (function(): any
@@ -263,21 +159,7 @@ const ALIASES: { [string]: ValueType } = {
 	EnumItem = { kind = "EnumItem" },
 }
 
-const function trim(text: string): string
-	const first = string.find(text, "%S")
-	if first == nil then
-		return ""
-	end
-	local last = #text
-	while last > first do
-		const b = string.byte(text, last)
-		if b ~= 32 and (b < 9 or b > 13) then
-			break
-		end
-		last -= 1
-	end
-	return if first == 1 and last == #text then text else string.sub(text, first, last)
-end
+const trim = Internal.trim
 
 const function sameNumber(a: number, b: number): boolean
 	return a == b or (math.isnan(a) and math.isnan(b))
@@ -381,7 +263,6 @@ end
 Formats a number cleanly, handling `0`/`-0`, `nan`/`inf`/`-inf`, `>= 1e15` scientific notation, small magnitudes (`< 0.001`),
 and integers. Errors when `value` is not a number.
 ]]
-@native
 function Codecs.number(value: number): string
 	if type(value) ~= "number" then
 		error("[FluxInspect] ValueTypes: Expected a number", 2)
@@ -610,22 +491,29 @@ end
 const function registerNumeric<T>(kind: string, shape: Numeric<T>)
 	parts[kind] = shape :: any
 	const customFormat, customParse, customDefault = shape.format, shape.parse, shape.default
-	const typedParse = if customParse then customParse else numbersParse(shape.count, shape.bounds, shape.join)
+	const typedParse: ((text: string, valueType: ValueType, current: Value) -> (boolean, (T | string)?))? = if customParse
+			== false
+		then nil
+		elseif customParse then function(
+			text: string,
+			valueType: ValueType,
+			_current: Value
+		): (boolean, (T | string)?)
+			return customParse(text, valueType)
+		end
+		else numbersParse(shape.count, shape.bounds, shape.join)
+	const typedDefault: ((valueType: ValueType) -> T?)? = if customDefault
+		then function(_valueType: ValueType): T?
+			return customDefault()
+		end
+		else nil
 	registerCodec(kind, {
 		format = function(value: T): string
 			return if customFormat then customFormat(value) else formatList(shape.split(value))
 		end,
 		typed = customParse ~= false,
-		parse = if customParse == false
-			then nil
-			else function(text: string, valueType: ValueType): (boolean, (T | string)?)
-				return typedParse(text, valueType)
-			end,
-		default = if customDefault
-			then function(): T
-				return customDefault()
-			end
-			else nil,
+		parse = typedParse,
+		default = typedDefault,
 		equal = function(a: T, b: T): boolean
 			const pa, pb = shape.split(a), shape.split(b)
 			for index = 1, #pa do
@@ -915,12 +803,14 @@ registerFlags("SecurityCapabilities", {
 
 -- Spatial and coordinates ------------------------------------------------------------------------------------------
 
+const function vector2Parts(value: any): { number }
+	return { value.X, value.Y }
+end
+
 registerNumeric("Vector2", {
 	count = 2,
 	bounds = FLOAT32_BOUNDS,
-	split = function(value: Vector2): { number }
-		return { value.X, value.Y }
-	end,
+	split = vector2Parts,
 	join = function(n: { number }): Vector2
 		return Vector2.new(n[1], n[2])
 	end,
@@ -944,9 +834,7 @@ registerNumeric("Vector3", {
 registerNumeric("Vector2int16", {
 	count = 2,
 	bounds = INT16_BOUNDS,
-	split = function(value: Vector2int16): { number }
-		return { value.X, value.Y }
-	end,
+	split = vector2Parts,
 	join = function(n: { number }): Vector2int16
 		return Vector2int16.new(n[1], n[2])
 	end,
@@ -1024,6 +912,19 @@ const function withinInt32Offset(value: number): boolean
 	return value >= -INT32 and value <= INT32_MAX
 end
 
+const function parseUDimOffsets(text: string, count: number): ({ number }?, string?)
+	const found, why = Codecs.exactly(text, count, FLOAT32_BOUNDS)
+	if found == nil then
+		return nil, why
+	end
+	for index = 2, count, 2 do
+		if not withinInt32Offset(found[index]) then
+			return nil, `Offset must be between {-INT32} and {INT32_MAX}`
+		end
+	end
+	return found, nil
+end
+
 registerNumeric("UDim", {
 	count = 2,
 	bounds = FLOAT32_BOUNDS,
@@ -1034,11 +935,9 @@ registerNumeric("UDim", {
 		return UDim.new(n[1], clampOffset(n[2]))
 	end,
 	parse = function(text: string): (boolean, (UDim | string)?)
-		const found, why = Codecs.exactly(text, 2, FLOAT32_BOUNDS)
+		const found, why = parseUDimOffsets(text, 2)
 		if found == nil then
 			return false, why
-		elseif not withinInt32Offset(found[2]) then
-			return false, `Offset must be between {-INT32} and {INT32_MAX}`
 		end
 		return true, UDim.new(found[1], math.round(found[2]))
 	end,
@@ -1058,11 +957,9 @@ registerNumeric("UDim2", {
 		return UDim2.new(n[1], clampOffset(n[2]), n[3], clampOffset(n[4]))
 	end,
 	parse = function(text: string): (boolean, (UDim2 | string)?)
-		const found, why = Codecs.exactly(text, 4, FLOAT32_BOUNDS)
+		const found, why = parseUDimOffsets(text, 4)
 		if found == nil then
 			return false, why
-		elseif not withinInt32Offset(found[2]) or not withinInt32Offset(found[4]) then
-			return false, `Offset must be between {-INT32} and {INT32_MAX}`
 		end
 		return true, UDim2.new(found[1], math.round(found[2]), found[3], math.round(found[4]))
 	end,
@@ -1110,18 +1007,25 @@ registerNumeric("Path2DControlPoint", {
 	parse = false,
 })
 
+const function vecPairParts(a: any, b: any): { number }
+	return { a.X, a.Y, a.Z, b.X, b.Y, b.Z }
+end
+
+const function formatPair(a: Vector3 | Vector3int16, b: Vector3 | Vector3int16): string
+	return `{formatVector3(a)}; {formatVector3(b)}`
+end
+
 registerNumeric("Ray", {
 	count = 6,
 	bounds = FLOAT32_BOUNDS,
 	split = function(value: Ray): { number }
-		const o, d = value.Origin, value.Direction
-		return { o.X, o.Y, o.Z, d.X, d.Y, d.Z }
+		return vecPairParts(value.Origin, value.Direction)
 	end,
 	join = function(n: { number }): Ray
 		return Ray.new(Vector3.new(n[1], n[2], n[3]), Vector3.new(n[4], n[5], n[6]))
 	end,
 	format = function(value: Ray): string
-		return `{formatVector3(value.Origin)}; {formatVector3(value.Direction)}`
+		return formatPair(value.Origin, value.Direction)
 	end,
 	default = function(): Ray
 		return Ray.new(Vector3.zero, Vector3.new(0, 0, -1))
@@ -1133,12 +1037,11 @@ registerNumeric("Region3", {
 	bounds = FLOAT32_BOUNDS,
 	format = function(value: Region3): string
 		const center, size = value.CFrame.Position, value.Size
-		return `{formatVector3(center - size / 2)}; {formatVector3(center + size / 2)}`
+		return formatPair(center - size / 2, center + size / 2)
 	end,
 	split = function(value: Region3): { number }
 		const center, size = value.CFrame.Position, value.Size
-		const low, high = center - size / 2, center + size / 2
-		return { low.X, low.Y, low.Z, high.X, high.Y, high.Z }
+		return vecPairParts(center - size / 2, center + size / 2)
 	end,
 	join = function(n: { number }): Region3
 		const a, b = Vector3.new(n[1], n[2], n[3]), Vector3.new(n[4], n[5], n[6])
@@ -1150,11 +1053,10 @@ registerNumeric("Region3int16", {
 	count = 6,
 	bounds = INT16_BOUNDS,
 	format = function(value: Region3int16): string
-		return `{formatVector3(value.Min)}; {formatVector3(value.Max)}`
+		return formatPair(value.Min, value.Max)
 	end,
 	split = function(value: Region3int16): { number }
-		const low, high = value.Min, value.Max
-		return { low.X, low.Y, low.Z, high.X, high.Y, high.Z }
+		return vecPairParts(value.Min, value.Max)
 	end,
 	join = function(n: { number }): Region3int16
 		const low = Vector3int16.new(math.min(n[1], n[4]), math.min(n[2], n[5]), math.min(n[3], n[6]))
@@ -1174,17 +1076,22 @@ const function byte(channel: number): number
 	return math.clamp(math.round(channel * 255), 0, 255)
 end
 
+const function colorParse(text: string): (Color3?, string?)
+	const color = Codecs.color(text)
+	if color == nil then
+		return nil, "Expected #RRGGBB or three numbers from 0 to 255"
+	end
+	return color, nil
+end
+
 registerCodec("Color3", {
 	format = function(value: Color3): string
 		return `{byte(value.R)}, {byte(value.G)}, {byte(value.B)}`
 	end,
 	typed = true,
 	parse = function(text: string): (boolean, (Color3 | string)?)
-		const color = Codecs.color(text)
-		if color == nil then
-			return false, "Expected #RRGGBB or three numbers from 0 to 255"
-		end
-		return true, color
+		const color, why = colorParse(text)
+		return color ~= nil, color or why
 	end,
 	default = function(): Color3
 		return Color3.new(1, 1, 1)
@@ -1352,15 +1259,20 @@ registerCodec("PhysicalProperties", {
 	end,
 })
 
+const function nowDateTime(): DateTime
+	return DateTime.fromUnixTimestampMillis(math.floor(Flux.Clock.wall() * 1000))
+end
+
 registerCodec("DateTime", {
 	format = function(value: DateTime): string
 		return value:ToIsoDate()
 	end,
+
 	typed = true,
 	parse = function(text: string): (boolean, (DateTime | string)?)
 		const clean = trim(text)
 		if string.lower(clean) == "now" then
-			return true, DateTime.fromUnixTimestampMillis(math.floor(Flux.Clock.wall() * 1000))
+			return true, nowDateTime()
 		end
 		local iso = string.gsub(clean, "%s+", "T", 1)
 		iso = string.gsub(iso, "(%d)[tT](%d)", "%1T%2", 1)
@@ -1377,9 +1289,7 @@ registerCodec("DateTime", {
 		end
 		return false, "Expected ISO date/time or 'now'"
 	end,
-	default = function(): DateTime
-		return DateTime.fromUnixTimestampMillis(math.floor(Flux.Clock.wall() * 1000))
-	end,
+	default = nowDateTime,
 	equal = function(a: DateTime, b: DateTime): boolean
 		return a.UnixTimestampMillis == b.UnixTimestampMillis
 	end,
@@ -1418,6 +1328,21 @@ const function ends(first: string, last: string): string
 	return if first == last then first else `{first} → {last}`
 end
 
+const function sameSequence<S, K>(samePoint: (a: K, b: K) -> boolean): (a: S, b: S) -> boolean
+	return function(a: any, b: any): boolean
+		const ka, kb = a.Keypoints, b.Keypoints
+		if #ka ~= #kb then
+			return false
+		end
+		for index = 1, #ka do
+			if not samePoint(ka[index], kb[index]) then
+				return false
+			end
+		end
+		return true
+	end
+end
+
 registerCodec("NumberSequence", {
 	format = function(value: NumberSequence): string
 		const points = value.Keypoints
@@ -1433,28 +1358,13 @@ registerCodec("NumberSequence", {
 		end
 		return true, NumberSequence.new(value)
 	end,
+
 	default = function(): NumberSequence
 		return NumberSequence.new(0)
 	end,
-	equal = function(a: NumberSequence, b: NumberSequence): boolean
-		const ka, kb = a.Keypoints, b.Keypoints
-		if #ka ~= #kb then
-			return false
-		end
-		for index = 1, #ka do
-			const pa, pb = ka[index], kb[index]
-			if
-				not (
-					sameNumber(pa.Time, pb.Time)
-					and sameNumber(pa.Value, pb.Value)
-					and sameNumber(pa.Envelope, pb.Envelope)
-				)
-			then
-				return false
-			end
-		end
-		return true
-	end,
+	equal = sameSequence(function(pa: any, pb: any): boolean
+		return sameNumber(pa.Time, pb.Time) and sameNumber(pa.Value, pb.Value) and sameNumber(pa.Envelope, pb.Envelope)
+	end),
 })
 
 registerCodec("ColorSequence", {
@@ -1467,28 +1377,18 @@ registerCodec("ColorSequence", {
 	end,
 	typed = true,
 	parse = function(text: string): (boolean, (ColorSequence | string)?)
-		const color = Codecs.color(text)
+		const color, why = colorParse(text)
 		if color == nil then
-			return false, "Expected #RRGGBB or three numbers from 0 to 255"
+			return false, why
 		end
 		return true, ColorSequence.new(color)
 	end,
 	default = function(): ColorSequence
 		return ColorSequence.new(Color3.new(1, 1, 1))
 	end,
-	equal = function(a: ColorSequence, b: ColorSequence): boolean
-		const ka, kb = a.Keypoints, b.Keypoints
-		if #ka ~= #kb then
-			return false
-		end
-		for index = 1, #ka do
-			const pa, pb = ka[index], kb[index]
-			if not (sameNumber(pa.Time, pb.Time) and sameColor3(pa.Value, pb.Value)) then
-				return false
-			end
-		end
-		return true
-	end,
+	equal = sameSequence(function(pa: any, pb: any): boolean
+		return sameNumber(pa.Time, pb.Time) and sameColor3(pa.Value, pb.Value)
+	end),
 })
 
 -- References, fonts, and content -----------------------------------------------------------------------------------

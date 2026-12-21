@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 	Flux entry point for FluxInspect. In Roblox, Flux resolves from an embedded `Core` child when packaged standalone,
 	pesde `roblox_packages`, or a sibling `Flux` module (Wally `_Index`, `.pesde` sibling, or Rojo).

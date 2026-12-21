@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Pure Roblox value schema, codecs, parsers, formatters, equality, defaults, parts, flag sets, and `CFrame` helpers.
 
@@ -301,7 +302,6 @@ Errors when `value` is not a number.
 
 [Open Documentation](https://flux.kohl.gg/api/ValueTypes#number)
 ]]
-@native
 function ValueTypes.number(value: number): string
 	if type(value) ~= "number" then
 		error("[FluxInspect] ValueTypes: Expected a number", 2)
