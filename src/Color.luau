@@ -1,6 +1,5 @@
 --!strict
 --!optimize 2
---!native
 --[[
 Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`/`ensureContrast`).
 
@@ -71,14 +70,17 @@ const function rotateAB(a: number, b: number, deg: number): (number, number)
 	const cs, sn = math.cos(r), math.sin(r)
 	return a * cs - b * sn, a * sn + b * cs
 end
-const function luminanceAt(c: Color3, level: number?): number
-	requireColor3(level or 4)
+const function rawLuminance(c: Color3): number
 	return math_max(
 		0.2126 * toLinear(math_clamp(c.R, 0, 1))
 			+ 0.7152 * toLinear(math_clamp(c.G, 0, 1))
 			+ 0.0722 * toLinear(math_clamp(c.B, 0, 1)),
 		0
 	)
+end
+const function luminanceAt(c: Color3, level: number?): number
+	requireColor3(level or 4)
+	return rawLuminance(c)
 end
 const function contrastLum(la: number, lb: number): number
 	const a, b = math_max(la, 0), math_max(lb, 0)
@@ -318,8 +320,8 @@ const Color = table.freeze({
 	ensureContrast = function(color: Color3, background: Color3, minContrast: number?): Color3
 		const c3 = requireColor3(3)
 		const target = if minContrast == nil or minContrast ~= minContrast then 4.5 else math_max(minContrast, 1)
-		const bgLum = luminanceAt(background)
-		const colorLum = luminanceAt(color)
+		const bgLum = rawLuminance(background)
+		const colorLum = rawLuminance(color)
 		if contrastLum(colorLum, bgLum) >= target then
 			return color
 		end
@@ -340,19 +342,14 @@ const Color = table.freeze({
 				then if baseL > 0.01 then math.min(1, mid / baseL) else 1
 				else if baseL < 0.99 then math.min(1, (1 - mid) / (1 - baseL)) else 1
 			const candidate = oklabToSRGB(mid, baseA * scale, baseB * scale)
-			if contrastLum(luminanceAt(candidate), bgLum) >= target then
+			const pass = contrastLum(rawLuminance(candidate), bgLum) >= target
+			if pass then
 				best = candidate
-				if goDark then
-					lo = mid
-				else
-					hi = mid
-				end
+			end
+			if pass == goDark then
+				lo = mid
 			else
-				if goDark then
-					hi = mid
-				else
-					lo = mid
-				end
+				hi = mid
 			end
 		end
 		return best

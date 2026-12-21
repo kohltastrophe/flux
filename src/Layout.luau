@@ -342,15 +342,25 @@ const function mapProp(value: any, default: any, convert: ((any) -> any)?): any
 	end
 	return if convert then convert(value) else value
 end
+const function evalUDim(a: any, b: any, c: any, d: any): UDim
+	const v1 = read(a)
+	const v2 = if v1 ~= nil then v1 else read(b)
+	const v3 = if v2 ~= nil then v2 else read(c)
+	const v4 = if v3 ~= nil then v3 else read(d)
+	return toUDim(if v4 == nil then 0 else v4)
+end
 const function firstUDim(a: any, b: any, c: any, d: any): any
 	const function eval(): UDim
-		const v1 = read(a)
-		const v2 = if v1 ~= nil then v1 else read(b)
-		const v3 = if v2 ~= nil then v2 else read(c)
-		const v4 = if v3 ~= nil then v3 else read(d)
-		return toUDim(if v4 == nil then 0 else v4)
+		return evalUDim(a, b, c, d)
 	end
 	return if isDynamic(a) or isDynamic(b) or isDynamic(c) or isDynamic(d) then eval else eval()
+end
+const function isCornerSidesTable(v: any): boolean
+	return type(v) == "table" and not isNode(v) and v.Offset == nil
+end
+const function memoDynamic(value: any): (any, boolean)
+	const isFn = type(value) == "function"
+	return if isFn then new(value) else value, isFn
 end
 const function toSequence(v: any, seqT: string, leafT: string, kpT: string, kpLib: any, seqLib: any, empty: any): any
 	const k = typeof(v)
@@ -477,20 +487,18 @@ function Layout.padding(value: Reactive<Length | PaddingSides>): UIPadding
 	ensureEnv("Flux.padding")
 	const props: Props = {}
 	if isDynamic(value) then
-		const src: any = new(value :: any)
+		const src: any, owns = memoDynamic(value)
 		for prop, pair in PADDING_SIDES do
 			const field, axis = pair[1], pair[2]
 			props[prop] = function()
 				const v = read(src)
 				if typeof(v) == "table" then
-					const s = read(v[field])
-					const r = if s ~= nil then s else read(v[axis])
-					return toUDim(if r == nil then 0 else r)
+					return evalUDim(v[field], v[axis], nil, nil)
 				end
 				return if v == nil then ZERO_UDIM else toUDim(v)
 			end
 		end
-		if src ~= value then
+		if owns then
 			props[1] = cleanDir(src)
 		end
 	elseif typeof(value) == "table" then
@@ -506,13 +514,6 @@ function Layout.padding(value: Reactive<Length | PaddingSides>): UIPadding
 	end
 	return construct("UIPadding", props)
 end
-const function resolveCornerSide(v: any, a: string, b: string, c: string): UDim
-	const v1 = read(v[a])
-	const v2 = if v1 ~= nil then v1 else read(v[b])
-	const v3 = if v2 ~= nil then v2 else read(v[c])
-	const v4 = if v3 ~= nil then v3 else read(v.radius)
-	return toUDim(if v4 == nil then 0 else v4)
-end
 --[[
 Creates a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/UICorner) from an offset pixel radius, a
 [`UDim`](https://create.roblox.com/docs/reference/engine/datatypes/UDim), a per-corner
@@ -524,17 +525,16 @@ function Layout.corner(radius: Reactive<Length | CornerSides>?): UICorner
 	ensureEnv("Flux.corner")
 	const r: any = radius
 	if isDynamic(radius) then
-		const isFn = type(radius) == "function"
-		const src: any = if isFn then new(radius :: any) else radius
+		const src: any, isFn = memoDynamic(radius)
 		const props: Props = {
 			refDir(function(inst: any)
 				const eff = isolate(effect, function()
 					const v = read(src)
-					if type(v) == "table" and not isNode(v) and v.Offset == nil then
-						inst.TopLeftRadius = resolveCornerSide(v, "topLeft", "top", "left")
-						inst.TopRightRadius = resolveCornerSide(v, "topRight", "top", "right")
-						inst.BottomLeftRadius = resolveCornerSide(v, "bottomLeft", "bottom", "left")
-						inst.BottomRightRadius = resolveCornerSide(v, "bottomRight", "bottom", "right")
+					if isCornerSidesTable(v) then
+						inst.TopLeftRadius = evalUDim(v.topLeft, v.top, v.left, v.radius)
+						inst.TopRightRadius = evalUDim(v.topRight, v.top, v.right, v.radius)
+						inst.BottomLeftRadius = evalUDim(v.bottomLeft, v.bottom, v.left, v.radius)
+						inst.BottomRightRadius = evalUDim(v.bottomRight, v.bottom, v.right, v.radius)
 					else
 						inst.CornerRadius = if v == nil then DEF_CORNER else toUDim(v)
 					end
@@ -551,7 +551,7 @@ function Layout.corner(radius: Reactive<Length | CornerSides>?): UICorner
 			props[2] = cleanDir(src)
 		end
 		return construct("UICorner", props)
-	elseif type(radius) == "table" and not isNode(radius) and r.Offset == nil then
+	elseif isCornerSidesTable(radius) then
 		return construct("UICorner", {
 			TopLeftRadius = firstUDim(r.topLeft, r.top, r.left, r.radius),
 			TopRightRadius = firstUDim(r.topRight, r.top, r.right, r.radius),
@@ -665,8 +665,7 @@ function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFl
 	elseif type(config) == "number" then
 		return construct("UIFlexItem", { FlexMode = fm.custom, GrowRatio = config })
 	elseif isDynamic(config) then
-		const isFn = type(config) == "function"
-		const src = if isFn then new(config) else config
+		const src, isFn = memoDynamic(config)
 		return construct("UIFlexItem", {
 			if isFn then cleanDir(src) else nil,
 			FlexMode = function()

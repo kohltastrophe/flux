@@ -3141,16 +3141,24 @@ test(
 		const zInfMotion = Motion.NodeToMotion[zInfDel]
 		zInfDel:set(10)
 		advance(0.9)
-		const t0 = zInfMotion.startTime
+		expect(
+			math.abs(zInfMotion.elapsed) < 1e-6,
+			"infinite zero-duration lands at elapsed 0 when initial delay completes"
+		)
 		advance(0.4)
-		expect(zInfMotion.startTime == t0, "infinite zero-duration does not advance startTime before delay")
+		expect(
+			zInfMotion.elapsed > 0 and zInfMotion.elapsed < 0.9,
+			"infinite zero-duration stays in cycle before repeat delay elapses"
+		)
 		advance(0.5)
-		expect(zInfMotion.startTime > t0, "infinite zero-duration advances startTime once delay elapses")
-		const t1 = zInfMotion.startTime
+		expect(math.abs(zInfMotion.elapsed) < 1e-6, "infinite zero-duration wraps elapsed once repeat delay elapses")
 		advance(0.3)
 		advance(0.3)
 		advance(0.3)
-		expect(zInfMotion.startTime > t1, "infinite zero-duration honors TIME_EPSILON on float-accumulated delay")
+		expect(
+			math.abs(zInfMotion.elapsed) < 1e-5,
+			"infinite zero-duration honors TIME_EPSILON on float-accumulated delay"
+		)
 		zInfDel:Destroy()
 
 		-- 7. Multi-cycle fullCycles skip for finite and infinite repeating tweens
@@ -3660,10 +3668,10 @@ test(
 		expect(zTw:peek() == 0, "still 0 mid-delay")
 		advance(0.25) -- hits 0.5: fires once
 		expect(zTw:peek() == 10, "fires at delay boundary")
-		const startT = zMot.startTime
+		near(zMot.elapsed, 0, 1e-6, "resets elapsed at delay boundary")
 		advance(0.1)
 		advance(0.1)
-		expect.eq(zMot.startTime, startT, "does not advance cycle mid-delay")
+		near(zMot.elapsed, 0.2, 1e-6, "does not advance cycle mid-delay")
 		zTw:Destroy()
 
 		-- 2. Color.luminance clamps HDR (>1) and negative (<0) channels to [0, 1]

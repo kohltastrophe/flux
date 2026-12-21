@@ -13253,9 +13253,12 @@ test("equality · live computed __eq runs untracked and never leaks signals into
 	flush()
 	expect(runs == 2, "writing signal read inside __eq must not re-run the computed")
 	extra = nil
-	collectgarbage("collect")
-	collectgarbage("collect")
-	expect(weak[1] == nil, "signal read only inside __eq must not be retained by the computed")
+	const collect = if IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if collect then
+		collect("collect")
+		collect("collect")
+		expect(weak[1] == nil, "signal read only inside __eq must not be retained by the computed")
+	end
 	scope:Destroy()
 	c:Destroy()
 	s:Destroy()
@@ -14614,7 +14617,7 @@ test(
 	end
 )
 
-test("graph · bindFnNew, finishSlow, disposeBindList, and popCleanup edge cases", function()
+test("graph · bindPropFn, finishSlow, and disposeBindList edge cases", function()
 	const s1 = Flux.signal("A")
 	const s2 = Flux.signal("B")
 	const selfSig = Flux.signal(0)
@@ -14716,34 +14719,13 @@ test("graph · bindFnNew, finishSlow, disposeBindList, and popCleanup edge cases
 	flush()
 	expect.eq(innerEffRuns, beforeDead, "fn prop child effect stopped after scope destroy")
 
-	-- popCleanup edge cases via Graph._internal
-	const gi = Graph._internal
-	expect.eq(gi.popCleanup(nil, {}), false, "popCleanup(nil) returns false")
-	const fakeIc = { gi.hooksFlag.instCleanTag, false }
-	const fakeOwner: any = { owned = fakeIc }
-	expect.eq(gi.popCleanup(fakeOwner, {}), false, "popCleanup single owned mismatch returns false")
-	expect.eq(gi.popCleanup(fakeOwner, fakeIc), true, "popCleanup single owned match returns true")
-	expect(fakeOwner.owned == nil, "popCleanup cleared single owned slot")
-
-	const bigFns: { any } = {}
-	for i = 1, 20 do
-		bigFns[i] = { id = i }
-	end
-	const scopeOwner: any = { owned = { 1, fns = bigFns } }
-	expect.eq(gi.popCleanup(scopeOwner, bigFns[1]), false, "popCleanup ignores entries outside last 16 window")
-	expect.eq(gi.popCleanup(scopeOwner, bigFns[20]), true, "popCleanup tail pop succeeds")
-	expect.eq(#bigFns, 19, "tail pop shrunk fns to 19")
-	const midItem = bigFns[15]
-	expect.eq(gi.popCleanup(scopeOwner, midItem), true, "popCleanup non-tail pop succeeds via table.remove")
-	expect.eq(#bigFns, 18, "non-tail pop shrunk fns to 18")
-
 	s1:Destroy()
 	s2:Destroy()
 	selfSig:Destroy()
 end)
 
-test("graph · abortBindFn cleans up probe state, child effects, and prunes on unscoped Flux.new throw", function()
-	-- Run OUTSIDE any Flux.scope so curChildren == nil -> enters bindPropFnNew fast probe -> abortBindFn!
+test("graph · bindPropFn cleans up probe state, child effects, and prunes on unscoped Flux.new throw", function()
+	-- Run OUTSIDE any Flux.scope so curChildren == nil -> enters bindPropFn fast probe abort path.
 	const s1 = Flux.signal(1)
 	const s2 = Flux.signal(2)
 	const selKey = Flux.signal("k1")
@@ -14769,7 +14751,7 @@ test("graph · abortBindFn cleans up probe state, child effects, and prunes on u
 				error("probe abort boom")
 			end,
 		})
-	end, "probe abort boom", "unscoped fn prop throw invokes abortBindFn")
+	end, "probe abort boom", "unscoped fn prop throw aborts bindPropFn probe")
 
 	-- Probe must be cleanly reset so a subsequent unscoped fn prop works normally
 	const okLbl = Flux.new("TextLabel")({
@@ -14777,15 +14759,15 @@ test("graph · abortBindFn cleans up probe state, child effects, and prunes on u
 			return tostring(s1())
 		end,
 	})
-	expect.eq(okLbl.Text, "2", "subsequent fn prop works cleanly after abortBindFn")
+	expect.eq(okLbl.Text, "2", "subsequent fn prop works cleanly after bindPropFn abort")
 	s1:set(10)
 	s2:set(20)
 	flush()
-	expect.eq(okLbl.Text, "10", "subsequent fn prop updates reactively after abortBindFn")
-	expect.eq(childRuns, 0, "aborted child effect did not run after abortBindFn")
+	expect.eq(okLbl.Text, "10", "subsequent fn prop updates reactively after bindPropFn abort")
+	expect.eq(childRuns, 0, "aborted child effect did not run after bindPropFn abort")
 	const _ = childCleaned
 
-	-- 2. Throw after reading >16 distinct signals (forces newList overflow cleanup in abortBindFn)
+	-- 2. Throw after reading >16 distinct signals (forces newList overflow cleanup in bindPropFn abort)
 	const manySigs: { any } = {}
 	for i = 1, 20 do
 		manySigs[i] = Flux.signal(i)
@@ -15522,59 +15504,46 @@ test("deferredList · deduplicates repeated deferrals under Flux.safe and shrink
 	flush()
 end)
 
-test("bindPropFnNew & bindFnNew · report hookedSrc=true when getter registers Flux.cleanup", function()
+test("bindPropFn · reports hookedSrc=true when getter registers Flux.cleanup", function()
 	const gi = Graph._internal
 
-	-- 1. bindPropFnNew with 0 signals + Flux.cleanup -> hookedSrc must be true.
+	-- 1. bindPropFn with 0 signals + Flux.cleanup -> hookedSrc must be true.
 	local cleaned1 = 0
 	const target1 = { Text = "" }
-	const e1, hooked1 = gi.bindPropFnNew(function()
+	const ok1, e1, hooked1 = gi.bindPropFn(function()
 		Flux.cleanup(function()
 			cleaned1 += 1
 		end)
 		return "hello"
-	end, target1, "Text", true)
-	expect(e1 ~= nil, "bindPropFnNew keeps effect when getter registered cleanup")
-	expect.eq(hooked1, true, "bindPropFnNew must return hookedSrc=true when probeChildren ~= false")
+	end, target1, "Text", false, true)
+	expect.eq(ok1, true)
+	expect(e1 ~= nil, "bindPropFn keeps effect when getter registered cleanup")
+	expect.eq(hooked1, true, "bindPropFn must return hookedSrc=true when probeChildren ~= false")
 	expect.eq(target1.Text, "hello")
 	gi.disposeRaw(e1)
-	expect.eq(cleaned1, 1, "disposing bindPropFnNew effect runs registered cleanup")
+	expect.eq(cleaned1, 1, "disposing bindPropFn effect runs registered cleanup")
 
-	-- 2. bindPropFnNew with 1 plain unhooked signal + Flux.cleanup -> hookedSrc must be true.
+	-- 2. bindPropFn with 1 plain unhooked signal + Flux.cleanup -> hookedSrc must be true.
 	const sig1 = Flux.signal("a")
 	local cleaned2 = 0
 	const target2 = { Text = "" }
-	const e2, hooked2 = gi.bindPropFnNew(function()
+	const ok2, e2, hooked2 = gi.bindPropFn(function()
 		Flux.cleanup(function()
 			cleaned2 += 1
 		end)
 		return sig1()
-	end, target2, "Text", true)
+	end, target2, "Text", false, true)
+	expect.eq(ok2, true)
 	expect(e2 ~= nil)
-	expect.eq(hooked2, true, "bindPropFnNew with 1 signal + cleanup must return hookedSrc=true")
+	expect.eq(hooked2, true, "bindPropFn with 1 signal + cleanup must return hookedSrc=true")
 	expect.eq(target2.Text, "a")
 	gi.disposeRaw(e2)
 	expect.eq(cleaned2, 1)
 
-	-- 3. bindFnNew with 0 signals + Flux.cleanup and 1 plain signal + Flux.cleanup -> hookedSrc must be true.
-	local cleaned3 = 0
-	const target3 = { Text = "" }
-	const ok3, e3, hooked3 = gi.bindFnNew(function()
-		Flux.cleanup(function()
-			cleaned3 += 1
-		end)
-		return "world"
-	end, target3, "Text", false, true)
-	expect.eq(ok3, true)
-	expect(e3 ~= nil)
-	expect.eq(hooked3, true, "bindFnNew must return hookedSrc=true when probeChildren ~= false")
-	expect.eq(target3.Text, "world")
-	gi.disposeRaw(e3)
-	expect.eq(cleaned3, 1)
-
+	-- 3. bindPropFn with 1 plain signal expression + Flux.cleanup -> hookedSrc must be true.
 	local cleaned4 = 0
 	const target4 = { Text = "" }
-	const ok4, e4, hooked4 = gi.bindFnNew(function()
+	const ok4, e4, hooked4 = gi.bindPropFn(function()
 		Flux.cleanup(function()
 			cleaned4 += 1
 		end)
@@ -15582,7 +15551,7 @@ test("bindPropFnNew & bindFnNew · report hookedSrc=true when getter registers F
 	end, target4, "Text", false, true)
 	expect.eq(ok4, true)
 	expect(e4 ~= nil)
-	expect.eq(hooked4, true, "bindFnNew with 1 signal + cleanup must return hookedSrc=true")
+	expect.eq(hooked4, true, "bindPropFn with 1 signal expression + cleanup must return hookedSrc=true")
 	expect.eq(target4.Text, "a!")
 	gi.disposeRaw(e4)
 	expect.eq(cleaned4, 1)

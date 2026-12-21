@@ -20,7 +20,7 @@ const compatTypeof, task, warn = Compat.typeof, Compat.task, Compat.warn
 const dispose, effect = Graph.dispose, Graph.effect
 const cleanup, bindContext, isNode, untrack = Graph.cleanup, Graph.bindContext, Graph.isNode, Graph.untrack
 const gi = Graph._internal
-const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, popCleanup, pushInstClean, disposeBindList, lastScopedInst, bindPropFnNew, abortBindFn, SignalMT, Node, PROP_BIND_TAG, hooksFlag, isComputed =
+const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindList, lastScopedInst, bindPropFn, bindSignalProp, commitInstClean, SignalMT, Node, hooksFlag, isComputed =
 	gi.Node.get,
 	gi.isolate,
 	gi.suspend,
@@ -28,38 +28,28 @@ const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, popCleanup, pu
 	gi.restore,
 	gi.kindOf,
 	gi.rawOwner,
-	gi.popCleanup,
-	gi.pushInstClean,
 	gi.disposeBindList,
 	gi.lastScopedInst,
-	gi.bindPropFnNew,
-	gi.abortBindFn,
+	gi.bindPropFn,
+	gi.bindSignalProp,
+	gi.commitInstClean,
 	gi.SignalMT,
 	gi.Node,
-	gi.propBindTag,
 	gi.hooksFlag,
 	gi.isComputed
-const commitInstClean, WEAK_PROP_BIND_TAG, enableFastBinds = gi.commitInstClean, gi.weakPropBindTag, gi.enableFastBinds
-local fastBindsEnabled = false
-const INF = math.huge
 const newNode: (init: any, equals: any?) -> Graph.Node<any> = gi.new
-const bindFrom, bindTo, bindToNew, bindToFn, bindToFnNew, releaseBinding =
-	Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.toFnNew, Bind.release
-const disposeFast, isFastBind, instClean, adoptedClean, orderState, staticOrder, hasAutoFloors, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeNewChildOrder =
+const bindFrom, bindTo, bindToNew, bindToFn, releaseBinding = Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.release
+const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeChildOrder =
 	Bind.disposeFast,
 	Bind.isFastBind,
 	Bind.instClean,
-	Bind.adoptedClean,
 	Bind.orderState,
-	Bind.staticOrder,
-	Bind.hasAutoFloors,
 	Bind.hasFrozenBind,
 	Bind.MODEL_SYMBOL,
 	Bind.BIND_DATA_KEY,
 	Bind.getInstRef,
-	Bind.placeNewChildOrder
-const attachToBinding, isModel, onChanged, onTagChanged, setActiveClean =
-	Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged, Bind.setActiveClean
+	Bind.placeChildOrder
+const attachToBinding, isModel, onChanged, onTagChanged = Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged
 const setAttribute = Bind.setAttribute
 
 -- Defaults & Find -----------------------------------------------------------------------------------------------------
@@ -428,7 +418,7 @@ const function split(props: any, keys: any, ...: any): ...any
 	end
 	return table.unpack(results, 1, count + 1)
 end
-const function isTakeableChild(v: any, seen: { [any]: boolean }?): boolean
+const function isTakeableChild(v: any, seen: { [any]: boolean? }?): boolean
 	if kindOf(v) == "Instance" then
 		return (v :: Instance):IsA("GuiObject")
 	elseif isNode(v) or Bind.isPortal(v) then
@@ -442,7 +432,7 @@ const function isTakeableChild(v: any, seen: { [any]: boolean }?): boolean
 	then
 		return false
 	end
-	const ns = seen or {}
+	const ns: { [any]: boolean? } = seen or {}
 	ns[v] = true
 	local ok = false
 	for k, sv in v do
@@ -471,7 +461,7 @@ const function sortedIntKeys(tbl: { [any]: any }, filter: boolean, rest: { [any]
 	end
 	return keys
 end
-const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen: { [any]: boolean }?)
+const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen: { [any]: boolean? }?)
 	if kindOf(child) == "Instance" then
 		const place = #taken + 1
 		Bind.setAutoOrder(child, orderFrom + place)
@@ -479,7 +469,7 @@ const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen
 	elseif isNode(child) or Bind.isPortal(child) then
 		taken[#taken + 1] = child
 	elseif not (seen and seen[child]) then
-		const ns = seen or {}
+		const ns: { [any]: boolean? } = seen or {}
 		ns[child] = true
 		for _, k in sortedIntKeys(child, false, nil) do
 			appendOrdered(taken, child[k], orderFrom, ns)
@@ -582,6 +572,51 @@ const function holdStaticTag(inst: Instance, tag: string, clean: { any }, named:
 	end
 	setTagCount(inst, tag, true, true)
 end
+const function resolveTagNode(val: any, clean: { any }): (Graph.Node<any>?, Graph.Node<any>?)
+	if type(val) == "function" then
+		const made = isolate(newNode, val)
+		clean[#clean + 1] = made
+		return made, made
+	end
+	return if isNode(val) then val :: Graph.Node<any> else nil, nil
+end
+const function createWeakTagEffect(
+	inst: Instance,
+	made: Graph.Node<any>?,
+	clean: { any },
+	onRun: () -> (),
+	onDispose: (() -> ())?
+): ({ Instance? }, () -> boolean)
+	const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
+	local disposed = false
+	local effRef: Graph.Node<any>? = nil
+	const function disposeAll(): boolean
+		if disposed then
+			return false
+		end
+		disposed = true
+		if onDispose then
+			onDispose()
+		end
+		if effRef then
+			effRef:Destroy()
+		end
+		if made then
+			made:Destroy()
+		end
+		return true
+	end
+	const eff = isolate(effect, function()
+		if instRef[1] == nil then
+			disposeAll()
+			return
+		end
+		onRun()
+	end)
+	effRef = eff
+	clean[#clean + 1] = eff
+	return instRef, disposeAll
+end
 const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any }, seenTags: { [string]: boolean }?)
 	if seenTags then
 		if seenTags[tag] then
@@ -592,69 +627,49 @@ const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any 
 	dropClaim(inst, tag, nil, true)
 	const modelNode: any = if isModel(val) then val[2] else nil
 	const modelSetter: ((any) -> unknown)? = if isModel(val) then val[3] else nil
-	const made: Graph.Node<any>? = if modelNode == nil and type(val) == "function" then isolate(newNode, val) else nil
+	local node: Graph.Node<any>?, made: Graph.Node<any>? = nil, nil
 	if modelNode ~= nil then
-		val = modelNode
-	elseif made ~= nil then
-		val, clean[#clean + 1] = made, made
+		node = modelNode
+	else
+		node, made = resolveTagNode(val, clean)
 	end
-	if isNode(val) then
-		const node = val :: Graph.Node<any>
-		const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
-		local active, disposed, disconnect: (() -> ())? = false, false, nil
-		local effRef: Graph.Node<any>? = nil
+	if node ~= nil then
+		const tagNode: Graph.Node<any> = node
+		local active, released, disconnect: (() -> ())? = false, false, nil
+		local instRef: { Instance? } = {}
+		local disposeAll: () -> boolean
 		const function sync(nextOn: boolean, apply: boolean)
 			const target = instRef[1]
-			if target == nil then
-				if not disposed then
-					disposed = true
-					if disconnect then
-						disconnect()
-					end
-					if effRef then
-						effRef:Destroy()
-					end
-					if made then
-						made:Destroy()
-					end
-				end
+			if released then
+				return
+			elseif target == nil then
+				disposeAll()
 				return
 			end
-			if not disposed and nextOn ~= active then
+			if nextOn ~= active then
 				active = nextOn
 				setTagCount(target, tag, nextOn, apply)
-			elseif not disposed and apply and not nextOn then
+			elseif apply and not nextOn then
 				stripTag(target, tag)
 			end
 		end
-		const eff = isolate(effect, function()
-			if instRef[1] == nil then
-				sync(false, false)
-				return
+		instRef, disposeAll = createWeakTagEffect(inst, made, clean, function()
+			sync(not not get(tagNode), true)
+		end, function()
+			released = true
+			if disconnect then
+				disconnect()
 			end
-			sync(not not get(node), true)
 		end)
-		effRef = eff
-		clean[#clean + 1] = eff
 		-- An immediate CollectionService listener can replace the claim during the first write.
 		claimTag(inst, tag, function(target: Instance, strip: boolean)
-			if not disposed then
-				disposed = true
-				if disconnect then
-					disconnect()
-				end
-				eff:Destroy()
-				if made then
-					made:Destroy()
-				end
-				if active then
-					active = false
-					setTagCount(target, tag, false, strip)
-				end
+			if disposeAll() and active then
+				active = false
+				setTagCount(target, tag, false, strip)
 			end
 		end, clean)
-		sync(not not node:peek(), true)
-		if modelNode ~= nil and not disposed then
+		sync(not not tagNode:peek(), true)
+		if modelNode ~= nil and not released then
 			const initial = inst:HasTag(tag)
 			sync(initial, false)
 			if modelSetter ~= nil then
@@ -703,30 +718,16 @@ const function bindTag(
 			0
 		)
 	end
-	local made: Graph.Node<any>? = nil
-	if type(val) == "function" then
-		const computedNode = isolate(newNode, val)
-		made, val = computedNode, computedNode
-		clean[#clean + 1] = computedNode
-	end
-	if isNode(val) then
-		const node = val :: Graph.Node<any>
-		const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
-		local curSet: { [string]: boolean }, disposed = {}, false
-		local effRef: Graph.Node<any>? = nil
+	const node, made = resolveTagNode(val, clean)
+	if node ~= nil then
+		local curSet: { [string]: boolean } = {}
+		local instRef: { Instance? } = {}
+		local disposeAll: () -> boolean
 		const function diffTags(nextSet: { [string]: boolean }, apply: boolean)
 			const target = instRef[1]
 			if target == nil then
 				curSet = nextSet
-				if not disposed then
-					disposed = true
-					if effRef then
-						effRef:Destroy()
-					end
-					if made then
-						made:Destroy()
-					end
-				end
+				disposeAll()
 				return
 			end
 			for t in nextSet do
@@ -742,9 +743,7 @@ const function bindTag(
 			curSet = nextSet
 		end
 		const function update(newTag: string | { string })
-			if disposed then
-				return
-			elseif instRef[1] == nil then
+			if instRef[1] == nil then
 				diffTags({}, false)
 				return
 			end
@@ -760,19 +759,12 @@ const function bindTag(
 			end
 			diffTags(nextSet, true)
 		end
-		update(node:peek())
-		const eff = isolate(effect, function()
-			if instRef[1] == nil then
-				diffTags({}, false)
-				return
-			end
+		instRef, disposeAll = createWeakTagEffect(inst, made, clean, function()
 			update(get(node))
-		end)
-		effRef = eff
-		clean[#clean + 1] = eff
+		end, nil)
+		update(node:peek())
 		clean[#clean + 1] = function()
-			if not disposed then
-				disposed = true
+			if disposeAll() then
 				diffTags({}, false)
 			end
 		end
@@ -964,7 +956,7 @@ const function ref(target: any): any
 		if not isNode(target) then
 			error(`Flux.ref expects a writable signal node or callback, got {compatTypeof(target)}`, 2)
 		end
-		const mt: any = getmetatable(target)
+		const mt: any = getmetatable(target :: any)
 		if isComputed(target) or (type(mt) == "table" and mt.__readOnly) then
 			error("Flux.ref expects a writable signal node or callback, got a read-only node", 2)
 		end
@@ -1062,180 +1054,6 @@ const function rollbackRefs(assignedRefs: { any }?)
 		end
 	end
 end
-const WEAK_REC: any = table.freeze({ __mode = "v" })
-const recentInst: { Instance? }, recState: { any }, recentClean: { { any }? }, recentAuto: { boolean } =
-	setmetatable({}, WEAK_REC) :: any, setmetatable({}, WEAK_REC) :: any, setmetatable({}, WEAK_REC) :: any, {}
-const hasAdoptedClean: { [{ any }]: true } = setmetatable({}, { __mode = "k" }) :: any
-const guiClassCache: { [string]: boolean } = {}
-const function isGuiClass(cls: string, inst: Instance): boolean
-	const hit = guiClassCache[cls]
-	if hit ~= nil then
-		return hit
-	end
-	const g = inst:IsA("GuiObject")
-	guiClassCache[cls] = g
-	return g
-end
-local recentN, recAllAuto, recDeferred, recEpoch = 0, true, false, 0
-
-@native
-const function flushRecent()
-	const n, wasDef, prevOwner = recentN, recDeferred, recState[1]
-	recentN, recAllAuto, recDeferred = 0, true, false
-	recEpoch += 1
-	recState[1], recState[2] = nil, nil
-	for r = 1, n do
-		const ri, rc = recentInst[r], recentClean[r]
-		recentInst[r], recentClean[r] = nil, nil
-		if ri ~= nil then
-			if rc ~= nil then
-				instClean[ri] = rc
-				if wasDef and prevOwner ~= nil then
-					commitInstClean(prevOwner, rc, true)
-				end
-			elseif wasDef and prevOwner ~= nil then
-				commitInstClean(prevOwner, ri, false)
-			end
-		end
-	end
-end
-
-gi.setRecentHook(recState, flushRecent)
-
-Bind.setRecentCleanLookup(function(inst: Instance): { any }?
-	for r = recentN, 1, -1 do
-		if recentInst[r] == inst then
-			return recentClean[r]
-		end
-	end
-	return nil
-end)
-
-@native
-const function appendRecent(inst: Instance, clean: { any }?, canAuto: boolean)
-	recentN += 1
-	recentInst[recentN], recentClean[recentN] = inst, clean
-	if canAuto then
-		if not recAllAuto then
-			recentAuto[recentN] = true
-		end
-	else
-		if recAllAuto then
-			for r = 1, recentN - 1 do
-				recentAuto[r] = true
-			end
-			recAllAuto = false
-		end
-		recentAuto[recentN] = false
-	end
-end
-
-@native
-const function pushDeferredRecent(owner: any, inst: Instance, clean: { any }?, canAuto: boolean)
-	if recState[1] == owner and recDeferred then
-		if recentN >= 16 then
-			flushRecent()
-			recState[1], recDeferred = owner, true
-		end
-	else
-		if recentN > 0 then
-			flushRecent()
-		end
-		recState[1], recDeferred = owner, true
-	end
-	lastScopedInst[1] = inst
-	appendRecent(inst, clean, canAuto)
-end
-
-const function pushRecent(inst: Instance, owner: any, clean: { any }?, fns: { any }?, canAuto: boolean?)
-	if recState[1] ~= owner or recDeferred or recentN >= 16 then
-		if recentN > 0 then
-			flushRecent()
-		end
-		recState[1], recState[2] = owner, fns
-	end
-	appendRecent(inst, clean, canAuto == true)
-end
-
-const function finishAdoptedClean(child: Instance, cc: { any }, parentClean: { any }, hadBinds: boolean)
-	if instClean[child] == cc then
-		instClean[child] = nil
-	end
-	const wasAdopter = hasAdoptedClean[cc]
-	if hadBinds then
-		adoptedClean[child] = parentClean
-		hasAdoptedClean[parentClean] = true
-	end
-	if wasAdopter then
-		adoptedClean[cc] = parentClean
-		hasAdoptedClean[parentClean] = true
-	end
-	cc[2] = false
-	if not wasAdopter and freeCleanN < 8 then
-		freeCleanN += 1
-		freeCleans[freeCleanN] = cc
-	end
-end
-
-const function applyAutoOrder(child: any, nextOrder: number): number
-	const cur = child.LayoutOrder
-	if (cur == 0 and orderState[child] ~= false) or cur == orderState[child] then
-		if cur ~= nextOrder then
-			child.LayoutOrder = nextOrder
-		end
-		orderState[child] = nextOrder
-		return nextOrder + 1
-	end
-	return nextOrder
-end
-
-@native
-const function mergeAdoptedClean(child: Instance, cc: { any }, clean: { any }, cleanLen: number): number
-	const hadBinds = cc[3] ~= nil
-	local j = 3
-	while true do
-		const item = cc[j]
-		if item == nil then
-			break
-		end
-		if item then
-			cleanLen += 1
-			clean[cleanLen] = item
-		end
-		cc[j] = nil
-		j += 1
-	end
-	finishAdoptedClean(child, cc, clean, hadBinds)
-	return cleanLen
-end
-
-const function tryAdoptChild(parentClean: { any }, child: Instance, owner: any)
-	if recState[1] ~= owner then
-		return
-	end
-	for i = recentN, 1, -1 do
-		if recentInst[i] == child then
-			const cc = recentClean[i]
-			const expected: any = if cc ~= nil then cc else child
-			if recDeferred or popCleanup(owner, expected) then
-				if cc ~= nil then
-					mergeAdoptedClean(child, cc, parentClean, #parentClean)
-				end
-				recentInst[i], recentClean[i] = nil, nil
-				while recentN > 0 and recentInst[recentN] == nil do
-					recentN -= 1
-				end
-				if recentN == 0 then
-					recAllAuto = true
-					if recDeferred then
-						recDeferred, recState[1] = false, nil
-					end
-				end
-			end
-			return
-		end
-	end
-end
 type MemberKind = "signal" | "callback" | "other"
 const classMemberKinds: { [string]: { [string]: MemberKind } } = {}
 const classMemberKindsByApi: { [any]: { [string]: { [string]: MemberKind } } } = setmetatable({}, { __mode = "k" }) :: any
@@ -1301,7 +1119,14 @@ const function applyVal(
 	if type(val) == "function" then
 		if isNew then
 			const scoped = if scopedOverride ~= nil then scopedOverride else state ~= nil and state.scoped == true
-			if bindToFnNew(val, inst, name, isAttr, clean, scoped) and state then
+			const okFn, effInner, hookedSrc =
+				bindPropFn(val, if scoped then inst else getInstRef(inst), name, isAttr, scoped)
+			if not okFn then
+				error(effInner, 0)
+			elseif effInner ~= nil then
+				clean[#clean + 1] = effInner
+			end
+			if hookedSrc and state then
 				state.needsDestroy = true
 			end
 		else
@@ -1499,8 +1324,8 @@ const function collectNestedPlans(
 	props: Type.Map<any>,
 	state: EditState,
 	nestedKeys: { number },
-	seen: { [any]: boolean }?,
-	collect: (Instance, Type.Map<any>, EditState, { [any]: boolean }?) -> EditPlan?
+	seen: { [any]: boolean? }?,
+	collect: (Instance, Type.Map<any>, EditState, { [any]: boolean? }?) -> EditPlan?
 ): { [number]: EditPlan }
 	if state.seenProps == nil then
 		const seenMap: { [any]: boolean } = {}
@@ -1512,7 +1337,7 @@ const function collectNestedPlans(
 		state.seenProps = seenMap
 	end
 	table.sort(nestedKeys)
-	const np: { [number]: EditPlan }, visited = {}, seen or {}
+	const np: { [number]: EditPlan }, visited: { [any]: boolean? } = {}, seen or {}
 	visited[props] = true
 	for i = #nestedKeys, 1, -1 do
 		const k = nestedKeys[i]
@@ -1525,7 +1350,7 @@ const function collectProps(
 	inst: Instance,
 	props: Type.Map<any>,
 	state: EditState,
-	seen: { [any]: boolean }?
+	seen: { [any]: boolean? }?
 ): EditPlan?
 	if seen and seen[props] then
 		return nil
@@ -1734,9 +1559,9 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 			const child: any = props[key]
 			if kindOf(child) == "Instance" then
 				if state.isNew then
-					placeNewChildOrder(inst, child)
+					placeChildOrder(inst, child, true)
 				else
-					Bind.placeChildOrder(inst, child)
+					placeChildOrder(inst, child)
 				end
 				child.Parent = inst
 			elseif type(child) == "function" then
@@ -1751,17 +1576,6 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 				resolveFind(child, inst, editInstance)
 			elseif nested then
 				applyChildren(inst, nested[key], state)
-			end
-		end
-		if state.isNew and recentN > 0 then
-			const ow = rawOwner()
-			if ow ~= nil then
-				for i = #keys, 1, -1 do
-					const child: any = props[keys[i]]
-					if kindOf(child) == "Instance" then
-						tryAdoptChild(clean, child, ow)
-					end
-				end
 			end
 		end
 	end
@@ -1800,6 +1614,96 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 		end
 	end
 end
+const function applyClassDefaults(
+	rawInst: any,
+	inst: Instance,
+	defaults: { [string]: any },
+	seen: { [any]: any },
+	isNew: boolean?,
+	state: EditState?
+)
+	const expandDefaultCorner = state ~= nil
+		and defaults.CornerRadius ~= nil
+		and isUICorner(inst, state)
+		and (hasCornerSide(seen) or hasCornerSide(defaults))
+	local sa, s3, s1: any, s2: any, s4: any, s5: any, s6: any = false, false, nil, nil, nil, nil, nil
+	if not isNew then
+		sa, s1, s2, s3, s4, s5, s6 = suspend()
+	end
+	for k, v in defaults do
+		if
+			seen[k] == nil
+			and not (k == "Font" and seen.FontFace ~= nil)
+			and not (k == "FontFace" and seen.Font ~= nil)
+		then
+			if expandDefaultCorner and k == "CornerRadius" then
+				writeCornerDefaults(rawInst, v, seen, defaults)
+			else
+				rawInst[k] = v
+			end
+		end
+	end
+	if not isNew then
+		restore(sa, s1, s2, s3, s4, s5, s6)
+	end
+end
+const function attachDestroyingClean(inst: Instance, clean: { any }, owner: any, isNew: boolean): { boolean }
+	const flag = { false }
+	const function cleanAll()
+		if not flag[1] then
+			flag[1] = true
+			if instClean[inst] == clean then
+				instClean[inst] = nil
+			end
+			disposeCleanList(clean)
+		end
+	end
+	clean[#clean + 1] = inst.Destroying:Once(cleanAll)
+	if owner ~= nil then
+		if isNew then
+			lastScopedInst[1] = inst
+			commitInstClean(owner, function()
+				cleanAll()
+				inst:Destroy()
+			end, false)
+		else
+			commitInstClean(owner, cleanAll, false)
+		end
+	end
+	return flag
+end
+const function applyParent(inst: Instance, parent: any, clean: { any }, isNew: boolean?, cleanedFlag: { boolean }?)
+	const isCleaned = cleanedFlag ~= nil and cleanedFlag[1]
+	if isModel(parent) then
+		const node, customSetter = parent[2], parent[3]
+		const unbind, claimed = bindTo(node, inst, "Parent", false)
+		if isCleaned or (cleanedFlag ~= nil and cleanedFlag[1]) then
+			unbind()
+		elseif claimed then
+			clean[#clean + 1] = unbind
+			connectModel(node, inst, "Parent", false, clean, customSetter)
+		end
+	elseif type(parent) == "function" or isNode(parent) then
+		const unbind = if type(parent) == "function"
+			then bindToFn(parent, inst, "Parent", false, isNew)
+			else bindTo(parent, inst, "Parent", false, isNew)
+		if isCleaned or (cleanedFlag ~= nil and cleanedFlag[1]) then
+			unbind()
+		else
+			clean[#clean + 1] = unbind
+		end
+	else
+		if not isNew then
+			releaseBinding(inst, "Parent", false)
+		end
+		const sa, s1, s2, s3, s4, s5, s6 = suspend()
+		const ok, err = (pcall :: any)(setRawProp, inst, "Parent", parent)
+		restore(sa, s1, s2, s3, s4, s5, s6)
+		if not ok then
+			error(err, 0)
+		end
+	end
+end
 const function runEdit(
 	inst: Instance,
 	props: Type.Map<any>,
@@ -1808,9 +1712,6 @@ const function runEdit(
 	isNew: boolean?,
 	cls: string?
 )
-	if not isNew and recentN > 0 then
-		flushRecent()
-	end
 	const owner = rawOwner()
 	const scoped = isNew == true and owner ~= nil
 	const usingPool = not stateInUse
@@ -1835,42 +1736,7 @@ const function runEdit(
 		registeredClean = true
 	end
 	if defaults ~= nil and type(props) == "table" then
-		const seen = seenAfter
-		const rawInst: any = inst
-		const expandDefaultCorner = defaults.CornerRadius ~= nil
-			and isUICorner(inst, state)
-			and (hasCornerSide(seen) or hasCornerSide(defaults))
-		if isNew then
-			for k, v in defaults do
-				if
-					seen[k] == nil
-					and not (k == "Font" and seen.FontFace ~= nil)
-					and not (k == "FontFace" and seen.Font ~= nil)
-				then
-					if expandDefaultCorner and k == "CornerRadius" then
-						writeCornerDefaults(rawInst, v, seen, defaults)
-					else
-						rawInst[k] = v
-					end
-				end
-			end
-		else
-			const sa, s1, s2, s3, s4, s5, s6 = suspend()
-			for k, v in defaults do
-				if
-					seen[k] == nil
-					and not (k == "Font" and seen.FontFace ~= nil)
-					and not (k == "FontFace" and seen.Font ~= nil)
-				then
-					if expandDefaultCorner and k == "CornerRadius" then
-						writeCornerDefaults(rawInst, v, seen, defaults)
-					else
-						rawInst[k] = v
-					end
-				end
-			end
-			restore(sa, s1, s2, s3, s4, s5, s6)
-		end
+		applyClassDefaults(inst, inst, defaults, seenAfter, isNew, state)
 	end
 	applyChildren(inst, plan, state)
 	if plan ~= nil then
@@ -1916,10 +1782,9 @@ const function runEdit(
 			end
 		end
 	end
-	const parentIsFn, hasActions = type(parent) == "function", actions ~= nil and #actions > 0
-	const parentIsModel = isModel(parent)
-	const parentIsDyn = parentIsFn or parentIsModel or isNode(parent)
-	local cleaned, registeredDestroy = false, false
+	const hasActions = actions ~= nil and #actions > 0
+	const parentIsDyn = type(parent) == "function" or isModel(parent) or isNode(parent)
+	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
 	if parentIsDyn or clean[3] ~= nil or hasActions then
 		if isNew and not registeredClean then
 			instClean[inst] = clean
@@ -1927,65 +1792,19 @@ const function runEdit(
 		if isNew and owner ~= nil and not needsDestroy and not refHasClean and not parentIsDyn and not hasActions then
 			registeredDestroy = true
 			clean[2] = inst
-			const fns = pushInstClean(owner, inst, clean)
-			if parent == nil then
-				pushRecent(inst, owner, clean, fns)
-			end
+			commitInstClean(owner, clean, true)
+			lastScopedInst[1] = inst
 		else
-			const function cleanAll()
-				if not cleaned then
-					cleaned = true
-					if instClean[inst] == clean then
-						instClean[inst] = nil
-					end
-					disposeCleanList(clean)
-				end
-			end
-			clean[#clean + 1] = inst.Destroying:Once(cleanAll)
-			if owner ~= nil then
-				if isNew then
-					registeredDestroy = true
-					lastScopedInst[1] = inst
-					cleanup(function()
-						cleanAll()
-						inst:Destroy()
-					end)
-				else
-					cleanup(cleanAll)
-				end
+			cleanedFlag = attachDestroyingClean(inst, clean, owner, isNew == true)
+			if owner ~= nil and isNew then
+				registeredDestroy = true
 			end
 		end
 	end
 	if parent ~= nil then
-		if parentIsModel then
-			const node, customSetter = parent[2], parent[3]
-			const unbind, claimed = bindTo(node, inst, "Parent", false)
-			if cleaned then
-				unbind()
-			elseif claimed then
-				clean[#clean + 1] = unbind
-				connectModel(node, inst, "Parent", false, clean, customSetter)
-			end
-		elseif parentIsDyn then
-			const unbind = if parentIsFn
-				then bindToFn(parent, inst, "Parent", false, isNew)
-				else bindTo(parent, inst, "Parent", false, isNew)
-			if cleaned then
-				unbind()
-			else
-				clean[#clean + 1] = unbind
-			end
-		else
-			if not isNew then
-				releaseBinding(inst, "Parent", false)
-			end
-			const sa, s1, s2, s3, s4, s5, s6 = suspend()
-			const rawParentInst: any = inst
-			rawParentInst.Parent = parent
-			restore(sa, s1, s2, s3, s4, s5, s6)
-		end
+		applyParent(inst, parent, clean, isNew, cleanedFlag)
 	end
-	if hasActions and actions ~= nil and not cleaned then
+	if hasActions and actions ~= nil and not (cleanedFlag ~= nil and cleanedFlag[1]) then
 		for _, action in actions do
 			clean[#clean + 1] = task.defer(bindContext(action), inst)
 		end
@@ -2057,140 +1876,58 @@ const function connectExtraSignals(signals: { any }, clean: { any }, cleanLen: n
 	return cleanLen
 end
 
-const function adoptChildrenSlow(
+const function parentNewChildren(
 	inst: Instance,
 	props: Type.Map<any>,
-	clean: { any },
-	cleanLen: number,
 	childKeys: { number }?,
 	childUnsorted: boolean,
-	seqKids: number,
-	owner: any,
-	scoped: boolean
-): number
+	seqKids: number
+)
 	if childKeys ~= nil and childUnsorted then
 		table.sort(childKeys)
 	end
 	const nKids = if childKeys ~= nil then #childKeys else seqKids
 	for i = 1, nKids do
 		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
-		placeNewChildOrder(inst, child)
+		placeChildOrder(inst, child, true)
 	end
 	for i = 1, nKids do
 		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
 		child.Parent = inst
 	end
-	if scoped and recentN > 0 and recState[1] == owner then
-		for i = nKids, 1, -1 do
-			const child = props[if childKeys ~= nil then childKeys[i] else i]
-			tryAdoptChild(clean, child, owner)
-		end
-		cleanLen = #clean
-	end
 	if childKeys ~= nil and freeKeys == nil then
 		table.clear(childKeys)
 		freeKeys = childKeys
 	end
-	return cleanLen
 end
 
 const function finishNewSlow(
 	inst: Instance,
-	props: Type.Map<any>,
 	clean: { any },
 	cleanLen: number,
-	defaults: any,
-	cls: string,
-	isGuiHint: boolean?,
 	owner: any,
 	scoped: boolean,
 	parent: any,
 	needsDestroy: boolean
 ): boolean
-	const rawInst: any = inst
-	local parentIsFn, parentIsModel, parentIsDyn = false, false, false
-	if parent ~= nil then
-		parentIsFn = type(parent) == "function"
-		parentIsModel = not parentIsFn and isModel(parent)
-		parentIsDyn = parentIsFn or parentIsModel or isNode(parent)
-	end
-	local cleaned, registeredDestroy = false, false
+	const parentIsDyn = parent ~= nil and (type(parent) == "function" or isModel(parent) or isNode(parent))
+	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
 	if parentIsDyn or cleanLen > 2 then
 		instClean[inst] = clean
 		if scoped and not needsDestroy and not parentIsDyn then
 			registeredDestroy = true
 			clean[2] = inst
-			const rFns: { any }? = if not recDeferred and recState[1] == owner then recState[2] else nil
-			local fns: { any }
-			if rFns ~= nil then
-				fns = rFns
-				fns[#fns + 1] = clean
-				lastScopedInst[1] = inst
-			else
-				if recentN > 0 then
-					flushRecent()
-				end
-				fns = pushInstClean(owner, inst, clean)
-				recState[1], recState[2] = owner, fns
-			end
-			if parent == nil then
-				pushRecent(
-					inst,
-					owner,
-					clean,
-					fns,
-					(isGuiHint or (isGuiHint == nil and isGuiClass(cls, inst)))
-						and props.LayoutOrder == nil
-						and (defaults == nil or defaults.LayoutOrder == nil)
-				)
-			end
+			commitInstClean(owner, clean, true)
+			lastScopedInst[1] = inst
 		else
-			const function cleanAll()
-				if not cleaned then
-					cleaned = true
-					if instClean[inst] == clean then
-						instClean[inst] = nil
-					end
-					disposeCleanList(clean)
-				end
-			end
-			clean[#clean + 1] = inst.Destroying:Once(cleanAll)
+			cleanedFlag = attachDestroyingClean(inst, clean, owner, scoped)
 			if scoped then
 				registeredDestroy = true
-				pushInstClean(owner, inst, function()
-					cleanAll()
-					inst:Destroy()
-				end)
 			end
 		end
 	end
 	if parent ~= nil then
-		if parentIsModel then
-			const node, customSetter = parent[2], parent[3]
-			const unbind, claimed = bindTo(node, inst, "Parent", false)
-			if cleaned then
-				unbind()
-			elseif claimed then
-				clean[#clean + 1] = unbind
-				connectModel(node, inst, "Parent", false, clean, customSetter)
-			end
-		elseif parentIsDyn then
-			const unbind = if parentIsFn
-				then bindToFn(parent, inst, "Parent", false, true)
-				else bindTo(parent, inst, "Parent", false, true)
-			if cleaned then
-				unbind()
-			else
-				clean[#clean + 1] = unbind
-			end
-		else
-			const sa, s1, s2, s3, s4, s5, s6 = suspend()
-			const ok, err = (pcall :: any)(setRawProp, rawInst, "Parent", parent)
-			restore(sa, s1, s2, s3, s4, s5, s6)
-			if not ok then
-				error(err, 0)
-			end
-		end
+		applyParent(inst, parent, clean, true, cleanedFlag)
 	end
 	return registeredDestroy
 end
@@ -2204,37 +1941,13 @@ const function bindSignalSlow(
 	cleanLen: number,
 	scoped: boolean
 ): (number, boolean)
-	const s: any = val[1]
-	if s ~= nil then
-		if (hooksFlag.hasHooks and s.hooks ~= nil) or (hasFrozenBind.v and table.isfrozen(val)) then
-			cleanLen += 1
-			clean[cleanLen] = bindTo(val, inst, key, false, true)
-			return cleanLen, true
-		end
-		const n0 = s[4]
-		if n0 ~= nil and rawget(val, BIND_DATA_KEY) == nil then
-			if not fastBindsEnabled then
-				fastBindsEnabled = true
-				enableFastBinds()
+	if not (hasFrozenBind.v and table.isfrozen(val)) and rawget(val, BIND_DATA_KEY) == nil then
+		const e, handled = bindSignalProp(val, rawInst, if scoped then inst else getInstRef(inst), key, false)
+		if handled then
+			if e ~= nil then
+				cleanLen += 1
+				clean[cleanLen] = e
 			end
-			rawInst[key] = s[1]
-			const n = n0 + 1
-			const e: any = {
-				if scoped then PROP_BIND_TAG else WEAK_PROP_BIND_TAG,
-				INF,
-				INF,
-				8,
-				key,
-				s,
-				n,
-				if scoped then inst else getInstRef(inst),
-			}
-			s[4], s[n + 5] = n, e
-			cleanLen += 1
-			clean[cleanLen] = e
-			return cleanLen, false
-		elseif n0 == nil then
-			rawInst[key] = s[1]
 			return cleanLen, false
 		end
 	end
@@ -2282,142 +1995,6 @@ const function pushExtraSignal(signals: { any }?, rawInst: any, key: string, val
 	return sg
 end
 
-const function adoptNonDeferred(
-	inst: Instance,
-	props: Type.Map<any>,
-	clean: { any },
-	cleanLen: number,
-	seqKids: number,
-	owner: any,
-	scoped: boolean,
-	hasLO: boolean,
-	isGuiHint: boolean?,
-	cls: string,
-	defaults: any,
-	needsDestroy: boolean,
-	parent: any,
-	sig1: any,
-	cb1: any,
-	signals: { any }?
-): (boolean, number, any)
-	const expectedRecN = recentN
-	const baseRec = expectedRecN - seqKids
-	const fns: { any } = recState[2]
-	const fnN = #fns
-	const baseFn = fnN - seqKids
-	if baseFn < 0 then
-		return false, adoptChildrenSlow(inst, props, clean, cleanLen, nil, false, seqKids, owner, scoped), sig1
-	end
-	for i = 1, seqKids do
-		const child: any = props[i]
-		const r = baseRec + i
-		const cc = recentClean[r]
-		if recentInst[r] ~= child or fns[baseFn + i] ~= (cc or child) then
-			return false, adoptChildrenSlow(inst, props, clean, cleanLen, nil, false, seqKids, owner, scoped), sig1
-		end
-	end
-	const epoch = recEpoch
-	local nextOrder = 1
-	for i = 1, seqKids do
-		const child: any = props[i]
-		nextOrder = applyAutoOrder(child, nextOrder)
-		child.Parent = inst
-	end
-	if nextOrder > 1 then
-		staticOrder[inst] = nextOrder - 1
-	end
-	if
-		recEpoch == epoch
-		and not recDeferred
-		and recState[1] == owner
-		and recState[2] == fns
-		and recentN == expectedRecN
-		and #fns == fnN
-	then
-		for i = 1, seqKids do
-			const child: any = props[i]
-			const r = baseRec + i
-			const cc = recentClean[r]
-			fns[baseFn + i] = nil
-			recentInst[r], recentClean[r] = nil, nil
-			if cc ~= nil then
-				cleanLen = mergeAdoptedClean(child, cc, clean, cleanLen)
-			end
-		end
-		recentN = baseRec
-		if baseRec == 0 then
-			recAllAuto = true
-		end
-	elseif recEpoch == epoch and recState[1] == owner and recentN > 0 then
-		for i = seqKids, 1, -1 do
-			tryAdoptChild(clean, props[i], owner)
-		end
-		cleanLen = #clean
-	end
-	if not needsDestroy and parent == nil then
-		if sig1 ~= nil then
-			const useCtx = hooksFlag.hasContexts
-			cleanLen += 1
-			clean[cleanLen] = sig1:Connect(if useCtx then bindContext(cb1) else cb1)
-			if signals ~= nil then
-				cleanLen = connectExtraSignals(signals, clean, cleanLen, useCtx)
-			end
-			sig1 = nil
-		end
-		if cleanLen > 2 and not recDeferred and recState[1] == owner and recState[2] == fns then
-			clean[2] = inst
-			fns[#fns + 1] = clean
-			lastScopedInst[1] = inst
-			if recentN >= 16 then
-				flushRecent()
-				recState[1], recState[2] = owner, fns
-			end
-			appendRecent(
-				inst,
-				clean,
-				not hasLO
-					and (isGuiHint or (isGuiHint == nil and isGuiClass(cls, inst)))
-					and (defaults == nil or defaults.LayoutOrder == nil)
-			)
-			return true, cleanLen, nil
-		end
-	end
-	return false, cleanLen, sig1
-end
-
-const function finishLeafNonDeferred(
-	inst: Instance,
-	clean: { any },
-	owner: any,
-	hasLO: boolean,
-	isGuiHint: boolean?,
-	cls: string,
-	defaults: any
-): boolean
-	const rFns: { any }? = if not recDeferred and recState[1] == owner then recState[2] else nil
-	if rFns ~= nil then
-		rFns[#rFns + 1] = clean
-		lastScopedInst[1] = inst
-		if recentN >= 16 then
-			flushRecent()
-			recState[1], recState[2] = owner, rFns
-		end
-	else
-		if recentN > 0 then
-			flushRecent()
-		end
-		recState[1], recState[2] = owner, pushInstClean(owner, inst, clean)
-	end
-	appendRecent(
-		inst,
-		clean,
-		not hasLO
-			and (isGuiHint or (isGuiHint == nil and isGuiClass(cls, inst)))
-			and (defaults == nil or defaults.LayoutOrder == nil)
-	)
-	return true
-end
-
 const function pushExtraDyn(dynExtra: { any }?, kind: number, key: string, val: any): { any }
 	local list = dynExtra
 	if list == nil then
@@ -2453,8 +2030,10 @@ const function applyDynProp(
 	elseif kind == 3 then
 		return bindModelProp(val, inst, key, clean, cleanLen), true
 	end
-	const effInner, hookedSrc = bindPropFnNew(val, if scoped then inst else getInstRef(inst), key, scoped)
-	if effInner ~= nil then
+	const ok, effInner, hookedSrc = bindPropFn(val, if scoped then inst else getInstRef(inst), key, false, scoped)
+	if not ok then
+		error(effInner, 0)
+	elseif effInner ~= nil then
 		cleanLen += 1
 		clean[cleanLen] = effInner
 	end
@@ -2488,15 +2067,13 @@ const function fallbackNew(
 	return runEditFallback(inst, props, clean, defaults, cls)
 end
 
-@native
 const function runNew(
 	inst: Instance,
 	props: Type.Map<any>,
 	clean: { any },
 	defaults: any,
 	cls: string,
-	cachedKinds: { [string]: MemberKind }?,
-	isGuiHint: boolean?
+	cachedKinds: { [string]: MemberKind }?
 ): boolean
 	if type(props) ~= "table" then
 		return runEditFallback(inst, props, clean, defaults, cls)
@@ -2514,7 +2091,7 @@ const function runNew(
 	const rawInst: any = inst
 	local parent: any = nil
 	local hasLO, needsDestroy = false, false
-	local cleanLen, seqKids, recOff = 2, 0, 0
+	local cleanLen, seqKids = 2, 0
 	local childKeys: { number }?, signals: { any }?, dynExtra: { any }? = nil, nil, nil
 	local sig1: any, cb1: any = nil, nil
 	local dynKind1: number, dynK1: any, dynV1: any = 0, nil, nil
@@ -2581,23 +2158,7 @@ const function runNew(
 				rawInst[key] = val
 			end
 		elseif pt == "number" and childKeys == nil and key == seqKids + 1 then
-			if recentInst[recOff + key] == val then
-				seqKids = key
-			elseif key == 1 and recentN > 1 then
-				local foundRec = false
-				for r = recentN, 2, -1 do
-					if recentInst[r] == val then
-						recOff = r - 1
-						foundRec = true
-						break
-					end
-				end
-				if foundRec or instClean[val] ~= nil or kindOf(val) == "Instance" then
-					seqKids = 1
-				else
-					return fallbackNew(inst, props, clean, defaults, cls, nil, signals, dynExtra)
-				end
-			elseif instClean[val] ~= nil or kindOf(val) == "Instance" then
+			if instClean[val] ~= nil or kindOf(val) == "Instance" then
 				seqKids = key
 			else
 				return fallbackNew(inst, props, clean, defaults, cls, nil, signals, dynExtra)
@@ -2626,15 +2187,7 @@ const function runNew(
 		end
 	end
 	if defaults ~= nil then
-		for k, v in defaults do
-			if
-				props[k] == nil
-				and not (k == "Font" and props.FontFace ~= nil)
-				and not (k == "FontFace" and props.Font ~= nil)
-			then
-				rawInst[k] = v
-			end
-		end
+		applyClassDefaults(rawInst, inst, defaults, props, true, nil)
 	end
 	if dynKind1 ~= 0 then
 		local nd: boolean
@@ -2660,94 +2213,7 @@ const function runNew(
 		orderState[inst] = false
 	end
 	if childKeys ~= nil or seqKids > 0 then
-		if
-			scoped
-			and not hasAutoFloors.v
-			and childKeys == nil
-			and recState[1] == owner
-			and recentN >= seqKids
-			and recDeferred
-		then
-			const baseRec = recentN - seqKids
-			local allMatched = true
-			for i = 1, seqKids do
-				const r = baseRec + i
-				if recentInst[r] ~= props[i] or (not recAllAuto and not recentAuto[r]) then
-					allMatched = false
-					break
-				end
-			end
-			if allMatched then
-				const expectedRecN = recentN
-				const epoch = recEpoch
-				local nextOrder = 1
-				for i = 1, seqKids do
-					const child: any = props[i]
-					nextOrder = applyAutoOrder(child, nextOrder)
-					child.Parent = inst
-				end
-				if nextOrder > 1 then
-					staticOrder[inst] = nextOrder - 1
-				end
-				if recEpoch == epoch and recDeferred and recState[1] == owner and recentN == expectedRecN then
-					for i = 1, seqKids do
-						const child: any = props[i]
-						const r = baseRec + i
-						if recentInst[r] == child then
-							const cc = recentClean[r]
-							recentInst[r], recentClean[r] = nil, nil
-							if cc ~= nil then
-								cleanLen = mergeAdoptedClean(child, cc, clean, cleanLen)
-							end
-						end
-					end
-					recentN = baseRec
-					if baseRec == 0 then
-						recAllAuto = true
-					end
-				elseif recEpoch == epoch and recState[1] == owner and recentN > 0 then
-					for i = seqKids, 1, -1 do
-						tryAdoptChild(clean, props[i], owner)
-					end
-					cleanLen = #clean
-				end
-			else
-				cleanLen = adoptChildrenSlow(inst, props, clean, cleanLen, nil, false, seqKids, owner, scoped)
-			end
-		elseif
-			scoped
-			and not hasAutoFloors.v
-			and childKeys == nil
-			and recState[1] == owner
-			and recentN >= seqKids
-			and recAllAuto
-			and recState[2] ~= nil
-		then
-			local done: boolean
-			done, cleanLen, sig1 = adoptNonDeferred(
-				inst,
-				props,
-				clean,
-				cleanLen,
-				seqKids,
-				owner,
-				scoped,
-				hasLO,
-				isGuiHint,
-				cls,
-				defaults,
-				needsDestroy,
-				parent,
-				sig1,
-				cb1,
-				signals
-			)
-			if done then
-				return true
-			end
-		else
-			cleanLen = adoptChildrenSlow(inst, props, clean, cleanLen, childKeys, childUnsorted, seqKids, owner, scoped)
-		end
+		parentNewChildren(inst, props, childKeys, childUnsorted, seqKids)
 	end
 	if sig1 ~= nil then
 		const useCtx = hooksFlag.hasContexts
@@ -2759,27 +2225,12 @@ const function runNew(
 	end
 	if parent == nil and scoped and not needsDestroy and cleanLen > 2 then
 		clean[2] = inst
-		const oh = owner[2]
-		if oh == nil or oh == -1 then
-			pushDeferredRecent(
-				owner,
-				inst,
-				clean,
-				not hasLO
-					and (isGuiHint or (isGuiHint == nil and isGuiClass(cls, inst)))
-					and (defaults == nil or defaults.LayoutOrder == nil)
-			)
-			return true
-		end
-		if recentN == 0 then
-			recDeferred, recState[1] = false, nil
-		end
-		return finishLeafNonDeferred(inst, clean, owner, hasLO, isGuiHint, cls, defaults)
+		instClean[inst] = clean
+		commitInstClean(owner, clean, true)
+		lastScopedInst[1] = inst
+		return true
 	end
-	if recentN == 0 then
-		recDeferred, recState[1] = false, nil
-	end
-	return finishNewSlow(inst, props, clean, cleanLen, defaults, cls, isGuiHint, owner, scoped, parent, needsDestroy)
+	return finishNewSlow(inst, clean, cleanLen, owner, scoped, parent, needsDestroy)
 end
 const function allocClean(): { any }
 	if freeCleanN > 0 then
@@ -2810,7 +2261,6 @@ const function runProtectedEdit(
 	const prevRefs = pendingRefRollback
 	pendingRefRollback = nil
 	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
-	const probeBefore = hooksFlag.fnProbeBusy
 	local ok: boolean, errOrReg: any
 	if isNew and cls ~= nil then
 		ok, errOrReg = (pcall :: (...any) -> (boolean, any))(runNew, inst, props, clean, defaults, cls, nil)
@@ -2824,9 +2274,6 @@ const function runProtectedEdit(
 			table.clear(pooledState)
 		end
 		stateInUse = prevPool
-		if not probeBefore and hooksFlag.fnProbeBusy then
-			abortBindFn()
-		end
 		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
 		rollbackRefs(failedRefs)
 		disposeCleanList(clean)
@@ -2858,20 +2305,11 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 				classMemberKinds[class] = kinds :: { [string]: MemberKind }
 			end
 		end
-		local isGui: boolean? = nil
 		local cachedNew: any = false
-		@native
 		const function ctor(props: Type.Map<any>): Instance
 			local inst: Instance
 			if IS_ROBLOX then
 				inst = (Instance.new :: any)(class)
-				if isGui == nil then
-					isGui = guiClassCache[class]
-					if isGui == nil then
-						isGui = inst:IsA("GuiObject")
-						guiClassCache[class] = isGui
-					end
-				end
 			else
 				const instApi = Compat.Instance
 				if instApi == nil then
@@ -2881,8 +2319,6 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 				inst = newFn(class)
 				if cachedNew ~= newFn then
 					cachedNew = newFn
-					isGui = inst:IsA("GuiObject")
-					guiClassCache[class] = isGui :: boolean
 					local byClass = classMemberKindsByApi[newFn]
 					if byClass == nil then
 						byClass = {}
@@ -2898,7 +2334,6 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 			end
 			const defaults = if Flags.defaults then Defaults[class] else nil
 			const clean = allocClean()
-			const probeBefore = hooksFlag.fnProbeBusy
 			const ok, errOrReg = (pcall :: (...any) -> (boolean, any))(
 				runNew,
 				inst,
@@ -2906,13 +2341,9 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 				clean,
 				defaults,
 				class,
-				kinds,
-				isGui
+				kinds
 			)
 			if not ok then
-				if not probeBefore and hooksFlag.fnProbeBusy then
-					abortBindFn()
-				end
 				disposeCleanList(clean)
 				inst:Destroy()
 				error(withMigrationHint(errOrReg), 0)
@@ -2921,42 +2352,8 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 				recycleClean(clean)
 				const owner = rawOwner()
 				if owner ~= nil then
-					const noParent = type(props) ~= "table" or props.Parent == nil
-					const oh = owner[2]
-					if noParent and (oh == nil or oh == -1) then
-						pushDeferredRecent(
-							owner,
-							inst,
-							nil,
-							isGui == true
-								and (type(props) ~= "table" or props.LayoutOrder == nil)
-								and (defaults == nil or defaults.LayoutOrder == nil)
-						)
-					else
-						local fns: { any }
-						if not recDeferred and recState[1] == owner and recState[2] ~= nil then
-							fns = recState[2] :: { any }
-							fns[#fns + 1] = inst
-							lastScopedInst[1] = inst
-						else
-							if recentN > 0 then
-								flushRecent()
-							end
-							fns = pushInstClean(owner, inst, inst)
-							recState[1], recState[2] = owner, fns
-						end
-						if noParent then
-							pushRecent(
-								inst,
-								owner,
-								nil,
-								fns,
-								isGui
-									and (type(props) ~= "table" or props.LayoutOrder == nil)
-									and (defaults == nil or defaults.LayoutOrder == nil)
-							)
-						end
-					end
+					commitInstClean(owner, inst, false)
+					lastScopedInst[1] = inst
 				end
 			end
 			return inst
@@ -2971,7 +2368,7 @@ const function construct(className: string, properties: any): Instance
 end
 
 const EMPTY_PORTALS: { any } = table.freeze({} :: { any })
-const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean }?)
+const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean? }?)
 	if into ~= nil then
 		while isNode(item) do
 			item = get(item)
@@ -3002,7 +2399,7 @@ const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean }?)
 			end
 		end):peek()
 	elseif type(item) == "table" and kindOf(item) ~= "Instance" and not (seen and seen[item]) then
-		const ns = seen or {}
+		const ns: { [any]: boolean? } = seen or {}
 		ns[item] = true
 		for _, child in item do
 			walkPortals(child, into, ns)
@@ -3109,7 +2506,6 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 		end
 		return slots, rootKinds, rootDefaults
 	end
-	@native
 	const function resolveSlot(root: Instance, entry: SlotEntry): Instance?
 		local cur: any = root
 		const steps, direct = entry.steps, entry.direct
@@ -3131,7 +2527,25 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 		defaults[key] = v
 		return v
 	end
-	@native
+	const function defaultFor(
+		protoInst: Instance,
+		defaults: { [string]: any },
+		isCorner: boolean,
+		key: string
+	): (boolean, any)
+		-- UICorner.CornerRadius reads TopLeftRadius, so never skip writing it against the cached default.
+		if isCorner and key == "CornerRadius" then
+			return false, nil
+		end
+		local defVal = defaults[key]
+		if defVal == nil then
+			defVal = cacheDefault(protoInst, defaults, key)
+		end
+		if defVal == NO_DEF then
+			return false, nil
+		end
+		return true, defVal
+	end
 	const function applyTemplateProps(
 		target: Instance,
 		props: { [any]: any },
@@ -3187,70 +2601,38 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 				elseif mk == "callback" then
 					setCallbackProp(rawTarget, k, v)
 				else
-					-- UICorner.CornerRadius reads TopLeftRadius, so never skip writing it against the cached default.
-					const forceCorner = isCorner and k == "CornerRadius"
-					local defVal: any = NO_DEF
-					if not forceCorner then
-						defVal = defaults[k]
-						if defVal == nil then
-							defVal = cacheDefault(protoInst, defaults, k)
-						end
-					end
-					const effInner = bindPropFnNew(
-						v,
-						if scoped then target else getInstRef(target),
-						k,
-						scoped,
-						not forceCorner and defVal ~= NO_DEF,
-						if not forceCorner and defVal ~= NO_DEF then defVal else nil
-					)
-					if effInner ~= nil then
+					const hasSkip, skipVal = defaultFor(protoInst, defaults, isCorner, k)
+					const okFn, effInner =
+						bindPropFn(v, if scoped then target else getInstRef(target), k, false, scoped, hasSkip, skipVal)
+					if not okFn then
+						error(effInner, 0)
+					elseif effInner ~= nil then
 						cleanLen += 1
 						clean[cleanLen] = effInner
 					end
 				end
 			elseif vt == "table" then
-				const mt = getmetatable(v)
+				const mt = getmetatable(v :: any)
 				if mt == SignalMT then
-					const s: any = v[1]
-					const n0 = if s ~= nil then s[4] else nil
-					if
-						s ~= nil
-						and n0 ~= nil
-						and (not hooksFlag.hasHooks or s.hooks == nil)
-						and (not hasFrozenBind.v or not table.isfrozen(v))
-						and rawget(v, BIND_DATA_KEY) == nil
-					then
-						if not fastBindsEnabled then
-							fastBindsEnabled = true
-							enableFastBinds()
-						end
-						const initVal = s[1]
-						const forceCorner = isCorner and k == "CornerRadius"
-						local defVal: any = NO_DEF
-						if not forceCorner then
-							defVal = defaults[k]
-							if defVal == nil then
-								defVal = cacheDefault(protoInst, defaults, k)
-							end
-						end
-						if forceCorner or defVal == NO_DEF or defVal ~= initVal then
-							rawTarget[k] = initVal
-						end
-						const n = n0 + 1
-						const e: any = {
-							if scoped then PROP_BIND_TAG else WEAK_PROP_BIND_TAG,
-							INF,
-							INF,
-							8,
-							k,
-							s,
-							n,
+					if not (hasFrozenBind.v and table.isfrozen(v)) and rawget(v, BIND_DATA_KEY) == nil then
+						const hasSkip, skipVal = defaultFor(protoInst, defaults, isCorner, k)
+						const e, handled = bindSignalProp(
+							v,
+							rawTarget,
 							if scoped then target else getInstRef(target),
-						}
-						s[4], s[n + 5] = n, e
-						cleanLen += 1
-						clean[cleanLen] = e
+							k,
+							false,
+							hasSkip,
+							skipVal
+						)
+						if handled then
+							if e ~= nil then
+								cleanLen += 1
+								clean[cleanLen] = e
+							end
+						else
+							cleanLen = bindSignalSlow(v, target, rawTarget, k, clean, cleanLen, scoped)
+						end
 					else
 						cleanLen = bindSignalSlow(v, target, rawTarget, k, clean, cleanLen, scoped)
 					end
@@ -3263,15 +2645,8 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 					rawTarget[k] = v
 				end
 			else
-				const forceCorner = isCorner and k == "CornerRadius"
-				local defVal: any = NO_DEF
-				if not forceCorner then
-					defVal = defaults[k]
-					if defVal == nil then
-						defVal = cacheDefault(protoInst, defaults, k)
-					end
-				end
-				if forceCorner or defVal == NO_DEF or defVal ~= v then
+				const hasSkip, skipVal = defaultFor(protoInst, defaults, isCorner, k)
+				if not hasSkip or skipVal ~= v then
 					rawTarget[k] = v
 				end
 			end
@@ -3284,7 +2659,6 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 		end
 		return parentVal
 	end
-	@native
 	const function runTemplateHydrate(
 		inst: Instance,
 		proto: Instance,
@@ -3331,20 +2705,7 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 			end
 		end
 		if rootParent ~= nil then
-			if isModel(rootParent) then
-				const node, customSetter = rootParent[2], rootParent[3]
-				const unbind, claimed = bindTo(node, inst, "Parent", false)
-				if claimed then
-					clean[#clean + 1] = unbind
-					connectModel(node, inst, "Parent", false, clean, customSetter)
-				end
-			elseif type(rootParent) == "function" then
-				clean[#clean + 1] = bindToFn(rootParent, inst, "Parent", false, true)
-			elseif isNode(rootParent) then
-				clean[#clean + 1] = bindTo(rootParent, inst, "Parent", false, true)
-			else
-				(inst :: any).Parent = rootParent
-			end
+			applyParent(inst, rootParent, clean, true, nil)
 		end
 		return rootParent
 	end
@@ -3363,7 +2724,6 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 		const slotMap, rootKinds, rootDefaults = buildSlotMap(proto)
 		const rootIsCorner = proto.ClassName == "UICorner"
 		local liveProto: Instance? = proto
-		@native
 		const function cloneOnly(): Instance
 			const p = liveProto
 			if p == nil then
@@ -3377,11 +2737,9 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 				instClean[inst] = clean
 				commitInstClean(owner, clean, true)
 				lastScopedInst[1] = inst
-				setActiveClean(owner, inst, clean)
 			end
 			return inst
 		end
-		@native
 		const function instantiate(_: any, rootProps: any?, slotProps: { [string]: any }?): Instance
 			if rootProps == nil and slotProps == nil then
 				return cloneOnly()
@@ -3394,7 +2752,6 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 			const owner = rawOwner()
 			const scoped = owner ~= nil
 			const clean = allocClean()
-			const probeBefore = hooksFlag.fnProbeBusy
 			const ok, parentVal: any = (pcall :: (...any) -> (boolean, any))(
 				runTemplateHydrate,
 				inst,
@@ -3409,9 +2766,6 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 				scoped
 			)
 			if not ok then
-				if not probeBefore and hooksFlag.fnProbeBusy then
-					abortBindFn()
-				end
 				disposeCleanList(clean)
 				inst:Destroy()
 				error(withMigrationHint(parentVal), 0)
@@ -3421,19 +2775,9 @@ const createTemplate: (classOrPrefab: any, props: any?) -> any = (function()
 				instClean[inst] = clean
 				commitInstClean(owner, clean, true)
 				lastScopedInst[1] = inst
-				setActiveClean(owner, inst, clean)
 			elseif clean[3] ~= nil then
 				instClean[inst] = clean
-				local cleaned = false
-				clean[#clean + 1] = inst.Destroying:Once(function()
-					if not cleaned then
-						cleaned = true
-						if instClean[inst] == clean then
-							instClean[inst] = nil
-						end
-						disposeCleanList(clean)
-					end
-				end)
+				attachDestroyingClean(inst, clean, nil, false)
 			else
 				recycleClean(clean)
 			end
@@ -3529,7 +2873,7 @@ return table.freeze({
 	Builds a reusable static instance template from a class name and static property table (applying
 	[`Flux.Defaults`](https://flux.kohl.gg/guide/roblox/defaults) once at definition time) or from an existing Studio
 	prefab [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance). Call `template(props?,
-	slots?)` for declarative hydration or `template:clone()` for zero-table cloning paired with `Flux.bind`.
+	slots?)` for declarative hydration or `template:clone()` for a scope-owned raw clone (customize with `Flux.edit`).
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
 	]]

@@ -5140,7 +5140,7 @@ test("conditional · forValue dense & dict reconciliation, forKey dict/iter, and
 	iterSrc:set(makeIter({ { 2, { id = "i1", v = "a" } }, { 1, { id = "i2", v = "b" } } }))
 	iterMap()
 	flush()
-	expect.eq(iterIdx.i1, 2, "custom __iter updated numeric index via setIndexSignal")
+	expect.eq(iterIdx.i1, 2, "custom __iter updated numeric index via signalSet")
 
 	-- 3. forValue on dictionary + forIndex on sparse array & dictionary (L1194-1258)
 	const vdSrc = Flux.signal({ left = "L", right = "R" } :: { [string]: string })

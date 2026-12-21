@@ -367,7 +367,6 @@ const function bounceOut(t: number): number
 	const u = t - d
 	return 7.5625 * u * u + o
 end
-@native
 const function evalEaseIn(id: number, t: number): number
 	if id == 1 then
 		return t
@@ -566,8 +565,7 @@ const DEFAULT_NORMALIZED_INFO: any = table.freeze({
 	DelayTime = 0,
 	reducedMotion = nil,
 })
-const DEFAULT_TWEEN_INFO: any = DEFAULT_NORMALIZED_INFO
-const TI_KEYS = { "Time", "EasingStyle", "EasingDirection", "RepeatCount", "Reverses", "DelayTime" }
+const TI_KEYS = { "Time", "EasingStyle", "EasingDirection", "RepeatCount", "Reverses", "DelayTime", "reducedMotion" }
 const function sameTweenInfo(a: any, b: any): boolean
 	if a == b then
 		return true
@@ -577,9 +575,7 @@ const function sameTweenInfo(a: any, b: any): boolean
 			return false
 		end
 	end
-	const arm = if type(a) == "table" then a.reducedMotion else nil
-	const brm = if type(b) == "table" then b.reducedMotion else nil
-	return arm == brm
+	return true
 end
 const function setMotionVelocity(sp: EngineSpring, arr: { number }, add: boolean, node: any?)
 	if #arr ~= sp.count then
@@ -593,8 +589,7 @@ const function setMotionVelocity(sp: EngineSpring, arr: { number }, add: boolean
 end
 --- @ignore
 const Engine: any = {
-	now = 0,
-	DEFAULT_TWEEN_INFO = DEFAULT_TWEEN_INFO,
+	DEFAULT_TWEEN_INFO = DEFAULT_NORMALIZED_INFO,
 	isActive = function(m: Motion): boolean
 		return activeSpringIdx[m] ~= nil or activeTweenIdx[m] ~= nil
 	end,
@@ -646,23 +641,30 @@ function Engine.setupSpring(s: EngineSpring, freq: number?, damp: number?, activ
 		activateSpring(s, node)
 	end
 end
+const function packVelocityOrValue(dst: { number }, val: any, ts: string, spValue: { number }?)
+	if ts == "CFrame" and spValue ~= nil then
+		packCFrameVelocity(dst, val, spValue)
+	else
+		pack(dst, val, ts)
+	end
+end
 function Engine.setupTween(
 	tw: EngineTween,
 	tweenInfo: (TweenInfo | TweenConfig)?,
 	activate: boolean?,
 	node: any?,
-	level: number?
+	level: number?,
+	preNormalized: boolean?
 )
-	const info = normalizeTweenInfo(tweenInfo)
-	const dly = math_max(info.DelayTime, 0)
-	tw.info, tw.ease, tw.elapsed, tw.startTime, tw.repeatsLeft, tw.reversing, tw.reducedMotion =
+	const info = if preNormalized then tweenInfo else normalizeTweenInfo(tweenInfo)
+	const dly = info.DelayTime
+	tw.info, tw.ease, tw.elapsed, tw.repeatsLeft, tw.reversing, tw.reducedMotion =
 		info,
 		resolveCurve(info.EasingStyle, info.EasingDirection, level or 3),
 		-dly,
-		dly,
 		info.RepeatCount,
 		false,
-		if type(info) == "table" then info.reducedMotion else nil
+		info.reducedMotion
 	if activate ~= false then
 		table.move(tw.value, 1, #tw.value, 1, tw.start)
 		activateTween(tw, node)
@@ -754,8 +756,8 @@ function Engine.setTarget(m: Motion, arr: { number }, force: boolean?, node: any
 		if m.kind == KIND_COLOR3 and (wasActive or m.startHdr == nil) then
 			m.startHdr = m.hdr == true and isHDRColor3(m.unpack(m.start, m))
 		end
-		const dly = if wasActive then 0 else math_max(m.info.DelayTime, 0)
-		m.elapsed, m.startTime, m.repeatsLeft, m.reversing = -dly, dly, m.info.RepeatCount, false
+		const dly = if wasActive then 0 else m.info.DelayTime
+		m.elapsed, m.repeatsLeft, m.reversing = -dly, m.info.RepeatCount, false
 		activateTween(m, node)
 	else
 		activateSpring(m, node)
@@ -773,7 +775,6 @@ const function completeTween(tw: EngineTween, reverses: boolean)
 		tw.startHdr, tw.targetHdr, tw.hdr = h, h, h
 	end
 end
-@native
 const function lerpTween(tw: EngineTween, t: number): boolean
 	const value, target, startArr = tw.value, tw.target, tw.start
 	for i = 1, tw.count do
@@ -781,7 +782,6 @@ const function lerpTween(tw: EngineTween, t: number): boolean
 	end
 	return true
 end
-@native
 const function stepTween(tw: EngineTween, dt: number): boolean
 	local elapsed = tw.elapsed + dt
 	tw.elapsed = elapsed
@@ -828,7 +828,7 @@ const function stepTween(tw: EngineTween, dt: number): boolean
 				tw.repeatsLeft -= full
 			end
 			elapsed -= full * cycleStride
-			tw.elapsed, tw.startTime = elapsed, tw.startTime + full * cycleStride
+			tw.elapsed = elapsed
 		end
 		if duration <= 0 then
 			if full == 0 and elapsed - dt >= -TIME_EPSILON then
@@ -842,7 +842,7 @@ const function stepTween(tw: EngineTween, dt: number): boolean
 			tw.reversing, alpha = true, math_max((elapsed - duration) / duration, 0)
 		else
 			tw.repeatsLeft = if tw.repeatsLeft >= 0 then tw.repeatsLeft - 1 else tw.repeatsLeft
-			tw.reversing, tw.elapsed, tw.startTime = false, elapsed - cycleStride, tw.startTime + cycleStride
+			tw.reversing, tw.elapsed = false, elapsed - cycleStride
 			table.move(endSrc, 1, #endSrc, 1, tw.value)
 			return true
 		end
@@ -865,7 +865,6 @@ function snapAllReducedMotion()
 	snapList(activeTweens, twNode, #activeTweens, activeTweenIdx)
 end
 
-@native
 const function emitMotionValue(m: Motion, kind: number, v: { number }, node: any)
 	if kind == KIND_NUMBER and m.unpack == unpackNumber then
 		setNode(node, v[1])
@@ -904,7 +903,6 @@ const function emitMotionValue(m: Motion, kind: number, v: { number }, node: any
 		setNode(node, m.unpack(v, m))
 	end
 end
-@native
 const function springMatrix(f: number, d: number, dt: number): (number, number, number, number)
 	const w = math.tau * f
 	if d <= 1 then
@@ -940,7 +938,6 @@ const function springMatrix(f: number, d: number, dt: number): (number, number, 
 		r1 * (e1 - e2) * invDen,
 		(e2 - ratio * e1) * invDen
 end
-@native
 const function stepActiveSprings(dt: number)
 	const n = activeSpringN
 	if n == 0 then
@@ -986,16 +983,11 @@ const function stepActiveSprings(dt: number)
 		emitMotionValue(motion, kind, value, node)
 	end
 end
-@native
 function Engine.step(dt: number?)
 	const time, prevClock = clock(), lastClock
 	const rawDt = if dt ~= nil then dt elseif prevClock ~= nil and time >= prevClock then (time - prevClock) else 0
 	const stepDt = if type(rawDt) == "number" and rawDt == rawDt and rawDt > 0 then rawDt else 0
 	lastClock = time
-	const nextNow = Engine.now + stepDt
-	if stepDt < math.huge and nextNow < math.huge then
-		Engine.now = nextNow
-	end
 	stepActiveSprings(stepDt)
 	const n = #activeTweens
 	if n > 0 then
@@ -1038,10 +1030,8 @@ const function packSpring(self: Graph.Node<any>, method: string, value: any, lev
 				else `Cannot set a {sp.typeString} spring's current value to`} a {ts} value`,
 			level
 		)
-	elseif ts == "CFrame" and method ~= "setCurrent" then
-		packCFrameVelocity(tempArray, val, sp.value)
 	else
-		pack(tempArray, val, ts)
+		packVelocityOrValue(tempArray, val, ts, if method ~= "setCurrent" then sp.value else nil)
 	end
 	return sp, val
 end
@@ -1260,11 +1250,11 @@ const function attachConfigEffects(stateNode: Graph.Node<any>, m: Motion, spec: 
 			const norm = normalizeTweenInfo(rawInfo)
 			if not sameTweenInfo(m.info, norm) then
 				const wasActive = activeTweenIdx[m] ~= nil
-				Engine.setupTween(m, norm, wasActive, stateNode)
+				Engine.setupTween(m, norm, wasActive, stateNode, nil, true)
 				if wasActive and isReducedMotion(m.reducedMotion) then
 					snapMotionToTarget(m, nil, nil, nil, stateNode)
 				elseif wasActive then
-					m.elapsed, m.startTime = 0, 0
+					m.elapsed = 0
 				end
 			end
 		end)
@@ -1310,11 +1300,7 @@ function initMotion(
 	if isSpring and spec.initialVelocity ~= nil and not isReducedMotion(m.reducedMotion) then
 		const iv: any = raw(spec.initialVelocity)
 		if typeof(iv) == ts then
-			if ts == "CFrame" then
-				packCFrameVelocity(tempArray, iv, m.value)
-			else
-				pack(tempArray, iv, ts)
-			end
+			packVelocityOrValue(tempArray, iv, ts, m.value)
 			setMotionVelocity(m, tempArray, false, stateNode)
 		end
 	end

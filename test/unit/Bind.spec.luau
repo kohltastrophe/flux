@@ -4605,7 +4605,7 @@ test(
 					return `{s1()}:{s2()}`
 				end),
 			})
-			-- Overwrite BEFORE flushing so releaseInstClean uses recentCleanLookup
+			-- Overwrite BEFORE flushing so releaseInstClean clears instClean[child] directly
 			Flux.edit(deferredChild)({
 				Text = "StaticText",
 				Name = "StaticName",
@@ -4614,7 +4614,7 @@ test(
 				Flux.attr("FAM", "StaticFAM"),
 			})
 
-			-- Adopted child inside parent Frame (clean list moved to parent -> adoptedClean lookup!)
+			-- Child inside parent Frame retains its own instClean entry
 			const adoptedChild = Flux.new("TextLabel")({
 				Text = s1,
 				Name = function()
@@ -4735,20 +4735,14 @@ test(
 	end
 )
 
-test("bind, model(get, set), & createSignal/createMemo direct bindings", function()
-	expectError(function()
-		Flux.bind(123 :: any, "Text", "x")
-	end, "Flux.bind expects an Instance")
-	expectError(function()
-		Flux.bind.attr(Instance.new("Folder"), "", "x")
-	end, "Flux.bind.attr expects a non-empty attribute name")
+test("model(get, set) & createSignal/createMemo direct bindings via edit/new", function()
 	expectError(function()
 		Flux.model(function()
 			return 1
 		end, function() end)
 	end, "Flux.model(get, set) expects a writable Flux.createSignal")
 
-	-- Direct createSignal & createMemo binding via Flux.bind and Flux.bind.attr
+	-- Direct createSignal & createMemo binding via Flux.edit and Flux.attr
 	const title, setTitle = Flux.createSignal("Alpha")
 	const upper = Flux.createMemo(function()
 		return string.upper(title())
@@ -4757,13 +4751,15 @@ test("bind, model(get, set), & createSignal/createMemo direct bindings", functio
 	const label = Instance.new("TextLabel")
 
 	const sc = Flux.scope(function()
-		Flux.bind(label, "Text", upper)
-		Flux.bind.attr(label, "RawTitle", title)
-		Flux.bind(label, "LayoutOrder", countSig)
+		Flux.edit(label)({
+			Text = upper,
+			LayoutOrder = countSig,
+			Flux.attr("RawTitle", title),
+		})
 	end)
-	expect.eq(label.Text, "ALPHA", "Flux.bind writes initial createMemo value immediately")
-	expect.eq(label:GetAttribute("RawTitle"), "Alpha", "Flux.bind.attr writes initial createSignal value")
-	expect.eq(label.LayoutOrder, 1, "Flux.bind writes initial signal node value")
+	expect.eq(label.Text, "ALPHA", "Flux.edit writes initial createMemo value immediately")
+	expect.eq(label:GetAttribute("RawTitle"), "Alpha", "Flux.attr writes initial createSignal value")
+	expect.eq(label.LayoutOrder, 1, "Flux.edit writes initial signal node value")
 
 	setTitle("Beta")
 	countSig:set(5)
@@ -4772,33 +4768,33 @@ test("bind, model(get, set), & createSignal/createMemo direct bindings", functio
 	expect.eq(label:GetAttribute("RawTitle"), "Beta", "createSignal attr binding updates on flush")
 	expect.eq(label.LayoutOrder, 5, "Node prop binding updates on flush")
 
-	-- Overwriting an existing Flux.bind releases the previous binding
+	-- Overwriting an existing binding via Flux.edit releases the previous binding
 	const other, setOther = Flux.createSignal("Gamma")
-	const unbindOther = Flux.bind(label, "Text", other)
+	Flux.edit(label)({ Text = other })
 	expect.eq(label.Text, "Gamma")
 	setTitle("Ignored")
 	flush()
-	expect.eq(label.Text, "Gamma", "overwritten Flux.bind no longer reacts to old source")
+	expect.eq(label.Text, "Gamma", "overwritten binding no longer reacts to old source")
 	setOther("Delta")
 	flush()
 	expect.eq(label.Text, "Delta")
-	unbindOther()
-	setOther("AfterUnbind")
+	Flux.edit(label)({ Text = "DeltaStatic" })
+	setOther("AfterOverwrite")
 	flush()
-	expect.eq(label.Text, "Delta", "returned unbind function detaches binding")
+	expect.eq(label.Text, "DeltaStatic", "static overwrite detaches binding")
 
 	-- Scope teardown cleans up bindings without destroying borrowed instance
 	sc:Destroy()
 	setTitle("AfterScope")
 	countSig:set(99)
 	flush()
-	expect.eq(label:GetAttribute("RawTitle"), "Ignored", "scope destroy detaches borrowed Flux.bind.attr")
-	expect.eq(label.LayoutOrder, 5, "scope destroy detaches borrowed Flux.bind")
+	expect.eq(label:GetAttribute("RawTitle"), "Ignored", "scope destroy detaches borrowed Flux.attr")
+	expect.eq(label.LayoutOrder, 5, "scope destroy detaches borrowed Flux.edit binding")
 
-	-- Unowned Flux.bind cleans up on instance.Destroying
+	-- Unowned Flux.edit cleans up on instance.Destroying
 	const tempLbl = Instance.new("TextLabel")
 	const g, setG = Flux.createSignal("Start")
-	Flux.bind(tempLbl, "Text", g)
+	Flux.edit(tempLbl)({ Text = g })
 	expect.eq(tempLbl.Text, "Start")
 	setG("Next")
 	flush()
@@ -4828,13 +4824,11 @@ test("bind, model(get, set), & createSignal/createMemo direct bindings", functio
 	const rawName, setRawName = Flux.createSignal("ok")
 	const tb2 = Instance.new("TextBox")
 	const m2Scope = Flux.scope(function()
-		Flux.bind(
-			tb2,
-			"Text",
-			Flux.model(rawName, function(v: string)
+		Flux.edit(tb2)({
+			Text = Flux.model(rawName, function(v: string)
 				setRawName(string.upper(v))
-			end)
-		)
+			end),
+		})
 	end)
 	tb2.Text = "abc"
 	expect.eq(rawName(), "ABC", "custom setter transforms writeback from instance")
@@ -4846,7 +4840,7 @@ test("bind, model(get, set), & createSignal/createMemo direct bindings", functio
 	countSig:Destroy()
 end)
 
-test("bind · canFastBind & toFnNew tear down upstream observer hooks immediately on Instance:Destroy()", function()
+test("bind · canFastBind & bindPropFn tear down upstream observer hooks immediately on Instance:Destroy()", function()
 	local obsCount, unobsCount = 0, 0
 	const src = Flux.signal(1)
 	src:onObserved(function()
@@ -4892,7 +4886,7 @@ test("bind · canFastBind & toFnNew tear down upstream observer hooks immediatel
 	expect.eq(unobsCount, 3, "early Frame:Destroy() disconnects attr Computed upstream hook")
 	s3:Destroy()
 
-	-- 4. Sibling: scoped Flux.new direct createMemo getter bind (applyDynProp / Bind.toFnNew)
+	-- 4. Sibling: scoped Flux.new direct createMemo getter bind (applyDynProp / bindPropFn)
 	const s4, ui4 = Flux.scope(function()
 		return Flux.new("UIScale")({ Scale = memo })
 	end)

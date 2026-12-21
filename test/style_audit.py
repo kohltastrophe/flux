@@ -33,6 +33,16 @@ INLINE_EXPORT_KV_RE = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)(?=\s*(?
 IGNORED_TABLE_DECL = re.compile(r"^(?:local|const)\s+([A-Za-z_]\w*)\b")
 OPEN_DOC_LINK_RE = re.compile(r"\[Open Documentation\]\(https://flux\.kohl\.gg/[^\s\)]+\)")
 FORBIDDEN_BARREL_IDENTS = frozenset({"RunService", "Heartbeat", "RenderStepped", "PreRender"})
+TYPE_ONLY_MODULES = frozenset(
+    {
+        "src/Type/init.luau",
+        "src/Type/Instances.luau",
+        "packages/inspect/src/ExplorerTypes.luau",
+    }
+)
+NATIVE_ATTR_RE = re.compile(r"(?<![A-Za-z0-9_])@native(?![A-Za-z0-9_])")
+NATIVE_DIRECTIVE_RE = re.compile(r"^\s*--!native\b")
+OPT2_DIRECTIVE_RE = re.compile(r"^\s*--!optimize\s+2\s*$")
 
 STROKE = re.compile(r'new "UIStroke" \{')
 CLIP = re.compile(r"ClipsDescendants = true")
@@ -717,8 +727,6 @@ def _repo_rel(path: pathlib.Path) -> str:
 
 def _has_doc_or_skip(lines: list[str], line_idx: int) -> tuple[bool, bool]:
     k = line_idx - 1
-    while k >= 0 and lines[k].strip() == "@native":
-        k -= 1
     has_skip_tag = False
     has_doc = False
     while k >= 0:
@@ -852,6 +860,34 @@ def doc_findings(
     return hits
 
 
+def runtime_mode_findings(
+    path: pathlib.Path,
+    lines: list[str],
+    code_lines: list[str],
+    repo_rel: str,
+) -> list[str]:
+    hits: list[str] = []
+    for i, line in enumerate(lines):
+        if NATIVE_DIRECTIVE_RE.match(line):
+            hits.append(f"{path}:{i + 1}: forbidden `--!native` directive (Flux targets `-O2` only)")
+        if NATIVE_ATTR_RE.search(code_lines[i]):
+            hits.append(f"{path}:{i + 1}: forbidden `@native` attribute (Flux targets `-O2` only)")
+    if repo_rel.startswith(DOC_SOURCE_PREFIXES) and repo_rel not in TYPE_ONLY_MODULES:
+        has_opt2 = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == "":
+                continue
+            if not stripped.startswith("--!"):
+                break
+            if OPT2_DIRECTIVE_RE.match(line):
+                has_opt2 = True
+                break
+        if not has_opt2:
+            hits.append(f"{path}:1: runtime module missing leading `--!optimize 2` directive")
+    return hits
+
+
 def barrel_findings(path: pathlib.Path, tokens: list[_Tok], repo_rel: str) -> list[str]:
     if repo_rel != "src/init.luau":
         return []
@@ -890,13 +926,14 @@ def main(argv: list[str]) -> int:
             raw_text = path.read_text()
             repo_rel = _repo_rel(path)
             lines = raw_text.splitlines()
+            code_lines = code_of(lines)
+            hits.extend(runtime_mode_findings(path, lines, code_lines, repo_rel))
             hits.extend(doc_findings(path, lines, repo_rel, excludes, link_routes))
             if repo_rel == "src/init.luau":
                 tokens = _tokenize_luau(raw_text)
                 hits.extend(barrel_findings(path, tokens, repo_rel))
             if args.profile == "core":
                 continue
-            code_lines = code_of(lines)
             if args.profile == "primitives":
                 hits.extend(primitives_findings(path, lines, code_lines))
             elif args.profile == "inspect":

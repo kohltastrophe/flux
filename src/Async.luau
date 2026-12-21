@@ -17,7 +17,8 @@ const Compat = require("./Compat")
 const Graph = require("./Graph")
 const Type = require("./Type")
 
-const effect, isolate, raw, read, signal = Graph.effect, Graph._internal.isolate, Graph.raw, Graph.read, Graph.signal
+const gi = Graph._internal
+const effect, isolate, raw, read, signal = Graph.effect, gi.isolate, Graph.raw, Graph.read, Graph.signal
 const task = Compat.task
 const MUTATE = table.freeze({})
 
@@ -116,43 +117,41 @@ const function setStatus(self: Data, loading: boolean, err: string?, state: Asyn
 	self.error:set(err)
 	self.state:set(state)
 end
+const function isSrcNodeStale(self: Data): boolean
+	return self._hasSrc and Graph.isNode(self._src) and gi.isStale(self._src)
+end
+const function isCancelled(self: Data, currentId: number): boolean
+	return currentId ~= self._fetchId or self._effect == nil
+end
 const function runFetcher(self: Data, input: any, currentId: number, refetching: any)
 	const function isStale(): boolean
-		if currentId ~= self._fetchId then
-			return true
-		end
 		const watcher = self._effect
-		if watcher == nil then
+		if currentId ~= self._fetchId or watcher == nil then
+			return true
+		elseif gi.isSelfWritten(watcher) or gi.isStale(watcher) then
 			return true
 		end
-		if Graph._internal.isSelfWritten(watcher) or Graph._internal.isStale(watcher) then
-			return true
-		end
-		return self._hasSrc and Graph.isNode(self._src) and Graph._internal.isStale(self._src)
+		return isSrcNodeStale(self)
 	end
 	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching, isStale)
 	-- A source write queues the effect before it can invalidate this fetch.
 	const watcher = self._effect
 	if currentId == self._fetchId and watcher then
-		if Graph._internal.isSelfWritten(watcher) then
+		if gi.isSelfWritten(watcher) then
 			return
 		end
-		const watcherStale = Graph._internal.isStale(watcher)
+		const watcherStale = gi.isStale(watcher)
 		if watcherStale then
 			raw(watcher)
 		end
-		if
-			currentId == self._fetchId
-			and self._hasSrc
-			and (watcherStale or (Graph.isNode(self._src) and Graph._internal.isStale(self._src)))
-		then
+		if currentId == self._fetchId and self._hasSrc and (watcherStale or isSrcNodeStale(self)) then
 			const okLatest, latest = (pcall :: any)(raw, self._src)
-			if not okLatest or gatedOff(self._hasSrc, latest) or not Graph._internal.sameValue(latest, input) then
+			if not okLatest or gatedOff(self._hasSrc, latest) or not gi.sameValue(latest, input) then
 				return
 			end
 		end
 	end
-	if currentId ~= self._fetchId or self._effect == nil then
+	if isCancelled(self, currentId) then
 		return
 	end
 	if ok then
@@ -162,7 +161,7 @@ const function runFetcher(self: Data, input: any, currentId: number, refetching:
 	else
 		const okStr, msg = pcall(tostring, result)
 		const errText = if okStr and type(msg) == "string" then msg else "<error>"
-		if currentId ~= self._fetchId or self._effect == nil then
+		if isCancelled(self, currentId) then
 			return
 		end
 		setStatus(self, false, errText, "errored")
@@ -245,7 +244,7 @@ end
 -- Pull a queued source change now so a manual request runs exactly once,
 -- including before the first flush and for getters returning fresh tables.
 const function consumePending(self: Data, watcher: Graph.Node<any>, request: any): boolean
-	if not Graph._internal.isStale(watcher) then
+	if not gi.isStale(watcher) then
 		return false
 	end
 	self._refetching = request

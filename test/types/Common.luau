@@ -330,10 +330,6 @@ const _rowTpl: Flux.Template<Frame> = Flux.template "Frame" {
 }
 const _tplInst: Frame = _rowTpl({ LayoutOrder = 1 }, { Title = { Text = "Hi" } })
 const _tplClone: Frame = _rowTpl:clone()
-const _stopBind: () -> () = Flux.bind(_tplClone, "LayoutOrder", getCount)
-const _stopBindAttr: () -> () = Flux.bind.attr(_tplClone, "Kind", "Row")
-_stopBind()
-_stopBindAttr()
 const _prefabTpl: Flux.Template<Frame> = Flux.template(_tplClone)
 const _prefabClone: Frame = _prefabTpl:clone()
 _prefabTpl:Destroy()

@@ -101,7 +101,6 @@ const render: { Subscriber }, postSimulation: { Subscriber }, heartbeat: { Subsc
 const function toThread(fnOrThread: any): thread
 	return if type(fnOrThread) == "thread" then fnOrThread else coroutine.create(fnOrThread)
 end
-@native
 const function pushTimer(due: number, s: number, item: any)
 	heapSize += 1
 	local i = heapSize
@@ -115,7 +114,6 @@ const function pushTimer(due: number, s: number, item: any)
 	end
 	heapDue[i], heapSeq[i], heapItem[i] = due, s, item
 end
-@native
 const function popTimer(): (number, number, any)
 	const due, s, item, n = heapDue[1], heapSeq[1], heapItem[1], heapSize
 	heapSize = n - 1
@@ -215,7 +213,6 @@ Returns monotonic time in seconds for measuring intervals: `os.clock()` in live 
 
 [Open Documentation](https://flux.kohl.gg/guide/tips/testing#flux-clock-api)
 ]]
-@native
 function Clock.now(): number
 	return if manual then virtualNow else osClock()
 end
@@ -394,12 +391,8 @@ function Clock.slot(): Slot
 		delay = function<A...>(_self: SlotSelf, seconds: number, fn: (A...) -> ...any, ...: A...)
 			schedule(true, seconds, fn :: any, ...)
 		end,
-		cancel = function(_self: SlotSelf)
-			cancel()
-		end,
-		Destroy = function(_self: SlotSelf)
-			cancel()
-		end,
+		cancel = cancel,
+		Destroy = cancel,
 		active = function(_self: SlotSelf): boolean
 			const alive = current ~= nil
 				and not (manual and timerOf[current] == nil and deferredOf[current] == nil)

@@ -94,7 +94,6 @@ scopes remember the context values active at creation.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/context#providing-and-reading)
 ]]
-@native
 function Context.get<T>(self: ContextData<T>): T
 	local frame = current()
 	while frame do

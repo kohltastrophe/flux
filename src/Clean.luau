@@ -30,7 +30,6 @@ export type Cleanable =
 	| { read disconnect: (self: never) -> () }
 	| { read [number]: Cleanable? }
 
-@native
 const function kindOf(value: any): string
 	const kind = typeof(value)
 	return if kind == "table" and not IS_ROBLOX then compatTypeof(value) else kind

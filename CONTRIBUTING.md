@@ -56,9 +56,6 @@ test/
 skills/flux/             shipped AI skill, references, static auditor, and skill test/benchmark suite
 tools/
   bench.luau             microbenchmarks for the reactive core
-  graph.luau             standalone Graph benchmark workloads run by compare_graph.py
-  compare_graph.py       compares Graph throughput across the working tree and release tags
-  compare_reactivity.py  runs the upstream Luau Reactivity Benchmark across working tree and tags
   sert.py                bootstrap wrapper for the pinned sert version in sert.toml
 sert.lock                cryptographic lockfile for the pinned sert release
 packages/
@@ -83,10 +80,8 @@ python3 skills/flux/tests/benchmark/grade.py --gold  # verify Flux skill gold so
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning test/types
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/primitives/src
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/inspect/src
-luau test/standalone.luau                            # pure-Luau compatibility checks without sert mocks
-luau --codegen test/standalone.luau                  # same standalone checks with native codegen
-luau packages/inspect/test/standalone.luau           # pure-Luau FluxInspect compatibility checks
-luau --codegen packages/inspect/test/standalone.luau # same FluxInspect checks with native codegen
+luau -O2 test/standalone.luau                        # pure-Luau compatibility checks without sert mocks
+luau -O2 packages/inspect/test/standalone.luau       # pure-Luau FluxInspect compatibility checks
 python3 .github/scripts/stage_roblox_pkg.py --check-shim-parity # verify companion Flux.luau shims stay identical
 python3 -m unittest discover -s .github/scripts -v   # verify release staging and API-dump generator scripts
 python3 tools/sert.py lint                           # luau-lsp (new solver), test/types probes, stylua --check, style_audit
@@ -95,8 +90,7 @@ python3 test/test_lsp_ux.py --bench --runs 5         # optional local typing lat
 python3 test/test_lsp_ux.py --bench --runs 5 --reuse # same UI with shared constructors
 python3 tools/sert.py --root packages/primitives lint # includes packages/primitives/test/layer_audit.py
 python3 tools/sert.py --root packages/inspect lint    # includes packages/inspect/test/layer_audit.py
-python3 tools/sert.py run                            # headless test suite on standalone luau
-python3 tools/sert.py run --codegen                  # headless test suite with --codegen enabled
+python3 tools/sert.py run                            # headless test suite on standalone luau (-O2)
 python3 tools/sert.py run -a "Graph"                 # filter tests by name or tag (e.g. -a "@file=Graph")
 python3 tools/sert.py run --coverage                 # run suite and write coverage.out
 python3 tools/sert.py coverage --min 90              # enforce >= 90% line coverage across src/
@@ -109,23 +103,21 @@ python3 tools/sert.py mutate --no-coverage-run --min 80  # enforce >= 80% mutati
 
 Place new unit spec files under `test/unit/<Name>.spec.luau` and property suites under `test/property/<Name>.prop.spec.luau` (using `test/lib/Prop.luau`). `[test].specs` and `sert mutate` discover and route both directories automatically.
 
-### Graph throughput
+### Benchmarks
 
-Run the same workloads on the working tree and the release tags since 0.3.0. Choose a fresh CSV path for each run.
-
-```sh
-python3 tools/compare_graph.py --history --rounds 11 --samples /tmp/flux-samples.csv
-```
-
-Omit `--history` for a focused comparison with v0.5.2. Use these workloads to diagnose individual paths in the interpreter and codegen.
-
-For the overall score, point the following command at an assembled [Luau Reactivity Benchmark](https://github.com/kohltastrophe/luau-reactivity-benchmark) checkout. Keep other CPU-heavy jobs idle and choose a fresh output directory.
+Run the headless core microbenchmarks with `sert bench`, optionally saving and comparing baselines under `.sert/bench/`:
 
 ```sh
-python3 tools/compare_reactivity.py ../luau-reactivity-benchmark --out /tmp/flux-reactivity
+python3 tools/sert.py bench tools/bench.luau
+python3 tools/sert.py bench tools/bench.luau --save baseline
+python3 tools/sert.py bench tools/bench.luau --compare baseline
 ```
 
-The runner checks the working tree, v0.5.2, and v0.6.0 with the same Flux adapter in a temporary directory. It rotates the order over three passes and keeps the fastest time per row, following the upstream runner. Compare the geometric mean of all 23 timed rows. A candidate time ratio below 1.0 beats the corresponding tag. Inspect individual rows and memory separately, and repeat close results before claiming a speedup.
+For cross-library comparisons, run the [Luau Reactivity Benchmark](https://github.com/kohltastrophe/luau-reactivity-benchmark) with `--local-flux` pointed at this checkout (restores `.luaurc` on exit and skips JSON/SVG writes unless `--write` is passed):
+
+```sh
+python3 benchmark.py --local-flux ../flux
+```
 
 ### Test harness and leak checks
 
@@ -179,7 +171,7 @@ The `prepare` and `release` jobs in [`.github/workflows/ci.yml`](.github/workflo
 1. **Pre-release Studio gate.** Run `python3 tools/sert.py studio` across root, `packages/primitives`, and `packages/inspect` to verify every `rtest` and client `ptest` spec passes.
 2. **Dry run.** Trigger the **CI** workflow manually from the Actions tab on `main` with `dry_run` enabled. This validates version sync across manifests, stages companion packages via [`.github/scripts/stage_roblox_pkg.py`](.github/scripts/stage_roblox_pkg.py), builds `Flux.rbxm`, `Flux-Model.rbxm`, `FluxPrimitives.rbxm`, `FluxInspect.rbxm`, and the three Wally package zips, enforces the 2 MiB Wally registry limit, and uploads the `release` artifact with `SHA256SUMS` without publishing.
 3. **Release.** Merge the automated `chore: release <version>` pull request (or push a release commit to `main`). Versions with a hyphen suffix (like `-rc.1`) publish as GitHub prereleases.
-4. **Dist branches and registries.** After creating the GitHub release, the workflow commits the released trees (`default.project.json`, `LICENSE.md`, and `src/`, with rewritten `src/Flux.luau` shims on the companion branches) onto the `dist`, `dist-primitives`, and `dist-inspect` branches for consumers that vendor via Git subtree or submodule (latest stable release only), then publishes to Wally and, for the latest stable release, the Creator Store using the `release` environment secrets:
+4. **Dist branches and registries.** After creating the GitHub release, the workflow commits the released trees (`default.project.json`, `LICENSE.md`, and `src/`, with rewritten `Flux.luau` shims in the companion packages) onto the `dist`, `dist-primitives`, and `dist-inspect` branches for consumers that vendor via Git subtree or submodule (latest stable release only), then publishes to Wally and, for the latest stable release, the Creator Store using the `release` environment secrets:
    - `WALLY_AUTH_TOKEN`: token for the `kohltastrophe` Wally scope.
    - `MODEL_TOKEN`: Roblox Open Cloud API key with write access to asset `18506925834`.
 

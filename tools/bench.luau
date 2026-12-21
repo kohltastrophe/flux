@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Headless Flux benchmark suite for `python3 tools/sert.py bench tools/bench.luau`.
 -- Registers only `sert.bench` entries (no `sert.test`), keeping `sert run` untouched.
 

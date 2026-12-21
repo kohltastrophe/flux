@@ -16,48 +16,34 @@ type GraphHooks = {
 	read warn: (...any) -> (),
 }
 
-const function noop() end
 const function create(hooks: GraphHooks)
 	return function(tryFn: () -> any, fallback: any, equals: any): any
-		local ownerRef: any, retries: any, effectErrSig: any, resetFn: (() -> ())?, recovering =
-			nil, nil, nil, nil, false
+		local ownerRef: any, triggerSig: any, resetFn: (() -> ())?, recovering, inFallback = nil, nil, nil, false, false
 		local hasEffectErr, effectErr: unknown = false, nil
 		const function checkDisposed(owner: any): boolean
 			if owner == nil or hooks.isDisposed(owner) then
 				ownerRef = nil
-				hasEffectErr, effectErr = false, nil
-				if effectErrSig ~= nil then
-					effectErrSig:Destroy()
-					effectErrSig = nil
-				end
-				if retries ~= nil then
-					retries:Destroy()
-					retries = nil
+				hasEffectErr, effectErr, inFallback = false, nil, false
+				if triggerSig ~= nil then
+					triggerSig:Destroy()
+					triggerSig = nil
+					resetFn = nil
 				end
 				return true
 			end
 			return false
 		end
-		const function ensureSignals(owner: any)
+		const function ensureTrigger(owner: any)
 			if owner ~= nil then
 				ownerRef = owner
 			end
-			if effectErrSig ~= nil or checkDisposed(owner) then
+			if triggerSig ~= nil or checkDisposed(owner) then
 				return
 			end
-			effectErrSig = hooks.signal(0)
-		end
-		const function ensureRetry(owner: any)
-			if owner ~= nil then
-				ownerRef = owner
-			end
-			if retries ~= nil or checkDisposed(owner) then
-				return
-			end
-			const retryNode = hooks.signal(0)
-			retries = retryNode
+			const sig = hooks.signal(0)
+			triggerSig = sig
 			resetFn = function()
-				if checkDisposed(ownerRef) then
+				if checkDisposed(ownerRef) or not inFallback then
 					return
 				elseif recovering then
 					hooks.warn(
@@ -65,16 +51,16 @@ const function create(hooks: GraphHooks)
 					)
 				else
 					hasEffectErr, effectErr = false, nil
-					retryNode:set(retryNode:peek() + 1)
+					sig:set(sig:peek() + 1)
 				end
 			end
 		end
 		const function onEffectError(err: unknown): boolean
-			if checkDisposed(ownerRef) or recovering or effectErrSig == nil then
+			if checkDisposed(ownerRef) or recovering or triggerSig == nil then
 				return false
 			end
 			hasEffectErr, effectErr = true, err
-			effectErrSig:set(effectErrSig:peek() + 1)
+			triggerSig:set(triggerSig:peek() + 1)
 			return true
 		end
 		const function runFallback(owner: any, err: unknown): any
@@ -83,12 +69,9 @@ const function create(hooks: GraphHooks)
 			elseif type(fallback) ~= "function" then
 				return fallback
 			end
-			ensureRetry(owner)
-			if retries ~= nil then
-				retries:get()
-			end
-			recovering = true
-			const okRecover, recovered = pcall(hooks.recover, owner, fallback, err, resetFn or noop)
+			ensureTrigger(owner)
+			inFallback, recovering = true, true
+			const okRecover, recovered = pcall(hooks.recover, owner, fallback, err, resetFn :: () -> ())
 			recovering = false
 			if not okRecover then
 				error(recovered, 0)
@@ -97,9 +80,10 @@ const function create(hooks: GraphHooks)
 		end
 		return hooks.computed(function()
 			const owner = hooks.currentOwner()
-			ensureSignals(owner)
-			if effectErrSig ~= nil then
-				effectErrSig:get()
+			inFallback = false
+			ensureTrigger(owner)
+			if triggerSig ~= nil then
+				triggerSig:get()
 			end
 			if hasEffectErr then
 				const err = effectErr

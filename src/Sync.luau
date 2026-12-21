@@ -205,7 +205,6 @@ const function checkWriteScope(scope: any, level: number): SyncWriteScope?
 	end
 	return scope
 end
-@native
 const function markDirty(sync: Sync)
 	if not sync._dirty and not sync.localOnly then
 		sync._dirty, dirtyCount = true, dirtyCount + 1
@@ -214,13 +213,11 @@ const function markDirty(sync: Sync)
 		end
 	end
 end
-@native
 const function clearDirty(sync: Sync)
 	if sync._dirty then
 		sync._dirty, dirtyCount = false, dirtyCount - 1
 	end
 end
-@native
 const function pushEntry(rn: number, un: number, entry: Synced, value: any): (number, number)
 	if entry._unreliable then
 		unreliableBuf[un + 1], unreliableBuf[un + 2] = entry._id, value
@@ -229,17 +226,14 @@ const function pushEntry(rn: number, un: number, entry: Synced, value: any): (nu
 	reliableBuf[rn + 1], reliableBuf[rn + 2] = entry._id, value
 	return rn + 2, un
 end
-@native
 const function nodeValue(sig: any): any
 	const inner = rawget(sig, 1)
 	return if inner ~= nil then inner[1] else nil
 end
-@native
 const function valueFor(entry: Synced, player: any): any
 	const own = entry._own
 	return nodeValue(if own ~= nil then own[player] or entry else entry)
 end
-@native
 const function markPlayer(sync: Sync, entry: Synced, player: any, mapKey: string)
 	if sync.localOnly then
 		return
@@ -249,10 +243,23 @@ const function markPlayer(sync: Sync, entry: Synced, player: any, mapKey: string
 	map[player], dirty[entry], sync.dirtyPlayers[player] = dirty, true, true
 	markDirty(sync)
 end
-const function readyReadOnly()
-	error("Flux.Sync.ready is read-only", 2)
+const function makeReadOnlyMT(writeErr: string, destroyErr: string): any
+	const function failWrite()
+		error(writeErr, 2)
+	end
+	const mt: any = table.clone(SignalMT)
+	mt.__index, mt.__readOnly, mt.set, mt.update = mt, true, failWrite, failWrite
+	mt.Destroy = function()
+		error(destroyErr, 2)
+	end
+	mt.__call = function(self: any, ...: any): any
+		if select("#", ...) == 0 then
+			return rawGet(self)
+		end
+		error(writeErr, 2)
+	end
+	return table.freeze(mt)
 end
-@native
 const function written(sync: Sync, entry: Synced, player: any?)
 	if not sync.isServer then
 		sync.outDirty[entry] = true
@@ -260,8 +267,6 @@ const function written(sync: Sync, entry: Synced, player: any?)
 			markDirty(sync)
 		end
 		return
-	elseif sync.validating == entry and (player == nil or player == sync.validatingPlayer) then
-		sync.wrote = true
 	end
 	if sync.localOnly then
 		return
@@ -284,18 +289,7 @@ const function drop(entry: Synced, player: any): boolean
 	return true
 end
 
-const ReadyMT: any = table.clone(SignalMT)
-ReadyMT.__index, ReadyMT.__readOnly, ReadyMT.set, ReadyMT.update = ReadyMT, true, readyReadOnly, readyReadOnly
-ReadyMT.__call = function(self: any, ...: any): any
-	if select("#", ...) == 0 then
-		return rawGet(self)
-	end
-	error("Flux.Sync.ready is read-only", 2)
-end
-ReadyMT.Destroy = function()
-	error("Flux.Sync.ready cannot be destroyed directly", 2)
-end
-table.freeze(ReadyMT)
+const ReadyMT: any = makeReadOnlyMT("Flux.Sync.ready is read-only", "Flux.Sync.ready cannot be destroyed directly")
 const function update(self: any, fn: ((any) -> any)?): any
 	if fn == nil then
 		self:set(nodeValue(self), true)
@@ -311,7 +305,6 @@ const function update(self: any, fn: ((any) -> any)?): any
 	end
 	return self
 end
-@native
 const function setSynced(self: Synced, value: any, force: boolean?): any
 	if rawget(self :: any, 1) == nil then
 		return rawSet(self, value, force)
@@ -341,7 +334,6 @@ PlayerMT.__index, PlayerMT.update, PlayerMT.set = PlayerMT, update, setSynced
 function SyncMT.Destroy()
 	error("Flux.Sync: synced signals cannot be destroyed directly", 2)
 end
-@native
 function SyncMT.of(self: Synced, player: any): any
 	const sync = self._sync
 	if not sync.isServer then
@@ -355,11 +347,10 @@ function SyncMT.of(self: Synced, player: any): any
 	elseif sync.gone[player] then
 		error(`Flux.Sync: {player} has left; "{self._key}" no longer has a per-player value`, 2)
 	elseif Compat.isRoblox and sync == default and not sync.localOnly then
-		const players = Compat.getService("Players")
 		if
 			compatTypeof(player) ~= "Instance"
 			or not (player :: Instance):IsA("Player")
-			or (players ~= nil and not (player :: Instance):IsDescendantOf(players))
+			or (cachedPlayers ~= nil and not (player :: Instance):IsDescendantOf(cachedPlayers))
 		then
 			error(`Flux.Sync: {tostring(player)} is not an active Player for "{self._key}"`, 2)
 		end
@@ -464,7 +455,6 @@ const function signal(
 	end
 	return entry
 end
-@native
 const function applyRemote(sync: Sync, entry: Synced?, value: any)
 	if entry ~= nil and not sync.outDirty[entry] and not sync.pendingLink[entry] and entry._lastSent <= sync.acked then
 		entry._touched = true
@@ -568,21 +558,15 @@ const function canQueueRollback(sync: Sync, entry: Synced, player: any): boolean
 	if (pd ~= nil and pd[entry]) or (rb ~= nil and rb[entry]) then
 		return true
 	end
-	if entry._validator == nil then
+	const total = sync.rollbackCount[player] or 0
+	if total >= MAX_ROLLBACKS_PER_FRAME then
+		return false
+	elseif entry._validator == nil then
 		const unval = sync.unvalRollbackCount[player] or 0
 		if unval >= MAX_UNVALIDATED_ROLLBACKS then
 			return false
 		end
-		const total = sync.rollbackCount[player] or 0
-		if total >= MAX_ROLLBACKS_PER_FRAME then
-			return false
-		end
-		sync.unvalRollbackCount[player], sync.rollbackCount[player] = unval + 1, total + 1
-		return true
-	end
-	const total = sync.rollbackCount[player] or 0
-	if total >= MAX_ROLLBACKS_PER_FRAME then
-		return false
+		sync.unvalRollbackCount[player] = unval + 1
 	end
 	sync.rollbackCount[player] = total + 1
 	return true
@@ -653,7 +637,6 @@ const function packCapped(limit: number, ...: any): { any }
 	end
 	return dst
 end
-@native
 const function receive(sync: Sync, ...: any)
 	const n, byId = select("#", ...), sync.byId
 	if sync.isServer then
@@ -734,27 +717,17 @@ const function receive(sync: Sync, ...: any)
 		applyRemote(sync, if type(args[i]) == "string" then byId[args[i]] else nil, args[i + 1])
 	end
 end
-@native
-const function fireClientChunked(remote: any, player: any, buf: { any }, n: number, ack: number?, maxPairs: number)
-	const chunkSpan = maxPairs * 2
-	if ack ~= nil then
-		if n <= 1 + chunkSpan then
-			remote:FireClient(player, table.unpack(buf, 1, n))
-			return
-		end
-		local i = 2
-		while i <= n do
-			const stop = math.min(i + chunkSpan - 1, n)
-			remote:FireClient(player, ack, table.unpack(buf, i, stop))
-			i = stop + 1
-		end
-	else
-		local i = 1
-		while i <= n do
-			const stop = math.min(i + chunkSpan - 1, n)
-			remote:FireClient(player, table.unpack(buf, i, stop))
-			i = stop + 1
-		end
+const function fireClientChunked(remote: any, player: any, buf: { any }, n: number, ack: number)
+	const chunkSpan = MAX_BATCH_PAIRS * 2
+	if n <= 1 + chunkSpan then
+		remote:FireClient(player, table.unpack(buf, 1, n))
+		return
+	end
+	local i = 2
+	while i <= n do
+		const stop = math.min(i + chunkSpan - 1, n)
+		remote:FireClient(player, ack, table.unpack(buf, i, stop))
+		i = stop + 1
 	end
 end
 const function estimateBytes(val: any, depth: number, budget: number): number
@@ -799,32 +772,30 @@ const function estimateBytes(val: any, depth: number, budget: number): number
 	return 16
 end
 const function fireUnreliableChunked(remote: any, player: any?, buf: { any }, n: number)
+	const function sendSlice(first: number, last: number)
+		if player ~= nil then
+			remote:FireClient(player, table.unpack(buf, first, last))
+		else
+			remote:FireAllClients(table.unpack(buf, first, last))
+		end
+	end
 	const maxSpan = MAX_UNRELIABLE_PAIRS * 2
 	local startIdx, chunkBytes = 1, 16
 	for i = 1, n, 2 do
 		const pairBytes = 3 + #(buf[i] :: string) + estimateBytes(buf[i + 1], 0, MAX_UNRELIABLE_BYTES)
 		if i > startIdx and (chunkBytes + pairBytes > MAX_UNRELIABLE_BYTES or (i - startIdx) >= maxSpan) then
-			if player ~= nil then
-				remote:FireClient(player, table.unpack(buf, startIdx, i - 1))
-			else
-				remote:FireAllClients(table.unpack(buf, startIdx, i - 1))
-			end
+			sendSlice(startIdx, i - 1)
 			startIdx, chunkBytes = i, 16 + pairBytes
 		else
 			chunkBytes += pairBytes
 		end
 	end
 	if startIdx <= n then
-		if player ~= nil then
-			remote:FireClient(player, table.unpack(buf, startIdx, n))
-		else
-			remote:FireAllClients(table.unpack(buf, startIdx, n))
-		end
+		sendSlice(startIdx, n)
 	end
 end
-@native
-const function fireAllChunked(remote: any, buf: { any }, n: number, maxPairs: number)
-	const chunkSpan = maxPairs * 2
+const function fireAllChunked(remote: any, buf: { any }, n: number)
+	const chunkSpan = MAX_BATCH_PAIRS * 2
 	local i = 1
 	while i <= n do
 		const stop = math.min(i + chunkSpan - 1, n)
@@ -832,7 +803,6 @@ const function fireAllChunked(remote: any, buf: { any }, n: number, maxPairs: nu
 		i = stop + 1
 	end
 end
-@native
 const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, reliable: any, unreliable: any)
 	sync.rollbackCount[player], sync.unvalRollbackCount[player] = nil, nil
 	const dirty, rollback, ackDirty = sync.playerDirty[player], sync.rollbackDirty[player], sync.ackDirty
@@ -874,13 +844,12 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 	const sendRel = rn > 1 or ackDirty[player]
 	if sendRel then
 		ackDirty[player] = nil
-		fireClientChunked(reliable, player, reliableBuf, rn, ack, MAX_BATCH_PAIRS)
+		fireClientChunked(reliable, player, reliableBuf, rn, ack)
 	end
 	if un > 0 then
 		fireUnreliableChunked(unreliable, player, unreliableBuf, un)
 	end
 end
-@native
 const function flushAnnounced(sync: Sync, rel: any)
 	const received, globalDirty, playerDirty, announce =
 		sync.received, sync.globalDirty, sync.playerDirty, sync.announce
@@ -911,7 +880,6 @@ const function flushAnnounced(sync: Sync, rel: any)
 	end
 	table.clear(announce)
 end
-@native
 const function flushServer(sync: Sync)
 	if not sync._dirty then
 		return
@@ -953,20 +921,18 @@ const function flushServer(sync: Sync)
 		table.clear(scopedBuf)
 		clearDirty(sync)
 		if rn > 0 then
-			fireAllChunked(rel, reliableBuf, rn, MAX_BATCH_PAIRS)
+			fireAllChunked(rel, reliableBuf, rn)
 		end
 		if un > 0 then
 			fireUnreliableChunked(unrel, nil, unreliableBuf, un)
 		end
-		table.clear(reliableBuf)
-		table.clear(unreliableBuf)
-		return
+	else
+		table.clear(globalDirty)
+		table.clear(scopedBuf)
+		clearDirty(sync)
 	end
-	table.clear(globalDirty)
 	table.clear(reliableBuf)
 	table.clear(unreliableBuf)
-	table.clear(scopedBuf)
-	clearDirty(sync)
 end
 const function sendClientChunk(sync: Sync, stamp: number, n: number)
 	sync.sent = stamp
@@ -982,19 +948,8 @@ const function findOrCreate(container: Instance, name: string, class: "RemoteEve
 	return r
 end
 -- Share the graph slot without exposing the declaration's write methods.
-const LookupMT: any = table.clone(SignalMT)
-const function readOnlyLookup()
-	error("Flux.Sync lookups are read-only. Write through the typed declaration", 2)
-end
-LookupMT.__index, LookupMT.__readOnly, LookupMT.set, LookupMT.update, LookupMT.Destroy =
-	LookupMT, true, readOnlyLookup, readOnlyLookup, readOnlyLookup
-LookupMT.__call = function(self: any, ...: any): any
-	if select("#", ...) == 0 then
-		return rawGet(self)
-	end
-	error("Flux.Sync lookups are read-only. Write through the typed declaration", 2)
-end
-table.freeze(LookupMT)
+const LOOKUP_ERR = "Flux.Sync lookups are read-only. Write through the typed declaration"
+const LookupMT: any = makeReadOnlyMT(LOOKUP_ERR, LOOKUP_ERR)
 const function readOnlyView(entry: any): any
 	if not entry._view then
 		entry._view = table.freeze(setmetatable({ rawget(entry, 1) }, LookupMT))
@@ -1008,7 +963,6 @@ const function getKey(sync: Sync?, key: string): any
 	const entry = if sync then sync.signals[key] else nil
 	return if entry then readOnlyView(entry) else nil
 end
-@native
 const function flushClient(sync: Sync)
 	const outDirty = sync.outDirty
 	if not sync._dirty or not sync.joined or next(outDirty) == nil then
@@ -1181,28 +1135,14 @@ const NamespaceMT = table.freeze({
 		error(`Flux.Sync is read-only (attempted to assign key "{tostring(key)}")`, 2)
 	end,
 })
-const function makeNamespace(sync: Sync?): any
+const function makeNamespace(sync: Sync): any
 	return table.freeze(setmetatable({
 		_sync = sync,
-		--[[
-		Sends all pending synced changes immediately instead of waiting for the end of the frame.
-
-		[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#how-changes-travel)
-		]]
 		flush = function()
-			const target = sync or default
-			if target then
-				flush(target)
-			end
+			flush(sync)
 		end,
-		--[[
-		Returns a read-only view of an already-declared synced signal for `key`, or `nil` if none exists (never creates
-		or announces a signal).
-
-		[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#creating-a-synced-signal)
-		]]
 		get = function(key: string): any
-			return getKey(sync or default, key)
+			return getKey(sync, key)
 		end,
 	}, NamespaceMT))
 end
@@ -1219,21 +1159,21 @@ SyncModule.Sync = (
 		--- @ignore
 		_sync = nil :: Sync?,
 		--[[
-	Sends all pending synced changes immediately instead of waiting for the end of the frame.
+		Sends all pending synced changes immediately instead of waiting for the end of the frame.
 
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#how-changes-travel)
-	]]
+		[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#how-changes-travel)
+		]]
 		flush = function()
 			if default then
 				flush(default)
 			end
 		end,
 		--[[
-	Returns a read-only view of an already-declared synced signal for `key`, or `nil` if none exists (never creates
-	or announces a signal).
+		Returns a read-only view of an already-declared synced signal for `key`, or `nil` if none exists (never creates
+		or announces a signal).
 
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#creating-a-synced-signal)
-	]]
+		[Open Documentation](https://flux.kohl.gg/guide/concepts/sync#creating-a-synced-signal)
+		]]
 		get = function(key: string): any
 			return getKey(default, key)
 		end,

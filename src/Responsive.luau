@@ -134,6 +134,25 @@ const bpProxy: Breakpoints = setmetatable({}, {
 	end,
 }) :: any
 
+const function validateConfigField(prefix: string, level: number, key: string, value: any)
+	if value == nil then
+		return
+	elseif key == "breakpoints" then
+		if type(value) ~= "table" then
+			error(`{prefix}breakpoints must be a table or nil`, level)
+		end
+		for _, field in { "phone", "tablet" } do
+			const threshold = value[field]
+			if threshold ~= nil and not isFinite(threshold) then
+				error(`{prefix}breakpoints.{field} must be a finite number`, level)
+			end
+		end
+	elseif (key == "min" or key == "max") and not isFinite(value) then
+		error(`{prefix}{key} must be a finite number or nil`, level)
+	elseif key == "reference" and not isVec2(value) then
+		error(`{prefix}reference must be a finite Vector2 or nil`, level)
+	end
+end
 const rawCfg: { [string]: any } = { reference = DEFAULT_SIZE, mode = "min", breakpoints = bpProxy }
 --[[
 Default responsive configuration shared by derived nodes. Mutating fields triggers reactive updates.
@@ -147,26 +166,19 @@ const config: Config = (
 			if key == "breakpoints" then
 				if value == bpProxy then
 					return
-				elseif value ~= nil and type(value) ~= "table" then
-					error("Flux.Responsive.config.breakpoints must be a table or nil", 2)
 				end
+				validateConfigField("Flux.Responsive.config.", 3, key, value)
 				const p = if value ~= nil and value.phone ~= nil then value.phone else DEFAULT_BP.phone
 				const t = if value ~= nil and value.tablet ~= nil then value.tablet else DEFAULT_BP.tablet
-				if not isFinite(p) or not isFinite(t) then
-					error("Flux.Responsive.config.breakpoints thresholds must be finite numbers", 2)
-				elseif rawBp.phone ~= p or rawBp.tablet ~= t or rawCfg.breakpoints ~= bpProxy then
+				if rawBp.phone ~= p or rawBp.tablet ~= t or rawCfg.breakpoints ~= bpProxy then
 					rawBp.phone, rawBp.tablet, rawCfg.breakpoints = p, t, bpProxy
 					bumpConfig()
 				end
 				return
-			elseif (key == "min" or key == "max") and value ~= nil and not isFinite(value) then
-				error(`Flux.Responsive.config.{key} must be a finite number or nil`, 2)
-			elseif key == "reference" then
-				if value == nil then
-					value = DEFAULT_SIZE
-				elseif not isVec2(value) then
-					error("Flux.Responsive.config.reference must be a finite Vector2 or nil", 2)
-				end
+			elseif key == "reference" and value == nil then
+				value = DEFAULT_SIZE
+			else
+				validateConfigField("Flux.Responsive.config.", 3, key, value)
 			end
 			if rawCfg[key] ~= value then
 				rawCfg[key] = value
@@ -212,22 +224,14 @@ const function breakpointFor(w: number, p: PartialConfig): Breakpoint
 end
 const function derivedOf<T>(partial: PartialConfig?, caller: string, fn: (Vector2, PartialConfig) -> T): Graph.Node<T>
 	if partial ~= nil then
-		const bp: any = if type(partial) == "table" then partial.breakpoints else nil
 		if type(partial) ~= "table" then
 			error(`Flux.Responsive.{caller} expects a config table or nil, got {Compat.typeof(partial)}`, 3)
-		elseif partial.reference ~= nil and not isVec2(partial.reference) then
-			error(`Flux.Responsive.{caller}: reference must be a finite Vector2 or nil`, 3)
-		elseif partial.min ~= nil and not isFinite(partial.min) then
-			error(`Flux.Responsive.{caller}: min must be a finite number or nil`, 3)
-		elseif partial.max ~= nil and not isFinite(partial.max) then
-			error(`Flux.Responsive.{caller}: max must be a finite number or nil`, 3)
-		elseif bp ~= nil and type(bp) ~= "table" then
-			error(`Flux.Responsive.{caller}: breakpoints must be a table or nil`, 3)
-		elseif bp ~= nil and bp.phone ~= nil and not isFinite(bp.phone) then
-			error(`Flux.Responsive.{caller}: breakpoints.phone must be a finite number`, 3)
-		elseif bp ~= nil and bp.tablet ~= nil and not isFinite(bp.tablet) then
-			error(`Flux.Responsive.{caller}: breakpoints.tablet must be a finite number`, 3)
 		end
+		const prefix = `Flux.Responsive.{caller}: `
+		validateConfigField(prefix, 4, "reference", partial.reference)
+		validateConfigField(prefix, 4, "min", partial.min)
+		validateConfigField(prefix, 4, "max", partial.max)
+		validateConfigField(prefix, 4, "breakpoints", partial.breakpoints)
 	end
 	const cfg = partial or EMPTY
 	const src = cfg.viewport or viewport
@@ -380,7 +384,6 @@ if isClient then
 		lastEngine[node] = node:peek()
 	end
 	const NodeMT: { [string]: any } = table.clone(SignalMT)
-	@native
 	const function refreshUnobserved(self: any)
 		const wire = hooksPending[self]
 		if wire ~= nil then
@@ -391,15 +394,15 @@ if isClient then
 			isolate(refreshers[self])
 		end
 	end
-	NodeMT.get = @native function(self: any): any
+	NodeMT.get = function(self: any): any
 		refreshUnobserved(self)
 		return SignalMT.get(self)
 	end
-	NodeMT.peek = @native function(self: any): any
+	NodeMT.peek = function(self: any): any
 		refreshUnobserved(self)
 		return SignalMT.peek(self)
 	end
-	NodeMT.__call = @native function(self: any, ...: any): any
+	NodeMT.__call = function(self: any, ...: any): any
 		if select("#", ...) == 0 then
 			refreshUnobserved(self)
 		end

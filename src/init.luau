@@ -495,7 +495,6 @@ const Flux = table.freeze(setmetatable({
 	merge = Edit.merge,
 	safe = Graph.safe,
 	property = Bind.property,
-	bind = Bind.bind,
 	collection = Bind.collection,
 	fromSignal = Bind.fromSignal,
 	model = Bind.model,

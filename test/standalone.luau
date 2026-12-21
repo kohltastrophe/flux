@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --!nolint DeprecatedApi
 -- Bare-Luau compatibility smoke suite (runs directly under `luau` without sert mocks).
 

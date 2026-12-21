@@ -24,7 +24,7 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, isTracking
 	Graph.untrack,
 	Graph.scope,
 	Graph.isTracking
-const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setIndexSignal, setIndexSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawNode =
+const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setIndexSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawNode =
 	gi.Node.set,
 	gi.Node.peek,
 	gi.Node.Destroy,
@@ -43,7 +43,6 @@ const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kin
 	gi.evictRawSignal,
 	gi.pruneRawSignal,
 	gi.flatArrays,
-	gi.setIndexSignal,
 	gi.setIndexSignals,
 	gi.mountKeyedRow,
 	gi.fastSelectorGet,
@@ -148,7 +147,8 @@ type function CheckListSource(src: type): type
 		elseif cur:is("table") then
 			const n = unwrapNode(cur)
 			if n then
-				return checkValue(n)
+				const ok: boolean = checkValue(n)
+				return ok
 			end
 			return true
 		elseif cur:is("union") then
@@ -166,7 +166,8 @@ type function CheckListSource(src: type): type
 			for _, c in cur:components() do
 				const n = unwrapNode(c)
 				if n then
-					return checkValue(n)
+					const ok: boolean = checkValue(n)
+					return ok
 				end
 			end
 			for _, c in cur:components() do
@@ -182,11 +183,13 @@ type function CheckListSource(src: type): type
 		if cur:is("any") or cur:is("unknown") or cur:is("nil") then
 			return true
 		elseif cur:is("function") then
-			return checkValue(retOf(cur))
+			const ok: boolean = checkValue(retOf(cur))
+			return ok
 		elseif cur:is("table") then
 			const n = unwrapNode(cur)
 			if n then
-				return checkValue(n)
+				const ok: boolean = checkValue(n)
+				return ok
 			end
 			return true
 		elseif cur:is("union") then
@@ -204,7 +207,8 @@ type function CheckListSource(src: type): type
 			for _, c in cur:components() do
 				const n = unwrapNode(c)
 				if n then
-					return checkValue(n)
+					const ok: boolean = checkValue(n)
+					return ok
 				end
 			end
 			for _, c in cur:components() do
@@ -266,7 +270,6 @@ const function switchSelect(v: any, map: { [any]: any }): (any, any)
 	const f = map[v]
 	return if f == nil and map[OTHERWISE] ~= nil then OTHERWISE else v, if f == nil then map[OTHERWISE] else f
 end
-@native
 const function keyToSlot(k: any): any
 	return if k == nil then NIL_KEY elseif rawequal(k, k) then k else NAN_KEY
 end
@@ -406,7 +409,8 @@ type function SwitchReturn(map: type, keyType: type): type
 			end
 			return false
 		end
-		return matchesTarget(sub, sup)
+		const ok: boolean = matchesTarget(sub, sup)
+		return ok
 	end
 	const function isGetterParamCompatible(p: type, expectedVal: type): boolean
 		if p:is("any") or p:is("unknown") or p:is("generic") then
@@ -653,7 +657,6 @@ const function fallback<V, D>(value: V, default: D): Node<Type.NonNil<Graph.Unwr
 		return if c == nil then read(default) else c
 	end)
 end
-@native
 const function writeDenseOut(
 	out: { any }?,
 	prev: { any }?,
@@ -761,7 +764,33 @@ const function createMapper(
 		rows[key], curAdded = createdRow, curAdded + 1
 		return false, mapped, createdRow
 	end
-	@native
+	const function resolveForKey(rk: any, value: any): any
+		local key: any
+		if rk == nil then
+			key = value
+		elseif rk ~= rk and type(rk) == "number" then
+			warn("[Flux] forKey: NaN key fell back to item identity; keys must not be NaN")
+			key = value
+		else
+			key = rk
+		end
+		if key ~= key and not rawequal(key, key) then
+			return NAN_KEY
+		end
+		return key
+	end
+	const function saveBuild(
+		matched: number,
+		seen: number,
+		out: { any }?,
+		outRows: { MapperRow }?,
+		allInst: boolean,
+		dense: boolean,
+		aborted: boolean
+	): boolean
+		curMatched, curSeen, curOut, curRows, curAllInst, curDense = matched, seen, out, outRows, allInst, dense
+		return aborted
+	end
 	const function buildLoop(): boolean
 		const current, curGen, prev, prevCount, len = curList :: { [any]: any }, gen, lastOut, lastOutCount, curLen
 		local prevRows = lastRows
@@ -848,9 +877,7 @@ const function createMapper(
 						seen += 1
 						const aborted, built, createdRow = mountNewRow(key, index, value, index, curGen)
 						if aborted then
-							curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-								matchedPrefix, seen, out, pRows, allInst, dense
-							return true
+							return saveBuild(matchedPrefix, seen, out, pRows, allInst, dense, true)
 						end
 						mapped, row = built, createdRow
 					end
@@ -900,9 +927,7 @@ const function createMapper(
 					end
 					const rk = keyFn(value)
 					if destroyed then
-						curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-							matchedPrefix, seen, out, pRows, allInst, dense
-						return true
+						return saveBuild(matchedPrefix, seen, out, pRows, allInst, dense, true)
 					end
 					const cand = pRows[index]
 					if
@@ -943,19 +968,7 @@ const function createMapper(
 						end
 						continue
 					end
-					local key: any
-					if rk == nil then
-						key = if value ~= value and not rawequal(value, value) then NAN_KEY else value
-					elseif rk ~= rk then
-						if type(rk) == "number" then
-							warn("[Flux] forKey: NaN key fell back to item identity; keys must not be NaN")
-							key = if value ~= value and not rawequal(value, value) then NAN_KEY else value
-						else
-							key = rk
-						end
-					else
-						key = rk
-					end
+					const key = resolveForKey(rk, value)
 					local row: MapperRow? = rows[key]
 					local mapped: any
 					if row ~= nil then
@@ -982,9 +995,7 @@ const function createMapper(
 						seen += 1
 						const aborted, built, createdRow = mountNewRow(key, index, value, index, curGen)
 						if aborted then
-							curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-								matchedPrefix, seen, out, pRows, allInst, dense
-							return true
+							return saveBuild(matchedPrefix, seen, out, pRows, allInst, dense, true)
 						end
 						mapped, row = built, createdRow
 					end
@@ -1027,107 +1038,24 @@ const function createMapper(
 			if dirtyIdxN > 0 then
 				flushDirtyIdx()
 			end
-			curMatched, curSeen, curOut, curRows, curAllInst, curDense = matchedPrefix, seen, out, pRows, allInst, dense
-			return false
+			return saveBuild(matchedPrefix, seen, out, pRows, allInst, dense, false)
 		end
 		local outRows: { MapperRow }? = nil
-		if keyOf ~= nil then
-			const keyFn = keyOf :: (any) -> any
-			for index, value in current do
-				if destroyed then
-					curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-						matchedPrefix, seen, out, outRows, allInst, dense
-					return true
-				end
+		const hasKeyFn = keyOf ~= nil
+		const keyFn = keyOf :: ((any) -> any)?
+		for index, value in current do
+			if destroyed then
+				return saveBuild(matchedPrefix, seen, out, outRows, allInst, dense, true)
+			end
+			local key: any, held: any = index, value
+			if hasKeyFn then
 				if value == nil then
 					warn("[Flux] forKey: nil item skipped; use Flux.forIndex for sparse lists")
 					dense = false
 					continue
 				end
-				const rk = keyFn(value)
-				local key: any
-				if rk == nil then
-					key = value
-				elseif rk ~= rk and type(rk) == "number" then
-					warn("[Flux] forKey: NaN key fell back to item identity; keys must not be NaN")
-					key = value
-				else
-					key = rk
-				end
-				if key ~= key and not rawequal(key, key) then
-					key = NAN_KEY
-				end
-				local row: MapperRow? = rows[key]
-				local mapped: any
-				if row ~= nil then
-					if row[R_GEN] == curGen then
-						warn("[Flux] forKey: duplicate keys share one mapped instance; keys must be unique")
-						dense = false
-					else
-						row[R_GEN], seen = curGen, seen + 1
-					end
-					if row[R_HELD] ~= index then
-						if type(index) == "number" then
-							row[R_HELD] = index
-							setIndexSignal(row[R_NODE], index)
-						elseif not gi.sameValue(row[R_HELD], index) then
-							row[R_HELD] = index
-							signalSet(row[R_NODE], index)
-						end
-					end
-					if row[R_VAL] ~= value and not gi.sameValue(row[R_VAL], value) then
-						row[R_VAL] = value
-						signalSet(row[R_ITEM], value)
-					end
-					mapped = row[R_MAPPED]
-				else
-					seen += 1
-					const aborted, built, createdRow = mountNewRow(key, index, value, index, curGen)
-					if aborted then
-						curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-							matchedPrefix, seen, out, outRows, allInst, dense
-						return true
-					end
-					mapped, row = built, createdRow
-				end
-				if (row :: MapperRow)[R_FLAGS] == 0 then
-					allInst = false
-				end
-				if index ~= seen then
-					dense = false
-				end
-				if out == nil then
-					if prev ~= nil and index == matchedPrefix + 1 and index <= prevCount and prev[index] == mapped then
-						matchedPrefix = index
-					else
-						const created: { any } = table.create(len)
-						const createdRows: { MapperRow } = table.create(len) :: { MapperRow }
-						if matchedPrefix > 0 and prev ~= nil then
-							table.move(prev, 1, matchedPrefix, 1, created)
-							if prevRows ~= nil then
-								table.move(prevRows, 1, matchedPrefix, 1, createdRows)
-							end
-						end
-						created[index], createdRows[index], out, outRows =
-							mapped, row :: MapperRow, created, createdRows
-					end
-				else
-					(out :: { any })[index] = mapped;
-					(outRows :: { MapperRow })[index] = row :: MapperRow
-				end
-			end
-			curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-				matchedPrefix, seen, out, outRows, allInst, dense
-			return false
-		end
-		for index, value in current do
-			if destroyed then
-				curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-					matchedPrefix, seen, out, outRows, allInst, dense
-				return true
-			end
-			local key: any, held: any = index, value
-			if keyedByValue then
+				key, held = resolveForKey((keyFn :: (any) -> any)(value), value), index
+			elseif keyedByValue then
 				if value == nil then
 					warn("[Flux] forValue: nil item skipped; use Flux.forIndex for sparse lists")
 					dense = false
@@ -1135,35 +1063,46 @@ const function createMapper(
 				end
 				key, held = if rawequal(value, value) then value else NAN_KEY, index
 			end
-			const row = rows[key]
+			local row: MapperRow? = rows[key]
 			local mapped: any
-			local rowObj: MapperRow
 			if row ~= nil then
-				if keyedByValue and row[R_GEN] == curGen then
+				if (hasKeyFn or keyedByValue) and row[R_GEN] == curGen then
 					warn(
-						"[Flux] forValue: duplicate values share one mapped instance (the value is the cache key); use Flux.forIndex"
+						if hasKeyFn
+							then "[Flux] forKey: duplicate keys share one mapped instance; keys must be unique"
+							else "[Flux] forValue: duplicate values share one mapped instance (the value is the cache key); use Flux.forIndex"
 					)
 					dense = false
 				else
 					row[R_GEN], seen = curGen, seen + 1
 				end
-				if row[R_HELD] ~= held and not gi.sameValue(row[R_HELD], held) then
-					row[R_HELD] = held
-					if not setSignalSilent(row[R_NODE], held) then
-						signalSet(row[R_NODE], held)
+				if row[R_HELD] ~= held then
+					if hasKeyFn then
+						if type(held) == "number" or not gi.sameValue(row[R_HELD], held) then
+							row[R_HELD] = held
+							signalSet(row[R_NODE], held)
+						end
+					elseif not gi.sameValue(row[R_HELD], held) then
+						row[R_HELD] = held
+						if not setSignalSilent(row[R_NODE], held) then
+							signalSet(row[R_NODE], held)
+						end
 					end
 				end
-				mapped, rowObj = row[R_MAPPED], row
+				if hasKeyFn and row[R_VAL] ~= value and not gi.sameValue(row[R_VAL], value) then
+					row[R_VAL] = value
+					signalSet(row[R_ITEM], value)
+				end
+				mapped = row[R_MAPPED]
 			else
 				seen += 1
 				const aborted, built, createdRow = mountNewRow(key, index, value, held, curGen)
 				if aborted then
-					curMatched, curSeen, curOut, curRows, curAllInst, curDense =
-						matchedPrefix, seen, out, outRows, allInst, dense
-					return true
+					return saveBuild(matchedPrefix, seen, out, outRows, allInst, dense, true)
 				end
-				mapped, rowObj = built, createdRow :: MapperRow
+				mapped, row = built, createdRow
 			end
+			const rowObj = row :: MapperRow
 			if rowObj[R_FLAGS] == 0 then
 				allInst = false
 			end
@@ -1179,13 +1118,22 @@ const function createMapper(
 						table.move(prev, 1, matchedPrefix, 1, created)
 					end
 					created[index], out = mapped, created
+					if hasKeyFn then
+						const createdRows: { MapperRow } = table.create(len) :: { MapperRow }
+						if matchedPrefix > 0 and prevRows ~= nil then
+							table.move(prevRows, 1, matchedPrefix, 1, createdRows)
+						end
+						createdRows[index], outRows = rowObj, createdRows
+					end
 				end
 			else
 				(out :: { any })[index] = mapped
+				if hasKeyFn then
+					(outRows :: { MapperRow })[index] = rowObj
+				end
 			end
 		end
-		curMatched, curSeen, curOut, curRows, curAllInst, curDense = matchedPrefix, seen, out, outRows, allInst, dense
-		return false
+		return saveBuild(matchedPrefix, seen, out, outRows, allInst, dense, false)
 	end
 	const function runRebuild(): { any }
 		const mustScan = rebuildAborted
@@ -1407,13 +1355,12 @@ Reactively reads whether `key` matches the selector's source.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#reading-a-selection)
 ]]
-@native
 function SelectorMT.get(self: SelectorData, key: any): boolean
 	const watcher = self._watcher
 	if watcher == nil then
 		error("Flux.selector: cannot read a destroyed selector", 2)
 	elseif if self._isSignal then isRawStale(self._watcherInner) else isStale(watcher) then
-		raw(watcher)
+		raw(watcher :: any)
 	end
 	const equals: ((any, any) -> boolean)? = self._equals
 	const tracking = isTracking()

@@ -4790,11 +4790,11 @@ test(
 		flush()
 		expect.eq(titleLbl1.Text, "Row 1 Edited", "template bindings stop after scope destroy")
 
-		-- 2. Zero-table Template:clone() + Flux.bind inside scope
+		-- 2. Template:clone() + Flux.edit inside scope
 		const rowTitle, setRowTitle = Flux.createSignal("FastRow")
 		const scope2, row2 = Flux.scope(function()
 			const r = RowTemplate:clone()
-			Flux.bind(r:FindFirstChild("Title") :: TextLabel, "Text", rowTitle)
+			Flux.edit(r:FindFirstChild("Title") :: TextLabel)({ Text = rowTitle })
 			return r
 		end)
 		const titleLbl2 = row2:FindFirstChild("Title") :: TextLabel
@@ -4805,7 +4805,7 @@ test(
 		scope2:Destroy()
 		setRowTitle("FastRow3")
 		flush()
-		expect.eq(titleLbl2.Text, "FastRow2", "clone + bind detaches cleanly on scope destroy")
+		expect.eq(titleLbl2.Text, "FastRow2", "clone + edit detaches cleanly on scope destroy")
 
 		-- 3. Studio prefab Instance overload snapshots prefab cleanly
 		-- Also verify Flux.template built inside a transient scope survives that scope's teardown
@@ -4861,7 +4861,7 @@ test(
 				Flux.forValue(items, function(idx, item)
 					const r = RowTemplate:clone()
 					r.Name = `Item_{item.id}`
-					Flux.bind(r, "LayoutOrder", idx)
+					Flux.edit(r)({ LayoutOrder = idx })
 					return r
 				end),
 			}
@@ -5269,3 +5269,28 @@ test(
 		end
 	end
 )
+
+test("edit · a model tag replaced by an immediate listener during its first write stays released", function()
+	const added: any = env.Compat.services.CollectionService:GetInstanceAddedSignal("Swapped")
+	rawset(added, "Fire", added.FireImmediate)
+	const old, new = Flux.signal(true), Flux.signal(true)
+	const inst = Flux.new("Frame")({ Parent = workspace })
+	local swapped = false
+	const conn = added:Connect(function()
+		if not swapped then
+			swapped = true
+			Flux.edit(inst)({ Flux.tag("Swapped", Flux.model(new)) })
+		end
+	end)
+	Flux.edit(inst)({ Flux.tag("Swapped", Flux.model(old)) })
+	flush()
+	settle()
+	expect(swapped, "the listener replaces the binding while the first write is running")
+	new:set(false)
+	flush()
+	settle()
+	expect(not inst:HasTag("Swapped"), "the replaced model no longer holds the tag")
+	conn:Disconnect()
+	rawset(added, "Fire", nil)
+	inst:Destroy()
+end)

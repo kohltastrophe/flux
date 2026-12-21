@@ -24,8 +24,8 @@ const SignalMT: any = gi.SignalMT
 const get, setValue, destroyNode = SignalMT.get, SignalMT.set, SignalMT.Destroy
 const isObserved, isLiveTracking, isObservedOrTracking, pruneWhenUnobserved, register =
 	gi.isObserved, gi.isLiveTracking, gi.isObservedOrTracking, gi.pruneWhenUnobserved, gi.register
-const rawSignal, rawSignalGet, wrapSignal, disposeRawSignal =
-	gi.rawSignal, gi.rawSignalGet, gi.wrapSignal, gi.disposeRawSignal
+const rawSignal, getRawSignal, wrapSignal, disposeRawSignal =
+	gi.rawSignal, gi.getRawSignal, gi.wrapSignal, gi.disposeRawSignal
 
 type Meta = { [string]: any }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
@@ -93,36 +93,51 @@ const function validatePos(pos: any, max: number): number
 	end
 	return pos
 end
-const function isRootReachable(startProxy: any): boolean
-	const meta = getmetatable(startProxy) :: Meta?
-	if meta == nil or (not meta.root and (meta.parents == nil or next(meta.parents) == nil)) then
-		return false
-	elseif meta.root then
-		return true
+const function metaOf(p: any): Meta?
+	return (getmetatable(p) :: any) :: Meta?
+end
+const function walkParents(startProxy: any, stopOnRoot: boolean): (boolean, { any }?)
+	const meta = metaOf(startProxy)
+	if meta == nil then
+		return false, nil
+	elseif stopOnRoot then
+		if meta.root then
+			return true, nil
+		elseif meta.parents == nil or next(meta.parents) == nil then
+			return false, nil
+		end
 	end
+	const roots: { any }? = if stopOnRoot then nil else {}
 	const seen: { [any]: boolean }, stack: { any } = { [startProxy] = true }, { startProxy }
 	local top = 1
 	while top > 0 do
-		const cm = getmetatable(stack[top]) :: Meta?
+		const p = stack[top]
 		stack[top], top = nil, top - 1
-		if cm and cm.parents then
-			for pp in cm.parents do
-				const pm = if not seen[pp] then getmetatable(pp) :: Meta? else nil
-				if pm then
-					if pm.root then
-						return true
+		const cm = metaOf(p)
+		if cm ~= nil then
+			if cm.root then
+				if stopOnRoot then
+					return true, nil
+				end
+				table.insert(roots :: { any }, p)
+			end
+			const parents = cm.parents
+			if parents ~= nil then
+				for pp in parents do
+					if not seen[pp] then
+						seen[pp], top, stack[top + 1] = true, top + 1, pp
 					end
-					seen[pp], top, stack[top + 1] = true, top + 1, pp
 				end
 			end
 		end
 	end
-	return false
+	return false, roots
+end
+const function isRootReachable(startProxy: any): boolean
+	return (walkParents(startProxy, true))
 end
 const function linkParent(cp: any, pp: any)
-	const cm, pm =
-		if pp ~= nil and cp ~= pp then getmetatable(cp) :: Meta? else nil,
-		if pp ~= nil then getmetatable(pp) :: Meta? else nil
+	const cm, pm = if pp ~= nil and cp ~= pp then metaOf(cp) else nil, if pp ~= nil then metaOf(pp) else nil
 	if cm ~= nil and pm ~= nil then
 		const parents, children = cm.parents or {}, pm.children or {}
 		cm.parents, parents[pp], pm.children, children[cp] = parents, true, children, true
@@ -135,31 +150,8 @@ const function linkIfProxied(rv: any, pp: any)
 end
 local relinkFromRoots: (roots: { any }, targetRaw: any, targetProxy: any) -> boolean
 const function collectLiveRoots(startProxy: any): { any }
-	const roots: { any } = {}
-	const meta = getmetatable(startProxy) :: Meta?
-	if meta == nil then
-		return roots
-	end
-	const seen: { [any]: boolean }, stack: { any } = { [startProxy] = true }, { startProxy }
-	local top = 1
-	while top > 0 do
-		const p = stack[top]
-		stack[top], top = nil, top - 1
-		const cm = getmetatable(p) :: Meta?
-		if cm then
-			if cm.root then
-				table.insert(roots, p)
-			end
-			if cm.parents then
-				for pp in cm.parents do
-					if not seen[pp] then
-						seen[pp], top, stack[top + 1] = true, top + 1, pp
-					end
-				end
-			end
-		end
-	end
-	return roots
+	const _, roots = walkParents(startProxy, false)
+	return roots or {}
 end
 const function destroyProxy(proxy: any, visited: { [any]: boolean }?, liveRoots: { any }?)
 	const target, seen = proxyToRaw[proxy], visited or {}
@@ -249,7 +241,7 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 		if parentProxy ~= nil then
 			linkParent(cached, parentProxy)
 		else
-			const cm = getmetatable(cached) :: Meta?
+			const cm = metaOf(cached)
 			if cm ~= nil and not cm.root then
 				cm.root = true
 				if getOwner() ~= nil then
@@ -277,6 +269,25 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 		cleanup(proxy)
 	end
 	return proxy
+end
+const function materializeLink(
+	current: any,
+	targetProxy: any,
+	parents: { [any]: any },
+	path: { any },
+	stopRaw: any?,
+	stopProxy: any?
+)
+	local ancestor: any = current
+	while ancestor ~= stopRaw and not proxyCache[ancestor] do
+		table.insert(path, ancestor)
+		ancestor = parents[ancestor]
+	end
+	local parent = if stopRaw ~= nil and ancestor == stopRaw then stopProxy else proxyCache[ancestor]
+	while #path > 0 do
+		parent = createProxy(table.remove(path), parent)
+	end
+	linkParent(targetProxy, parent)
 end
 const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 	local hasChildTable = false
@@ -308,16 +319,7 @@ const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 			end
 			const existing = proxyCache[child]
 			if existing ~= nil then
-				local ancestor: any = current
-				while ancestor ~= stopRaw and not proxyCache[ancestor] do
-					table.insert(path, ancestor)
-					ancestor = parents[ancestor]
-				end
-				local parent = if ancestor == stopRaw then pp else proxyCache[ancestor]
-				while #path > 0 do
-					parent = createProxy(table.remove(path), parent)
-				end
-				linkParent(existing, parent)
+				materializeLink(current, existing, parents, path, stopRaw, pp)
 			elseif not parents[child] then
 				parents[child] = current
 				table.insert(stack, child)
@@ -366,16 +368,7 @@ function relinkFromRoots(roots: { any }, targetRaw: any, targetProxy: any): bool
 					continue
 				end
 				if child == targetRaw then
-					local ancestor: any = current
-					while not proxyCache[ancestor] do
-						table.insert(path, ancestor)
-						ancestor = parents[ancestor]
-					end
-					local parent = proxyCache[ancestor]
-					while #path > 0 do
-						parent = createProxy(table.remove(path), parent)
-					end
-					linkParent(targetProxy, parent)
+					materializeLink(current, targetProxy, parents, path, nil, nil)
 					found = true
 					break
 				elseif not parents[child] then
@@ -413,7 +406,7 @@ const function teardownDisplaced(
 			end
 		end
 	end
-	const pm, cm = getmetatable(parentProxy) :: Meta?, getmetatable(dp) :: Meta?
+	const pm, cm = metaOf(parentProxy), metaOf(dp)
 	const pCh: any = if pm ~= nil then pm.children else nil
 	if pCh ~= nil then
 		pCh[dp] = nil
@@ -451,18 +444,21 @@ const function setKeyValue(meta: Meta, key: any, value: any)
 		hookUnobservedPrune(meta, key, node)
 	end
 end
+const function isIntInRange(k: any, from: number, to: number): boolean
+	return type(k) == "number" and k >= from and k <= to and k == math.floor(k)
+end
 const function resyncIndices(meta: Meta, from: number, to: number, includeLen: boolean)
 	const nodes, absent, target = meta.nodes, meta.absent, meta.target
 	if next(nodes) ~= nil or (absent ~= nil and next(absent) ~= nil) then
 		if to - from > 32 then
 			for k in nodes do
-				if type(k) == "number" and k >= from and k <= to and k == math.floor(k) then
+				if isIntInRange(k, from, to) then
 					setKeyValue(meta, k, rawget(target, k))
 				end
 			end
 			if absent ~= nil then
 				for k in absent do
-					if type(k) == "number" and k >= from and k <= to and k == math.floor(k) then
+					if isIntInRange(k, from, to) then
 						const v = rawget(target, k)
 						if v ~= nil then
 							setKeyValue(meta, k, v)
@@ -481,7 +477,6 @@ const function resyncIndices(meta: Meta, from: number, to: number, includeLen: b
 	notifyTrackers(meta, includeLen)
 end
 
-@native
 function index(proxy: any, key: any): any
 	if key == nil or not rawequal(key, key) then
 		return nil
@@ -497,7 +492,7 @@ function index(proxy: any, key: any): any
 				const map: { [any]: any } = absent or setmetatable({}, WEAK_V) :: any
 				const raw = map[key] or rawSignal(nil)
 				meta.absent, map[key] = map, raw
-				rawSignalGet(raw)
+				getRawSignal(raw)
 				return nil
 			end
 			if absent ~= nil and absent[key] ~= nil then
@@ -528,7 +523,6 @@ function index(proxy: any, key: any): any
 	end
 	return value
 end
-@native
 function newindex(proxy: any, key: any, newVal: any)
 	const meta: Meta = getmetatable(proxy)
 	const target, isNewTable = meta.target, type(newVal) == "table"
@@ -711,7 +705,21 @@ const function canReuse(target: any, incoming: any, seen: { [any]: any }): boole
 	return isPlainMutable(target) and (seen[target] == nil or seen[target] == incoming)
 end
 local reconcileTable: (any?, { [any]: any }, { [any]: any }, string?, { [any]: any }) -> ()
-@native
+const function keySlot(k: any): any
+	return if rawequal(k, k) then k else NAN_KEY
+end
+const function unwrapStored(target: { [any]: any }, key: any, rawOld: any, rawVal: any)
+	if rawOld ~= rawVal then
+		rawset(target, key, rawVal)
+	end
+end
+const function fillRetained(raw: { [any]: any }, retained: { [any]: boolean })
+	for _, v in raw do
+		if type(v) == "table" then
+			retained[toRaw(v)] = true
+		end
+	end
+end
 const function reconcileLeaf(
 	proxy: any?,
 	meta: Meta?,
@@ -724,14 +732,10 @@ const function reconcileLeaf(
 	const rawOld = rawget(target, key)
 	const oldValue = toRaw(rawOld)
 	if gi.sameValue(oldValue, rawNew) then
-		if rawOld ~= oldValue then
-			rawset(target, key, oldValue)
-		end
+		unwrapStored(target, key, rawOld, oldValue)
 		return false
 	elseif canReuse(oldValue, rawNew, seen) and isPlainMutable(rawNew) then
-		if rawOld ~= oldValue then
-			rawset(target, key, oldValue)
-		end
+		unwrapStored(target, key, rawOld, oldValue)
 		reconcileTable(proxyCache[oldValue], oldValue, rawNew, rk, seen)
 		return false
 	end
@@ -747,7 +751,6 @@ const function reconcileLeaf(
 	end
 	return true
 end
-@native
 const function reconcilePrefixInPlace(
 	target: { [any]: any },
 	newData: { [any]: any },
@@ -765,11 +768,9 @@ const function reconcilePrefixInPlace(
 		if not sameRef and not (canInPlace and ko ~= nil and ko == rawget(rawNew, rk)) then
 			return i
 		end
-		if rawOld ~= oldEl then
-			rawset(target, i, oldEl)
-		end
+		unwrapStored(target, i, rawOld, oldEl)
 		if ko ~= nil then
-			const ks = if rawequal(ko, ko) then ko else NAN_KEY
+			const ks = keySlot(ko)
 			if seenKeys[ks] then
 				return i
 			end
@@ -781,7 +782,6 @@ const function reconcilePrefixInPlace(
 	end
 	return span + 1
 end
-@native
 const function indexOldElements(
 	target: { [any]: any },
 	rk: string,
@@ -802,12 +802,11 @@ const function indexOldElements(
 			end
 			const k = rawget(el, rk)
 			if k ~= nil then
-				oldByKey[if rawequal(k, k) then k else NAN_KEY] = el
+				oldByKey[keySlot(k)] = el
 			end
 		end
 	end
 end
-@native
 const function teardownUnmatched(
 	proxy: any?,
 	target: { [any]: any },
@@ -832,16 +831,11 @@ const function teardownUnmatched(
 		end
 		if not hasRetained then
 			hasRetained = true
-			for _, v in target do
-				if type(v) == "table" then
-					retained[toRaw(v)] = true
-				end
-			end
+			fillRetained(target, retained)
 		end
 		teardownDisplaced(proxy, target, el, retained)
 	end
 end
-@native
 const function releaseKeyScratch(oversized: boolean)
 	const sc = keyScratchPool[keyScratchDepth]
 	if sc ~= nil then
@@ -852,7 +846,6 @@ const function releaseKeyScratch(oversized: boolean)
 	end
 	keyScratchDepth -= 1
 end
-@native
 const function reconcileArrayKeyed(
 	proxy: any?,
 	meta: Meta?,
@@ -883,7 +876,7 @@ const function reconcileArrayKeyed(
 			const k = rawget(rawNew, rk)
 			local reuse: any = nil
 			if k ~= nil then
-				const ks = if rawequal(k, k) then k else NAN_KEY
+				const ks = keySlot(k)
 				if seenKeys[ks] then
 					warn(
 						`[Flux] Store.reconcile: duplicate key "{tostring(k)}" on field "{rk}"; keys must be unique or the duplicate aliases one element`
@@ -921,13 +914,12 @@ const function reconcileArrayKeyed(
 	releaseKeyScratch(span > MAX_SCRATCH_KEYS)
 	return span, structural
 end
-@native
 function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: any }, rk: string?, seen: { [any]: any })
 	if seen[target] then
 		return
 	end
 	seen[target] = newData
-	const meta: Meta? = if proxy ~= nil then getmetatable(proxy) :: Meta else nil
+	const meta: Meta? = if proxy ~= nil then metaOf(proxy) else nil
 	const lenTracker = if meta ~= nil then meta.lenTracker else nil
 	const oldLen = if lenTracker ~= nil then #target else 0
 	local structural, arrayLen = false, 0
@@ -983,16 +975,7 @@ const function relinkRows(root: any, parents: { [any]: any })
 			end
 			const existing = proxyCache[child]
 			if existing then
-				local ancestor = current
-				while not proxyCache[ancestor] do
-					table.insert(path, ancestor)
-					ancestor = parents[ancestor]
-				end
-				local parent = proxyCache[ancestor]
-				while #path > 0 do
-					parent = createProxy(table.remove(path), parent)
-				end
-				linkParent(existing, parent)
+				materializeLink(current, existing, parents, path, nil, nil)
 			end
 		end
 	end
@@ -1062,11 +1045,7 @@ const function reconcileSnapshot(proxy: any, target: any, snapshot: any, key: st
 				const raw = proxyToRaw[parent]
 				if raw then
 					const retained = {}
-					for _, value in raw do
-						if type(value) == "table" then
-							retained[toRaw(value)] = true
-						end
-					end
+					fillRetained(raw, retained)
 					for row in rows do
 						teardownDisplaced(parent, raw, row, retained)
 					end
