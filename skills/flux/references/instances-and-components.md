@@ -11,12 +11,11 @@ Declarative `Instance` construction (`Flux.new`), hydration (`Flux.edit`), root 
 - `Flux.Child` / `Flux.Children` / `Flux.PortalChild`: Numeric children (`Instance | Node<unknown> | Portal | Directive | Selection | ((Instance) -> ()) | ChildTable`); `PortalChild` accepts `Instance | Node<unknown> | Portal | (() -> unknown)` arrays.
 - `Flux.Pick<T, G>`, `Flux.Omit<T, G>`: Projection helpers used by `Flux.split` / `Flux.splitOwn`.
 
-## `Flux.new`, `Flux.edit`, `Flux.bind`, `Flux.template`, `Flux.mount` and `Flux.portal`
+## `Flux.new`, `Flux.edit`, `Flux.template`, `Flux.mount` and `Flux.portal`
 
 - **`Flux.new<T>(className): (Props<Resolve<T>>) -> Resolve<T>`**: Creates `Instance` (rejects invalid literal class names; dynamic `string` -> `Instance`), applies `Flux.Defaults[className]` when `Flux.Flags.defaults == true`, wires props/events/children/directives, sets `Parent` **last** (scope-owned; destroys on throw).
 - **`Flux.edit<T>(instance: T & Instance): (Flux.Props<T>) -> T`**: Hydrates existing `Instance` without defaults. Claims detach prior bindings per key; scope teardown disconnects bindings without destroying `instance`.
-- **`Flux.bind(inst, prop, src)` / `Flux.bind.attr(inst, name, src): () -> ()`**: Zero-table reactive binding for a `Node`, `createSignal`/`createMemo` getter, derived function, `Flux.model`, or static value. Attaches to owned scope/template cleanup or `Destroying`; overwrites prior bindings on that key.
-- **`Flux.template "Class" { ... }` / `Flux.template(prefab): Template<T>`**: Pre-builds a static prototype once (`Defaults` applied once, pre-compiled slot paths). Call `Tpl(rootProps?, slotProps?)` to hydrate, `Tpl:clone()` for zero-table scope-owned cloning with `Flux.bind`, or `Tpl:Destroy()` to free the prototype.
+- **`Flux.template "Class" { ... }` / `Flux.template(prefab): Template<T>`**: Pre-builds a static prototype once (`Defaults` applied once, pre-compiled slot paths). Call `Tpl(rootProps?, slotProps?)` to hydrate, `Tpl:clone()` for a scope-owned raw clone (customize via `Flux.edit`), or `Tpl:Destroy()` to free the prototype.
 - **`Flux.mount(fn, target?: Reactive<Instance?>): () -> ()`**: Runs `fn()` in a root scope, mounts UI into `target` (or portals if omitted), returns idempotent `unmount()` without destroying `target`.
 - **`Flux.portal(target: Reactive<Instance?>, children): Portal`**: Projects children into `target` under creator scope (must be returned from `Flux.mount` or embedded in `Flux.new`/`Flux.edit`). Bare function `children` wraps as `Flux.computed(fn)`; moves on target switch and unparents on `nil`/teardown without destroying `target`.
 

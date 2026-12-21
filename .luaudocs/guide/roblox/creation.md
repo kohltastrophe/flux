@@ -210,7 +210,7 @@ const settingsRow = Flux.new "Frame" {
 
 ## Reusable Templates (`Flux.template`) {#reusable-templates-flux-template}
 
-When creating many instances with identical static structure (such as list rows, inventory cards, or Studio prefabs), define the static tree once with `Flux.template` and clone it cheaply per item. Blueprints must be static; pass reactive bindings when instantiating or via `Flux.bind`.
+When creating many instances with identical static structure (such as list rows, inventory cards, or Studio prefabs), define the static tree once with `Flux.template` and clone it cheaply per item. Blueprints must be static; pass reactive bindings when instantiating or via `Flux.edit`.
 
 ```luau
 const RowTemplate = Flux.template "Frame" {
@@ -231,12 +231,12 @@ const row = RowTemplate({
 
 You can also snapshot a Studio-authored prefab directly with `Flux.template(prefabInstance)`. Nested slots support `"Header/Title"` relative paths and unique descendant names. `Flux.Defaults` apply once when the class template is defined, and every clone attaches to the active [Scope](/guide/concepts/scopes) for automatic disposal.
 
-For zero-table-allocation hot loops, call `RowTemplate:clone()` and attach reactive properties directly with [`Flux.bind`](/guide/roblox/hydration#direct-bindings-flux-bind):
+For raw cloning without hydration, call `RowTemplate:clone()` and attach reactive properties with [`Flux.edit`](/guide/roblox/hydration):
 
 ```luau
 const row = RowTemplate:clone()
-Flux.bind(row, "BackgroundColor3", rowColor)
-Flux.bind(row:FindFirstChild("Title") :: TextLabel, "Text", title)
+Flux.edit(row)({ BackgroundColor3 = rowColor })
+Flux.edit(row:FindFirstChild("Title") :: TextLabel)({ Text = title })
 ```
 
 Call `RowTemplate:Destroy()` when a dynamically created template is no longer needed (existing clones remain alive).

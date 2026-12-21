@@ -14,18 +14,18 @@ For large views with many calls to the same class, reuse a typed constructor suc
 | `Text = function() return \`{n()}\` end` | `Bind.toFn` | **1 raw `syncEffect`** (no `Computed` wrapper, deduped via `lastVal == nextVal`) | **1-to-1 derived bindings** read by a single property |
 | `const c = Flux.computed(...)` + `Prop = c` (2+ bindings) | `Bind.to` | **1 `computed` + 1 shared fanout effect** across all N instances | **1-to-many derived values** shared across 2+ properties or instances |
 | `Text = function() return label() end` | `Bind.toFn` | **Wasteful:** adds closure + dedicated effect per instance | **Never.** Pass `Text = label` directly (`audit_flux.py` flags `F019`) |
-| `Text = memoGetter` / `sigGetter` (from `createSignal`/`createMemo`) | `bindPropFnNew` / `bindRawPropSub` | `new`/`template` promote bare getters to direct prop subs (no closure re-eval); `edit`/`bind`/`attr` use direct `bindRawPropSub` (also skips `fnProbe`) | Fast 1-to-1 bindings (`new`, `edit`, `bind`, `template`); use `Flux.computed` for N-way fanout |
+| `Text = memoGetter` / `sigGetter` (from `createSignal`/`createMemo`) | `bindPropFn` / `bindRawPropSub` | `new`/`template` promote bare getters to direct prop subs (no closure re-eval); `edit` uses direct `bindRawPropSub` (also skips `fnProbe`) | Fast 1-to-1 bindings (`new`, `edit`, `template`); use `Flux.computed` for N-way fanout |
 
 - **Prefer static values over redundant bindings:** Static values (`Size = UDim2.fromOffset(120, 36)`) assign once with zero effect or `Destroying` overhead when no reactive props or cleanups exist.
 
 ## 2. Zero-Wrapper Primitives (`createSignal`, `createMemo`, `createEffect`)
 
-Use Solid-style function tuples for private high-frequency state, simulation math, and large dependency graphs. They run `@native`, skip `Node` wrapper tables and metatable `__call` dispatch, and shrink per-node memory footprint:
+Use Solid-style function tuples for private high-frequency state, simulation math, and large dependency graphs. They run under `--!optimize 2`, skip `Node` wrapper tables and metatable `__call` dispatch, and shrink per-node memory footprint:
 
 | Use `createSignal` / `createMemo` / `createEffect` | Use `Flux.signal` / `Flux.computed` / `Flux.effect` |
 |---|---|
 | Internal component state, 60 Hz HUD counters, physics/layout math, dense DAGs | Public module APIs needing `:get()`, `:peek()`, `:update()`, `:Destroy()`, `:onObserved()` |
-| Passing a standalone setter to a callback, `Flux.model(get, set)`, `Flux.selector(get)`, `Flux.bind` | `Flux.listen(node, fn)`, `Flux.Sync`, public `Node` contracts |
+| Passing a standalone setter to a callback, `Flux.model(get, set)`, `Flux.selector(get)` | `Flux.listen(node, fn)`, `Flux.Sync`, public `Node` contracts |
 | Reading from hot inner loops (`createSignal` / `createMemo` avoid wrapper dispatch) | Shared UI tokens bound to many instances (`Bind.to` shares 1 fanout effect across all N instances) |
 
 - **Untracked reads on tuples:** `createSignal`/`createMemo` getters have no `:peek()`; read untracked via `Flux.raw(get)` or `Flux.untrack(get)`.
@@ -87,7 +87,7 @@ Prefer named boolean `Flux.tag("Active", isActive)` (or `Flux.tag { Active = isA
     }
   end)
   ```
-- **`Flux.template` + `Flux.bind` for large homogeneous lists:** Define static row trees once with `Flux.template "Frame" { ... }` or `Flux.template(prefab)` (`Defaults` run once), then hydrate via `Row(props?, slots?)` or `const r = Row:clone()` + `Flux.bind(r, prop, src)` (attaches straight to the row's scope cleanup list). Wrap multi-signal sync mutations in `Flux.batch(fn)` to flush once.
+- **`Flux.template` for large homogeneous lists:** Define static row trees once with `Flux.template "Frame" { ... }` or `Flux.template(prefab)` (`Defaults` run once), then hydrate via `Row(props?, slots?)` or `const r = Row:clone()` + `Flux.edit(r)({ ... })`. Wrap multi-signal sync mutations in `Flux.batch(fn)` to flush once.
 - **`Flux.selector(source)` is `O(1)` by default:** Supports both `Flux.signal` and `Flux.createSignal` getters; updates at most 2 keys per change (custom `equals` scans all live keys in `O(K)`).
 - **Virtualize large lists:** Past ~50-100 rows in a `ScrollingFrame`, use `FluxPrimitives.Virtualizer.mount(scroller, { size = 36, ... })` (`size` is `O(1)` vs `O(N)` `rowSize`).
 

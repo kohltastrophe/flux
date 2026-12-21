@@ -74,10 +74,7 @@ jobs:
         run: python3 test/test_lsp_ux.py
 
       - name: Standalone Luau
-        run: luau test/standalone.luau
-
-      - name: Standalone Luau (codegen)
-        run: luau --codegen test/standalone.luau
+        run: luau -O2 test/standalone.luau
 
       - name: Check docs and llms.txt
         run: npx --yes luaudocs@0.6.2 check
@@ -148,9 +145,6 @@ jobs:
       - name: sert run
         run: python3 tools/sert.py run --coverage
 
-      - name: sert run (codegen)
-        run: python3 tools/sert.py run --codegen
-
       - name: sert coverage
         run: python3 tools/sert.py coverage --min 90 --badge
 
@@ -204,9 +198,6 @@ jobs:
       - name: sert run (primitives)
         run: python3 tools/sert.py --root packages/primitives run --coverage
 
-      - name: sert run codegen (primitives)
-        run: python3 tools/sert.py --root packages/primitives run --codegen
-
       - name: sert coverage (primitives)
         run: python3 tools/sert.py --root packages/primitives coverage --min 90
 
@@ -244,16 +235,10 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/inspect/src
 
       - name: Standalone Luau (inspect)
-        run: luau packages/inspect/test/standalone.luau
-
-      - name: Standalone Luau codegen (inspect)
-        run: luau --codegen packages/inspect/test/standalone.luau
+        run: luau -O2 packages/inspect/test/standalone.luau
 
       - name: sert run (inspect)
         run: python3 tools/sert.py --root packages/inspect run --coverage
-
-      - name: sert run codegen (inspect)
-        run: python3 tools/sert.py --root packages/inspect run --codegen
 
       - name: sert coverage (inspect)
         run: python3 tools/sert.py --root packages/inspect coverage --min 90

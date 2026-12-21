@@ -31,18 +31,6 @@ Flux.edit(existingButton) {
 - All bindings and event connections clean up automatically when `instance.Destroying` fires.
 - If you call `Flux.edit` inside a [`Flux.scope`](/guide/concepts/scopes), that scope also owns the bindings and disconnects them when `scope:Destroy()` runs (without destroying `instance` itself).
 
-## Direct Bindings (`Flux.bind`) {#direct-bindings-flux-bind}
-
-Use `Flux.bind(instance, property, source)` and `Flux.bind.attr(instance, name, source)` to wire a single reactive property or attribute without allocating a props table. `source` accepts a `Flux.signal` / `Flux.computed`, a `Flux.createSignal` / `Flux.createMemo` getter, a derived `() -> T` function, a `Flux.model`, or a static value. Both functions return an idempotent `unbind()` callback and clean up automatically with the active [Scope](/guide/concepts/scopes) (or on `instance.Destroying` when called outside a scope):
-
-```luau
-const title, setTitle = Flux.createSignal("Ready")
-const unbind = Flux.bind(statusLabel, "Text", title)
-Flux.bind.attr(statusLabel, "State", title)
-```
-
-Paired with [`Template:clone()`](/guide/roblox/creation#reusable-templates-flux-template), `Flux.bind` attaches directly to the cloned root's cleanup list with zero extra wrapper tables.
-
 ## Directives {#directives}
 
 Both `Flux.edit` and [`Flux.new`](/guide/roblox/creation) accept array-slot directive helpers (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, and `Flux.clean`). Each helper type-checks its arguments directly under `--!strict` while keeping property tables pure Roblox properties and events.

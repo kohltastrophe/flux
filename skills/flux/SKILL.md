@@ -1,6 +1,6 @@
 ---
 name: flux
-description: "Flux 0.6.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.6), or testing Luau UI with Flux (signal, computed, effect, batch, watch, createSignal, createMemo, createEffect, store, Sync, scope, new, edit, bind, template, mount, portal, attr/tag/changed/ref/clean, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
+description: "Flux 0.6.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.6), or testing Luau UI with Flux (signal, computed, effect, batch, watch, createSignal, createMemo, createEffect, store, Sync, scope, new, edit, template, mount, portal, attr/tag/changed/ref/clean, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
 license: MIT
 metadata:
   version: "0.6.0"
@@ -51,7 +51,7 @@ end, playerGui)
 ## Fastest Flux Rules
 
 - **Direct `Node`, inline 1-to-1, hoist 1-to-many:** Pass `Text = label` (not `function() return label() end`) so `Bind.to` shares 1 effect across N instances. Inline 1-to-1 getters (`Bind.toFn`); hoist 2+ readers to `Flux.computed`.
-- **Hot paths & templates:** Use `createSignal`/`createMemo`/`createEffect` (`@native`, `Flux.raw(get)`, direct fast-path in `new`/`edit`/`bind`/`template`/`selector`/`for*`/`model`). For large lists, pair `Flux.template` (`Tpl(props?, slots?)` / `:clone()`) with `Flux.bind` (`.attr`) + `Flux.batch`. Keep `signal`/`computed` for public APIs, `listen`, `Sync`, and N-way fanout.
+- **Hot paths & templates:** Use `createSignal`/`createMemo`/`createEffect` (`--!optimize 2`, `Flux.raw(get)`, direct fast-path in `new`/`edit`/`template`/`selector`/`for*`/`model`). For large lists, pair `Flux.template` (`Tpl(props?, slots?)` / `:clone()`) with `Flux.batch`. Keep `signal`/`computed` for public APIs, `listen`, `Sync`, and N-way fanout.
 - **Zero-churn components:** Hoist `Flux.own`/`TweenConfig`; use `Flux.splitOwn`; forward `rest` in one pass (`{ { ... } :: Flux.Props<"Class">, rest }` / `{ ..., rest }`); prefer `Flux.tag("Active", cond)` over boolean `Flux.pick`.
 - **Graph & lists:** Keep read order consistent, cache `const v = sig()`, pass `equals` on table computeds, capture `const id = Flux.raw(row).id` in `forKey` with `O(1)` `Flux.selector`, virtualize (`FluxPrimitives.Virtualizer.mount`) past ~50-100 rows.
 
@@ -75,7 +75,7 @@ end, playerGui)
 | `Bind.to` vs `Bind.toFn`, `createSignal`/`createMemo`, graph fast paths, single-pass props, list/motion/Sync tuning | [performance-and-architecture.md](references/performance-and-architecture.md) |
 | `signal`, `computed`, `effect`, `batch`, `watch`, `on`, `listen`, `fromSignal`, `collection`, `scope`, `here`, `store`, `context`, `async`, `safe` | [reactivity-and-state.md](references/reactivity-and-state.md) |
 | `Sync`, `SyncSignal`, `SyncValidator`, `:of`, `:clear`, `:validate`, `:unreliable` | [sync-and-networking.md](references/sync-and-networking.md) |
-| `new`, `edit`, `bind`, `template`, `mount`, `portal`, `attr`/`tag`/`changed`/`ref`/`clean`, `own`/`prop`/`split`/`splitOwn`/`takeChildren`/`merge`, `model`, `property`, `Find`, `Defaults` | [instances-and-components.md](references/instances-and-components.md) |
+| `new`, `edit`, `template`, `mount`, `portal`, `attr`/`tag`/`changed`/`ref`/`clean`, `own`/`prop`/`split`/`splitOwn`/`takeChildren`/`merge`, `model`, `property`, `Find`, `Defaults` | [instances-and-components.md](references/instances-and-components.md) |
 | `show`, `showKeyed`, `switch`/`otherwise`, `presence`, `pick`, `fallback`, `forKey`/`forValue`/`forIndex`, `selector` | [control-flow-and-lists.md](references/control-flow-and-lists.md) |
 | `spring`, `tween`, `TweenConfig`, `Motion.step`, `Color`, layout (`scale`, `flex`, `shadow`, ...), `Responsive` | [motion-layout-and-ui.md](references/motion-layout-and-ui.md) |
 | `FluxPrimitives` (`Pressable`, `Interact`, `Focus`, `LayerHost` frames, `Virtualizer`, `Popper`, `WindowManager`, `Hotkeys`, `CoreGui`, `Controllable` models) & `FluxInspect` (`InstanceTree`, `ValueTypes`) | [packages.md](references/packages.md) |

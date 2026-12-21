@@ -5,9 +5,11 @@ exclude = [
 	"src/Type/Instances.luau",
 	"packages/primitives/src/Flux.luau",
 	"packages/primitives/src/InteractHit.luau",
+	"packages/primitives/src/Internal.luau",
 	"packages/primitives/src/PluginHost.luau",
 	"packages/primitives/src/Testing.luau",
 	"packages/inspect/src/Flux.luau",
+	"packages/inspect/src/Internal.luau",
 	"packages/inspect/src/Testing.luau",
 	"packages/inspect/src/ValueTypes/Codecs.luau",
 ]

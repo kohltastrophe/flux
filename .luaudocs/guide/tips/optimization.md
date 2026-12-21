@@ -64,9 +64,9 @@ Flux.flush()
 scope:Destroy()
 ```
 
-`createSignal` and `createMemo` closures are valid `Flux.Reactive<T>` sources. You can pass `getCount` or `getDoubled` directly to property bindings (`Flux.new`, `Flux.edit`, `Flux.bind`, `Flux.template`), `Flux.selector`, `Flux.forValue` / `Flux.forKey` / `Flux.forIndex`, `Flux.model(get, set)`, `Flux.watch`, `Flux.spring`, or `Flux.show`, and peek them without tracking via `Flux.raw(getCount)`. Always call `Flux.createEffect` inside a `Flux.scope` or `Flux.mount`; calling it without an active owner logs a warning and leaves the effect running forever.
+`createSignal` and `createMemo` closures are valid `Flux.Reactive<T>` sources. You can pass `getCount` or `getDoubled` directly to property bindings (`Flux.new`, `Flux.edit`, `Flux.template`), `Flux.selector`, `Flux.forValue` / `Flux.forKey` / `Flux.forIndex`, `Flux.model(get, set)`, `Flux.watch`, `Flux.spring`, or `Flux.show`, and peek them without tracking via `Flux.raw(getCount)`. Always call `Flux.createEffect` inside a `Flux.scope` or `Flux.mount`; calling it without an active owner logs a warning and leaves the effect running forever.
 
-For large homogeneous lists, combine [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), [`Flux.bind`](/guide/roblox/hydration#direct-bindings-flux-bind), `Flux.createSignal`, and `Flux.selector`: each row clones once with zero `Defaults` overhead and wires its reactive bindings directly into the row's scope cleanup list. Use [`Flux.batch`](/guide/concepts/effects#batching-updates-with-flux-batch) when applying multi-signal imperative mutations that should flush synchronously once.
+For large homogeneous lists, combine [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), `Flux.createSignal`, and `Flux.selector`: each row clones once with zero `Defaults` overhead and wires its reactive bindings directly into the row's scope cleanup list. Use [`Flux.batch`](/guide/concepts/effects#batching-updates-with-flux-batch) when applying multi-signal imperative mutations that should flush synchronously once.
 
 ## 5. How the Reactive Graph Minimizes Work
 

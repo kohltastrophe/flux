@@ -117,7 +117,6 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Flux.Responsive`](src/Responsive.luau): [from Responsive] Alias of `Responsive.Responsive`.
 - [`Flux.Store`](src/Store.luau): [from Store] Alias of `Store.Store`.
 - [`Flux.Sync`](src/Sync.luau): [from Sync] Alias of `Sync.Sync`.
-- [`Flux.bind`](src/Bind.luau): [from Bind] Alias of `Bind.bind`.
 - [`Flux.changed`](src/Edit.luau): [from Edit] Alias of `Edit.changed`.
 - [`Flux.otherwise`](src/Conditional.luau): [from Conditional] Alias of `Conditional.otherwise`.
 - [`Flux.signal`](src/Graph.luau): [from Graph] Alias of `Graph.signal`.
@@ -207,8 +206,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 ## Bind
 
-- [Bind](src/Bind.luau): Instance property, attribute, tag, child, event, and two-way `model` bindings (`bind`, `property`, `collection`, `fromSignal`, `on`, `listen`, `model`, `isModel`, `modelNode`, `portal`).
-- [`Bind.bind: BindApi`](src/Bind.luau): [Read Only] Reactively binds a reactive node, `Flux.createSignal` / `Flux.createMemo` getter, derived function, `Flux.model`, or static value directly to an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property with zero props-table allocation, returning an unbind function.
+- [Bind](src/Bind.luau): Instance property, attribute, tag, child, event, and two-way `model` bindings (`property`, `collection`, `fromSignal`, `on`, `listen`, `model`, `isModel`, `modelNode`, `portal`).
 - [`Bind.model(nodeOrGet: any, setter: any?): any`](src/Bind.luau): Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) or a [`Flux.createSignal`](https://flux.kohl.gg/guide/tips/optimization#zero-wrapper-primitives) `(get, set)` pair for two-way binding on an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property, `Flux.attr` attribute, or `Flux.tag` entry.
 - [`Bind.isModel(v: unknown): boolean`](src/Bind.luau): Returns `true` when `v` is a [`Flux.model`](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key) wrapper.
 - [`Bind.modelNode<T>(v: T): Graph.State<Type.ModelValue<T>>?`](src/Bind.luau): Returns the underlying node from a [`Flux.model`](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key) wrapper, or `nil` if `v` is not a model.
@@ -976,7 +974,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Flags<T> = ValueTypes.Flags<T>`](packages/inspect/src/init.luau): Bitmask and flag-set inspection and construction contract for `Faces`, `Axes`, and `SecurityCapabilities`.
 - [`type ExplorerNode = ExplorerTypes.ExplorerNode`](packages/inspect/src/init.luau): Serializable descriptor for one node in an explorer tree (`id`, `name`, `className`, optional `branch` flag, and optional `children`).
 - [`type TreeDelta = ExplorerTypes.TreeDelta`](packages/inspect/src/init.luau): Incremental child/node delta payload emitted by `watchDelta`.
-- [`type SearchOptions = ExplorerTypes.SearchOptions`](packages/inspect/src/init.luau): Optional parameters accepted by `searchPaged`.
+- [`type SearchOptions = ExplorerTypes.SearchOptions`](packages/inspect/src/init.luau): Optional parameters accepted by `search` and `searchAsync`.
 - [`type ExplorerAdapterBase = ExplorerTypes.ExplorerAdapterBase`](packages/inspect/src/init.luau): Core explorer tree data source and mutation adapter contract without the `Destroy` method.
 - [`type ExplorerAdapter = ExplorerTypes.ExplorerAdapter`](packages/inspect/src/init.luau): Explorer tree data source and mutation adapter contract, including optional `Destroy`.
 - [`type ArrangeOptions = ExplorerTypes.ArrangeOptions`](packages/inspect/src/init.luau): Filtering and sorting options accepted by `ExplorerTypes.arrange`.
@@ -1000,8 +998,8 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 - [ExplorerTypes](packages/inspect/src/ExplorerTypes.luau): Explorer and property panel data contracts and helpers: `ExplorerNode` and `ExplorerAdapter` for trees, `PropertyInfo` and `PropertyAdapter` for property lists (`InstanceProperties.adapter` builds one over live instances), sibling filtering/sorting (`arrange`), Studio category ordering (`CATEGORIES`, `group`), multi-selection property intersection (`merge`), and attribute name validation (`validateAttributeName`).
 - [`type ExplorerNode`](packages/inspect/src/ExplorerTypes.luau): Serializable node describing one item in an explorer tree.
-- [`type TreeDelta`](packages/inspect/src/ExplorerTypes.luau): Incremental child/node update emitted by `watchDelta`.
-- [`type SearchOptions`](packages/inspect/src/ExplorerTypes.luau): Optional parameters for `searchPaged`.
+- [`type TreeDelta`](packages/inspect/src/ExplorerTypes.luau): Incremental child/node update emitted by `watchDelta` for a single watched parent (`parentId == ROOT` for top-level roots).
+- [`type SearchOptions`](packages/inspect/src/ExplorerTypes.luau): Optional parameters for `search` and `searchAsync`.
 - [`type ArrangeOptions`](packages/inspect/src/ExplorerTypes.luau): Filtering and sorting callbacks accepted by `ExplorerTypes.arrange`.
 - [`type PropertyInfo`](packages/inspect/src/ExplorerTypes.luau): Metadata for one property displayed by a properties panel.
 - [`type PropertyAdapterBase`](packages/inspect/src/ExplorerTypes.luau): Properties, attributes, and tags contract keyed by explorer id, excluding `Destroy` so concrete adapters can require non-optional `Destroy` without creating an overloaded intersection.
