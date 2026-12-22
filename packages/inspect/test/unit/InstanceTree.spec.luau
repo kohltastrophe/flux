@@ -24,6 +24,31 @@ const settle = Helpers.settle
 const advance = Helpers.advance
 const advanceUntil = Helpers.advanceUntil
 
+-- `searchAsync` sleeps when a slice runs long, even on a small tree if the machine is busy. Run it on its own thread so
+-- the manual clock can keep moving.
+const function searchAsync(tree: any, query: string, options: any?): ({ any }, boolean)
+	local result: any, err: string? = nil, nil
+	const thread = coroutine.create(function()
+		const ok, hits, capped = pcall(tree.searchAsync, query, options)
+		if ok then
+			result = { hits, capped }
+		else
+			err = tostring(hits)
+		end
+	end)
+	assert(coroutine.resume(thread))
+	expect(
+		advanceUntil(function(): boolean
+			return result ~= nil or err ~= nil
+		end, 60),
+		"searchAsync finishes"
+	)
+	if err ~= nil then
+		error(err, 2)
+	end
+	return result[1], result[2]
+end
+
 -- A folder in the stage: two models (one holding a part) and a camera, and a loose script.
 const function stage()
 	const root = Instance.new("Folder")
@@ -1029,7 +1054,7 @@ ctest(
 		})
 		guarded(staged, tree, function()
 			const v0 = tree.searchVersion:peek()
-			const hits = (tree.searchAsync :: any)("Part.ColdAsyncTag")
+			const hits = searchAsync(tree, "Part.ColdAsyncTag")
 			expect.eq(#hits, 1)
 			expect.eq(hits[1].name, "ColdA")
 			expect.eq(seam.hasSearchCollection(tree), true, "cold searchAsync attaches live collection")
@@ -1047,7 +1072,7 @@ ctest(
 				end),
 				"live add after cold searchAsync bumps searchVersion"
 			)
-			const afterAdd = (tree.searchAsync :: any)("Part.ColdAsyncTag")
+			const afterAdd = searchAsync(tree, "Part.ColdAsyncTag")
 			expect.eq(#afterAdd, 2, "re-searchAsync returns both matches")
 		end)
 
@@ -1074,18 +1099,7 @@ ctest(
 				true,
 				"search on root = game finds Workspace without crashing on RobloxLocked services"
 			)
-			-- A real `game` needs more than one slice, so the clock has to advance while the search sleeps.
-			local lightingHits: any = nil
-			const lightingThread = coroutine.create(function()
-				lightingHits = (gameTree.searchAsync :: any)("Lighting")
-			end)
-			assert(coroutine.resume(lightingThread))
-			expect(
-				advanceUntil(function(): boolean
-					return lightingHits ~= nil
-				end, 60),
-				"searchAsync on root = game finishes"
-			)
+			const lightingHits = searchAsync(gameTree, "Lighting")
 			local sawLighting = false
 			for _, node in lightingHits do
 				if node.name == "Lighting" then
@@ -2600,7 +2614,7 @@ test(
 			}
 			fakeChild.Parent = fakeRoot
 			const errTree = InstanceTree.adapter({ root = fakeRoot })
-			const fallbackHits = (errTree.searchAsync :: any)(".BadSelectorMatch")
+			const fallbackHits = searchAsync(errTree, ".BadSelectorMatch")
 			expect.eq(#fallbackHits, 1, "falls back to descendant name scan when QueryDescendants errors")
 			expect.eq(
 				errorColDestroyed,
@@ -3478,7 +3492,7 @@ test("instance tree · search enforces limit + capped flag and setSearchPaused d
 	expect.eq(#allHits, 25, "search returns all matches when under limit")
 	expect.eq(allCapped, false, "search reports capped = false when not truncated")
 
-	const asyncHits, asyncCapped = tree.searchAsync("Crate", { limit = 10, live = false })
+	const asyncHits, asyncCapped = searchAsync(tree, "Crate", { limit = 10, live = false })
 	expect.eq(#asyncHits, 10, "searchAsync respects requested limit")
 	expect.eq(asyncCapped, true, "searchAsync reports capped = true when extra matches exist")
 

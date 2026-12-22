@@ -124,7 +124,7 @@ python3 benchmark.py --local-flux ../flux
 `test/lib/env.luau` lets the same spec files run in both standalone Luau and Roblox:
 
 - **Headless (`luau`):** `env.luau` constructs a `sert.env` mock engine wired to `Flux.Clock` (manual clock) and `src/Compat.luau`, injects `sert.env` datatypes into `Compat`, and bridges the mock engine's `RunService` step to `Flux.Clock`'s `Heartbeat` connection before requiring `src/init.luau`. `sert.test` specs run against this deterministic clock, while `sert.test.roblox` and `sert.test.client` specs (which require real Roblox `Instance` layout or engine services) skip in standalone `luau`.
-- **Roblox (Studio and Open Cloud):** `env.luau` requires the mounted `ReplicatedStorage.Flux` and `ReplicatedStorage.sert` modules directly and steps frames with `RunService.Heartbeat:Wait()`. `sert.test` and `sert.test.roblox` specs run in both lanes, and `sert.test.client` specs run in Studio play mode.
+- **Roblox (Studio and Open Cloud):** `env.luau` requires the mounted `ReplicatedStorage.Flux` and `ReplicatedStorage.sert` modules directly and steps frames with `RunService.Heartbeat:Wait()`. `sert.test.roblox` specs run in both lanes and `sert.test.client` specs run in Studio play mode. Plain `sert.test` specs stay headless.
 
 Effects and UI bindings are frame-batched, so tests advance time with `Flux.flush()`, `env.frame(dt)`, or `env.settle()`. Tests that expect warning output capture it with `env.warnings(fn)`.
 
