@@ -1000,6 +1000,7 @@ const function createBackdrop(root: Instance, layer: LayerName, baseNum: number)
 		return canvas(layer, {
 			Name = `FluxPrimitives.{layer}.Backdrop`,
 			ZIndex = baseNum + layerOrder - 1,
+			Size = UDim2.fromScale(1, 1),
 			Parent = gui or root,
 		}, isCustom, gui, nil, baseNum, root, `{layer}.backdrop`, nil, true)
 	end)

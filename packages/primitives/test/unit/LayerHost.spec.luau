@@ -333,6 +333,18 @@ ptest("layer host · shared collectors order category frames and isolate native 
 	Testing.seam("LayerHost").reset()
 end)
 
+ptest("layer host · backdrops fill their parent under player gui and custom roots", function()
+	const customRoot = Instance.new("Frame")
+	for _, root in { false, customRoot } do
+		LayerHost.root:set(root or nil)
+		for _, layer in { "window", "modal" } do
+			expect.eq(LayerHost.backdrop(layer, 5000).Size, UDim2.fromScale(1, 1), `{layer} backdrop is full bleed`)
+		end
+	end
+	Testing.seam("LayerHost").reset()
+	customRoot:Destroy()
+end)
+
 ptest("layer host · VR shares content and overlay collectors without replacing live hosts", function()
 	LayerHost.root:set(nil)
 	const retired, stale = Flux.scope(function()
