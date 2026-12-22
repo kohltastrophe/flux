@@ -422,7 +422,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-      - name: Update dist branches
+      - name: Update dist and docs branches
         if: needs.prepare.outputs.should_release == 'true' && !contains(needs.prepare.outputs.version, '-')
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -476,11 +476,6 @@ jobs:
             local branch="$1"
             local tree_ref="$2"
             local label="$3"
-            local parent=""
-            if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
-              git fetch --no-tags origin "refs/heads/$branch:refs/heads/$branch"
-              parent="-p refs/heads/$branch"
-            fi
             local idx="$RUNNER_TEMP/dist-$branch.idx"
             rm -f "$idx"
             git ls-tree -r "$tree_ref" -- default.project.json LICENSE.md src | GIT_INDEX_FILE="$idx" git update-index --index-info
@@ -492,9 +487,30 @@ jobs:
             local tree
             tree=$(GIT_INDEX_FILE="$idx" git write-tree)
             rm -f "$idx"
+            commit_tree "$branch" "$tree" "dist: $label $VERSION (from $GITHUB_SHA)"
+          }
+
+          # flux.kohl.gg builds from `docs`, so the site describes the published version even when main is ahead.
+          # The workflow token can't push workflow files, so leave .github out.
+          update_docs() {
+            local idx="$RUNNER_TEMP/docs.idx"
+            rm -f "$idx"
+            git ls-tree -r "$GITHUB_SHA" | grep -v $'\t\.github/' | GIT_INDEX_FILE="$idx" git update-index --index-info
+            local tree
+            tree=$(GIT_INDEX_FILE="$idx" git write-tree)
+            rm -f "$idx"
+            commit_tree "docs" "$tree" "docs: Flux $VERSION (from $GITHUB_SHA)"
+          }
+
+          commit_tree() {
+            local branch="$1" tree="$2" message="$3" parent=""
+            if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+              git fetch --no-tags origin "refs/heads/$branch:refs/heads/$branch"
+              parent="-p refs/heads/$branch"
+            fi
             if [ -z "$parent" ] || [ "$(git rev-parse "refs/heads/$branch^{tree}")" != "$tree" ]; then
               local commit
-              commit=$(git commit-tree "$tree" $parent -m "dist: $label $VERSION (from $GITHUB_SHA)")
+              commit=$(git commit-tree "$tree" $parent -m "$message")
               git update-ref "refs/heads/$branch" "$commit"
               git log -1 --format='%H %s' "refs/heads/$branch" --
               git push origin "$commit:refs/heads/$branch"
@@ -504,6 +520,7 @@ jobs:
           update_dist "dist" "$GITHUB_SHA" "Flux"
           update_dist "dist-primitives" "$GITHUB_SHA:packages/primitives" "FluxPrimitives"
           update_dist "dist-inspect" "$GITHUB_SHA:packages/inspect" "FluxInspect"
+          update_docs
 
       - name: Publish Flux packages to Wally
         if: needs.prepare.outputs.should_release == 'true'
