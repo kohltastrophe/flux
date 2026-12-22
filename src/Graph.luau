@@ -2968,7 +2968,7 @@ do
 				runningEffect = noEffect
 				disposeChildren(e, E_CHILDREN, nil, true)
 			end
-			if e[E_FN] ~= nil and nextVal ~= prevVal and not sameVal(nextVal, prevVal) then
+			if e[E_FN] ~= nil and nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
 				if isCompact then
 					e[11] = nextVal
 				else
@@ -4297,30 +4297,51 @@ const function finishScoped(
 end
 -- Scope setup is synchronous. Reject a suspended callback before it can
 -- leave an owner installed across an unrelated task.
-const function finishSetup(thread: thread, ok: boolean, ...: any): (boolean, ...any)
-	if hasContexts then
-		Context._internal.setCurrent(nil, thread)
+-- Runs `fn` on its own thread, so a yield becomes an error instead of leaving the graph switched to a half-built scope.
+-- Creating a thread costs more than the rest of a small scope, so the last one to finish waits here for the next call.
+const runSetup: (fn: any, arg: any) -> (boolean, ...any) = (function()
+	const DONE = {}
+	local idleThread: thread?, idleJob: { any }? = nil, nil
+	-- Emptying the slot first keeps a waiting thread from holding on to the scope it last built.
+	const function runJob(job: { any }): ...any
+		const fn, arg = job[1], job[2]
+		job[1], job[2] = nil, nil
+		if arg == nil then
+			return fn()
+		end
+		return fn(arg)
 	end
-	if coroutine.status(thread) ~= "dead" then
-		coroutine.close(thread)
-		return false, "Flux scope setup cannot yield"
+	const function work(job: { any })
+		while true do
+			coroutine.yield(DONE, runJob(job))
+		end
 	end
-	if not ok then
-		const err = ...
-		return false, if type(err) == "string" then debug.traceback(thread, err) else err
+	const function finish(thread: thread, job: { any }, ok: boolean, result: any, ...: any): (boolean, ...any)
+		if hasContexts then
+			Context._internal.setCurrent(nil, thread)
+		end
+		if ok and result == DONE then
+			idleThread, idleJob = thread, job
+			return true, ...
+		elseif ok then
+			coroutine.close(thread)
+			return false, "Flux scope setup cannot yield"
+		end
+		return false, if type(result) == "string" then debug.traceback(thread, result) else result
 	end
-	return true, ...
-end
-const function runSetup(fn: any, ...: any): (boolean, ...any)
-	if type(fn) ~= "function" then
-		return false, `Flux scope setup expects a function, got {compatTypeof(fn)}`
+	return function(fn: any, arg: any): (boolean, ...any)
+		if type(fn) ~= "function" then
+			return false, `Flux scope setup expects a function, got {compatTypeof(fn)}`
+		end
+		const thread, job = idleThread or coroutine.create(work), idleJob or {}
+		idleThread, idleJob = nil, nil
+		job[1], job[2] = fn, arg
+		if hasContexts then
+			Context._internal.setCurrent(currentContext(), thread)
+		end
+		return finish(thread, job, coroutine.resume(thread, job))
 	end
-	const thread = coroutine.create(fn)
-	if hasContexts then
-		Context._internal.setCurrent(currentContext(), thread)
-	end
-	return finishSetup(thread, coroutine.resume(thread, ...))
-end
+end)()
 const function withOwner(node: any, fn: () -> ...any): ...any
 	if type(fn) ~= "function" then
 		error(`Flux.withOwner expects a function, got {compatTypeof(fn)}`, 2)
@@ -4341,7 +4362,7 @@ const function withOwner(node: any, fn: () -> ...any): ...any
 		setCtx(nil)
 	end
 	curOwner, ownerSet, ownExtra, curChildren = owner, true, true, nil
-	return finishScoped(pNode, pOwner, pSet, pCtx, pEval, nil, "withOwner", owner, root, runSetup(fn))
+	return finishScoped(pNode, pOwner, pSet, pCtx, pEval, nil, "withOwner", owner, root, runSetup(fn, nil))
 end
 function untrack<A..., R...>(fn: (A...) -> R..., ...: A...): R...
 	if type(fn) ~= "function" then
@@ -5006,7 +5027,7 @@ end
 				return
 			end
 			const prev = prevValue
-			if nextValue ~= prev and not sameVal(nextValue, prev) then
+			if nextValue ~= prev and not bothNaN(nextValue, prev) then
 				prevValue = nextValue
 				untrack(fn, nextValue, prev)
 			end
@@ -5737,7 +5758,7 @@ const Graph = {
 			end
 			return execEffect(n, true)
 		end,
-		setIndexSignals = function(buf: { any }, count: number)
+		setRowSignals = function(buf: { any }, count: number)
 			if count <= 0 then
 				return
 			end
