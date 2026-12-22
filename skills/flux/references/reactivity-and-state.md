@@ -41,7 +41,7 @@ Reactive graph, event bridges, proxy stores, scopes, contexts, async resources, 
 - **`Flux.batch<R...>(fn: () -> R...) -> R...`**: Defers frame wake hooks and flushes once synchronously on outermost exit (nesting coalesces; forwards returns; flushes committed writes before rethrowing).
 - **`Flux.watch<S>(source: S, fn: (nextValue: Unwrap<S>, prevValue: Unwrap<S>?) -> (), opts?: { immediate: boolean? }) -> () -> ()`**: Runs `fn(next, prev)` untracked on changes (or initial flush with `prev = nil` if `immediate == true`). Scope-owned; returns `stop()`.
 - **`Flux.cleanup(obj: Cleanable)`** / **`Flux.dispose(obj: Cleanable?)`**: Registers LIFO teardown on active `effect`/`computed`/`scope` (before re-runs and on disposal), or disposes immediately untracked (errors warned).
-- **Zero-wrapper hot paths:** `createSignal(v, eq?)` -> `(get, set)` (`set(nil)` writes directly; peek via `Flux.raw(get)`), `createMemo(fn, eq?)` -> `get`, `createEffect(fn)`. Direct fast-path in `new`/`edit`/`bind`/`template`/`selector`/`for*`/`model(get, set)`. Use `signal`/`computed` (`Node`) for public APIs, `listen`, `Sync`, and N-way UI fanout ([performance-and-architecture.md](performance-and-architecture.md)).
+- **Zero-wrapper hot paths:** `createSignal(v, eq?)` -> `(get, set)` (`set(nil)` writes directly; peek via `Flux.raw(get)`), `createMemo(fn, eq?)` -> `get`, `createEffect(fn)`. Direct fast-path in `new`/`edit`/`template`/`selector`/`for*`/`model(get, set)`. Use `signal`/`computed` (`Node`) for public APIs, `listen`, `Sync`, and N-way UI fanout ([performance-and-architecture.md](performance-and-architecture.md)).
 
 ## Tracking Control and Event Bridges
 
@@ -58,7 +58,7 @@ Reactive graph, event bridges, proxy stores, scopes, contexts, async resources, 
 
 ## Scopes and Ownership (`scope`, `here`, `getOwner`, `withOwner`)
 
-- **`Flux.scope<R...>(fn: (Scope) -> R...) -> (Scope, R...)`**: Returns `Scope` (0 returns) or `(Scope, ...)` forwarding all values from `fn`. Owns `computed`, `effect`, `watch`, `listen`, `new`/`edit`/`bind`/`template`/`property`/`fromSignal`/`collection`, `store`, `async`, `selector`, `for*`, `show*`/`switch`/`presence`, `Clock.slot`, `spring`/`tween`, and `cleanup` (LIFO).
+- **`Flux.scope<R...>(fn: (Scope) -> R...) -> (Scope, R...)`**: Returns `Scope` (0 returns) or `(Scope, ...)` forwarding all values from `fn`. Owns `computed`, `effect`, `watch`, `listen`, `new`/`edit`/`template`/`property`/`fromSignal`/`collection`, `store`, `async`, `selector`, `for*`, `show*`/`switch`/`presence`, `Clock.slot`, `spring`/`tween`, and `cleanup` (LIFO).
 - **`Flux.here()`** requires an active owner (throws at root); runner calls `fn` in captured context or returns `nil` after disposal.
 - `Flux.getOwner(): Owner?` captures context; `Flux.withOwner(owner: Owner?, fn)` restores it (releasing new resources on dead owners; `nil` runs at root).
 

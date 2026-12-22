@@ -16,6 +16,8 @@ import unittest
 sys.dont_write_bytecode = True
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Members that existed before or were dropped before release, so a terse list can go stale without a `Flux.` prefix.
+REMOVED_MEMBERS = frozenset({"bind", "getter", "setter", "wrap", "catch"})
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(REPO_ROOT / "scripts") not in sys.path:
@@ -308,6 +310,20 @@ class FluxSkillIntegrityTests(unittest.TestCase):
         and (FLUX_REPO / "src" / "Motion.luau").is_file(),
         "Set FLUX_REPO to a Flux 0.7.0 checkout to verify config schemas",
     )
+    def test_docs_name_only_existing_members(self) -> None:
+        assert FLUX_REPO is not None
+        init_src = (FLUX_REPO / "src" / "init.luau").read_text(encoding="utf-8")
+        members = set(re.findall(r"^\t(\w+) = |^export type (\w+)", init_src, flags=re.MULTILINE))
+        known = {name for pair in members for name in pair if name} | {"rbxm"}
+        # Migration notes name removed members on purpose.
+        docs = [p for p in REPO_ROOT.rglob("*.md") if p.name != "migration.md"]
+        for path in docs:
+            text = path.read_text(encoding="utf-8")
+            unknown = {name for name in re.findall(r"(?<![\w.@/])Flux\.(\w+)", text) if name not in known}
+            # Terse API lists name members on their own: `new`/`edit`/`template`.
+            unknown |= {name for name in re.findall(r"`(\w+)`", text) if name in REMOVED_MEMBERS}
+            self.assertEqual(unknown, set(), f"{path.name} names Flux members that do not exist")
+
     def test_layout_motion_and_responsive_schemas(self) -> None:
         assert FLUX_REPO is not None
         layout_src = (FLUX_REPO / "src" / "Layout.luau").read_text(encoding="utf-8")
