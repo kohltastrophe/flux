@@ -1610,6 +1610,32 @@ test(
 	end
 )
 
+test("layout · flex defaults to Custom for nested reactive ratios in either config form", function()
+	const grow = Flux.signal(nil :: number?)
+	const cfg = { grow = grow }
+	const source = Flux.signal(cfg)
+	local direct, wrapped
+	const scope = Flux.scope(function()
+		direct = Flux.flex(cfg)
+		wrapped = Flux.flex(source)
+	end)
+	flush()
+	expect.eq(direct.FlexMode, Enum.UIFlexMode.Custom, "direct config defaults to Custom")
+	expect.eq(wrapped.FlexMode, direct.FlexMode, "reactive wrapper does not change config semantics")
+	expect.eq(wrapped.GrowRatio, 0, "nil ratio uses zero")
+	grow:set(2)
+	flush()
+	expect.eq(wrapped.FlexMode, Enum.UIFlexMode.Custom, "mode remains Custom")
+	expect.eq(wrapped.GrowRatio, 2, "ratio updates")
+	grow:set(nil)
+	flush()
+	expect.eq(wrapped.FlexMode, Enum.UIFlexMode.Custom, "mode remains Custom when ratio is unset")
+	expect.eq(wrapped.GrowRatio, 0, "ratio returns to zero")
+	scope:Destroy()
+	source:Destroy()
+	grow:Destroy()
+end)
+
 test("layout · reactive Flux.corner(CornerSides), Flux.stroke enabled/zIndex, and toSequence numeric loop", function()
 	-- 1. Reactive CornerSides signal + nested reactive side + switching to scalar length
 	const innerTop = Flux.signal(10)
