@@ -1074,7 +1074,18 @@ ctest(
 				true,
 				"search on root = game finds Workspace without crashing on RobloxLocked services"
 			)
-			const lightingHits = (gameTree.searchAsync :: any)("Lighting")
+			-- A real `game` needs more than one slice, so the clock has to advance while the search sleeps.
+			local lightingHits: any = nil
+			const lightingThread = coroutine.create(function()
+				lightingHits = (gameTree.searchAsync :: any)("Lighting")
+			end)
+			assert(coroutine.resume(lightingThread))
+			expect(
+				advanceUntil(function(): boolean
+					return lightingHits ~= nil
+				end, 60),
+				"searchAsync on root = game finishes"
+			)
 			local sawLighting = false
 			for _, node in lightingHits do
 				if node.name == "Lighting" then
