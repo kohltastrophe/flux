@@ -15579,3 +15579,34 @@ test("bindPropFn · reports hookedSrc=true when getter registers Flux.cleanup", 
 	sig1:Destroy()
 	flush()
 end)
+
+test("graph · scopes reuse their setup thread safely after yields, errors, and nesting", function()
+	const function nested(): number
+		const _, inner = Flux.scope(function()
+			return 2
+		end)
+		const _, sibling = Flux.scope(function()
+			return 3
+		end)
+		return inner * sibling
+	end
+	for round = 1, 3 do
+		const scope, value = Flux.scope(nested)
+		expect.eq(value, 6, `nested scopes return their values (round {round})`)
+		scope:Destroy()
+		sert.throws(function()
+			Flux.scope(function()
+				coroutine.yield()
+			end)
+		end, "cannot yield")
+		sert.throws(function()
+			Flux.scope(function()
+				error("setup failed")
+			end)
+		end, "setup failed")
+		expect(Flux.getOwner() == nil, "no owner leaks out of a failed setup")
+	end
+	expect.eq((Flux.withOwner(nil, function(...: any)
+		return select("#", ...)
+	end)), 0, "withOwner passes no arguments")
+end)

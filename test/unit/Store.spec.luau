@@ -3349,3 +3349,59 @@ test("store · rows listed twice keep their proxy when a whole list is replaced"
 	expect(first == store.byId.k1 and last == store.byId.k40, "rows still listed by id keep their proxies")
 	Store.Destroy(store)
 end)
+
+test("store · a row placed in two branches keeps its proxy when one branch drops it", function()
+	const drops: { [string]: (any, any) -> (any, () -> (), () -> any) } = {
+		["assigned twice"] = function(store, row)
+			store.x, store.y = { row = row }, { row = row }
+			return store.x.row, function()
+				store.x = nil
+			end, function()
+				return store.y.row
+			end
+		end,
+		["inserted twice"] = function(store, row)
+			Store.insert(store.a, row)
+			Store.insert(store.b, row)
+			return store.a[1], function()
+				Store.remove(store.a, 1)
+			end, function()
+				return store.b[1]
+			end
+		end,
+		["reconciled, then assigned"] = function(store, row)
+			Store.reconcile(store, { a = { row }, b = {} }, "id")
+			store.y = { row = row }
+			return store.a[1], function()
+				Store.remove(store.a, 1)
+			end, function()
+				return store.y.row
+			end
+		end,
+		["assigned, then reconciled"] = function(store, row)
+			store.y = { row = row }
+			Store.reconcile(store.a, { row }, "id")
+			return store.a[1], function()
+				Store.remove(store.a, 1)
+			end, function()
+				return store.y.row
+			end
+		end,
+	}
+	for name, place in drops do
+		const store: any = Flux.store({ a = {}, b = {} })
+		const proxy, drop, other = place(store, { id = 1, hp = 1 })
+		local seen = 0
+		const eff = Flux.effect(function()
+			seen = proxy.hp
+		end)
+		flush()
+		drop()
+		expect(proxy == other(), `{name}: the other branch returns the same proxy`)
+		other().hp = 5
+		flush()
+		expect.eq(seen, 5, `{name}: the effect still follows the row`)
+		eff:Destroy()
+		Store.Destroy(store)
+	end
+end)

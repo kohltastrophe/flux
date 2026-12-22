@@ -34,9 +34,9 @@ type Reach = { proxy: any, parents: { [any]: any }? }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
 const proxyCache: { [any]: any }, proxyToRaw: { [any]: { [any]: any } }, pruneHooked: { [any]: () -> () } =
 	setmetatable({}, WEAK_V), setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
--- Raw tables that appeared more than once in the data given to a store. Removing one place can leave it live in another
--- that nobody has read yet, so only these need a search before their proxy is destroyed.
-const shared: { [any]: true } = setmetatable({}, { __mode = "k" }) :: any
+-- How many times each raw table was placed in a store. Removing one of several placements can leave a table live where
+-- nobody has read it yet, so only a count above one needs a search before its proxy is destroyed.
+const placements: { [any]: number } = setmetatable({}, { __mode = "k" }) :: any
 const seenPool: { { [any]: any } }, keyScratchPool: { any } = {}, {}
 local seenDepth, keyScratchDepth = 0, 0
 local index: (any, any) -> any, newindex: (any, any, any) -> (), iter: (any) -> ...any, len: (any) -> number
@@ -154,6 +154,29 @@ const function linkIfProxied(rv: any, pp: any)
 		linkParent(proxyCache[rv], pp)
 	end
 end
+-- Counts a row a snapshot adds. Tables already placed need no deeper look, since whatever they hold was counted then.
+const function countPlacement(row: any)
+	if not isPlainMutable(row) then
+		return
+	end
+	const stack: { any } = { row }
+	local top = 1
+	while top > 0 do
+		const current = stack[top]
+		top -= 1
+		const count = placements[current]
+		placements[current] = (count or 0) + 1
+		if count == nil then
+			for _, value in current do
+				const child = toRaw(value)
+				if isPlainMutable(child) then
+					top += 1
+					stack[top] = child
+				end
+			end
+		end
+	end
+end
 local relinkShared: (reach: Reach, targetRaw: any, targetProxy: any) -> boolean
 const function collectLiveRoots(startProxy: any): { any }
 	const _, roots = walkParents(startProxy, false)
@@ -169,6 +192,7 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?, reach: Rea
 	if proxyCache[target] == proxy then
 		proxyCache[target] = nil
 	end
+	placements[target] = nil
 	proxyToRaw[proxy] = nil
 	register(proxy, nil)
 	setmetatable(proxy, nil)
@@ -324,8 +348,9 @@ const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 			const child = if getmetatable(value) == nil then value else proxyToRaw[value]
 			if child == nil or not isPlainMutable(child) then
 				continue
-			elseif parents[child] then
-				shared[child] = true
+			end
+			placements[child] = (placements[child] or 0) + 1
+			if parents[child] then
 				continue
 			end
 			const existing = proxyCache[child]
@@ -348,11 +373,12 @@ const function linkAttached(rv: any, pp: any)
 	if cached ~= nil then
 		linkParent(cached, pp)
 	elseif isPlainMutable(rv) then
+		placements[rv] = (placements[rv] or 0) + 1
 		linkNestedProxies(rv, pp, false)
 	end
 end
 function relinkShared(reach: Reach, targetRaw: any, targetProxy: any): boolean
-	if targetRaw == nil or not shared[targetRaw] then
+	if targetRaw == nil or (placements[targetRaw] or 0) < 2 then
 		return false
 	end
 	local parents = reach.parents
@@ -682,9 +708,7 @@ const function reserveSnapshot(snapshot: any, seen: { [any]: any }): number
 		for _, value in current do
 			if type(value) == "table" then
 				const child = toRaw(value)
-				if seen[child] then
-					shared[child] = true
-				elseif getmetatable(child) == nil then
+				if not seen[child] and getmetatable(child) == nil then
 					if not seen[DISPLACED] and proxyCache[child] then
 						seen[DISPLACED] = {}
 					end
@@ -739,6 +763,7 @@ const function reconcileLeaf(
 		return false
 	end
 	rawset(target, key, rawNew)
+	countPlacement(rawNew)
 	if proxy ~= nil then
 		if type(oldValue) == "table" and not deferRemoval(proxy, oldValue, seen) then
 			teardownDisplaced(proxy, target, oldValue)
@@ -871,7 +896,7 @@ const function reconcileArrayKeyed(
 	indexOldElements(target, rk, splitAt, span, oldElems, oldByKey, matched)
 	for i = splitAt, span do
 		const rawNew = toRaw(rawget(newData, i))
-		local placed = rawNew
+		local placed, isAdded = rawNew, true
 		if isPlainMutable(rawNew) then
 			const k = rawget(rawNew, rk)
 			local reuse: any = nil
@@ -889,7 +914,7 @@ const function reconcileArrayKeyed(
 				reuse = oldElems[i]
 			end
 			if reuse ~= nil and ((k ~= nil and matched[reuse]) or canReuse(reuse, rawNew, seen)) then
-				matched[reuse], placed = true, reuse
+				matched[reuse], placed, isAdded = true, reuse, false
 				if reuse ~= rawNew then
 					reconcileTable(proxyCache[reuse], reuse, rawNew, rk, seen)
 				end
@@ -900,6 +925,9 @@ const function reconcileArrayKeyed(
 		if not gi.sameValue(oldVal, placed) then
 			structural = true
 			rawset(target, i, placed)
+			if isAdded then
+				countPlacement(placed)
+			end
 			if proxy ~= nil then
 				if placed == rawNew then
 					linkIfProxied(placed, proxy)
