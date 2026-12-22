@@ -3802,6 +3802,20 @@ test("edit · Flux.ref callback runs untracked and nested Defaults are not doubl
 	label:Destroy()
 end)
 
+test("edit · ref cleanup runs when the ref destroys its instance synchronously", function()
+	local cleaned = 0
+	Flux.new "Frame" {
+		Flux.ref(function(frame)
+			frame:Destroy()
+			return function()
+				cleaned += 1
+			end
+		end),
+	}
+	settle()
+	expect.eq(cleaned, 1, "destroyed refs run their returned cleanup once")
+end)
+
 test("edit · callback members assign directly with context instead of binding as reactive getters", function()
 	const Ctx = Flux.context("default")
 	local invokedWith: any = nil

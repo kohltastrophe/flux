@@ -1755,14 +1755,26 @@ const function runEdit(
 			nil, nil, nil, nil, nil :: any, nil, nil, nil, nil, nil, nil, nil, nil
 		stateInUse = false
 	end
-	local refHasClean = false
+	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
 	if refs then
 		for _, r in refs do
 			if type(r) == "function" then
+				-- A ref can destroy its instance, so listen for that before the first one runs.
+				if cleanedFlag == nil then
+					if isNew and not registeredClean then
+						instClean[inst] = clean
+						registeredClean = true
+					end
+					cleanedFlag = attachDestroyingClean(inst, clean, owner, isNew == true)
+					registeredDestroy = owner ~= nil and isNew == true
+				end
 				const rc = untrack(r :: (Instance) -> any, inst)
 				if rc ~= nil then
-					refHasClean = true
-					clean[#clean + 1] = rc
+					if (cleanedFlag :: { boolean })[1] then
+						dispose(rc)
+					else
+						clean[#clean + 1] = rc
+					end
 				end
 			elseif isNode(r) then
 				const prevVal = r:peek()
@@ -1779,12 +1791,11 @@ const function runEdit(
 	end
 	const hasActions = actions ~= nil and #actions > 0
 	const parentIsDyn = type(parent) == "function" or isModel(parent) or isNode(parent)
-	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
-	if parentIsDyn or clean[3] ~= nil or hasActions then
+	if cleanedFlag == nil and (parentIsDyn or clean[3] ~= nil or hasActions) then
 		if isNew and not registeredClean then
 			instClean[inst] = clean
 		end
-		if isNew and owner ~= nil and not needsDestroy and not refHasClean and not parentIsDyn and not hasActions then
+		if isNew and owner ~= nil and not needsDestroy and not parentIsDyn and not hasActions then
 			registeredDestroy = true
 			clean[2] = inst
 			commitInstClean(owner, clean, true)
@@ -1796,7 +1807,7 @@ const function runEdit(
 			end
 		end
 	end
-	if parent ~= nil then
+	if parent ~= nil and not (cleanedFlag ~= nil and cleanedFlag[1]) then
 		applyParent(inst, parent, clean, isNew, cleanedFlag)
 	end
 	if hasActions and actions ~= nil and not (cleanedFlag ~= nil and cleanedFlag[1]) then
