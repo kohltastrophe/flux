@@ -1243,7 +1243,7 @@ const function attachConfigEffects(stateNode: Graph.Node<any>, m: Motion, spec: 
 		local lastRaw = initA
 		attachEffect(stateNode, function()
 			const rawInfo = read(spec.tweenInfo)
-			if rawInfo == lastRaw then
+			if rawInfo == lastRaw and type(rawInfo) ~= "table" then
 				return
 			end
 			lastRaw = rawInfo
