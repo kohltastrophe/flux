@@ -1,0 +1,39 @@
+{
+	"name": "Test FluxPrimitives",
+	"emitLegacyScripts": false,
+	"tree": {
+		"$className": "DataModel",
+		"Players": {
+			"$properties": {
+				"CharacterAutoLoads": false
+			}
+		},
+		"ReplicatedStorage": {
+			"Flux": {
+				"$path": "../../../src"
+			},
+			"FluxPrimitives": {
+				"$path": "../src"
+			},
+			"sert": {
+				"$path": "../.sert/sert/src"
+			},
+			"FluxPrimitives.unit": {
+				"$path": "unit"
+			}
+		},
+		"TextChatService": {
+			"$properties": {
+				"ChatVersion": { "Enum": 1 }
+			}
+		},
+		"StarterGui": {
+			"$className": "StarterGui",
+			"$properties": {
+				"ClipsDescendantsSupportsRotation": {
+					"Enum": 2
+				}
+			}
+		}
+	}
+}

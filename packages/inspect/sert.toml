@@ -1,0 +1,65 @@
+# sert, the shared test toolkit (github.com/kohltastrophe/sert): `python3 ../../tools/sert.py --root . <command>`
+# (or from the repo root: `python3 tools/sert.py --root packages/inspect <command>`).
+#
+#   fetch                       the pinned sert release and engine type definitions into .sert/ (gitignored)
+#   run                         the headless suite ([test].specs)
+#   studio [--suite NAME]       the suites in a fresh, unattended Studio (ui, ui-run)
+#   lint                        static checks, compile-time type tests, style_audit, and layer_audit
+#   coverage                    line coverage after `run --coverage`
+#
+# Work against a local sert checkout: put `[override] sert = "../../../sert"` in sert.local.toml (gitignored).
+
+[sert]
+version = "0.4.0"
+
+[test]
+specs = ["test/**/*.spec.luau"]
+setup = "test/setup.luau"
+globals = "roblox"
+codegen = false
+
+[coverage]
+min = 90
+include = [
+	"src/ValueTypes",
+	"src/ExplorerTypes.luau",
+	"src/Testing.luau",
+	"src/init.luau",
+]
+
+[lint]
+project = "test/default.project.json"
+paths = ["src", "test"]
+solvers = ["new"]
+stylua = false
+stub = false
+extra = [
+	["stylua", "--check", "--config-path", "../../stylua.toml", "src", "test"],
+	["python3", "../../test/style_audit.py", "--profile", "inspect", "src"],
+	["python3", "test/layer_audit.py"],
+]
+
+[lint.rules]
+prefer_const = true
+paths = ["src"]
+
+[types]
+pass = ["test/types"]
+fail = ["test/types/fail"]
+
+[cloud]
+project = "test/default.project.json"
+specs = ["test/**/*.spec.luau"]
+
+[studio]
+out = "build/sert"
+project = "test/default.project.json"
+specs = ["test/**/*.spec.luau"]
+
+[studio.suites.ui]
+mode = "play"
+sides = ["client"]
+
+[studio.suites.ui-run]
+default = false
+mode = "run"

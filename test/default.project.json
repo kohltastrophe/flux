@@ -1,0 +1,15 @@
+{
+	"name": "Flux-Tests",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"$className": "ReplicatedStorage",
+			"Flux": {
+				"$path": "../src"
+			},
+			"Flux.lib": {
+				"$path": "lib"
+			}
+		}
+	}
+}

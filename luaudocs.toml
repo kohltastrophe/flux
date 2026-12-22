@@ -1,0 +1,27 @@
+[source]
+exclude = [
+	"src/Frame.luau",
+	"src/Safe.luau",
+	"src/Type/Instances.luau",
+	"packages/primitives/src/Flux.luau",
+	"packages/primitives/src/InteractHit.luau",
+	"packages/primitives/src/PluginHost.luau",
+	"packages/primitives/src/Testing.luau",
+	"packages/inspect/src/Flux.luau",
+	"packages/inspect/src/Testing.luau",
+]
+
+[source.entries]
+Flux = "src"
+FluxPrimitives = "packages/primitives/src"
+FluxInspect = "packages/inspect/src"
+
+[site]
+siteTitle = false
+accent = "#e52b50"
+heroGradient = { light = ["#d95300", "#6d28d9"], dark = ["#f80", "#80f"] }
+socialLinks = [{ icon = "discord", link = "https://discord.gg/kohl" }]
+
+[docs]
+url = "https://flux.kohl.gg"
+model = true

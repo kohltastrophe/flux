@@ -1,0 +1,522 @@
+--!strict
+const Flux = require("../../src")
+
+type Node<T> = Flux.Node<T>
+type Reactive<T> = Flux.Reactive<T>
+
+const name = Flux.signal("Save")
+const count = Flux.signal(1)
+const tone = Flux.signal("tonal" :: "filled" | "tonal")
+const tint = Flux.signal(Color3.new(1, 1, 1))
+
+type Option = { value: string, label: Reactive<string> }
+type Props = {
+	label: Reactive<string>,
+	hint: Reactive<string?>?,
+	color: Reactive<Color3 | string>?,
+	variant: Reactive<"filled" | "tonal">?,
+	options: Reactive<{ Option }>?,
+}
+const function Button(_props: Props) end
+
+Button({ label = name, hint = name, color = tint, variant = tone })
+Button({ label = "Save", variant = "filled", options = { { value = "a", label = "A" } } })
+Button({
+	label = function()
+		return `{count()} items`
+	end,
+	options = { { value = "b", label = name } },
+})
+Button({ label = Flux.computed(function()
+	return "Computed"
+end) })
+
+const anyLabel: Reactive<string> = name
+const maybeLabel: Reactive<string>? = nil
+const _read: string = Flux.read(anyLabel)
+const _raw: string = Flux.raw(anyLabel)
+const _maybe: string? = Flux.read(maybeLabel)
+const _getter: number = Flux.read(function()
+	return count() + 1
+end)
+const _value: boolean = Flux.read(true)
+const _literal: "filled" | "tonal" = Flux.read(tone)
+
+const function doubled<A>(value: A): Node<Flux.Unwrap<A>>
+	return Flux.computed(function()
+		return Flux.read(value)
+	end) :: any
+end
+const _doubled: Node<number> = doubled(count)
+
+const _signal: Flux.State<number> = Flux.signal(5)
+const _signalAlias: Flux.Signal<number> = Flux.signal(6)
+const _isTrack: boolean = Flux.isTracking()
+const _isReact: boolean = Flux.isReactive(_signalAlias)
+const _contentNone: Content = Flux.Compat.Content.none
+const _collected: Node<{ Instance }> = Flux.collection("Frame", nil)
+const _signalAsNode: Node<number> = _signal
+const _terse: number = Flux(5)()
+const _terseAsNode: Node<any> = Flux(0)
+const _derived: Node<string> = Flux.computed(function()
+	return name() .. "!"
+end)
+const getCount, setCount = Flux.createSignal(10)
+const _fastVal: number = setCount(getCount() + 1)
+const fastMemo: () -> number = Flux.createMemo(function()
+	return getCount() * 2
+end)
+const _memoVal: number = fastMemo()
+Flux.createEffect(function()
+	const _ = fastMemo()
+end)
+const nodeGetter: () -> number = Flux.getter(count)
+const nodeSetter: (value: number, force: boolean?) -> number = Flux.setter(count)
+const _nodeGetSet: number = nodeSetter(nodeGetter())
+const _hereFn: Flux.Here = Flux.here()
+const _clockSlot: Flux.ClockSlot = Flux.Clock.slot()
+const _singleSel: Flux.Selector<number> = Flux.selector(count)
+const _selHit: boolean = _singleSel(1)
+
+const frame = Flux.new("Frame")({})
+const _shown: Node<Frame?> = Flux.show(count, function()
+	return Flux.new("Frame")({})
+end)
+const _either: Node<(Frame | TextLabel)?> = Flux.show(count, function()
+	return Flux.new("Frame")({})
+end, function()
+	return Flux.new("TextLabel")({})
+end)
+const _presence: Node<Frame?> = Flux.presence(count, function(_visible: Node<boolean>, done: () -> ())
+	done()
+	return Flux.new("Frame")({})
+end)
+const _picked: Node<number | string> = Flux.pick(count, 1, name)
+const _fallback: Node<string> = Flux.fallback(maybeLabel, "Untitled")
+const _mapped: Node<{ string }> = Flux.forValue(function()
+	return { "a", "b" }
+end, function(_index, value: string)
+	return string.upper(value)
+end)
+const _indexed: Node<{ number }> = Flux.forIndex(Flux.signal({ 1, 2 }), function(_index, item: Node<number>)
+	return item() * 2
+end)
+type KeyedRow = { id: number, label: string }
+const _keyed: Node<{ string }> = Flux.forKey(Flux.signal({ { id = 1, label = "A" } } :: { KeyedRow }), function(row)
+	return row.id
+end, function(index: Node<number>, row: Node<KeyedRow>)
+	return `{index()}:{row().label}`
+end)
+const spring = Flux.spring(count, 4)
+const _spring: number = spring()
+spring:impulse(2)
+const _springOptOut: Flux.Spring<number> = Flux.spring(count, 4, 1, nil, false)
+const _springReduced: Flux.Spring<number> = Flux.spring(0, nil, nil, nil, true)
+const _tween: Node<number> = Flux.tween(function()
+	return count() * 10
+end)
+
+const theme = Flux.context("dark")
+const _theme: string = theme:get()
+const _provided: number = theme:provide("light", function()
+	return 1
+end)
+const profile = Flux.async(count, function(id: number, previous: string?): string
+	return previous or tostring(id)
+end)
+const _data: string? = profile.data()
+const once = Flux.async(function(): number
+	return 1
+end)
+const _once: number? = once.data()
+const queryAsync = Flux.async(function()
+	return { region = "US", page = 1 }
+end, function(query)
+	return `{query.region}:{query.page}`
+end)
+const _queryData: string? = queryAsync.data()
+const maybeUser = Flux.signal(nil :: { name: string }?)
+const _shownUser: Node<Frame?> = Flux.show(maybeUser, function(user)
+	const _name: string = user().name
+	return Flux.new("Frame")({})
+end)
+const _keyedUser: Node<(TextBox | TextLabel)?> = Flux.showKeyed(maybeUser, function(user)
+	const draft = Flux.signal(user().name)
+	return Flux.new("TextBox")({ Text = Flux.model(draft) })
+end, function(falsyUser)
+	const _rawUser: { name: string }? = falsyUser()
+	return Flux.new("TextLabel")({})
+end)
+const _pad = Flux.padding(function()
+	return { x = 8, y = UDim.new(0, 4) }
+end)
+const selected = Flux.selector(name)
+const _isSelected: boolean = selected("Save")
+
+const model = Flux.model(name)
+const _modelNode: Node<any>? = Flux.modelNode(model)
+const _isModel: boolean = Flux.isModel(model)
+type SplitProps = { label: string, hint: string?, Name: string }
+const splitProps: SplitProps = { label = "Save", Name = "Button" }
+const OWN: { "label" | "hint" } = { "label", "hint" }
+const own, rest = Flux.split(splitProps, OWN)
+const _own: string = own.label
+const _hint: string? = own.hint
+const _rest: string = rest.Name
+const SCHEMA = { label = Flux.prop() :: string, hint = Flux.prop() :: string? }
+const schemaOwn, schemaRest = Flux.split(splitProps, SCHEMA)
+const _schemaLabel: string = schemaOwn.label
+const _schemaHint: string? = schemaOwn.hint
+const _schemaRest: string = schemaRest.Name
+const inlineOwn = Flux.split({ label = "Inline", Name = "Btn" }, SCHEMA)
+const _inlineLabel: string = inlineOwn.label
+const _inlineHint: string? = inlineOwn.hint
+const loose = Flux.split(splitProps, { "label" })
+const _loose: string? = loose.label
+const cloned: SplitProps = Flux.split(splitProps)
+const _clonedLabel: string = cloned.label
+const g1, g2, gRest = Flux.split(splitProps, { "label" }, { "hint" })
+const _g1: string? = g1.label
+const _g2: string? = g2.hint
+const _gRest: string? = gRest.Name
+
+const state: Flux.State<string> = Flux.signal("idle")
+state:set("busy")
+const _asNode: Node<string?> = state
+Flux.dispose({ name, frame, function() end })
+
+state:onObserved(function() end)
+const hooked: Node<number> = Flux.computed(function(): number
+	return 2
+end)
+hooked:onObserved(function() end)
+hooked:onUnobserved(function() end)
+assert(hooked:peek() == 2)
+
+const a, b = Flux.withOwner(nil, function(): (number, string)
+	return 1, "two"
+end)
+const _a: number = a
+const _b: string = b
+
+const updatedCount: Flux.State<number> = count:update(function(cur: number): number
+	return cur + 1
+end)
+const updatedSet: number = count(12)
+const _updatedSpring: Flux.Spring<number> = spring:update(function(cur: number)
+	return cur + 5
+end)
+
+const button = Flux.new("TextButton")({})
+const activatedNode: Node<InputObject?> = Flux.fromSignal(button.Activated)
+const downNode: Node<number> = Flux.fromSignal(button.MouseButton1Down, 0)
+type CustomSignal<T> = { Connect: (self: CustomSignal<T>, listener: (payload: T) -> ()) -> () -> () }
+const customSignal: CustomSignal<string> = nil :: any
+const customMaybe: Node<string?> = Flux.fromSignal(customSignal)
+const customSeeded: Node<string> = Flux.fromSignal(customSignal, "idle")
+
+const retriedSafe: Node<number> = Flux.safe(function()
+	return count()
+end, function(_err, reset)
+	reset()
+	return 0
+end)
+const staticSafe: Node<number> = Flux.safe(function()
+	return count()
+end, 0)
+
+const prevMemo = Flux.computed(function(prev: number?): number
+	return (prev or 0) + count()
+end)
+
+const onSingle: Node<number?> = Flux.computed(Flux.on(count, function(cur: number, prev: number?, acc: number?)
+	return (acc or 0) + cur - (prev or 0)
+end))
+const onTuple: Node<(number | string)?> =
+	Flux.computed(Flux.on({ count, name }, function(cur: { number | string }, _prev: { number | string }?)
+		return cur[1]
+	end))
+const _onEffect = Flux.effect(Flux.on(count, function(cur: number)
+	return cur + 1
+end))
+
+const tweenObj: Flux.Tween<number> = Flux.tween(count, TweenInfo.new(0.2))
+const _setTween: number = tweenObj:set(10)
+const _setSpring: number = spring:set(10)
+const _snappedTween: Flux.Tween<number> = tweenObj:snap():snap(5)
+const _snappedSpring: Flux.Spring<number> = spring:snap():snap(10)
+
+const _flexNum: UIFlexItem = Flux.flex(1)
+const _flexCustom: UIFlexItem = Flux.flex("custom")
+const _flexCfg: UIFlexItem = Flux.flex({ mode = "custom", grow = 2, shrink = 1, lineAlign = "center" })
+const _flexSig: UIFlexItem = Flux.flex(count)
+const _scaleDefault: UIScale = Flux.scale()
+const _scaleSig: UIScale = Flux.scale(count)
+
+const _mappedFallback: Node<{ string | number }> = Flux.forValue(function()
+	return { "a", "b" }
+end, function(_index, value)
+	return string.upper(value)
+end, function()
+	return 0
+end)
+const _indexedFallback: Node<{ number | string }> = Flux.forIndex(
+	Flux.signal({ 1, 2 }),
+	function(_index, item: Node<number>)
+		return item() * 2
+	end,
+	function()
+		return "empty"
+	end
+)
+const _keyedFallback: Node<{ string | boolean }> = Flux.forKey(
+	Flux.signal({ { id = 1, label = "A" } } :: { KeyedRow }),
+	function(row)
+		return row.id
+	end,
+	function(index: Node<number>, row: Node<KeyedRow>)
+		return `{index()}:{row().label}`
+	end,
+	function()
+		return false
+	end
+)
+
+const _compat: Flux.Datatypes = Flux.Compat
+const _compatIsRoblox: boolean = Flux.Compat.isRoblox
+const _compatType: string = Flux.Compat.typeof(1)
+const _compatColor: Color3 = Flux.Compat.Color3.new(1, 0, 0)
+
+const _anySignal: any = Flux.signal(false)
+const optStr = Flux.signal(nil :: string?)
+const _optRead: string? = optStr()
+const _optWrite: string? = optStr("a")
+const _optForce: string? = optStr(nil, true)
+const optNum = Flux.signal(nil :: number?)
+const _optNumRead: number? = optNum()
+const _optNumForce: number? = optNum(nil, true)
+const _countForce: number = count(5, true)
+const _springForce: number = spring(10, true)
+const _tweenForce: number = tweenObj(10, true)
+const optSpring: Flux.Spring<number?> = Flux.spring(0 :: number?)
+const _optSpringRead: number? = optSpring()
+const _optSpringWrite: number? = optSpring(1)
+const _optSpringForce: number? = optSpring(nil, true)
+const prevFast: () -> number = Flux.createMemo(function(prev: number?): number
+	return (prev or 0) + 1
+end)
+
+const _showNonNil: Node<string | number> = Flux.show(count, function(v)
+	return tostring(v())
+end, function()
+	return 0
+end)
+const _presVal: Node<string?> = Flux.presence(Flux.signal("hi" :: string?), function(_exiting, _done, val)
+	const s: string = val()
+	return s
+end)
+const _forKeyGeneric: Node<{ string }> = Flux.forKey(Flux.signal({ { id = "a" } }), function(item)
+	return item.id
+end, function(_idx, item: Node<{ id: string }>)
+	return item().id
+end)
+
+-- Strict Operators<T>, NoInfer union memo, Node<nil> effect, generic Here, switch + Otherwise, Store, Async, Cleanable
+const v3Sig = Flux.signal(Vector3.one)
+const cfSig = Flux.signal(CFrame.identity)
+const litStrSig = Flux.signal("a" :: "a" | "b")
+const _opAddNum: number = count + 1
+const _opAddNumRev: number = 1 + count
+const _opAddV3: Vector3 = v3Sig + Vector3.one
+const _opMulV3: Vector3 = v3Sig * 2
+const _opMulV3Rev: Vector3 = 2 * v3Sig
+const _opMulCfV3: Vector3 = cfSig * Vector3.one
+const _opMulCfCf: CFrame = cfSig * CFrame.identity
+const _opCatStr: string = name .. "!"
+const _opCatLit: string = litStrSig .. "!"
+const _opUnmNum: number = -count
+const _opUnmV3: Vector3 = -v3Sig
+const _opModNum: number = count % 2
+const _opCmpNum: boolean = count < count
+const _opCmpStr: boolean = name <= name
+
+const _unionMemo: Node<number | string> = Flux.computed(function(prev: (number | string)?): number | string
+	if prev ~= nil then
+		return prev
+	end
+	return if count() > 0 then 1 else "zero"
+end)
+const _effNode: Node<nil> = Flux.effect(function()
+	local _ = count()
+end)
+const _hereScope = Flux.here()
+const _hereNum: number, _hereStr: string = _hereScope(function(): (number, string)
+	return 1, "ok"
+end)
+const _switchExhaustive: Node<Frame | TextLabel> = Flux.switch(litStrSig)({
+	a = function(): Frame
+		return Flux.new("Frame")({})
+	end,
+	[Flux.otherwise] = function(): TextLabel
+		return Flux.new("TextLabel")({})
+	end,
+})
+const _otherKey: Flux.Otherwise = Flux.otherwise
+const _numStore = Flux.store({ 1, 2, 3 })
+Flux.Store.insert(_numStore, 4)
+const _removedNum: number? = Flux.Store.remove(_numStore, 1)
+Flux.Store.move(_numStore, 1, 2)
+const _unwrappedStore: { number } = Flux.Store.unwrap(_numStore)
+Flux.Store.reconcile(_numStore, { 10, 20 })
+Flux.Store.Destroy(_numStore)
+const _asyncHandle = Flux.async(count, function(n: number): string
+	return tostring(n)
+end)
+_asyncHandle:refetch("manual")
+const _customClean: Flux.Cleanable = {
+	Destroy = function(_self: unknown) end,
+}
+Flux.cleanup(_customClean)
+Flux.dispose({ _customClean, function() end })
+
+-- Custom signal via Flux(...) call shorthand
+const _callCustomMaybe: Node<string?> = Flux(customSignal)
+const _callCustomSeeded: Node<string> = Flux(customSignal, "idle")
+type CustomNumSig = { connect: (self: any, fn: (v: number) -> ()) -> () -> () }
+const customNumSig: CustomNumSig = nil :: any
+const _callCustomNum: Node<number> = Flux(customNumSig, 0)
+
+-- Async Truthy narrowing
+const optUserId = Flux.signal(nil :: string?)
+const _asyncNarrowOpt = Flux.async(optUserId, function(id: string): number
+	return #id
+end)
+const falseOrStr = Flux.signal(false :: false | string)
+const _asyncNarrowFalse = Flux.async(falseOrStr, function(s: string): number
+	return #s
+end)
+
+-- forKey / forIndex / forValue with dictionary tables and nullable lists
+const dictSig = Flux.signal({ a = 1, b = 2 } :: { [string]: number })
+const _dictForIndex: Node<{ [string]: number }> = Flux.forIndex(dictSig, function(k: string, item: Node<number>)
+	return #k + item()
+end)
+const _dictForValue: Node<{ [string]: string }> = Flux.forValue(dictSig, function(k: Node<string>, v: number)
+	return `{k()}:{v}`
+end)
+const _dictForKey: Node<{ [string]: string }> = Flux.forKey(dictSig, function(v: number)
+	return v
+end, function(k: Node<string>, item: Node<number>)
+	return `{k()}:{item()}`
+end)
+const nullableListSig = Flux.signal(nil :: { string }?)
+const _nullListForIndex: Node<{ number }> = Flux.forIndex(nullableListSig, function(i: number, item: Node<string>)
+	return i + #item()
+end)
+const _nullListForValue: Node<{ string }> = Flux.forValue(nullableListSig, function(_i: Node<number>, v: string)
+	return string.upper(v)
+end)
+const _nullListForKey: Node<{ string }> = Flux.forKey(nullableListSig, function(v: string)
+	return v
+end, function(i: Node<number>, item: Node<string>)
+	return `{i()}:{item()}`
+end)
+
+-- switch closed-union exhaustiveness, extern subtype key, and valid branch getter param
+const modeSig = Flux.signal("a" :: "a" | "b")
+const _switchClosedUnion: Node<Frame | TextLabel> = Flux.switch(modeSig)({
+	a = function(v: () -> "a"): Frame
+		const _k: string = v()
+		return Flux.new("Frame")({})
+	end,
+	b = function(v: () -> "a" | "b"): TextLabel
+		const _k: "a" | "b" = v()
+		return Flux.new("TextLabel")({})
+	end,
+})
+const enumItemSig = Flux.signal(Enum.KeyCode.A :: EnumItem)
+const _switchExternSub: Node<number?> = Flux.switch(enumItemSig)({
+	[Enum.KeyCode.A] = function(): number
+		return 1
+	end,
+})
+
+return {
+	_fastVal,
+	_memoVal,
+	_nodeGetSet,
+	prevFast,
+	updatedCount,
+	updatedSet,
+	_updatedSpring,
+	activatedNode,
+	downNode,
+	customMaybe,
+	customSeeded,
+	retriedSafe,
+	staticSafe,
+	prevMemo,
+	onSingle,
+	onTuple,
+	_onEffect,
+	_setTween,
+	_setSpring,
+	_snappedTween,
+	_snappedSpring,
+	_flexNum,
+	_flexCustom,
+	_flexCfg,
+	_flexSig,
+	_scaleDefault,
+	_scaleSig,
+	_signalAlias,
+	_isTrack,
+	_isReact,
+	_contentNone,
+	_collected,
+	_mappedFallback,
+	_indexedFallback,
+	_keyedFallback,
+	_compat :: any,
+	_compatIsRoblox,
+	_compatType,
+	_compatColor,
+	_showNonNil,
+	_presVal,
+	_forKeyGeneric,
+	_opAddNum,
+	_opAddNumRev,
+	_opAddV3,
+	_opMulV3,
+	_opMulV3Rev,
+	_opMulCfV3,
+	_opMulCfCf,
+	_opCatStr,
+	_opCatLit,
+	_opUnmNum,
+	_opUnmV3,
+	_opModNum,
+	_opCmpNum,
+	_opCmpStr,
+	_unionMemo,
+	_effNode,
+	_hereNum,
+	_hereStr,
+	_switchExhaustive,
+	_otherKey,
+	_removedNum,
+	_unwrappedStore,
+	_callCustomMaybe,
+	_callCustomSeeded,
+	_callCustomNum,
+	_asyncNarrowOpt,
+	_asyncNarrowFalse,
+	_dictForIndex,
+	_dictForValue,
+	_dictForKey,
+	_nullListForIndex,
+	_nullListForValue,
+	_nullListForKey,
+	_switchClosedUnion,
+	_switchExternSub,
+}

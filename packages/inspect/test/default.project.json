@@ -1,0 +1,31 @@
+{
+	"name": "Test FluxInspect",
+	"emitLegacyScripts": false,
+	"tree": {
+		"$className": "DataModel",
+		"Players": {
+			"$properties": {
+				"CharacterAutoLoads": false
+			}
+		},
+		"ReplicatedStorage": {
+			"Flux": {
+				"$path": "../../../src"
+			},
+			"FluxInspect": {
+				"$path": "../src"
+			},
+			"sert": {
+				"$path": "../.sert/sert/src"
+			},
+			"FluxInspect.unit": {
+				"$path": "unit"
+			}
+		},
+		"TextChatService": {
+			"$properties": {
+				"ChatVersion": { "Enum": 1 }
+			}
+		}
+	}
+}
