@@ -15,6 +15,6 @@ sha256 = "b812b55a5148d20a64744b272786aef8da0b644dbf03c8147502780304668abf"
 
 [assets."globalTypes.d.luau"]
 name = "globalTypes.d.luau"
-url = "https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.70.1/scripts/globalTypes.d.luau"
-sha256 = "2857efa8245485f8c25c19c018ee1ef9b46afab4efd2ea70fc3257cd3faf7080"
-lsp_version = "1.70.1"
+url = "https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.71.0/scripts/globalTypes.d.luau"
+sha256 = "e722cb7e0c4f50402f29c1d60d45fa9be107a5166627b0d3fa503c307df4069f"
+lsp_version = "1.71.0"
