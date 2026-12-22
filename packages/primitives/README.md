@@ -1,6 +1,6 @@
 # FluxPrimitives
 
-Headless UI primitives and shared Roblox coordinators for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+) in `--!strict` Luau.
+Headless UI primitives and shared Roblox coordinators for [Flux](https://github.com/kohltastrophe/flux) (`0.7.0`+) in `--!strict` Luau.
 
 Use it directly to build custom game HUDs and Studio plugins without design-system styling, or pair it with a higher-level UI library so dialogs, menus, windows, hotkeys, and touch-safe layers coordinate globally. Release mounted handles with `:Destroy()` and clear a lookup cache with `cache.clear()`.
 
@@ -53,9 +53,9 @@ See the [`FluxPrimitives` API reference](https://flux.kohl.gg/api/FluxPrimitives
 
 ## Installation
 
-FluxPrimitives requires `Flux` (`0.6.0` or newer) beside it:
+FluxPrimitives requires `Flux` (`0.7.0` or newer) beside it:
 
-- **Wally:** Add `FluxPrimitives = "kohltastrophe/flux-primitives@0.6.0"` and `Flux = "kohltastrophe/flux@0.6.0"` to `wally.toml`.
+- **Wally:** Add `FluxPrimitives = "kohltastrophe/flux-primitives@0.7.0"` and `Flux = "kohltastrophe/flux@0.7.0"` to `wally.toml`.
 - **pesde (Roblox):** Install the Wally packages directly:
   ```sh
   pesde add wally#kohltastrophe/flux

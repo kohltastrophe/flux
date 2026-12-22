@@ -32,14 +32,14 @@ tree:Destroy()
 
 ## Installation
 
-`FluxInspect` requires `Flux` (`0.6.0` or newer) beside it.
+`FluxInspect` requires `Flux` (`0.7.0` or newer) beside it.
 
 ### Wally
 
 ```toml
 [dependencies]
-Flux = "kohltastrophe/flux@0.6.0"
-FluxInspect = "kohltastrophe/flux-inspect@0.6.0"
+Flux = "kohltastrophe/flux@0.7.0"
+FluxInspect = "kohltastrophe/flux-inspect@0.7.0"
 ```
 
 ### pesde (Roblox)

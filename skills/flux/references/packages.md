@@ -2,7 +2,7 @@
 
 Three lockstep packages share one `Flux` singleton (`Flux` / `FluxPrimitives.Flux` / `FluxInspect.Flux`). Keep `ModuleScript`s as siblings.
 
-- **Wally:** `Flux = "kohltastrophe/flux@0.6.0"`, `FluxPrimitives = "kohltastrophe/flux-primitives@0.6.0"`, `FluxInspect = "kohltastrophe/flux-inspect@0.6.0"`.
+- **Wally:** `Flux = "kohltastrophe/flux@0.7.0"`, `FluxPrimitives = "kohltastrophe/flux-primitives@0.7.0"`, `FluxInspect = "kohltastrophe/flux-inspect@0.7.0"`.
 - **pesde:** `pesde add wally#kohltastrophe/flux`, `flux-primitives`, `flux-inspect`.
 - **Conventions:** Barrels export `Flux` and package types (`Testing` internal). Import `Node`, `Reactive`, `State`, `Signal`, `Portal` from core Flux. Handles use `:Destroy()` (`Flux.Cleanable`).
 
