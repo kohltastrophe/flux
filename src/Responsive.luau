@@ -154,11 +154,6 @@ const function validateConfigField(prefix: string, level: number, key: string, v
 	end
 end
 const rawCfg: { [string]: any } = { reference = DEFAULT_SIZE, mode = "min", breakpoints = bpProxy }
---[[
-Default responsive configuration shared by derived nodes. Mutating fields triggers reactive updates.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
-]]
 const config: Config = (
 	setmetatable({}, {
 		__index = rawCfg,
@@ -191,11 +186,6 @@ const config: Config = (
 	}) :: any
 ) :: Config
 
---[[
-Active camera `ViewportSize` as a writable `State<Vector2>`, updated live on the client and overridable in tests.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#viewport)
-]]
 const viewport: Graph.State<Vector2> = signal(DEFAULT_SIZE)
 
 const function scaleFor(w: number, h: number, p: PartialConfig): number
@@ -241,40 +231,20 @@ const function derivedOf<T>(partial: PartialConfig?, caller: string, fn: (Vector
 	end)
 end
 
---[[
-Creates a derived `scale` node with per-surface config overrides merged over `Flux.Responsive.config`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
-]]
 const function scaleOf(partial: PartialConfig?): Graph.Node<number>
 	return derivedOf(partial, "scaleOf", function(vp, cfg)
 		return scaleFor(vp.X, vp.Y, cfg)
 	end)
 end
 
---[[
-Creates a derived `breakpoint` node with per-surface threshold overrides merged over `Flux.Responsive.config`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
-]]
 const function breakpointOf(partial: PartialConfig?): Graph.Node<Breakpoint>
 	return derivedOf(partial, "breakpointOf", function(vp, cfg)
 		return breakpointFor(vp.X, cfg)
 	end)
 end
 
---[[
-UI scale factor derived from `viewport` (`1.0` at `config.reference`).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#scale)
-]]
 const scale: Graph.Node<number> = scaleOf()
 
---[[
-Size class (`"phone"`, `"tablet"`, or `"desktop"`) derived from `viewport` width.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#breakpoint)
-]]
 const breakpoint: Graph.Node<Breakpoint> = breakpointOf()
 
 const RunService = getService("RunService")
@@ -334,47 +304,16 @@ end
 const function inputOf(item: EnumItem): Input?
 	return INPUT_BY_NAME[item.Name]
 end
---[[
-Active device class (`"vr"`, `"console"`, `"pc"`, or `"mobile"`), updated live on the client (`"pc"` off-client).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#platform)
-]]
 const platform: Graph.State<Platform> = signal((if isClient then detectPlatform() else "pc") :: Platform)
 
---[[
-Physical screen size class (`"Small"`, `"Medium"`, or `"Large"`) mirroring `GuiService.ViewportDisplaySize`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#display-size)
-]]
 const displaySize: Graph.State<DisplaySize> = signal(readDisplaySize())
 
---[[
-Active player input method (`"keyboard"`, `"touch"`, or `"gamepad"`), updated live on the client.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
-]]
 const input: Graph.State<Input> = signal((INPUT_BY_PLATFORM[platform:peek()] or "keyboard") :: Input)
 
---[[
-Player preferred text size class (`"Medium"`, `"Large"`, `"Larger"`, or `"Largest"`), synced from
-`GuiService.PreferredTextSize`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#text-size)
-]]
 const textSize: Graph.State<TextSize> = signal("Medium" :: TextSize)
 
---[[
-Tracks whether the player enabled reduced motion (`GuiService.ReducedMotionEnabled`).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion)
-]]
 const reducedMotion: Graph.State<boolean> = signal(false)
 
---[[
-Tracks `GuiService.PreferredTransparency` from `0` (opaque backgrounds) to `1` (default).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#preferred-transparency)
-]]
 const preferredTransparency: Graph.State<number> = signal(1)
 
 if isClient then
@@ -619,17 +558,78 @@ Reactive nodes for viewport size, UI scale, breakpoints, device platform, active
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive)
 ]]
 const Responsive = table.freeze({
+	--[[
+	Default responsive configuration shared by derived nodes. Mutating fields triggers reactive updates.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
+	]]
 	config = config,
+	--[[
+	Active device class (`"vr"`, `"console"`, `"pc"`, or `"mobile"`), updated live on the client (`"pc"` off-client).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#platform)
+	]]
 	platform = platform :: Graph.Node<Platform>,
+	--[[
+	Active camera `ViewportSize` as a writable `State<Vector2>`, updated live on the client and overridable in tests.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#viewport)
+	]]
 	viewport = viewport,
+	--[[
+	UI scale factor derived from `viewport` (`1.0` at `config.reference`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#scale)
+	]]
 	scale = scale,
+	--[[
+	Size class (`"phone"`, `"tablet"`, or `"desktop"`) derived from `viewport` width.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#breakpoint)
+	]]
 	breakpoint = breakpoint,
+	--[[
+	Physical screen size class (`"Small"`, `"Medium"`, or `"Large"`) mirroring `GuiService.ViewportDisplaySize`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#display-size)
+	]]
 	displaySize = displaySize :: Graph.Node<DisplaySize>,
+	--[[
+	Active player input method (`"keyboard"`, `"touch"`, or `"gamepad"`), updated live on the client.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
+	]]
 	input = input :: Graph.Node<Input>,
+	--[[
+	Player preferred text size class (`"Medium"`, `"Large"`, `"Larger"`, or `"Largest"`), synced from
+	`GuiService.PreferredTextSize`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#text-size)
+	]]
 	textSize = textSize :: Graph.Node<TextSize>,
+	--[[
+	Tracks whether the player enabled reduced motion (`GuiService.ReducedMotionEnabled`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion)
+	]]
 	reducedMotion = reducedMotion :: Graph.Node<boolean>,
+	--[[
+	Tracks `GuiService.PreferredTransparency` from `0` (opaque backgrounds) to `1` (default).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#preferred-transparency)
+	]]
 	preferredTransparency = preferredTransparency :: Graph.Node<number>,
+	--[[
+	Creates a derived `scale` node with per-surface config overrides merged over `Flux.Responsive.config`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
+	]]
 	scaleOf = scaleOf,
+	--[[
+	Creates a derived `breakpoint` node with per-surface threshold overrides merged over `Flux.Responsive.config`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
+	]]
 	breakpointOf = breakpointOf,
 })
 

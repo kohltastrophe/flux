@@ -904,6 +904,48 @@ def barrel_findings(path: pathlib.Path, tokens: list[_Tok], repo_rel: str) -> li
     return hits
 
 
+DOCBLOCK = r"--\[\[\n(?:(?!\]\]).)*?\]\]\n"
+
+
+def _module_docblock(source: str, member: str) -> str | None:
+    """Return the dedented docblock on `member`, whether it sits on a table field, a function, or a local."""
+    for target in (rf"{member} = ", rf"(?:const |local )?function (?:\w+\.)?{member}\b", rf"(?:const |local |\w+\.){member}\b"):
+        found = list(re.finditer(rf"^(\t*)({DOCBLOCK})(?=\1{target})", source, re.M | re.S))
+        if found:
+            indent, block = found[-1].groups()
+            return "\n".join(line.removeprefix(indent) for line in block.split("\n"))
+    return None
+
+
+def mirror_findings(barrel: pathlib.Path, fix: bool) -> list[str]:
+    """Check that docblocks on `src/init.luau` fields match the module they re-export, or rewrite them with `fix`.
+
+    luau-lsp drops the docs of a table field that holds a cast, an overload set, or another local, so those members repeat
+    their module docblock on the barrel field. `test_lsp_ux.py` reports members that need one.
+    """
+    text = barrel.read_text(encoding="utf-8")
+    modules = dict(re.findall(r'^const (\w+) = require\("@self/(\w+)"\)', text, re.M))
+    hits: list[str] = []
+
+    def check(match: re.Match[str]) -> str:
+        block, field, owner, member = match.groups()
+        if owner not in modules:
+            return match[0]
+        expected = _module_docblock((barrel.parent / f"{modules[owner]}.luau").read_text(encoding="utf-8"), member)
+        if expected is None:
+            return match[0]
+        mirrored = "".join(f"\t{line}\n" if line else "\n" for line in expected.rstrip("\n").split("\n"))
+        if mirrored != block and not fix:
+            line_no = text.count("\n", 0, match.start()) + 1
+            hits.append(f"{barrel}:{line_no}: `{field}` docs differ from {modules[owner]}.{member} (run with --fix)")
+        return mirrored + match[0][len(block) :]
+
+    synced = re.sub(rf"(^\t{DOCBLOCK})\t(\w+) = (\w+)\.(\w+),$", check, text, flags=re.M | re.S)
+    if fix and synced != text:
+        barrel.write_text(synced, encoding="utf-8")
+    return hits
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -913,6 +955,7 @@ def main(argv: list[str]) -> int:
         help="audit rule profile to apply (default: core)",
     )
     parser.add_argument("--dist", action="store_true", help="validate links against built .luaudocs/.vitepress/dist HTML")
+    parser.add_argument("--fix", action="store_true", help="copy module docblocks onto their mirrored src/init.luau fields")
     parser.add_argument("dirs", nargs="*", help="source directories to audit (default: src)")
     args = parser.parse_args(argv[1:])
 
@@ -932,6 +975,7 @@ def main(argv: list[str]) -> int:
             if repo_rel == "src/init.luau":
                 tokens = _tokenize_luau(raw_text)
                 hits.extend(barrel_findings(path, tokens, repo_rel))
+                hits.extend(mirror_findings(path, args.fix))
             if args.profile == "core":
                 continue
             if args.profile == "primitives":

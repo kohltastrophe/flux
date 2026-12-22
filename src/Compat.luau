@@ -25,7 +25,17 @@ Read-only cross-runtime datatypes and `isRoblox`/`typeof` helpers exposed as `Fl
 [Open Documentation](https://flux.kohl.gg/guide/tips/testing)
 ]]
 export type Datatypes = {
+	--[[
+	`true` inside Roblox, `false` in standalone Luau.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
+	]]
 	read isRoblox: boolean,
+	--[[
+	Returns the Roblox type name of `value`, including for the stand-in datatypes used outside Roblox.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
+	]]
 	read typeof: (value: any) -> string,
 	read Color3: typeof(Color3),
 	read UDim: typeof(UDim),

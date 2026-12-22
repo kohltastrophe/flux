@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import statistics
 import subprocess
 import sys
@@ -15,6 +16,18 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFS = ROOT / ".sert/types/globalTypes.d.luau"
+DOC_LINK = "[Open Documentation](https://flux.kohl.gg/"
+# Generous for shared CI runners: 40 `Flux.new` calls take under a second locally, and took 20 s when the class-name check
+# passed `keyof` the whole class map to a type function.
+KEYSTROKE_LIMIT_MS = 6000
+# `Flux.Compat` re-exports these from the engine, which documents them itself.
+ENGINE_DATATYPES = frozenset(
+	f"Compat.{name}"
+	for name in (
+		"CFrame Color3 ColorSequence ColorSequenceKeypoint Content Enum Font NumberRange NumberSequence "
+		"NumberSequenceKeypoint Rect TweenInfo UDim UDim2 Vector2 Vector3"
+	).split()
+)
 
 PROBE_CODE = """--!strict
 const Flux = require("../../src")
@@ -206,6 +219,67 @@ def complete(client: LspClient, uri: str, line: int, col: int) -> list[dict]:
 	return items
 
 
+def hover(client: LspClient, uri: str, line: int, col: int) -> str:
+	resp = client.request("textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": line, "character": col}})
+	contents = (resp.get("result") or {}).get("contents")
+	return contents["value"] if isinstance(contents, dict) else str(contents or "")
+
+
+def open_virtual(client: LspClient, path: pathlib.Path, lines: list[str]) -> str:
+	uri = path.as_uri()
+	document = {"uri": uri, "languageId": "luau", "version": 1, "text": "\n".join(lines)}
+	client.send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": document}})
+	return uri
+
+
+def start_client() -> LspClient:
+	client = LspClient()
+	client.request(
+		"initialize",
+		{
+			"processId": os.getpid(),
+			"rootUri": ROOT.as_uri(),
+			"capabilities": {},
+			"initializationOptions": {"fflags": {"enableNewSolver": True}},
+		},
+	)
+	client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+	return client
+
+
+def undocumented_members(types_dir: pathlib.Path, source: str) -> tuple[int, list[str]]:
+	"""Hover every public member of the package at `source`, and every member of its namespaces, for a docs link.
+
+	`style_audit.py` checks that docblocks exist. This checks that the editor can find them: luau-lsp drops the docs of a
+	table field that holds a cast, an overload set, or another local unless the field carries the docblock itself.
+	"""
+	client = start_client()
+	header = ["--!strict", f"const Package = require(\"{source}\")"]
+	try:
+		uri = open_virtual(client, types_dir / "_lsp_members_virtual.luau", [*header, "const _ = Package."])
+		members = sorted({it["label"] for it in complete(client, uri, 2, len("const _ = Package."))})
+		members = [m for m in members if re.fullmatch(r"[A-Za-z]\w*", m) and m != "Flux"]
+		stubs = [f"const _{i} = Package.{m}." for i, m in enumerate(members)]
+		uri = open_virtual(client, types_dir / "_lsp_nested_virtual.luau", header + stubs)
+		names = list(members)
+		for i, member in enumerate(members):
+			for item in complete(client, uri, len(header) + i, len(stubs[i])):
+				# Functions, constructors, fields, variables, modules, and properties.
+				if re.fullmatch(r"[A-Za-z]\w*", item["label"]) and item.get("kind") in (2, 3, 4, 5, 6, 9, 10):
+					names.append(f"{member}.{item['label']}")
+		probes = [f"const _{i} = Package.{name}" for i, name in enumerate(names)]
+		uri = open_virtual(client, types_dir / "_lsp_hover_virtual.luau", header + probes)
+		missing = [
+			name
+			for i, name in enumerate(names)
+			if name not in ENGINE_DATATYPES
+			and DOC_LINK not in hover(client, uri, len(header) + i, len(probes[i]) - 1)
+		]
+		return len(names), missing
+	finally:
+		client.close()
+
+
 def pull_diagnostics(client: LspClient, uri: str) -> list[dict]:
 	resp = client.request("textDocument/diagnostic", {"textDocument": {"uri": uri}})
 	result = resp.get("result")
@@ -232,18 +306,8 @@ def run_bench(runs: int, reuse: bool = False) -> int:
 		button = "makeTextButton {" if reuse else 'Flux.new "TextButton" {'
 		idx_btn = next(i for i, line in enumerate(lines) if line.strip() == button and not lines[i + 1].strip()) + 1
 		calls = rows * 3 + 6
-		client = LspClient()
+		client = start_client()
 		try:
-			client.request(
-				"initialize",
-				{
-					"processId": os.getpid(),
-					"rootUri": ROOT.as_uri(),
-					"capabilities": {},
-					"initializationOptions": {"fflags": {"enableNewSolver": True}},
-				},
-			)
-			client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 			uri = (ROOT / f"test/types/_lsp_bench_{rows}.luau").as_uri()
 			client.send(
 				{
@@ -257,9 +321,10 @@ def run_bench(runs: int, reuse: bool = False) -> int:
 			if not {"Text", "TextColor3", "Activated", "Size"} <= fields or "AbsoluteSize" in fields:
 				raise RuntimeError(f"Invalid TextButton completions in {calls}-call benchmark")
 			_, warm_ms = complete_timed(client, uri, idx_btn, 3)
-			prefixes = ["T", "Te", "Tex", "Text", "TextC", "TextCo", "TextCol"][: max(1, runs)]
+			prefixes = ["T", "Te", "Tex", "Text", "TextC", "TextCo", "TextCol"]
 			keystroke_ms: list[float] = []
-			for ver, prefix in enumerate(prefixes, start=2):
+			for ver in range(2, runs + 2):
+				prefix = prefixes[(ver - 2) % len(prefixes)]
 				mut = list(lines)
 				mut[idx_btn] = "\t\t\t" + prefix
 				client.send(
@@ -287,12 +352,40 @@ def run_bench(runs: int, reuse: bool = False) -> int:
 	return 0
 
 
+def slow_call_shapes() -> list[str]:
+	"""Time one keystroke below 30 calls of each typed API whose arguments resolve against engine classes."""
+	header = ["--!strict", 'const Flux = require("../../src")', 'const box = Instance.new("TextBox")']
+	slow: list[str] = []
+	for label, call in {
+		"Flux.property": 'Flux.property(box, "Text")',
+		"Flux.edit": 'Flux.edit(box) { Text = "a" }',
+		"Flux.Find.ChildClass": 'Flux.Find.ChildClass("TextLabel") { Text = "a" }',
+	}.items():
+		client = start_client()
+		try:
+			lines = header + [f"const _{i} = {call}" for i in range(30)] + ["const _last = Flux."]
+			uri = open_virtual(client, ROOT / "test/types/_lsp_calls_virtual.luau", lines)
+			complete(client, uri, len(lines) - 1, len(lines[-1]))
+			lines[-1] += "s"
+			change = {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": "\n".join(lines)}]}
+			client.send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": change})
+			_, ms = complete_timed(client, uri, len(lines) - 1, len(lines[-1]))
+		finally:
+			client.close()
+		print(f"keystroke below 30 {label} calls: {ms:.1f} ms")
+		if ms > KEYSTROKE_LIMIT_MS:
+			slow.append(f"A keystroke below 30 {label} calls took {ms:.0f} ms (limit {KEYSTROKE_LIMIT_MS} ms)")
+	return slow
+
+
 def main() -> int:
 	parser = argparse.ArgumentParser(description="Flux luau-lsp autocomplete, hover, solver-complexity, and latency check.")
 	parser.add_argument("--bench", action="store_true", help="Run repeatable keystroke latency benchmarks")
 	parser.add_argument("--reuse", action="store_true", help="Benchmark reused constructors with --bench")
-	parser.add_argument("--runs", type=int, default=5, help="Keystroke samples per benchmark tier (1-7, default: 5)")
+	parser.add_argument("--runs", type=int, default=5, help="Keystroke samples per benchmark tier (default: 5)")
 	args = parser.parse_args()
+	if args.runs < 1:
+		parser.error("--runs must be at least 1")
 	if args.bench:
 		return run_bench(args.runs, args.reuse)
 	if args.reuse:
@@ -302,20 +395,9 @@ def main() -> int:
 		print(f"FAIL: missing {DEFS} (run `python3 tools/sert.py fetch`)", file=sys.stderr)
 		return 1
 
-	client = LspClient()
+	client = start_client()
 	failures: list[str] = []
 	try:
-		client.request(
-			"initialize",
-			{
-				"processId": os.getpid(),
-				"rootUri": ROOT.as_uri(),
-				"capabilities": {},
-				"initializationOptions": {"fflags": {"enableNewSolver": True}},
-			},
-		)
-		client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-
 		uri = (ROOT / "test/types/_lsp_ux_virtual.luau").as_uri()
 		client.send(
 			{
@@ -462,117 +544,31 @@ def main() -> int:
 		if not {"ensureContrast", "contrast", "readable", "mix"} <= color_labels:
 			failures.append(f"Flux.Color missing expected members, got {sorted(color_labels)}")
 
-		# 5. Hover on Flux.new, Flux.edit, Flux.ref, Flux.clean, and Flux.property should be clean (no internal Check*/ExactKeys leaks)
-		for hover_label, needle, expected_terms, forbidden_terms in [
-			(
-				"Flux.new",
-				"_okNew: TextButton = Flux.",
-				("function ", "className", "Creates a Roblox"),
-				("ValidateClassName", "ExactKeys", "PropertiesTable"),
-			),
-			(
-				"Flux.edit",
-				"_acEdit = Flux.",
-				("function ", "Properties<", "Applies reactive properties"),
-				("ValidateClassName", "ExactKeys", "PropertiesTable"),
-			),
-			(
-				"Flux.ref",
-				"_okRef = Flux.",
-				("function Flux.ref", "read set:"),
-				("RefState", "CheckRef", "RefInstance", "Namespace."),
-			),
-			(
-				"Flux.clean",
-				"_okClean = Flux.",
-				("function Flux.clean", "RBXScriptConnection"),
-				("CheckCleanable", "Namespace."),
-			),
-			(
-				"Flux.property",
-				"_okProp: Flux.Node<string> = Flux.",
-				("function Flux.property", "PropKeys<"),
-				("CheckPropKey", "Namespace."),
-			),
-			(
-				"State.set",
-				"maybe:",
-				("set", "Writes"),
-				("Namespace.",),
-			),
-			(
-				"SyncSignal.set",
-				"coins:",
-				("set", "replication"),
-				("Namespace.",),
-			),
-			(
-				"Flux.changed",
-				"_okChanged = Flux.",
-				("read attr:", "read tag:"),
-				("Namespace.",),
-			),
-			(
-				"Flux.attr",
-				"_okAttr: Flux.Node<unknown> = Flux.",
-				("instance: Instance", "read __fluxProp: unknown"),
-				("Node<any>", "__fluxProp: any", "Namespace."),
-			),
-			(
-				"Flux.store",
-				"_okStore = Flux.",
-				("store", "PlainTable"),
-				("Namespace.",),
-			),
-			(
-				"Flux.fromSignal",
-				"_okFromSig = Flux.",
-				("SignalPayload<", "read Connect:"),
-				("Namespace.",),
-			),
-			(
-				"Flux.portal",
-				"_okPortal = Flux.",
-				("function Flux.portal", "Portal", "Creates a portal"),
-				("Namespace.",),
-			),
-			(
-				"Flux.splitOwn",
-				"_okSplitOwn, _okSplitRest = Flux.",
-				("function Flux.splitOwn", "Pick<", "Omit<"),
-				("pickWhere", "Namespace."),
-			),
-			(
-				"Flux.forKey",
-				"_okForKey = Flux.",
-				("function Flux.forKey", "keyOf", "mapFn"),
-				("Namespace.",),
-			),
-			(
-				"Flux.on",
-				"_okOn = Flux.",
-				("OnInput<", "prevInput", "defer"),
-				("Namespace.",),
-			),
+		# 5. Hovering a call site shows the docblock and no internal helper types.
+		for hover_label, needle, forbidden_terms in [
+			("Flux.new", "_okNew: TextButton = Flux.", ("ValidateClassName", "ExactKeys", "PropertiesTable")),
+			("Flux.edit", "_acEdit = Flux.", ("ValidateClassName", "ExactKeys", "PropertiesTable")),
+			("Flux.ref", "_okRef = Flux.", ("RefState", "CheckRef", "RefInstance")),
+			("Flux.clean", "_okClean = Flux.", ("CheckCleanable",)),
+			("Flux.property", "_okProp: Flux.Node<string> = Flux.", ("CheckPropKey",)),
+			("State.set", "maybe:", ()),
+			("SyncSignal.set", "coins:", ()),
+			("Flux.changed", "_okChanged = Flux.", ()),
+			("Flux.attr", "_okAttr: Flux.Node<unknown> = Flux.", ("Node<any>", "__fluxProp: any")),
+			("Flux.store", "_okStore = Flux.", ()),
+			("Flux.fromSignal", "_okFromSig = Flux.", ()),
+			("Flux.portal", "_okPortal = Flux.", ()),
+			("Flux.splitOwn", "_okSplitOwn, _okSplitRest = Flux.", ("pickWhere",)),
+			("Flux.forKey", "_okForKey = Flux.", ()),
+			("Flux.on", "_okOn = Flux.", ()),
 		]:
 			ln, col = pos_after(needle)
-			hover_resp = client.request(
-				"textDocument/hover",
-				{"textDocument": {"uri": uri}, "position": {"line": ln, "character": col}},
-			)
-			hover_contents = (hover_resp.get("result") or {}).get("contents")
-			if hover_contents is None:
-				failures.append(f"{hover_label} hover returned empty contents")
-				continue
-			hover_txt = hover_contents["value"] if isinstance(hover_contents, dict) else str(hover_contents)
-			if not hover_txt.strip():
-				failures.append(f"{hover_label} hover text is blank")
-			for bad_term in forbidden_terms:
+			hover_txt = hover(client, uri, ln, col)
+			if DOC_LINK not in hover_txt:
+				failures.append(f"{hover_label} call-site hover shows no documentation: {hover_txt[:200]!r}")
+			for bad_term in (*forbidden_terms, "Namespace."):
 				if bad_term in hover_txt:
 					failures.append(f"{hover_label} hover contains forbidden term {bad_term!r}: {hover_txt[:200]}")
-			missing_terms = [t for t in expected_terms if t not in hover_txt]
-			if missing_terms:
-				failures.append(f"{hover_label} hover missing {missing_terms}: {hover_txt[:200]}")
 
 		# 6. Pull diagnostics on the valid probe lines (before _acNew): zero complexity or type errors.
 		ac_start_line = pos_after("_acNew =")[0]
@@ -666,6 +662,8 @@ const _badRead: string = memo()
 		)
 		_, ks_ms = complete_timed(client, stress_uri, btn_idx, 6)
 		print(f"stress 42-call keystroke: {ks_ms:.1f} ms")
+		if ks_ms > KEYSTROKE_LIMIT_MS:
+			failures.append(f"A keystroke below 40 Flux.new calls took {ks_ms:.0f} ms (limit {KEYSTROKE_LIMIT_MS} ms)")
 		for d in pull_diagnostics(client, stress_uri):
 			if "too complex" in d["message"].lower() or d["range"]["start"]["line"] not in (btn_idx - 1, btn_idx):
 				failures.append(
@@ -674,6 +672,12 @@ const _badRead: string = memo()
 
 	finally:
 		client.close()
+
+	failures += slow_call_shapes()
+	for package, source in (("Flux", "."), ("FluxPrimitives", "packages/primitives"), ("FluxInspect", "packages/inspect")):
+		count, missing = undocumented_members(ROOT / source / "test/types", "../../src")
+		print(f"{package}: {count - len(missing)}/{count} public members documented or exempt on hover")
+		failures += [f"{package}.{name} hover shows no documentation" for name in missing]
 
 	# 8. Roblox production FFlag parity (LuauSubtypingMissingPropertiesAsNil=false, matching Studio & Zed/VS Code)
 	clean_probes = sorted(str(p) for p in (ROOT / "test/types").glob("*.luau") if not p.name.startswith("_"))

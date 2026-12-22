@@ -85,7 +85,7 @@ luau -O2 packages/inspect/test/standalone.luau       # pure-Luau FluxInspect com
 python3 .github/scripts/stage_roblox_pkg.py --check-shim-parity # verify companion Flux.luau shims stay identical
 python3 -m unittest discover -s .github/scripts -v   # verify release staging and API-dump generator scripts
 python3 tools/sert.py lint                           # luau-lsp (new solver), test/types probes, stylua --check, style_audit
-python3 test/test_lsp_ux.py                          # inference, completion, hover, and solver complexity
+python3 test/test_lsp_ux.py                          # inference, completion, hover docs, and typing latency
 python3 test/test_lsp_ux.py --bench --runs 5         # optional local typing latency comparison
 python3 test/test_lsp_ux.py --bench --runs 5 --reuse # same UI with shared constructors
 python3 tools/sert.py --root packages/primitives lint # includes packages/primitives/test/layer_audit.py
@@ -150,6 +150,7 @@ python3 tools/sert.py cloud     # build the test place and run [cloud].specs on 
 The documentation site in `.luaudocs/` is built with [LuauDocs](https://github.com/kohltastrophe/luaudocs) from the doc comments in `src/`, `packages/primitives/src/`, and `packages/inspect/src/` and the Markdown guides in `.luaudocs/guide/`:
 
 - Use `--[[ ... ]]` block doc comments ending with `[Open Documentation](https://flux.kohl.gg/...)` on every public module header, `export type`, namespace, handle method, and exported function; reserve `---` strictly for LuauDocs directives (`--- @ignore`, `--- @private`, `--- @class`, `--- @within`).
+- Write a docblock once, on the module member. `luau-lsp` drops the docs of a table field that holds a cast, an overload set, or another local, so those members repeat their docblock on the `src/init.luau` field. Run `python3 test/style_audit.py --fix src` after editing one; `sert lint` fails when the two differ.
 - Expose cross-module private helpers through frozen `_internal` tables tagged `--- @ignore` (excluded from public barrels in `init.luau`), and keep `src/init.luau` as a pure re-export barrel plus callable `FluxMT.__call`.
 - `test/style_audit.py` (invoked by `sert lint` across `src/`, `packages/primitives/src/`, and `packages/inspect/src/`) enforces documentation coverage, `flux.kohl.gg` URL/anchor validity, and `src/init.luau` barrel purity.
 
