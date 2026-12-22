@@ -161,6 +161,18 @@ ctest("lookup cache · canceling a waiting thread in flight does not deadlock re
 	gate:Destroy()
 end)
 
+test("lookup cache · false answers count as hits and update eviction order", function()
+	const cache = LookupCache.new(2)
+	cache.set("false", false)
+	cache.set("other", true)
+	expect.eq(cache.get("false"), false)
+	cache.set("new", true)
+	expect.eq(cache.get("other"), nil)
+	expect.eq(cache.get("false"), false)
+	cache.set("false", nil)
+	expect.eq(cache.size(), 1)
+end)
+
 test("lookup cache · LRU ordering, watch refcounting, trim before notify, and generation discard", function()
 	const cache = LookupCache.new(2)
 	local observedSizeOnNotify = -1
