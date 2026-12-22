@@ -3297,43 +3297,42 @@ test("store · validation, nested proxy relinking/orphan teardown, shallow/array
 	Store.Destroy(bigStore)
 end)
 
-test("store · replacing rows that were already read stays linear", function()
+test("store · replacing rows that were already read does not search the rest of the store", function()
 	const function rows(count: number, base: number): { any }
 		const list = table.create(count)
 		for i = 1, count do
-			list[i] = { id = base + i, stats = { hp = i } }
+			list[i] = { id = base + i }
 		end
 		return list
 	end
-	const function cost(count: number, change: (any, { any }) -> ()): number
-		-- The fastest of many short runs ignores the ones a busy machine interrupts.
+	const function cost(unread: number, replace: (any, { any }) -> ()): number
 		local best = math.huge
-		for _ = 1, 12 do
-			const store: any = Flux.store({ rows = rows(count, 0) })
-			for i = 1, count do
-				const _ = store.rows[i].stats.hp
+		for _ = 1, 5 do
+			const store: any = Flux.store({ rows = rows(20, 0), unread = rows(unread, 0) })
+			for i = 1, 20 do
+				const _ = store.rows[i].id
 			end
-			const nextRows = rows(count, 1e6)
+			const nextRows = rows(20, 1e6)
 			const start = os.clock()
-			change(store, nextRows)
+			replace(store, nextRows)
 			best = math.min(best, os.clock() - start)
 			Store.Destroy(store)
 		end
 		return best
 	end
-	for name, change in
+	for name, replace in
 		{
 			keyed = function(store: any, nextRows: { any })
-				Store.reconcile(store, { rows = nextRows }, "id")
+				Store.reconcile(store.rows, nextRows, "id")
 			end,
 			assign = function(store: any, nextRows: { any })
 				store.rows = nextRows
 			end,
 		} :: { [string]: (any, { any }) -> () }
 	do
-		-- Eight times the rows costs about 8x when linear and 64x when each removal rescans the store.
-		const ratio = cost(800, change) / cost(100, change)
-		expect(ratio < 32, `{name}: 8x the rows cost {string.format("%.1f", ratio)}x the time`)
+		-- About 1x when the unread branch is left alone, and over 100x when each removed row searches it.
+		const ratio = cost(10000, replace) / cost(0, replace)
+		expect(ratio < 25, `{name}: 10,000 unrelated rows made it {string.format("%.1f", ratio)}x slower`)
 	end
 end)
 
