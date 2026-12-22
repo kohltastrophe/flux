@@ -312,24 +312,28 @@ const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 	const stopRaw = if rootProxied then root else proxyToRaw[pp]
 	parents[root] = stopRaw or root
 	const stack, path = { root }, {}
-	while #stack > 0 do
-		const current = table.remove(stack)
+	local top = 1
+	while top > 0 do
+		const current = stack[top]
+		top -= 1
 		for _, value in current do
 			if type(value) ~= "table" then
 				continue
 			end
-			const child = proxyToRaw[value] or value
-			if not isPlainMutable(child) then
+			-- Only a proxy has a raw table behind it, and proxies always carry a metatable.
+			const child = if getmetatable(value) == nil then value else proxyToRaw[value]
+			if child == nil or not isPlainMutable(child) then
+				continue
+			elseif parents[child] then
+				shared[child] = true
 				continue
 			end
 			const existing = proxyCache[child]
 			if existing ~= nil then
 				materializeLink(current, existing, parents, path, stopRaw, pp)
-			elseif not parents[child] then
-				parents[child] = current
-				table.insert(stack, child)
 			else
-				shared[child] = true
+				top += 1
+				parents[child], stack[top] = current, child
 			end
 		end
 	end

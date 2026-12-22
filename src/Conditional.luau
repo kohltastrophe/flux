@@ -24,7 +24,7 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, isTracking
 	Graph.untrack,
 	Graph.scope,
 	Graph.isTracking
-const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setIndexSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawNode =
+const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawNode =
 	gi.Node.set,
 	gi.Node.peek,
 	gi.Node.Destroy,
@@ -43,7 +43,7 @@ const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kin
 	gi.evictRawSignal,
 	gi.pruneRawSignal,
 	gi.flatArrays,
-	gi.setIndexSignals,
+	gi.setRowSignals,
 	gi.mountKeyedRow,
 	gi.fastSelectorGet,
 	gi.wrapReadOnlySignal,
@@ -711,14 +711,14 @@ const function createMapper(
 	local lastOut: { any }?, lastOutCount, lastRows: { MapperRow }?, lastFlatId: number? = nil, -1, nil, nil
 	local curList: any, curOut: { any }?, curRows: { MapperRow }?, curMatched, curSeen, curAdded, curLen, curAllInst, curDense, curDenseArr =
 		nil, nil, nil, 0, 0, 0, 0, true, true, false
-	const dirtyIdxBuf: { any } = {}
-	local dirtyIdxN = 0
-	const function flushDirtyIdx()
-		if dirtyIdxN > 0 then
-			const n = dirtyIdxN
-			dirtyIdxN = 0
-			setIndexSignals(dirtyIdxBuf, n)
-			table.clear(dirtyIdxBuf)
+	const dirtyBuf: { any } = {}
+	local dirtyN = 0
+	const function flushDirty()
+		if dirtyN > 0 then
+			const n = dirtyN
+			dirtyN = 0
+			setRowSignals(dirtyBuf, n)
+			table.clear(dirtyBuf)
 		end
 	end
 	const function clearFallback()
@@ -866,13 +866,13 @@ const function createMapper(
 						end
 						if row[R_HELD] ~= index then
 							row[R_HELD] = index
-							dirtyIdxN += 2
-							dirtyIdxBuf[dirtyIdxN - 1], dirtyIdxBuf[dirtyIdxN] = row[R_NODE], index
+							dirtyN += 2
+							dirtyBuf[dirtyN - 1], dirtyBuf[dirtyN] = row[R_NODE], index
 						end
 						mapped = row[R_MAPPED]
 					else
-						if dirtyIdxN > 0 then
-							flushDirtyIdx()
+						if dirtyN > 0 then
+							flushDirty()
 						end
 						seen += 1
 						const aborted, built, createdRow = mountNewRow(key, index, value, index, curGen)
@@ -980,17 +980,18 @@ const function createMapper(
 						end
 						if row[R_HELD] ~= index then
 							row[R_HELD] = index
-							dirtyIdxN += 2
-							dirtyIdxBuf[dirtyIdxN - 1], dirtyIdxBuf[dirtyIdxN] = row[R_NODE], index
+							dirtyN += 2
+							dirtyBuf[dirtyN - 1], dirtyBuf[dirtyN] = row[R_NODE], index
 						end
 						if row[R_VAL] ~= value and not gi.sameValue(row[R_VAL], value) then
 							row[R_VAL] = value
-							signalSet(row[R_ITEM], value)
+							dirtyN += 2
+							dirtyBuf[dirtyN - 1], dirtyBuf[dirtyN] = row[R_ITEM], value
 						end
 						mapped = row[R_MAPPED]
 					else
-						if dirtyIdxN > 0 then
-							flushDirtyIdx()
+						if dirtyN > 0 then
+							flushDirty()
 						end
 						seen += 1
 						const aborted, built, createdRow = mountNewRow(key, index, value, index, curGen)
@@ -1035,8 +1036,8 @@ const function createMapper(
 			for i = len + 1, #pRows do
 				pRows[i] = nil :: any
 			end
-			if dirtyIdxN > 0 then
-				flushDirtyIdx()
+			if dirtyN > 0 then
+				flushDirty()
 			end
 			return saveBuild(matchedPrefix, seen, out, pRows, allInst, dense, false)
 		end
@@ -1140,8 +1141,8 @@ const function createMapper(
 		rebuildAborted, curOut, curRows, curMatched, curSeen, curAdded, curAllInst, curDense =
 			true, nil, nil, 0, 0, 0, true, true
 		const okLoop, abortedOrErr = pcall(buildLoop)
-		if dirtyIdxN > 0 then
-			flushDirtyIdx()
+		if dirtyN > 0 then
+			flushDirty()
 		end
 		const out, outRows, matchedPrefix, seen, added, prev, prevCount, allInst, dense =
 			curOut, curRows, curMatched, curSeen, curAdded, lastOut, lastOutCount, curAllInst, curDense
