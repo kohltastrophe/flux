@@ -126,14 +126,9 @@ const function isPlainTbl(v: any): boolean
 	return type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v)
 end
 --- @ignore
-type Fallback<Name> = index<Type.Editable & { [string]: Instance }, Name>
-
---- @ignore
 type Selection = Type.Selection
 --- @ignore
-type ClassSelector = <T>(
-	className: (T | keyof<Type.Editable>) & Type.PropertyArgument<T, keyof<Type.Editable>>
-) -> (Type.Properties<Fallback<T>>) -> Selection
+type ClassSelector = <T>(className: T | keyof<Type.Editable>) -> (Type.Properties<Type.ResolveEditable<T>>) -> Selection
 --- @ignore
 type QuerySelector = (query: string) -> ({ read [string | number]: any }) -> Selection
 --- @ignore
@@ -851,7 +846,19 @@ type TagChangedMapFn =
 --- @ignore
 type Changed = setmetatable<
 	{
+		--[[
+		Connects `GetAttributeChangedSignal(name)` listeners inside a `Flux.new` or `Flux.edit` table. Accepts
+		`(name, listener)` or `{ Name = listener }`.
+
+		[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+		]]
 		read attr: ChangedMapFn,
+		--[[
+		Connects `CollectionService` tag change listeners inside a `Flux.new` or `Flux.edit` table. Listeners receive
+		`present: boolean`. Accepts `(tag, listener)` or `{ Tag = listener }`.
+
+		[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+		]]
 		read tag: TagChangedMapFn,
 	},
 	{
@@ -928,19 +935,7 @@ const changedTag = makeChanged(false, true, "Flux.changed.tag", 2)
 const changed: Changed = (
 	table.freeze(setmetatable(
 		{
-			--[[
-	Connects `GetAttributeChangedSignal(name)` listeners inside a `Flux.new` or `Flux.edit` table. Accepts
-	`(name, listener)` or `{ Name = listener }`.
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
-	]]
 			attr = changedAttr :: ChangedMapFn,
-			--[[
-	Connects `CollectionService` tag change listeners inside a `Flux.new` or `Flux.edit` table. Listeners receive
-	`present: boolean`. Accepts `(tag, listener)` or `{ Tag = listener }`.
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
-	]]
 			tag = changedTag :: TagChangedMapFn,
 		},
 		table.freeze({
@@ -2866,7 +2861,7 @@ return table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function)
 	]]
-	new = function<T>(className: (T | keyof<Type.Creatable>) & Type.PropertyArgument<T, keyof<Type.Creatable>>)
+	new = function<T>(className: T | keyof<Type.Creatable>)
 		return Constructors[className] :: (Type.Properties<Type.Resolve<T>>) -> Type.Resolve<T>
 	end,
 	--[[
@@ -2878,7 +2873,7 @@ return table.freeze({
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
 	]]
 	template = function<T>(
-		target: (T | keyof<Type.Creatable> | Instance) & Type.TemplateArgument<T, keyof<Type.Creatable>>
+		target: (T | keyof<Type.Creatable> | Instance) & Type.TemplateArgument<T, Type.ResolveTemplateTarget<T>>
 	): Type.TemplateReturn<
 		T,
 		(props: Type.Properties<Type.ResolveTemplateTarget<T>>?) -> Type.Template<Type.ResolveTemplateTarget<T>>,

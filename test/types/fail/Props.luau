@@ -122,6 +122,7 @@ const _badNewTypo = Flux.new("Fram") -- expect-error: typo class name rejected i
 const _badNewAbstract = Flux.new("GuiObject") -- expect-error: abstract NotCreatable class rejected in Flux.new
 const _badNewService = Flux.new("Players") -- expect-error: Service class rejected in Flux.new
 const _badFindClass = Flux.Find.ChildClass("NotAClass") -- expect-error: unknown class name rejected in Flux.Find.ChildClass
+const _badTemplateClass = Flux.template("NotAClass") -- expect-error: unknown class name rejected in Flux.template
 const _badPropsClass: Flux.Props<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Props
 const _badListenersClass: Flux.Listeners<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Listeners
 

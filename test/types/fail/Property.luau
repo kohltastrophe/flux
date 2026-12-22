@@ -73,6 +73,8 @@ const _badInstanceKey = Flux(box, "NotAProperty") -- expect-error: the shorthand
 const _badProperty = Flux(box, 3) -- expect-error: property names must be strings
 const _badPropertyKey = Flux.property(box, 3) -- expect-error: property names must be strings
 const _missingKey = Flux.property(box, "NotAProperty") -- expect-error: reject unknown literal keys
+const _eventKey = Flux.property(box, "FocusLost") -- expect-error: an event is not a property
+const _methodKey = Flux.property(box, "Destroy") -- expect-error: a method is not a property
 const _badParent = Flux.new("Frame")({ Parent = Flux.model(Flux.signal(box)) }) -- expect-error: parent writes may include nil
 const _badMirror: Flux.PropValue<Instance?> = Flux.model(Flux.signal(box)) -- expect-error: model cannot accept broader values
 const _badCallText: number = Flux(box, "Text"):get() -- expect-error: Flux(box, "Text") returns Node<string>

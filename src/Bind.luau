@@ -1659,7 +1659,7 @@ const isEnemy = Flux.tag(character, "Enemy")
 ]]
 function Bind.property<I, K>(
 	instance: I & Instance,
-	property: (K | Type.PropKeys<I> | "Name") & Type.PropertyArgument<K, Type.PropKeys<I>>
+	property: (K | Type.PropKeys<I> | "Name") & Type.CheckProperty<I, K>
 ): Graph.Node<Type.PropertyType<I, K>>
 	if not isInstance(instance) then
 		error(`Flux.property expects an Instance, got {compatTypeof(instance)}`, 2)

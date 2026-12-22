@@ -903,9 +903,18 @@ export type Creatable = Instances.Creatable
 --- @within Flux
 --- @private
 export type Editable = Instances.Editable
+-- A `string` that isn't a literal resolves to plain `Instance`. Any other name reaches `index` unchanged, so an unknown
+-- class fails there. Never pass `keyof` a class map to a type function: it re-serializes on every editor keystroke.
+--- @ignore
+type function classNameKey(name: type): type
+	return if name:is("string") then types.singleton("Instance") else name
+end
 --- @within Flux
 --- @private
-export type Resolve<Name> = index<Creatable & { [string]: Instance }, Name>
+export type Resolve<Name> = index<Creatable & { Instance: Instance }, classNameKey<Name>>
+--- @within Flux
+--- @private
+export type ResolveEditable<Name> = index<Editable, classNameKey<Name>>
 --- @ignore
 type function isStringClassKey(t: type): boolean
 	if t:is("singleton") then
@@ -1599,21 +1608,39 @@ export type function CheckOnDeps(deps: type): type
 	end
 	return types.unknown
 end
+-- Looks the key up directly. Testing it against `PropKeys<I>` instead costs several times more per call in the editor.
 --- @within Flux
 --- @private
-export type function PropertyArgument(key: type, keys: type): type
-	return if key:is("string") or key:issubtypeof(keys) then types.unknown else types.never
+export type function CheckProperty(instance: type, key: type): type
+	if key:is("string") or instance:is("any") or instance:is("unknown") then
+		return types.unknown
+	end
+	const found = PropertyType(instance, key)
+	if found:is("unknown") or isFunctionType(found) then
+		return types.never
+	end
+	for _, part in flattenUnion(key) do
+		local class: type? = instance
+		while class and class:is("extern") do
+			if isRestricted(Unreadable, part, tostring(class)) then
+				return types.never
+			end
+			class = class:readparent()
+		end
+	end
+	return types.unknown
 end
 
 --- @within Flux
 --- @private
 export type ResolveTemplateTarget<T> = pickTarget<T, Resolve<asClassKey<T>>>
 
+-- `_resolved` is unused here, but resolving it reports an unknown class name at the call itself.
 --- @within Flux
 --- @private
-export type function TemplateArgument(key: type, keys: type): type
+export type function TemplateArgument(key: type, _resolved: type): type
 	return if key:is("string")
-			or key:issubtypeof(keys)
+			or isStringClassKey(key)
 			or key:issubtypeof(RobloxInstance)
 		then types.unknown
 		else types.never
