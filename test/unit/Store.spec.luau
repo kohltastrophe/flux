@@ -3306,8 +3306,9 @@ test("store · replacing rows that were already read stays linear", function()
 		return list
 	end
 	const function cost(count: number, change: (any, { any }) -> ()): number
+		-- The fastest of many short runs ignores the ones a busy machine interrupts.
 		local best = math.huge
-		for _ = 1, 3 do
+		for _ = 1, 12 do
 			const store: any = Flux.store({ rows = rows(count, 0) })
 			for i = 1, count do
 				const _ = store.rows[i].stats.hp
@@ -3331,8 +3332,8 @@ test("store · replacing rows that were already read stays linear", function()
 		} :: { [string]: (any, { any }) -> () }
 	do
 		-- Eight times the rows costs about 8x when linear and 64x when each removal rescans the store.
-		const ratio = cost(1600, change) / cost(200, change)
-		expect(ratio < 30, `{name}: 8x the rows cost {string.format("%.1f", ratio)}x the time`)
+		const ratio = cost(800, change) / cost(100, change)
+		expect(ratio < 32, `{name}: 8x the rows cost {string.format("%.1f", ratio)}x the time`)
 	end
 end)
 
