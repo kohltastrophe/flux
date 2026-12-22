@@ -28,9 +28,15 @@ const rawSignal, getRawSignal, wrapSignal, disposeRawSignal =
 	gi.rawSignal, gi.getRawSignal, gi.wrapSignal, gi.disposeRawSignal
 
 type Meta = { [string]: any }
+-- Where a teardown looks for other references to a removed table. `parents` maps each raw table reachable from the live
+-- roots above `proxy` to the table holding it. It fills on first use, so one map serves a whole batch of removals.
+type Reach = { proxy: any, parents: { [any]: any }? }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
 const proxyCache: { [any]: any }, proxyToRaw: { [any]: { [any]: any } }, pruneHooked: { [any]: () -> () } =
 	setmetatable({}, WEAK_V), setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+-- Raw tables that appeared more than once in the data given to a store. Removing one place can leave it live in another
+-- that nobody has read yet, so only these need a search before their proxy is destroyed.
+const shared: { [any]: true } = setmetatable({}, { __mode = "k" }) :: any
 const seenPool: { { [any]: any } }, keyScratchPool: { any } = {}, {}
 local seenDepth, keyScratchDepth = 0, 0
 local index: (any, any) -> any, newindex: (any, any, any) -> (), iter: (any) -> ...any, len: (any) -> number
@@ -148,12 +154,12 @@ const function linkIfProxied(rv: any, pp: any)
 		linkParent(proxyCache[rv], pp)
 	end
 end
-local relinkFromRoots: (roots: { any }, targetRaw: any, targetProxy: any) -> boolean
+local relinkShared: (reach: Reach, targetRaw: any, targetProxy: any) -> boolean
 const function collectLiveRoots(startProxy: any): { any }
 	const _, roots = walkParents(startProxy, false)
 	return roots or {}
 end
-const function destroyProxy(proxy: any, visited: { [any]: boolean }?, liveRoots: { any }?)
+const function destroyProxy(proxy: any, visited: { [any]: boolean }?, reach: Reach?)
 	const target, seen = proxyToRaw[proxy], visited or {}
 	if target == nil or seen[proxy] then
 		return
@@ -186,9 +192,8 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?, liveRoots:
 					cm.parents[proxy] = nil
 				end
 				if not isRootReachable(cp) then
-					const childRaw = proxyToRaw[cp]
-					if liveRoots == nil or childRaw == nil or not relinkFromRoots(liveRoots, childRaw, cp) then
-						destroyProxy(cp, seen, liveRoots)
+					if reach == nil or not relinkShared(reach, proxyToRaw[cp], cp) then
+						destroyProxy(cp, seen, reach)
 					end
 				end
 			end
@@ -323,6 +328,8 @@ const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 			elseif not parents[child] then
 				parents[child] = current
 				table.insert(stack, child)
+			else
+				shared[child] = true
 			end
 		end
 	end
@@ -340,59 +347,45 @@ const function linkAttached(rv: any, pp: any)
 		linkNestedProxies(rv, pp, false)
 	end
 end
-function relinkFromRoots(roots: { any }, targetRaw: any, targetProxy: any): boolean
-	if #roots == 0 then
+function relinkShared(reach: Reach, targetRaw: any, targetProxy: any): boolean
+	if targetRaw == nil or not shared[targetRaw] then
 		return false
 	end
-	seenDepth += 1
-	const parents = seenPool[seenDepth] or {}
-	seenPool[seenDepth] = parents
-	local found = false
-	const path: { any } = {}
-	for _, rootProxy in roots do
-		const rootRaw = proxyToRaw[rootProxy]
-		if rootRaw == nil then
-			continue
+	local parents = reach.parents
+	if parents == nil then
+		const found: { [any]: any }, stack: { any } = {}, {}
+		for _, rootProxy in collectLiveRoots(reach.proxy) do
+			const rootRaw = proxyToRaw[rootProxy]
+			if rootRaw ~= nil and not found[rootRaw] then
+				found[rootRaw] = rootRaw
+				table.insert(stack, rootRaw)
+			end
 		end
-		table.clear(parents)
-		parents[rootRaw] = rootRaw
-		const stack: { any } = { rootRaw }
 		while #stack > 0 do
 			const current: any = table.remove(stack)
 			for _, value in current do
-				if type(value) ~= "table" then
-					continue
-				end
-				const child = proxyToRaw[value] or value
-				if not isPlainMutable(child) then
-					continue
-				end
-				if child == targetRaw then
-					materializeLink(current, targetProxy, parents, path, nil, nil)
-					found = true
-					break
-				elseif not parents[child] then
-					parents[child] = current
+				const child = toRaw(value)
+				if isPlainMutable(child) and not found[child] then
+					found[child] = current
 					table.insert(stack, child)
 				end
 			end
-			if found then
-				break
-			end
 		end
-		if found then
-			break
-		end
+		parents, reach.parents = found, found
 	end
-	table.clear(parents)
-	seenDepth -= 1
-	return found
+	const container = (parents :: { [any]: any })[targetRaw]
+	if container == nil then
+		return false
+	end
+	materializeLink(container, targetProxy, parents :: { [any]: any }, {}, nil, nil)
+	return true
 end
 const function teardownDisplaced(
 	parentProxy: any,
 	target: { [any]: any },
 	displaced: any,
-	retained: { [any]: boolean }?
+	retained: { [any]: boolean }?,
+	batch: Reach?
 )
 	-- New snapshot containers can hold proxies alongside raw rows.
 	displaced = toRaw(displaced)
@@ -401,7 +394,7 @@ const function teardownDisplaced(
 		return
 	elseif retained == nil then
 		for _, v in target do
-			if toRaw(v) == displaced then
+			if v == displaced or v == dp then
 				return
 			end
 		end
@@ -416,9 +409,9 @@ const function teardownDisplaced(
 			cm.parents[parentProxy] = nil
 		end
 		if not isRootReachable(dp) then
-			const roots = collectLiveRoots(parentProxy)
-			if not relinkFromRoots(roots, displaced, dp) then
-				destroyProxy(dp, nil, roots)
+			const reach: Reach = batch or { proxy = parentProxy }
+			if not relinkShared(reach, displaced, dp) then
+				destroyProxy(dp, nil, reach)
 			end
 		end
 	end
@@ -685,7 +678,9 @@ const function reserveSnapshot(snapshot: any, seen: { [any]: any }): number
 		for _, value in current do
 			if type(value) == "table" then
 				const child = toRaw(value)
-				if not seen[child] and getmetatable(child) == nil then
+				if seen[child] then
+					shared[child] = true
+				elseif getmetatable(child) == nil then
 					if not seen[DISPLACED] and proxyCache[child] then
 						seen[DISPLACED] = {}
 					end
@@ -818,6 +813,7 @@ const function teardownUnmatched(
 	seen: { [any]: any }
 )
 	local hasRetained = false
+	const reach: Reach = { proxy = proxy }
 	for i = splitAt, span do
 		const el = oldElems[i]
 		if type(el) ~= "table" or matched[el] then
@@ -833,7 +829,7 @@ const function teardownUnmatched(
 			hasRetained = true
 			fillRetained(target, retained)
 		end
-		teardownDisplaced(proxy, target, el, retained)
+		teardownDisplaced(proxy, target, el, retained, reach)
 	end
 end
 const function releaseKeyScratch(oversized: boolean)
@@ -1044,10 +1040,10 @@ const function reconcileSnapshot(proxy: any, target: any, snapshot: any, key: st
 			for parent, rows in displaced do
 				const raw = proxyToRaw[parent]
 				if raw then
-					const retained = {}
+					const retained, reach: Reach = {}, { proxy = parent }
 					fillRetained(raw, retained)
 					for row in rows do
-						teardownDisplaced(parent, raw, row, retained)
+						teardownDisplaced(parent, raw, row, retained, reach)
 					end
 				end
 			end

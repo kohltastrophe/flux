@@ -3296,3 +3296,56 @@ test("store · validation, nested proxy relinking/orphan teardown, shallow/array
 	expect.eq(bigStore.k270, 271, "large >256 key reconcile updated k270")
 	Store.Destroy(bigStore)
 end)
+
+test("store · replacing rows that were already read stays linear", function()
+	const function rows(count: number, base: number): { any }
+		const list = table.create(count)
+		for i = 1, count do
+			list[i] = { id = base + i, stats = { hp = i } }
+		end
+		return list
+	end
+	const function cost(count: number, change: (any, { any }) -> ()): number
+		local best = math.huge
+		for _ = 1, 3 do
+			const store: any = Flux.store({ rows = rows(count, 0) })
+			for i = 1, count do
+				const _ = store.rows[i].stats.hp
+			end
+			const nextRows = rows(count, 1e6)
+			const start = os.clock()
+			change(store, nextRows)
+			best = math.min(best, os.clock() - start)
+			Store.Destroy(store)
+		end
+		return best
+	end
+	for name, change in
+		{
+			keyed = function(store: any, nextRows: { any })
+				Store.reconcile(store, { rows = nextRows }, "id")
+			end,
+			assign = function(store: any, nextRows: { any })
+				store.rows = nextRows
+			end,
+		} :: { [string]: (any, { any }) -> () }
+	do
+		-- Eight times the rows costs about 8x when linear and 64x when each removal rescans the store.
+		const ratio = cost(1600, change) / cost(200, change)
+		expect(ratio < 30, `{name}: 8x the rows cost {string.format("%.1f", ratio)}x the time`)
+	end
+end)
+
+test("store · rows listed twice keep their proxy when a whole list is replaced", function()
+	const rows = {}
+	const byId = {}
+	for i = 1, 40 do
+		rows[i] = { id = i, hp = i }
+		byId[`k{i}`] = rows[i]
+	end
+	const store: any = Flux.store({ rows = rows, byId = byId })
+	const first, last = store.rows[1], store.rows[40]
+	store.rows = {}
+	expect(first == store.byId.k1 and last == store.byId.k40, "rows still listed by id keep their proxies")
+	Store.Destroy(store)
+end)
