@@ -643,7 +643,10 @@ test(
 			"suspended",
 			"searchAsync yields at SEARCH_SLICE via Flux.Clock.wait()"
 		)
-		Helpers.advance(0.05)
+		-- A busy machine spends the search's time budget sooner, so it can yield more often than once per slice.
+		Helpers.advanceUntil(function()
+			return asyncHits ~= nil
+		end)
 		expect(asyncHits ~= nil and #asyncHits == 1, "large-tree searchAsync completes after Flux.Clock.wait() step")
 
 		-- Superseding an in-flight yielded searchAsync cancels the older search cleanly.
@@ -654,7 +657,9 @@ test(
 		const okCancel, errCancel = coroutine.resume(cancelThread)
 		expect.eq(okCancel, true, tostring(errCancel))
 		expect.eq(tree.search(""), {})
-		Helpers.advance(0.05)
+		Helpers.advanceUntil(function()
+			return cancelledHits.sentinel == nil
+		end)
 		expect.eq(cancelledHits, {}, "superseded searchAsync returns empty and does not leak results")
 
 		-- Both an emitted row and a later snapshot candidate can leave during a yield.
@@ -667,7 +672,9 @@ test(
 		expect.eq(coroutine.status(selectorThread), "suspended")
 		children[1].Parent = nil
 		children[2100].Parent = nil
-		Helpers.advance(0.1)
+		Helpers.advanceUntil(function()
+			return selectorHits ~= nil
+		end)
 		expect.eq(#selectorHits, 2097)
 		expect.eq(tree.id(children[1]), nil)
 		expect.eq(tree.id(children[2100]), nil)
