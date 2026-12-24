@@ -314,16 +314,19 @@ const _strokeOffset = Flux.stroke({ color = color, thickness = 1, offset = _lenS
 const _emptyAttr = Flux.attr({})
 const _voidMount: () -> () = Flux.mount(function() end)
 
--- 7. batch, watch, bind, template, and 2-arg model(get, set)
+-- 7. batch, listen, bind, template, and 2-arg model(get, set)
 const _batchNum, _batchStr = Flux.batch(function(): (number, string)
 	setCount(2)
 	return 1, "ok"
 end)
-const _stopWatch: () -> () = Flux.watch(getCount, function(nextV: number, prevV: number?)
-	const _n: number = nextV
-	const _p: number? = prevV
-end, { immediate = true })
-_stopWatch()
+const _stopGetter: () -> () = Flux.listen(getCount, function(value: number, previous: number)
+	const _n: number, _p: number = value, previous
+end)
+_stopGetter()
+const _stopNode: () -> () = Flux.listen(Flux.signal("a"), function(value, previous)
+	const _n: string, _p: string = value, previous
+end)
+_stopNode()
 const _rowTpl: Flux.Template<Frame> = Flux.template "Frame" {
 	Size = UDim2.new(1, 0, 0, 28),
 	Flux.new "TextLabel" { Name = "Title", Text = "" },

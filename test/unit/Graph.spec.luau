@@ -3818,6 +3818,30 @@ end)
 
 -- Safe ----------------------------------------------------------------------------------------------------------------
 
+test("safe · the fallback gets the plain error and the trace goes to the output", function()
+	const seen: { unknown } = {}
+	const function catch(err: unknown): any
+		const boundary = Flux.safe(function()
+			error(err, 0)
+		end, function(caught: unknown)
+			seen[#seen + 1] = caught
+			return "fallback"
+		end)
+		expect.eq(boundary(), "fallback")
+		boundary:Destroy()
+		return nil
+	end
+	const failure = { code = 7 }
+	const warnings = env.warnings(function()
+		catch("Could not load shop")
+		catch(failure)
+	end)
+	expect.eq(seen[1], "Could not load shop", "ready to show to a player")
+	expect(seen[2] == failure, "other error values arrive untouched")
+	expect.eq(#warnings, 1, "only an error with a trace is logged")
+	expect(string.find(warnings[1], "Graph.spec", 1, true) ~= nil, "the log says where it was thrown")
+end)
+
 test("safe · nil fallback is valid", function()
 	const s = Flux.safe(function(): number?
 		error("always")
@@ -6259,7 +6283,7 @@ test("stabilize() unstable guard · cycle detection across write paths and negat
 		end
 		const warns = env.warnings(flush)
 		cleanupFn()
-		expect(#warns >= 1 and string.find(warns[1], "unstable", 1, true) ~= nil, label .. " caught unstable loop")
+		expect(string.find(table.concat(warns, "\n"), "unstable", 1, true) ~= nil, label .. " caught unstable loop")
 	end
 
 	-- Positive 1: direct self-write (markSelf -> markOne)
@@ -11637,8 +11661,8 @@ test(
 		const warned = env.warnings(function()
 			expect(guarded:get() == "fallback", "synchronous reset() inside fallback returns fallback value cleanly")
 		end)
-		expect(#warned == 1, `synchronous reset() emits one warning, got {#warned}`)
-		expect(string.find(warned[1], "reset()", 1, true) ~= nil, `warning mentions reset(): {warned[1]}`)
+		expect.eq(#warned, 2, "the caught error is logged, then the synchronous reset()")
+		expect(string.find(warned[2], "reset()", 1, true) ~= nil, `warning mentions reset(): {warned[2]}`)
 		expect(tries == 1, "synchronous reset() does not recurse infinitely or re-run tryFn")
 
 		-- Deferred reset() retries normally
@@ -14789,14 +14813,11 @@ test("graph · bindPropFn cleans up probe state, child effects, and prunes on un
 end)
 
 test(
-	"batch & watch · synchronous atomic batching, nesting, error recovery, and untracked change observation",
+	"batch & listen · synchronous atomic batching, nesting, error recovery, and untracked change observation",
 	function()
 		expectError(function()
 			Flux.batch("nope" :: any)
 		end, "Flux.batch expects a function")
-		expectError(function()
-			Flux.watch(Flux.signal(1), "nope" :: any)
-		end, "Flux.watch expects a callback function")
 
 		-- Flux.batch coalesces multiple writes and flushes synchronously on outermost exit
 		const a = Flux.signal(1)
@@ -14836,66 +14857,51 @@ test(
 		end, "batch boom")
 		expect.eq(observedSum, 150, "error inside batch still flushes committed writes and cleans up")
 
-		-- Flux.watch observes changes untracked with (nextVal, prevVal) and optional immediate
+		-- Flux.listen reports each change with the previous value, from a node or a getter
 		const src = Flux.signal("a")
 		const extra = Flux.signal(0)
 		const log: { string } = {}
-		local scopeStop: (() -> ())? = nil
+		local stopListening: () -> () = function() end
 		const s = Flux.scope(function()
-			scopeStop = Flux.watch(src, function(nextV: string, prevV: string?)
-				-- Reading extra inside watch callback must NOT subscribe
+			stopListening = Flux.listen(src, function(value: string, previous: string)
+				-- Reading extra inside the callback must NOT subscribe
 				const _ = extra()
-				log[#log + 1] = `{tostring(prevV)}->{nextV}`
+				log[#log + 1] = `{previous}->{value}`
 			end)
 		end)
 		flush()
-		expect.eq(#log, 0, "watch skips initial run by default")
 		extra:set(99)
 		flush()
-		expect.eq(#log, 0, "watch callback runs untracked")
+		expect.eq(#log, 0, "listen skips the current value and runs untracked")
 		src:set("b")
 		flush()
-		expect.eq(#log, 1)
-		expect.eq(log[1], "a->b")
 		src:set("b")
 		flush()
-		expect.eq(#log, 1, "watch skips equal values")
 		src:set("c")
 		flush()
-		expect.eq(#log, 2)
-		expect.eq(log[2], "b->c")
-
-		-- Stopping manually or destroying owning scope stops watch
-		if scopeStop ~= nil then
-			scopeStop()
-		end
+		expect.eq(table.concat(log, ","), "a->b,b->c", "equal values are skipped")
+		stopListening()
 		src:set("d")
 		flush()
-		expect.eq(#log, 2, "returned stop function halts watch")
+		expect.eq(#log, 2, "the returned function disconnects")
 		s:Destroy()
 
-		-- immediate = true fires on initial flush with prev = nil and supports createSignal/createMemo
 		const g, setG = Flux.createSignal(5)
-		const m = Flux.createMemo(function()
-			return g() * 2
-		end)
-		const immLog: { string } = {}
+		const getterLog: { string } = {}
 		const s2 = Flux.scope(function()
-			Flux.watch(m, function(nextV: number, prevV: number?)
-				immLog[#immLog + 1] = `{tostring(prevV)}->{nextV}`
-			end, { immediate = true })
+			Flux.listen(function()
+				return g() * 2
+			end, function(value: number, previous: number)
+				getterLog[#getterLog + 1] = `{previous}->{value}`
+			end)
 		end)
-		flush()
-		expect.eq(#immLog, 1)
-		expect.eq(immLog[1], "nil->10")
 		setG(7)
 		flush()
-		expect.eq(#immLog, 2)
-		expect.eq(immLog[2], "10->14")
+		expect.eq(getterLog[1], "10->14")
 		s2:Destroy()
 		setG(9)
 		flush()
-		expect.eq(#immLog, 2, "watch cleans up when owning scope is destroyed")
+		expect.eq(#getterLog, 1, "a getter disconnects with its scope")
 
 		-- Flux.raw peeks createSignal getters without tracking
 		local rawReads = 0

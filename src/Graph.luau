@@ -5049,37 +5049,6 @@ end
 		batchDepth += 1
 		return finishBatch((pcall :: (...any) -> (boolean, ...any))(fn))
 	end
-	const function watchImpl(
-		source: any,
-		fn: (nextValue: any, prevValue: any) -> (),
-		opts: { immediate: boolean? }?
-	): () -> ()
-		if type(fn) ~= "function" then
-			error(`Flux.watch expects a callback function, got {compatTypeof(fn)}`, 3)
-		end
-		const immediate = opts ~= nil and opts.immediate == true
-		local initialized = false
-		local prevValue: any = nil
-		const eff = (api.effectImpl :: (fn: (...any) -> ...any) -> any)(function()
-			const nextValue = readValue(source, true)
-			if not initialized then
-				initialized = true
-				prevValue = nextValue
-				if immediate then
-					untrack(fn, nextValue, nil)
-				end
-				return
-			end
-			const prev = prevValue
-			if nextValue ~= prev and not bothNaN(nextValue, prev) then
-				prevValue = nextValue
-				untrack(fn, nextValue, prev)
-			end
-		end)
-		return function()
-			eff:Destroy()
-		end
-	end
 	-- Slot 9 picks the write path: nil for a direct instance, false for a weak instance reference, true for an attribute.
 	const function newPropBind(prop: string, s: any, back: number, instRef: any, isAttr: boolean): any
 		const e: any = { weak.propTag, INF, INF, E_SRC1 + 2, prop, s, back, instRef }
@@ -5168,7 +5137,6 @@ end
 	api.resolveRawNode = resolveRawNode
 	api.isRawSignalSetter = isRawSignalSetter
 	api.batch = batchImpl
-	api.watch = watchImpl
 end)()
 const function createEffect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown))
 	if type(fn) ~= "function" then
@@ -5286,6 +5254,12 @@ const function effectImpl(fn: (...any) -> ...any): any
 	return setmetatable({ node }, Node)
 end
 api.effectImpl = effectImpl
+-- A fallback gets the plain error to show or act on, so the trace goes to the output for whoever is debugging it.
+const function warnCaught(trace: any)
+	if type(trace) == "string" then
+		warn(`[Flux] Flux.safe caught an error:\n{trace}`)
+	end
+end
 const safeBoundary: any = require("./Safe").create({
 	computed = computedImpl,
 	signal = signalImpl,
@@ -5312,15 +5286,24 @@ const safeBoundary: any = require("./Safe").create({
 	warn = warn,
 	runProtected = function(tryFn: () -> any, onEffectError: (unknown) -> boolean): (boolean, any, any)
 		const self, pOwner, pSet, pCtx, pEval = curNode, curOwner, ownerSet, currentContext(), evalNode
-		const ok, result = pcall(safeErrorCtx.provide, safeErrorCtx, onEffectError, tryFn)
-		if ok then
+		local caught, message: unknown = false, nil
+		const ok, result = pcall(safeErrorCtx.provide, safeErrorCtx, onEffectError, function(): any
+			const _, value = xpcall(tryFn, function(err: unknown): unknown
+				caught, message = true, err
+				return traceback(err)
+			end)
+			return value
+		end)
+		if ok and not caught then
 			return true, result, self
+		elseif caught then
+			warnCaught(result)
 		end
 		restore(true, self, pOwner, pSet, pCtx, pEval, nil)
 		if self and self[CHILDREN] then
 			disposeChildren(self, CHILDREN, self[VALUE], false)
 		end
-		return false, result, if self and self[FN] ~= nil then self else nil
+		return false, if caught then message else result, if self and self[FN] ~= nil then self else nil
 	end,
 	recover = function(owner: any, handler: (unknown, () -> ()) -> any, err: unknown, reset: () -> ()): any
 		const n, pOwner, pSet, pEval = curNode, curOwner, ownerSet, evalNode
@@ -5527,26 +5510,6 @@ const Graph = {
 	]]
 	batch = function<R...>(fn: () -> R...): R...
 		return api.batch(fn)
-	end,
-	--[[
-	Watches a reactive `source` (node, `createSignal`/`createMemo` getter, or getter function) and calls
-	`fn(nextValue, prevValue)` untracked whenever its value changes. Pass `{ immediate = true }` to also invoke `fn`
-	on the initial flush with `(initialValue, nil)`. Owned by the active scope and returns a disconnect function.
-
-	```luau
-	const stop = Flux.watch(score, function(nextScore, prevScore)
-		print(`Score: {prevScore} -> {nextScore}`)
-	end)
-	```
-
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/effects#watching-changes-with-flux-watch)
-	]]
-	watch = function<S>(
-		source: S,
-		fn: (nextValue: Unwrap<S>, prevValue: Unwrap<S>?) -> (),
-		opts: { immediate: boolean? }?
-	): () -> ()
-		return api.watch(source, fn, opts)
 	end,
 	--[[
 	Runs `fn` in a new owner [scope](https://flux.kohl.gg/guide/concepts/scopes) and returns `(scope, ...)` with all

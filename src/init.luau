@@ -592,7 +592,6 @@ const Flux = table.freeze(setmetatable({
 	]]
 	flush = Graph.flush,
 	batch = Graph.batch,
-	watch = Graph.watch,
 	--[[
 	Registers `obj` to be disposed in LIFO (reverse registration) order via
 	[`Flux.dispose`](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose) before the

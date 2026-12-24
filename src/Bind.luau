@@ -59,7 +59,8 @@ type Portal = Type.Portal
 type PortalChild = Type.PortalChild
 --- @ignore
 type ListenerEntry = {
-	fn: ((value: any) -> ())?,
+	fn: ((value: any, previous: any) -> ())?,
+	last: any,
 	skipVer: number?,
 	prev: ListenerEntry?,
 	next: ListenerEntry?,
@@ -305,9 +306,10 @@ const function callWithContext(fn: (...any) -> ...any, ...: any): ...any
 end
 const function dispatchListener(e: ListenerEntry, value: any, ver: number?)
 	const fn, sv = e.fn, e.skipVer
-	e.skipVer = nil
+	const previous = e.last
+	e.skipVer, e.last = nil, value
 	if fn ~= nil and (sv == nil or ver ~= sv) then
-		compatTask.spawn(fn, value)
+		compatTask.spawn(fn, value, previous)
 	end
 end
 const function writeOneSafe(inst: Instance, prop: string, isAttr: boolean, val: any, warnOnErr: boolean)
@@ -1461,24 +1463,38 @@ function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: nu
 end
 
 --[[
-Subscribes `fn` to updates of `node` with
-[`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect) semantics
-and returns an unsubscribe function. Disconnects automatically when the owning scope tears down. Fires on each flush
-after `node` changes and spawns `fn(value)` on its own thread via
-[`task.spawn`](https://create.roblox.com/docs/reference/engine/libraries/task#spawn) so callbacks can yield freely.
+Calls `fn(value, previous)` on each flush after `source` (a node or getter function) changes, and returns a function
+that disconnects it. Skips the current value, like
+[`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect), and
+disconnects when the owning scope is destroyed. Each call runs on its own thread via
+[`task.spawn`](https://create.roblox.com/docs/reference/engine/libraries/task#spawn), so `fn` can yield.
+
+```luau
+const disconnect = Flux.listen(volume, function(level, previous)
+	print(`Volume: {previous} -> {level}`)
+end)
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/effects#bridging-to-external-systems)
 ]]
-function Bind.listen<T>(node: Graph.Node<T>, fn: (value: T) -> ()): () -> ()
-	if not isNode(node) then
-		error(`Flux.listen expects a reactive node, got {compatTypeof(node)}`, 2)
-	elseif type(fn) ~= "function" then
+function Bind.listen<S>(source: S, fn: (value: Graph.Unwrap<S>, previous: Graph.Unwrap<S>) -> ()): () -> ()
+	if type(fn) ~= "function" then
 		error(`Flux.listen expects a function, got {compatTypeof(fn)}`, 2)
+	elseif type(source) == "function" then
+		const derived: any = Graph.computed(source :: any)
+		const stop = Bind.listen(derived, fn :: any)
+		return function()
+			stop()
+			derived:Destroy()
+		end
+	elseif not isNode(source) then
+		error(`Flux.listen expects a reactive node or getter function, got {compatTypeof(source)}`, 2)
 	end
+	const node: any = source
 	const data = ensureBindData(node)
 	const eff = data.eff or startBindEffect(node, data)
 	data.eff = eff
-	const entry: ListenerEntry = { fn = fn }
+	const entry: ListenerEntry = { fn = fn :: any }
 	local ok: boolean, err: any
 	if not data.flushed and not (data.binds ~= nil and #data.binds > 0) then
 		ok, err = pcall(nodePeek, eff)
@@ -1492,12 +1508,13 @@ function Bind.listen<T>(node: Graph.Node<T>, fn: (value: T) -> ()): () -> ()
 	elseif getBindData(node) ~= data then
 		return NOOP
 	end
+	entry.last = raw(node)
 	const fnData: ListenerList = data.fn or { head = nil, tail = nil, count = 0 }
 	data.fn = fnData
 	appendListener(fnData, entry)
 	const function disconnect()
 		if entry.fn ~= nil then
-			entry.fn, entry.skipVer = nil, nil
+			entry.fn, entry.skipVer, entry.last = nil, nil, nil
 			unlinkListener(fnData, entry)
 			releaseSignalEffectIfIdle(node, data)
 		end
