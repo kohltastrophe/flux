@@ -2788,3 +2788,187 @@ test("sync · flushPlayer avoids unreliable scoped double-send on rollback and v
 
 	w.destroy()
 end)
+
+-- Remotes throw on a value they can't send, as Roblox does for a table that contains itself.
+const function refusing(w: any)
+	const function check(...: any)
+		const function walk(value: any, active: any)
+			if type(value) == "table" then
+				if active[value] then
+					error("tables cannot be cyclic", 0)
+				end
+				active[value] = true
+				for _, item in value do
+					walk(item, active)
+				end
+				active[value] = nil
+			end
+		end
+		for i = 1, select("#", ...) do
+			walk((select(i, ...)), {})
+		end
+	end
+	const remotes = { w.serverInst.reliable, w.serverInst.unreliable }
+	for _, client in w.clients do
+		table.insert(remotes, client.inst.reliable)
+	end
+	for _, remote in remotes do
+		for method, fire in table.clone(remote) do
+			remote[method] = function(self, ...)
+				-- The player in front isn't part of the message.
+				if method == "FireClient" then
+					check(select(2, ...))
+				else
+					check(...)
+				end
+				return fire(self, ...)
+			end
+		end
+	end
+end
+const function cyclic(): any
+	const value: any = {}
+	value.self = value
+	return value
+end
+
+test("sync · a value the server can't send holds back nothing else", function()
+	const w = world(1)
+	const client = w.clients[1]
+	const warnings = env.warnings(function()
+		refusing(w)
+		const before, bad = w.server("before", 1), w.server("bad", cyclic())
+		client.inst:start()
+		w.deliver()
+		expect(client.sync("before")() == 1 and client.sync("bad")() == nil, "joining works without the bad value")
+		expect(client.inst.ready(), "the client is ready")
+
+		const later = w.server("later", 2)
+		const alsoBad = w.server("alsoBad", cyclic())
+		w.step()
+		expect(client.sync("later")() == 2 and client.sync("alsoBad")() == nil, "announced signals arrive")
+
+		before:set(10)
+		alsoBad:set(cyclic())
+		later:set(20)
+		w.step()
+		expect(client.sync("before")() == 10 and client.sync("later")() == 20, "a shared batch arrives")
+
+		before:of(client):set(11)
+		bad:of(client):set(cyclic())
+		later:of(client):set(21)
+		w.step()
+		expect(client.sync("before")() == 11 and client.sync("later")() == 21, "a player's batch arrives")
+
+		bad:of(client):set("fixed")
+		alsoBad:set("fixed")
+		w.step()
+		expect(client.sync("bad")() == "fixed" and client.sync("alsoBad")() == "fixed", "a fixed value arrives")
+	end)
+	w.destroy()
+	expect(#warnings >= 4 and string.find(warnings[1], '"bad"', 1, true) ~= nil, "each names its key")
+end)
+
+test("sync · a value a client can't send holds back nothing else, then follows the server again", function()
+	const w = world(1)
+	const client = w.clients[1]
+	const function accept(): boolean
+		return true
+	end
+	const a, b = w.server("a", 0, accept, "global"), w.server("b", 0, accept, "global")
+	client.inst:start()
+	w.deliver()
+	const warnings = env.warnings(function()
+		refusing(w)
+		const ca, cb = client.sync("a", 0), client.sync("b", 0)
+		ca:set(1)
+		cb:set(cyclic())
+		w.step()
+		w.step()
+		expect(a() == 1 and b() == 0, "the good value arrives")
+		ca:set(2)
+		w.step()
+		w.step()
+		b:set(5)
+		a:set(6)
+		w.step()
+		w.step()
+		expect(cb() == 5 and ca() == 6, "both follow the server")
+	end)
+	w.destroy()
+	expect(#warnings == 1 and string.find(warnings[1], '"b"', 1, true) ~= nil, "it names the key")
+end)
+
+test("sync · a write that reaches the server before its signal is announced still rolls back", function()
+	const w = world(2)
+	const early, late = w.clients[1], w.clients[2]
+	early.inst:start()
+	w.deliver()
+	const round = w.server("round", "lobby") -- its announcement to `early` waits for the next flush
+	late.inst:start()
+	w.deliver()
+	const copy = late.sync("round", "lobby")
+	copy:set("hacked")
+	late.inst:flush()
+	w.deliver()
+	for _ = 1, 3 do
+		w.step()
+	end
+	expect.eq({ round(), copy(), early.sync("round")() }, { "lobby", "lobby", "lobby" }, "no side keeps the write")
+	w.destroy()
+end)
+
+test("sync · a leaving player's values are all dropped when their cleanup declares signals", function()
+	const w = world(0)
+	local kept = 0
+	for trial = 1, 40 do
+		const client = w.addClient()
+		w.serverInst:receive(client)
+		const signals = {}
+		for i = 1, 6 do
+			const signal = w.server(`signal {trial} {i}`, 0)
+			signal:of(client):set(i)
+			signal:of(client):onDestroy(function()
+				for k = 1, 9 do
+					w.server(`extra {trial} {i} {k}`, 0)
+				end
+			end)
+			signals[i] = signal
+		end
+		w.serverInst:playerRemoving(client)
+		for _, signal in signals do
+			kept += signal._ownCount
+		end
+	end
+	w.destroy()
+	expect.eq(kept, 0, "no value is left behind")
+end)
+
+test.roblox("sync · unreliable packets count every keypoint of a sequence", function()
+	const w = world(1)
+	const client = w.clients[1]
+	client.inst:start()
+	w.deliver()
+	const keypoints = {}
+	for i = 0, 9 do
+		keypoints[i + 1] = NumberSequenceKeypoint.new(i / 9, 0)
+	end
+	const signals = {}
+	for i = 1, 20 do
+		signals[i] = w.server(`fade {i}`, false):unreliable()
+	end
+	w.step()
+	table.clear(w.log)
+	for _, signal in signals do
+		signal:set(NumberSequence.new(keypoints))
+	end
+	w.serverInst:flush()
+	local pairsSent = 0
+	for _, entry in w.log do
+		const count = entry.n // 2
+		pairsSent += count
+		expect(entry.unreliable and count <= 7, "at most seven 124-byte values fit in one packet")
+	end
+	w.destroy()
+	expect.eq(pairsSent, 20, "every value is sent")
+end)

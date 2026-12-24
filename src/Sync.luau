@@ -227,8 +227,7 @@ const function pushEntry(rn: number, un: number, entry: Synced, value: any): (nu
 	return rn + 2, un
 end
 const function nodeValue(sig: any): any
-	const inner = rawget(sig, 1)
-	return if inner ~= nil then inner[1] else nil
+	return rawget(sig, 1)[1]
 end
 const function valueFor(entry: Synced, player: any): any
 	const own = entry._own
@@ -306,9 +305,6 @@ const function update(self: any, fn: ((any) -> any)?): any
 	return self
 end
 const function setSynced(self: Synced, value: any, force: boolean?): any
-	if rawget(self :: any, 1) == nil then
-		return rawSet(self, value, force)
-	end
 	const old, player = nodeValue(self), self._player
 	const owner: Synced? = if player ~= nil then self._owner else self
 	rawSet(self, value, force)
@@ -476,7 +472,7 @@ const function link(sync: Sync, links: any, handshake: boolean)
 			if sync.joined then
 				markDirty(sync)
 			end
-		else
+		elseif data[3] ~= true then
 			applyRemote(sync, entry, data[2])
 		end
 	end
@@ -605,37 +601,39 @@ const function applyServer(sync: Sync, entry: Synced, player: any, value: any)
 		end
 	end
 end
-const function copyPrefix16(
-	dst: { any },
-	offset: number,
-	a1: any,
-	a2: any,
-	a3: any,
-	a4: any,
-	a5: any,
-	a6: any,
-	a7: any,
-	a8: any,
-	a9: any,
-	a10: any,
-	a11: any,
-	a12: any,
-	a13: any,
-	a14: any,
-	a15: any,
-	a16: any
-)
-	dst[offset + 1], dst[offset + 2], dst[offset + 3], dst[offset + 4] = a1, a2, a3, a4
-	dst[offset + 5], dst[offset + 6], dst[offset + 7], dst[offset + 8] = a5, a6, a7, a8
-	dst[offset + 9], dst[offset + 10], dst[offset + 11], dst[offset + 12] = a9, a10, a11, a12
-	dst[offset + 13], dst[offset + 14], dst[offset + 15], dst[offset + 16] = a13, a14, a15, a16
+const function warnUnsent(sync: Sync, id: string, err: unknown)
+	const entry = sync.byId[id]
+	warn(`[Flux] Sync couldn't send "{if entry then entry._key else id}": {tostring(err)}`)
 end
-const function packCapped(limit: number, ...: any): { any }
-	const dst = table.create(limit)
-	for i = 2, limit, 16 do
-		copyPrefix16(dst, i - 1, select(i, ...))
+--[[
+Sends `links`, the id, key, and value of each signal a client doesn't know yet, to `player` or to everyone. Roblox throws
+on a value it can't send, such as a table that contains itself, so refused links go out one at a time and only the bad
+value is lost.
+]]
+const function sendLinks(sync: Sync, remote: any, player: any?, links: { [string]: any }, isHandshake: boolean)
+	const function fire(part: { [string]: any }, isLast: boolean)
+		if player == nil then
+			remote:FireAllClients(part)
+		elseif isLast then
+			remote:FireClient(player, part, true)
+		else
+			remote:FireClient(player, part)
+		end
 	end
-	return dst
+	if pcall(fire, links, isHandshake) then
+		return
+	end
+	for id, data in links do
+		const ok, err = pcall(fire, { [id] = data }, false)
+		if not ok then
+			warnUnsent(sync, id, err)
+			-- The client still needs the id for later values. The third field says that this one has no value.
+			fire({ [id] = { data[1], false, true } }, false)
+		end
+	end
+	if isHandshake then
+		fire({}, true)
+	end
 end
 const function receive(sync: Sync, ...: any)
 	const n, byId = select("#", ...), sync.byId
@@ -653,7 +651,7 @@ const function receive(sync: Sync, ...: any)
 					links[entry._id] = { key, valueFor(entry, player) }
 				end
 			end
-			sync.reliable:FireClient(player, links, true)
+			sendLinks(sync, sync.reliable, player, links, true)
 			return
 		end
 		const received = sync.received[player]
@@ -672,7 +670,7 @@ const function receive(sync: Sync, ...: any)
 		end
 		const maxArg = 1 + MAX_BATCH_PAIRS * 2
 		const lastArg = if n > maxArg then maxArg else n
-		const args = if n > maxArg then packCapped(maxArg, ...) else { ... }
+		const args = { ... }
 		const seenIndex: { [string]: number }, entries: { Synced }, values: { any } = {}, {}, {}
 		local uniqueCount = 0
 		for i = 2, lastArg, 2 do
@@ -717,17 +715,33 @@ const function receive(sync: Sync, ...: any)
 		applyRemote(sync, if type(args[i]) == "string" then byId[args[i]] else nil, args[i + 1])
 	end
 end
-const function fireClientChunked(remote: any, player: any, buf: { any }, n: number, ack: number)
-	const chunkSpan = MAX_BATCH_PAIRS * 2
-	if n <= 1 + chunkSpan then
-		remote:FireClient(player, table.unpack(buf, 1, n))
+-- Sends pairs of id and value to `player`, or to everyone. A refused batch goes out one pair at a time, like links do.
+const function sendPairs(sync: Sync, remote: any, player: any?, ack: number?, buf: { any }, first: number, last: number)
+	local ok: boolean, err: any
+	if player == nil then
+		ok, err = pcall(remote.FireAllClients, remote, table.unpack(buf, first, last))
+	elseif ack == nil then
+		ok, err = pcall(remote.FireClient, remote, player, table.unpack(buf, first, last))
+	else
+		ok, err = pcall(remote.FireClient, remote, player, ack, table.unpack(buf, first, last))
+	end
+	if ok then
+		return
+	elseif last - first > 1 then
+		for i = first, last, 2 do
+			sendPairs(sync, remote, player, ack, buf, i, i + 1)
+		end
 		return
 	end
-	local i = 2
-	while i <= n do
-		const stop = math.min(i + chunkSpan - 1, n)
-		remote:FireClient(player, ack, table.unpack(buf, i, stop))
-		i = stop + 1
+	warnUnsent(sync, buf[first], err)
+	if ack ~= nil then
+		remote:FireClient(player, ack)
+	end
+end
+const function sendChunked(sync: Sync, remote: any, player: any?, ack: number?, buf: { any }, n: number)
+	const span = MAX_BATCH_PAIRS * 2
+	for first = 1, n, span do
+		sendPairs(sync, remote, player, ack, buf, first, math.min(first + span - 1, n))
 	end
 end
 const function estimateBytes(val: any, depth: number, budget: number): number
@@ -768,39 +782,29 @@ const function estimateBytes(val: any, depth: number, budget: number): number
 		return 17
 	elseif tn == "CFrame" then
 		return 29
+	elseif tn == "ColorSequence" then
+		return 4 + 20 * #val.Keypoints
+	elseif tn == "NumberSequence" then
+		return 4 + 12 * #val.Keypoints
+	elseif tn == "Font" then
+		return 12 + #val.Family
 	end
 	return 16
 end
-const function fireUnreliableChunked(remote: any, player: any?, buf: { any }, n: number)
-	const function sendSlice(first: number, last: number)
-		if player ~= nil then
-			remote:FireClient(player, table.unpack(buf, first, last))
-		else
-			remote:FireAllClients(table.unpack(buf, first, last))
-		end
-	end
+const function sendUnreliable(sync: Sync, remote: any, player: any?, buf: { any }, n: number)
 	const maxSpan = MAX_UNRELIABLE_PAIRS * 2
 	local startIdx, chunkBytes = 1, 16
 	for i = 1, n, 2 do
 		const pairBytes = 3 + #(buf[i] :: string) + estimateBytes(buf[i + 1], 0, MAX_UNRELIABLE_BYTES)
 		if i > startIdx and (chunkBytes + pairBytes > MAX_UNRELIABLE_BYTES or (i - startIdx) >= maxSpan) then
-			sendSlice(startIdx, i - 1)
+			sendPairs(sync, remote, player, nil, buf, startIdx, i - 1)
 			startIdx, chunkBytes = i, 16 + pairBytes
 		else
 			chunkBytes += pairBytes
 		end
 	end
 	if startIdx <= n then
-		sendSlice(startIdx, n)
-	end
-end
-const function fireAllChunked(remote: any, buf: { any }, n: number)
-	const chunkSpan = MAX_BATCH_PAIRS * 2
-	local i = 1
-	while i <= n do
-		const stop = math.min(i + chunkSpan - 1, n)
-		remote:FireAllClients(table.unpack(buf, i, stop))
-		i = stop + 1
+		sendPairs(sync, remote, player, nil, buf, startIdx, n)
 	end
 end
 const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, reliable: any, unreliable: any)
@@ -814,8 +818,7 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 	then
 		return
 	end
-	reliableBuf[1] = ack
-	local rn, un = 1, 0
+	local rn, un = 0, 0
 	if rollback ~= nil then
 		for entry in rollback do
 			reliableBuf[rn + 1], reliableBuf[rn + 2], rn = entry._id, valueFor(entry, player), rn + 2
@@ -845,13 +848,14 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 	if dirty ~= nil then
 		table.clear(dirty)
 	end
-	const sendRel = rn > 1 or ackDirty[player]
-	if sendRel then
-		ackDirty[player] = nil
-		fireClientChunked(reliable, player, reliableBuf, rn, ack)
+	if rn > 0 then
+		sendChunked(sync, reliable, player, ack, reliableBuf, rn)
+	elseif ackDirty[player] then
+		reliable:FireClient(player, ack)
 	end
+	ackDirty[player] = nil
 	if un > 0 then
-		fireUnreliableChunked(unreliable, player, unreliableBuf, un)
+		sendUnreliable(sync, unreliable, player, unreliableBuf, un)
 	end
 end
 const function flushAnnounced(sync: Sync, rel: any)
@@ -870,7 +874,7 @@ const function flushAnnounced(sync: Sync, rel: any)
 					d[e] = nil
 				end
 			end
-			rel:FireClient(player, links)
+			sendLinks(sync, rel, player, links, false)
 		end
 	elseif next(received) ~= nil then
 		const links = {}
@@ -880,7 +884,7 @@ const function flushAnnounced(sync: Sync, rel: any)
 				d[e] = nil
 			end
 		end
-		rel:FireAllClients(links)
+		sendLinks(sync, rel, nil, links, false)
 	end
 	table.clear(announce)
 end
@@ -894,6 +898,11 @@ const function flushServer(sync: Sync)
 	end
 	const received, globalDirty = sync.received, sync.globalDirty
 	if #sync.announce > 0 then
+		-- Acks go first, or a client that already wrote one of these would ignore the value in its link.
+		for player in sync.ackDirty do
+			rel:FireClient(player, received[player])
+		end
+		table.clear(sync.ackDirty)
 		flushAnnounced(sync, rel)
 	end
 	local sn, hasUnscoped = 0, false
@@ -926,18 +935,31 @@ const function flushServer(sync: Sync)
 	table.clear(scopedBuf)
 	clearDirty(sync)
 	if rn > 0 then
-		fireAllChunked(rel, reliableBuf, rn)
+		sendChunked(sync, rel, nil, nil, reliableBuf, rn)
 	end
 	if un > 0 then
-		fireUnreliableChunked(unrel, nil, unreliableBuf, un)
+		sendUnreliable(sync, unrel, nil, unreliableBuf, un)
 	end
 	table.clear(reliableBuf)
 	table.clear(unreliableBuf)
 end
-const function sendClientChunk(sync: Sync, stamp: number, n: number)
-	sync.sent = stamp
-	sync.reliable:FireServer(table.unpack(reliableBuf, 1, n))
-	table.clear(reliableBuf)
+-- `sent` counts what the server will receive, so a refused batch must not raise it: the server's acks would never reach it.
+const function sendToServer(sync: Sync, first: number, last: number)
+	const remote = sync.reliable
+	const ok, err = pcall(remote.FireServer, remote, table.unpack(reliableBuf, first, last))
+	if ok then
+		const stamp = sync.sent + 1
+		sync.sent = stamp
+		for i = first, last, 2 do
+			sync.byId[reliableBuf[i]]._lastSent = stamp
+		end
+	elseif last - first > 1 then
+		for i = first, last, 2 do
+			sendToServer(sync, i, i + 1)
+		end
+	else
+		warnUnsent(sync, reliableBuf[first], err)
+	end
 end
 const function onEvent(...: any)
 	receive(default :: Sync, ...)
@@ -971,25 +993,20 @@ const function flushClient(sync: Sync)
 		end
 		return
 	end
-	const limit = MAX_BATCH_PAIRS * 2
-	local stamp, n = sync.sent, 0
+	local n = 0
 	for entry in outDirty do
 		outDirty[entry] = nil
-		const id = entry._id
-		if id then
-			stamp = if n == 0 then stamp + 1 else stamp
-			reliableBuf[n + 1], reliableBuf[n + 2], n, entry._lastSent = id, nodeValue(entry), n + 2, stamp
-			if n >= limit then
-				sendClientChunk(sync, stamp, n)
-				n = 0
-			end
+		if entry._id then
+			reliableBuf[n + 1], reliableBuf[n + 2], n = entry._id, nodeValue(entry), n + 2
 		else
 			sync.pendingLink[entry] = true
 		end
 	end
-	if n > 0 then
-		sendClientChunk(sync, stamp, n)
+	const span = MAX_BATCH_PAIRS * 2
+	for first = 1, n, span do
+		sendToServer(sync, first, math.min(first + span - 1, n))
 	end
+	table.clear(reliableBuf)
 	if next(outDirty) == nil then
 		clearDirty(sync)
 	end
@@ -1010,7 +1027,7 @@ const function stepAll()
 end
 const function playerRemoving(sync: Sync, player: any)
 	sync.gone[player] = true
-	for _, e in sync.signals do
+	for _, e in table.clone(sync.signals) do
 		drop(e, player)
 	end
 	sync.received[player], sync.ackDirty[player], sync.dirtyPlayers[player], sync.playerDirty[player], sync.rollbackDirty[player], sync.rollbackCount[player], sync.unvalRollbackCount[player] =
