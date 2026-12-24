@@ -4733,168 +4733,436 @@ test(
 	end
 )
 
-test(
-	"template & mount · static blueprint, Studio prefab, declarative slots, clone + bind, and fast unmount",
-	function()
-		expectError(function()
-			Flux.template(123 :: any)
-		end, "Flux.template expects a class name string or Instance prefab")
-
-		-- Rejects reactive bindings in static blueprint
-		const dynSig = Flux.signal("nope")
-		expectError(function()
-			Flux.template("Frame")({
-				Flux.new("TextLabel")({ Name = "Bad", Text = dynSig }),
-			})
-		end, "blueprint must be static")
-		dynSig:Destroy()
-
-		-- 1. Declarative class blueprint + hydration with rootProps & slotProps
-		const RowTemplate = Flux.template("Frame")({
+test("template · one builder makes independent rows from typed props", function()
+	type RowProps = {
+		order: number?,
+		name: any,
+		color: any,
+		rarity: string?,
+		isNew: any,
+		onPick: (() -> ())?,
+		label: any,
+		badge: Instance?,
+	}
+	local builds = 0
+	const theme = Flux.signal(Color3.new(1, 0, 0))
+	const clicks: { string } = {}
+	const Row = Flux.template(function(props: RowProps)
+		builds += 1
+		return Flux.new "TextButton" {
+			Name = "Row",
 			Size = UDim2.new(1, 0, 0, 28),
-			Flux.new("TextLabel")({ Name = "Title", Text = "Default" }),
-			Flux.new("TextButton")({ Name = "Action", Text = "Select" }),
-		})
-
-		const labelGet, setLabel = Flux.createSignal("Row 1")
-		const selected, setSelected = Flux.createSignal(false)
-		local clicks = 0
-
-		const scope1, row1 = Flux.scope(function()
-			return RowTemplate({
-				LayoutOrder = 3,
-				BackgroundColor3 = function()
-					return if selected() then Color3.new(0, 1, 0) else Color3.new(1, 1, 1)
-				end,
-			}, {
-				Title = { Text = labelGet },
-				Action = {
-					Text = function()
-						return if selected() then "Selected" else "Select"
-					end,
-					Activated = function()
-						clicks += 1
-					end,
-				},
-			})
-		end)
-
-		const titleLbl1 = row1:FindFirstChild("Title") :: TextLabel
-		const actionBtn1 = row1:FindFirstChild("Action") :: TextButton
-		expect.eq(row1.LayoutOrder, 3)
-		expect.eq(titleLbl1.Text, "Row 1", "template slot binds createSignal getter")
-		expect.eq(actionBtn1.Text, "Select")
-		expect.eq(row1.BackgroundColor3, Color3.new(1, 1, 1))
-
-		setLabel("Row 1 Edited")
-		setSelected(true)
-		flush()
-		expect.eq(titleLbl1.Text, "Row 1 Edited", "template slot updates on flush")
-		expect.eq(actionBtn1.Text, "Selected")
-		expect.eq(row1.BackgroundColor3, Color3.new(0, 1, 0))
-
-		-- Unknown slot errors cleanly and destroys partial clone
-		expectError(function()
-			RowTemplate(nil, { MissingSlot = { Text = "x" } })
-		end, 'slot "MissingSlot" not found')
-
-		-- Scope destroy disposes bindings and destroys cloned row
-		scope1:Destroy()
-		setLabel("AfterDestroy")
-		flush()
-		expect.eq(titleLbl1.Text, "Row 1 Edited", "template bindings stop after scope destroy")
-
-		-- 2. Template:clone() + Flux.edit inside scope
-		const rowTitle, setRowTitle = Flux.createSignal("FastRow")
-		const scope2, row2 = Flux.scope(function()
-			const r = RowTemplate:clone()
-			Flux.edit(r:FindFirstChild("Title") :: TextLabel)({ Text = rowTitle })
-			return r
-		end)
-		const titleLbl2 = row2:FindFirstChild("Title") :: TextLabel
-		expect.eq(titleLbl2.Text, "FastRow")
-		setRowTitle("FastRow2")
-		flush()
-		expect.eq(titleLbl2.Text, "FastRow2")
-		scope2:Destroy()
-		setRowTitle("FastRow3")
-		flush()
-		expect.eq(titleLbl2.Text, "FastRow2", "clone + edit detaches cleanly on scope destroy")
-
-		-- 3. Studio prefab Instance overload snapshots prefab cleanly
-		-- Also verify Flux.template built inside a transient scope survives that scope's teardown
-		local scopedTpl: any = nil
-		const transient = Flux.scope(function()
-			scopedTpl = Flux.template("Frame")({
-				Flux.new("TextLabel")({ Name = "Title", Text = "StillAlive" }),
-			})
-		end)
-		transient:Destroy()
-		const survived = scopedTpl(nil, { Title = { Text = "HydratedAfterScope" } })
-		expect.eq((survived:FindFirstChild("Title") :: TextLabel).Text, "HydratedAfterScope")
-		survived:Destroy()
-		scopedTpl:Destroy()
-		const prefab = Instance.new("Frame")
-		prefab.Name = "Card"
-		const header = Instance.new("Frame")
-		header.Name = "Header"
-		header.Parent = prefab
-		const nestedLbl = Instance.new("TextLabel")
-		nestedLbl.Name = "Heading"
-		nestedLbl.Text = "Original"
-		nestedLbl.Parent = header
-
-		const CardTemplate = Flux.template(prefab)
-		nestedLbl.Text = "MutatedPrefab"
-		const cardInst = CardTemplate(nil, {
-			["Header/Heading"] = { Text = "Hydrated" },
-		})
-		expect.eq((cardInst:FindFirstChild("Header") :: Frame):FindFirstChild("Heading").Text, "Hydrated")
-		const rawCard = CardTemplate:clone()
-		expect.eq(
-			(rawCard:FindFirstChild("Header") :: Frame):FindFirstChild("Heading").Text,
-			"Original",
-			"prefab template snapshots prefab so external mutations do not leak"
-		)
-		cardInst:Destroy()
-		rawCard:Destroy()
-		prefab:Destroy()
-		CardTemplate:Destroy()
-		expectError(function()
-			CardTemplate:clone()
-		end, "destroyed Flux.template")
-
-		-- 4. Flux.mount with forValue + borrowed child unmounts owned rows and preserves borrowed child
-		const mountTarget = Instance.new("Folder")
-		const borrowed = Instance.new("Frame")
-		borrowed.Name = "Borrowed"
-		const items, setItems = Flux.createSignal({ { id = 1 }, { id = 2 } })
-		const unmount = Flux.mount(function()
-			return {
-				borrowed,
-				Flux.forValue(items, function(idx, item)
-					const r = RowTemplate:clone()
-					r.Name = `Item_{item.id}`
-					Flux.edit(r)({ LayoutOrder = idx })
-					return r
-				end),
-			}
-		end, mountTarget)
-		flush()
-		expect(mountTarget:FindFirstChild("Item_1") ~= nil and mountTarget:FindFirstChild("Item_2") ~= nil)
-		expect(borrowed.Parent == mountTarget)
-		unmount()
-		expect(mountTarget:FindFirstChild("Item_1") == nil and mountTarget:FindFirstChild("Item_2") == nil)
-		expect(borrowed.Parent == nil, "mount unmount unparents borrowed child without destroying it")
-		setItems({ { id = 3 } })
-		flush()
-		expect(mountTarget:FindFirstChild("Item_3") == nil, "unmounted forValue does not remount after unmount")
-
-		borrowed:Destroy()
-		mountTarget:Destroy()
-		RowTemplate:Destroy()
+			LayoutOrder = props.order,
+			BackgroundColor3 = props.color,
+			BorderColor3 = theme,
+			MouseEnter = function()
+				table.insert(clicks, "hover")
+			end,
+			Activated = props.onPick,
+			Flux.attr("Rarity", props.rarity),
+			Flux.attr({ Kind = "Item" }),
+			Flux.tag("New", props.isNew),
+			props.badge :: any,
+			-- Two children share a name, and one of them changes it, so rows can't be found by name alone.
+			Flux.new "TextLabel" { Text = "x" },
+			Flux.new "TextLabel" { Text = props.name, Flux.ref(props.label :: any) },
+			Flux.new "Folder" { Flux.new "TextLabel" { Name = "Deep", Text = props.name, TextTransparency = 0.5 } },
+		}
+	end)
+	const function labels(row: Instance): (TextLabel, TextLabel, TextLabel)
+		const list = {}
+		for _, child in row:GetChildren() do
+			if child.ClassName == "TextLabel" then
+				table.insert(list, child)
+			end
+		end
+		return list[1] :: any, list[2] :: any, (row:FindFirstChildOfClass("Folder") :: any).Deep
 	end
-)
+
+	const nameA, isNewA, labelRef = Flux.signal("Sword"), Flux.signal(true), Flux.signal(nil :: Instance?)
+	const badge = Instance.new("ImageLabel")
+	local a: TextButton, b: TextButton
+	const scope = Flux.scope(function()
+		a = Row({
+			order = 3,
+			name = nameA,
+			rarity = "Rare",
+			isNew = isNewA,
+			label = labelRef,
+			badge = badge,
+			onPick = function()
+				table.insert(clicks, "a")
+			end,
+		})
+		b = Row({
+			name = function()
+				return `{nameA()} copy`
+			end,
+		})
+	end)
+	flush()
+	expect.eq(builds, 1, "the builder runs once")
+	const plainA, nameLabelA, deepA = labels(a)
+	const plainB, nameLabelB, deepB = labels(b)
+	expect.eq(a.Size, UDim2.new(1, 0, 0, 28), "fixed values come with the copy")
+	expect.eq(a.LayoutOrder, 3)
+	expect.eq(b.LayoutOrder, 0, "a prop left out keeps the built value")
+	expect(plainA.Text == "x" and plainB.Text == "x", "the other child with that name is untouched")
+	expect(nameLabelA.Text == "Sword" and deepA.Text == "Sword", "a prop can be used more than once")
+	expect(nameLabelB.Text == "Sword copy" and deepB.Text == "Sword copy", "each row keeps its own value")
+	expect.eq(deepB.TextTransparency, 0.5)
+	expect(a:GetAttribute("Rarity") == "Rare" and b:GetAttribute("Rarity") == nil, "attributes take props")
+	expect(a:GetAttribute("Kind") == "Item" and b:GetAttribute("Kind") == "Item")
+	expect(a:HasTag("New") and not b:HasTag("New"), "tags take props")
+	expect(labelRef() == nameLabelA, "Flux.ref takes a prop")
+	expect(badge.Parent == a, "a child can be a prop")
+	expect(a.BorderColor3 == theme() and b.BorderColor3 == theme(), "every row follows a signal the builder used")
+
+	nameA:set("Axe")
+	isNewA:set(false)
+	theme:set(Color3.new(0, 1, 0))
+	flush()
+	expect(nameLabelA.Text == "Axe" and nameLabelB.Text == "Axe copy" and not a:HasTag("New"), "rows stay reactive")
+	expect(a.BorderColor3 == Color3.new(0, 1, 0) and b.BorderColor3 == Color3.new(0, 1, 0))
+	if not env.IS_ROBLOX then
+		(a.Activated :: any):Fire();
+		(b.Activated :: any):Fire();
+		(a.MouseEnter :: any):Fire();
+		(b.MouseEnter :: any):Fire()
+		expect.eq(table.concat(clicks, ","), "a,hover,hover", "handlers belong to each row")
+	end
+	scope:Destroy()
+	expect(a.Parent == nil and nameLabelA.Parent == nil, "a row belongs to the scope that made it")
+end)
+
+test("template · builders reuse prefabs, components, and other templates", function()
+	const prefab = Flux.new "Frame" { Name = "Card", Flux.new "TextLabel" { Name = "Title", Text = "prefab" } }
+	const Card = Flux.template(function(props: { title: string })
+		return Flux.edit(prefab:Clone()) {
+			Flux.Find.Child "Title" { Text = props.title },
+		}
+	end)
+	const Badge = Flux.template(function(props: { text: string })
+		return Flux.new "TextLabel" { Name = "Badge", Text = props.text }
+	end)
+	const function Panel(props: { title: string, children: { Instance } }): Frame
+		return Flux.new "Frame" { Name = props.title, props.children }
+	end
+	const Row = Flux.template(function(props: { title: string, count: string })
+		return Panel({ title = props.title, children = { Badge({ text = props.count }) } })
+	end)
+	const Twice = Flux.template(function(props: { first: string, second: string })
+		const label = Flux.new "TextLabel" { Name = props.first, Text = props.first, RichText = true }
+		return Flux.edit(label) { Text = props.second, RichText = false }
+	end)
+	const twice = Twice({ first = "one", second = "two" })
+	expect(twice.Name == "one" and twice.Text == "two" and not twice.RichText, "a later edit in the builder wins")
+	twice:Destroy()
+	const card: any = Card({ title = "Shop" })
+	const row: any = Row({ title = "Potions", count = "12" })
+	expect.eq(card.Title.Text, "Shop")
+	expect.eq((prefab :: any).Title.Text, "prefab", "the prefab isn't changed")
+	expect.eq(row.Name, "Potions")
+	expect.eq(row.Badge.Text, "12", "a nested template passes the prop on to each row")
+	card:Destroy()
+	row:Destroy()
+	prefab:Destroy()
+end)
+
+-- A child passed to a row used to be ordered as if the row had no children yet.
+test("template · children from props keep the place the builder gives them", function()
+	const function frame(name: string): any
+		return Flux.new "Frame" { Name = name }
+	end
+	const shapes: { [string]: (child: any) -> { any } } = {
+		after = function(child)
+			return { frame("A"), frame("B"), child }
+		end,
+		before = function(child)
+			return { child, frame("A"), frame("B") }
+		end,
+		between = function(child)
+			return { frame("A"), child, frame("B") }
+		end,
+		["in a nested table"] = function(child)
+			return { { frame("A"), child }, frame("B") }
+		end,
+	}
+	const children: { [string]: () -> any } = {
+		["one instance"] = function()
+			return frame("X1")
+		end,
+		["an array"] = function()
+			return { frame("X1"), frame("X2"), frame("X3") }
+		end,
+		["a node"] = function()
+			return Flux.computed(function()
+				return { frame("X1"), frame("X2") }
+			end)
+		end,
+	}
+	const function names(parent: Instance): string
+		const list = parent:GetChildren()
+		table.sort(list, function(a: any, b: any)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
+		const out, seen = {}, {}
+		for index, child: any in list do
+			expect(not seen[child.LayoutOrder], `{child.Name} shares its order`)
+			seen[child.LayoutOrder], out[index] = true, child.Name
+		end
+		return table.concat(out, " ")
+	end
+	for shapeName, shape in shapes do
+		for childName, make in children do
+			const Row = Flux.template(function(props: { child: any })
+				return Flux.new "Frame"(shape(props.child) :: any)
+			end)
+			const Outer = Flux.template(function(props: { child: any })
+				return Row({ child = props.child })
+			end)
+			const scope = Flux.scope(function()
+				const plain = Flux.new "Frame"(shape(make()) :: any)
+				const first, second, nested =
+					Row({ child = make() }), Row({ child = make() }), Outer({ child = make() })
+				flush()
+				const expected = names(plain)
+				expect(string.find(expected, "X1", 1, true) ~= nil, "the child is there")
+				expect.eq(names(first), expected, `{childName} {shapeName}`)
+				expect.eq(names(second), expected, `{childName} {shapeName}, second row`)
+				expect.eq(names(nested), expected, `{childName} {shapeName}, through another template`)
+			end)
+			scope:Destroy()
+		end
+	end
+
+	const Badge = Flux.template(function(props: { icon: any })
+		return Flux.new "Frame" { props.icon }
+	end)
+	const Card = Flux.template(function(_props: {})
+		return Badge({ icon = frame("Icon") })
+	end)
+	const a: any, b: any = Card({}), Card({})
+	expect(a:FindFirstChild("Icon") ~= nil and b:FindFirstChild("Icon") ~= nil, "each row gets a copy of a fixed child")
+	a:Destroy()
+	b:Destroy()
+end)
+
+test("template · a row that fails or is destroyed lets go of its bindings and refs", function()
+	const text, unread = Flux.signal("a"), Flux.computed(function()
+		return "b"
+	end)
+	local reads = 0
+	const counted = Flux.computed(function()
+		reads += 1
+		return text()
+	end)
+	const Row = Flux.template(function(props: { text: any, ref: any, parent: any })
+		return Flux.new "TextLabel" { Text = props.text, Flux.ref(props.ref), Parent = props.parent }
+	end)
+	const scope = Flux.scope(function()
+		const row = Row({ text = counted } :: any)
+		-- A second binding turns the node's shared effect on, which only a listener on the row can stop.
+		const other = Row({ text = counted } :: any)
+		flush()
+		row:Destroy()
+		other:Destroy()
+		const before = reads
+		text:set("c")
+		flush()
+		expect.eq(reads, before, "destroying the rows stops reading the node, though their scope lives on")
+	end)
+	scope:Destroy()
+
+	const destroyed = Flux.new "Folder" {}
+	destroyed:Destroy()
+	const ref = Flux.signal(nil :: Instance?)
+	expectError(function()
+		Row({ text = unread, ref = ref, parent = destroyed })
+	end, "locked", "a parent that can't take the row fails it")
+	expect(ref() == nil, "a ref doesn't keep a row that failed")
+end)
+
+test("template · changed listeners can be props, and a child can name its parent", function()
+	const seen: { string } = {}
+	const Field = Flux.template(function(props: { onText: ((string) -> ())? })
+		return Flux.new "TextBox" {
+			Flux.changed("Text", props.onText :: any),
+			Flux.changed.attr("Kind", props.onText :: any),
+		}
+	end)
+	const a = Field({
+		onText = function(value)
+			table.insert(seen, value)
+		end,
+	})
+	const b = Field({})
+	a.Text = "typed"
+	b.Text = "ignored"
+	flush()
+	expect.eq(table.concat(seen, ","), "typed", "only the row with a listener reports changes")
+
+	const Row = Flux.template(function(props: { text: string })
+		const box = Flux.new "Frame" { Name = "Box" }
+		Flux.new "TextLabel" { Name = "Label", Text = props.text, Parent = box }
+		return Flux.new "Frame" { box }
+	end)
+	const first: any, second: any = Row({ text = "1" }), Row({ text = "2" })
+	expect(first.Box.Label.Text == "1" and second.Box.Label.Text == "2", "each row gets its own child")
+	for _, inst in { a, b, first, second } do
+		inst:Destroy()
+	end
+end)
+
+test("template · a builder that yields fails at that line and records nothing afterwards", function()
+	const thread = coroutine.create(function()
+		return pcall(Flux.template, function()
+			coroutine.yield()
+			return Flux.new "Frame" {}
+		end)
+	end)
+	const _, ok, err = coroutine.resume(thread)
+	expect(ok == false and string.find(tostring(err), "can't yield", 1, true) ~= nil, "says why")
+	const text = Flux.signal("a")
+	const label = Flux.new "TextLabel" { Text = text }
+	expect.eq(label.Text, "a", "an instance made later is built normally")
+	label:Destroy()
+end)
+
+test("template · values a builder captured are neither copied nor walked", function()
+	const destroyed: { any } = {}
+	const captured: any = {
+		Destroy = function(self: any)
+			table.insert(destroyed, self)
+		end,
+	}
+	captured.itself = captured
+	const Row = Flux.template(function(props: { text: string })
+		return Flux.new "TextLabel" { Text = props.text, Flux.clean(captured), Flux.attr({ Label = props.text }) }
+	end)
+	const row = Row({ text = "x" })
+	expect.eq(row:GetAttribute("Label"), "x")
+	row:Destroy()
+	expect(#destroyed == 1 and destroyed[1] == captured, "the row cleans up the captured object itself")
+end)
+
+test("new · an instance that fails inside a list row reports its own error", function()
+	const items = Flux.signal({ 1 })
+	local instance: Instance?
+	const scope = Flux.scope(function()
+		Flux.forValue(items, function(_, item)
+			local ok, err = pcall(function()
+				return Flux.new "Frame" {
+					Flux.ref(function(inst: Instance)
+						instance = inst
+					end),
+					Text = "not a Frame property",
+					Name = function()
+						error(`item {item} failed`)
+					end,
+				} :: any
+			end)
+			expect(not ok and string.find(tostring(err), "nil", 1, true) == nil, `the real error: {err}`)
+			return Flux.new "Frame" { Name = "Fallback" }
+		end)()
+		flush()
+	end)
+	scope:Destroy()
+	expect(instance == nil or instance.Parent == nil, "the failed instance is gone")
+	const later = Flux.signal(0)
+	local runs = 0
+	const effect = Flux.effect(function()
+		later()
+		runs += 1
+	end)
+	flush()
+	later:set(1)
+	flush()
+	expect.eq(runs, 2, "later updates still run")
+	effect:Destroy()
+end)
+
+test("template · misuse in a builder explains what to do", function()
+	const uses: { [string]: (props: any) -> any } = {
+		["calling a prop"] = function(props)
+			return props.label()
+		end,
+		["reading a field"] = function(props)
+			return props.label.text
+		end,
+		["joining text"] = function(props)
+			return props.label .. "!"
+		end,
+		["doing math"] = function(props)
+			return props.label + 1
+		end,
+	}
+	for what, use in uses do
+		expectError(function()
+			Flux.template(function(props: any)
+				return Flux.new "TextLabel" { Text = use(props) }
+			end)
+		end, "`label` has no value yet")
+		expect(what ~= "")
+	end
+	expectError(function()
+		Flux.template(function(props: any)
+			for _ in props do
+				break
+			end
+			return Flux.new "Frame" {}
+		end)
+	end, "can't loop over its props")
+	expectError(function()
+		Flux.template(function()
+			return Flux.new "Frame" { Flux.show(true, function()
+				return Flux.new "Frame" {}
+			end) }
+		end)
+	end, "share a reactive child")
+	expectError(function()
+		Flux.template(function()
+			return nil :: any
+		end)
+	end, "must return an Instance")
+	expectError(function()
+		Flux.template("Frame" :: any)
+	end, "expects a builder function")
+	-- A failed builder leaves normal construction alone.
+	const label = Flux.new "TextLabel" { Text = "after" }
+	expect.eq(label.Text, "after")
+	label:Destroy()
+end)
+
+test("mount · mounts lists fast, keeps borrowed children, and unmounts owned rows", function()
+	const Row = Flux.template(function(props: { name: string, order: any })
+		return Flux.new "Frame" { Name = props.name, LayoutOrder = props.order }
+	end)
+	const mountTarget = Instance.new("Folder")
+	const borrowed = Instance.new("Frame")
+	borrowed.Name = "Borrowed"
+	const items, setItems = Flux.createSignal({ { id = 1 }, { id = 2 } })
+	const unmount = Flux.mount(function()
+		return {
+			borrowed,
+			Flux.forValue(items, function(idx, item)
+				return Row({ name = `Item_{item.id}`, order = idx })
+			end),
+		}
+	end, mountTarget)
+	flush()
+	expect(mountTarget:FindFirstChild("Item_1") ~= nil and mountTarget:FindFirstChild("Item_2") ~= nil)
+	expect(borrowed.Parent == mountTarget)
+	unmount()
+	expect(mountTarget:FindFirstChild("Item_1") == nil and mountTarget:FindFirstChild("Item_2") == nil)
+	expect(borrowed.Parent == nil, "mount unmount unparents borrowed child without destroying it")
+	setItems({ { id = 3 } })
+	flush()
+	expect(mountTarget:FindFirstChild("Item_3") == nil, "unmounted forValue does not remount after unmount")
+
+	borrowed:Destroy()
+	mountTarget:Destroy()
+end)
 
 test("edit · rollbackRefs warns on unexpected failure and suppresses disposed/destroyed errors", function()
 	const destroyedParent = Flux.new("Frame")({})
@@ -5127,46 +5395,31 @@ test(
 			expect.eq(foundCorner.TopLeftRadius, px(20), "Find.ChildClass applies expanded CornerRadius")
 			expect.eq(foundCorner.BottomLeftRadius, px(5), "Find.ChildClass keeps BottomLeftRadius")
 
-			-- 6. Flux.template root (asymmetric prototype reset + mixed static/reactive) and child slot
-			const rootTpl = Flux.template("UICorner")({
-				CornerRadius = px(8),
-				BottomLeftRadius = px(0),
-			})
-			const tplReset = rootTpl({ CornerRadius = px(8) })
-			expect.eq(tplReset.CornerRadius, px(8), "template reset writes CornerRadius")
-			if env.IS_ROBLOX then
-				expect.eq(tplReset.TopLeftRadius, px(8), "template reset keeps TopLeftRadius at 8")
-				expect.eq(
-					tplReset.BottomLeftRadius,
-					px(8),
-					"template reset does not skip CornerRadius equal to TopLeftRadius"
-				)
-			end
-
-			const tplMix = rootTpl({ CornerRadius = rSig, BottomLeftRadius = px(2) })
+			-- 6. Flux.template expands a CornerRadius prop only to corners without their own radius
+			type CornerProps = { radius: any, corner: UDim? }
+			const Corner = Flux.template(function(props: CornerProps)
+				return Flux.new("UICorner")({ CornerRadius = props.radius, BottomLeftRadius = px(2) })
+			end)
+			const Card = Flux.template(function(props: CornerProps)
+				return Flux.new("Frame")({
+					Flux.new("UICorner")({ CornerRadius = props.radius, BottomLeftRadius = props.corner }),
+				})
+			end)
+			const corner = Corner({ radius = rSig })
+			const cardCorner = Card({ radius = rSig, corner = px(3) }):FindFirstChildOfClass("UICorner") :: UICorner
 			flush()
-			expect.eq(tplMix.TopLeftRadius, px(20), "template expanded signal writes TopLeftRadius")
-			expect.eq(tplMix.BottomLeftRadius, px(2), "template expanded signal keeps BottomLeftRadius")
-
-			const frameTpl = Flux.template("Frame")({
-				Flux.new("UICorner")({ Name = "Corner", CornerRadius = px(8) }),
-			})
-			const fInst = frameTpl(nil, {
-				Corner = { CornerRadius = rSig, BottomLeftRadius = px(3) },
-			})
-			flush()
-			const slotCorner = fInst:FindFirstChild("Corner") :: UICorner
-			expect.eq(slotCorner.TopRightRadius, px(20), "template slot expanded signal writes TopRightRadius")
-			expect.eq(slotCorner.BottomLeftRadius, px(3), "template slot keeps BottomLeftRadius")
+			expect(
+				corner.TopLeftRadius == px(20) and corner.BottomLeftRadius == px(2),
+				"a fixed corner keeps its radius"
+			)
+			expect(
+				cardCorner.TopRightRadius == px(20) and cardCorner.BottomLeftRadius == px(3),
+				"so does one from a prop"
+			)
 			rSig:set(px(16))
 			flush()
-			expect.eq(tplMix.TopRightRadius, px(16), "template root expanded signal updates")
-			expect.eq(tplMix.BottomLeftRadius, px(2), "template root update keeps BottomLeftRadius")
-			expect.eq(slotCorner.TopRightRadius, px(16), "template slot expanded signal updates")
-			expect.eq(slotCorner.BottomLeftRadius, px(3), "template slot update keeps BottomLeftRadius")
-
-			rootTpl:Destroy()
-			frameTpl:Destroy()
+			expect(corner.TopRightRadius == px(16) and corner.BottomLeftRadius == px(2))
+			expect(cardCorner.TopRightRadius == px(16) and cardCorner.BottomLeftRadius == px(3))
 		end)
 
 		-- 7. Custom Flux.Defaults.UICorner.CornerRadius respects explicit and default individual corners
@@ -5267,12 +5520,6 @@ test(
 					cr:set(px(30))
 					flush()
 					expect.eq(c.TopLeftRadius, px(4), "coupled direct edit released old expanded binding")
-
-					const tpl = Flux.template("UICorner")({ CornerRadius = px(8), BottomLeftRadius = px(0) })
-					const reset = tpl({ CornerRadius = px(8) })
-					expect.eq(reset.TopLeftRadius, px(8), "coupled template reset keeps TL=8")
-					expect.eq(reset.BottomLeftRadius, px(8), "coupled template reset overwrites BL=0 to 8")
-					tpl:Destroy()
 				end)
 				sc:Destroy()
 			end)
@@ -5399,6 +5646,99 @@ sert.test.roblox("new · a scope disposed while the engine destroys its instance
 	end
 end)
 
+test("template · keeps every nested handler and what each side of a clash wins", function()
+	const function build(props: any)
+		return Flux.new "TextButton" {
+			Name = "Row",
+			Activated = props.outer,
+			{ Activated = props.inner },
+			Flux.attr("Kind", props.kind),
+			Flux.attr("Kind", "fixed"),
+			Flux.attr("Outer", "outer"),
+			{ Flux.attr("Outer", props.kind), Flux.attr("Nested", props.kind) },
+			Flux.tag("On", props.off),
+			Flux.tag("On"),
+			Flux.attr({ Mapped = props.kind, Both = props.kind }),
+			Flux.attr({ Mapped = "fixed" }),
+			Flux.tag({ props.kind, { Listed = props.on, Off = props.off } }),
+		}
+	end
+	const template = Flux.template(build)
+	for name, make in { new = build, template = template } :: { [string]: any } do
+		const calls = {}
+		const button: any = make({
+			outer = function()
+				calls.outer = true
+			end,
+			inner = function()
+				calls.inner = true
+			end,
+			kind = "row",
+			on = true,
+			off = false,
+		})
+		if not env.IS_ROBLOX then
+			button.Activated:Fire()
+			env.settle()
+			expect.eq(calls, { outer = true, inner = true }, `{name}: both handlers run`)
+		end
+		expect.eq(button:GetAttribute("Kind"), "fixed", `{name}: the rightmost attribute wins`)
+		expect.eq(button:GetAttribute("Outer"), "outer", `{name}: the outer attribute wins`)
+		expect.eq(button:GetAttribute("Nested"), "row", `{name}: a nested one still applies`)
+		expect(button:HasTag("On"), `{name}: the rightmost tag wins`)
+		expect.eq(button:GetAttribute("Mapped"), "fixed", `{name}: the rightmost map wins`)
+		expect.eq(button:GetAttribute("Both"), "row", `{name}: the rest of a map still applies`)
+		expect(button:HasTag("row") and button:HasTag("Listed"), `{name}: tags in lists apply`)
+		button:Destroy()
+	end
+end)
+
+test("template · CornerRadius fills around corners set in a nested table", function()
+	const function build(props: any)
+		return Flux.new "UICorner" { CornerRadius = props.radius, { TopLeftRadius = UDim.new(0, 4) } }
+	end
+	for name, make in { new = build, template = Flux.template(build) } :: { [string]: any } do
+		const corner: any = make({ radius = UDim.new(0, 20) })
+		expect.eq(corner.TopLeftRadius, UDim.new(0, 4), `{name}: the corner with its own radius`)
+		expect.eq(corner.TopRightRadius, UDim.new(0, 20), `{name}: the rest`)
+		corner:Destroy()
+	end
+end)
+
+test("template · directives don't move children in a template built from another", function()
+	const function build(props: any)
+		return Flux.new "Frame" {
+			Flux.new "Frame" { Name = "a" },
+			{ Flux.attr("X", props.x), Flux.attr("Y", props.x) },
+			props.b,
+			{ Flux.attr("Z", props.x), Flux.new "Frame" { Name = "c" } },
+			props.d,
+			Flux.new "Frame" { Name = "e" },
+		}
+	end
+	const inner = Flux.template(build)
+	const outer = Flux.template(function(props: any)
+		return inner({ x = props.x, b = props.b, d = props.d })
+	end)
+	for name, make in { new = build, template = inner, nested = outer } :: { [string]: any } do
+		const frame: any = make({
+			x = 1,
+			b = Flux.new "Frame" { Name = "b" },
+			d = Flux.new "Frame" { Name = "d" },
+		})
+		const children = frame:GetChildren()
+		table.sort(children, function(a: any, b: any)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
+		const names = {}
+		for index, child in children do
+			names[index] = child.Name
+		end
+		expect.eq(table.concat(names), "abcde", name)
+		frame:Destroy()
+	end
+end)
+
 test("new · what a child's own listener reads isn't tracked by the effect that builds it", function()
 	const builders: { [string]: (Instance) -> Instance } = {
 		new = function(child)
@@ -5430,4 +5770,29 @@ test("new · what a child's own listener reads isn't tracked by the effect that 
 		expect.eq(runs[1], 1, name)
 		effect:Destroy()
 	end
+end)
+
+test("edit · a ref set inside Flux.Find goes back when the edit fails", function()
+	const ref = Flux.signal(nil :: Instance?)
+	const frame, child, dead = Instance.new("Frame"), Instance.new("Frame"), Instance.new("Frame")
+	child.Name, child.Parent = "Child", frame
+	dead:Destroy()
+	const ok = pcall(function()
+		Flux.edit(frame) { Flux.Find.Child "Child" { Flux.ref(ref) }, dead }
+	end)
+	expect(not ok, "a destroyed child can't be parented")
+	expect.eq(ref:peek(), nil)
+	frame:Destroy()
+end)
+
+test("new · a missing property table says what was expected", function()
+	const _, newErr = pcall(function()
+		(Flux.new "Frame" :: any)()
+	end)
+	expect.contains(tostring(newErr), 'Flux.new "Frame" expects a table of properties, got nil')
+	expect.contains(tostring(newErr), "Edit.spec")
+	const _, editErr = pcall(function()
+		(Flux.edit(Instance.new("Frame")) :: any)()
+	end)
+	expect.contains(tostring(editErr), "Flux.edit expects a table of properties, got nil")
 end)

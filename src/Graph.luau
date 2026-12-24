@@ -6477,6 +6477,7 @@ return table.freeze({
 		end,
 		weakV = weak.weakV,
 		hooksFlag = weak,
+		newRunner = newRunner,
 		lastScopedInst = weak.lastScopedInst,
 		setInstCleanHook = function(tag: any, fn: (any) -> (), map: any, fallback: (any) -> ())
 			weak.instCleanTag, weak.instCleanFn, weak.instCleanMap, weak.disposeFallbackFn = tag, fn, map, fallback

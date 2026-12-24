@@ -122,7 +122,10 @@ const _badNewTypo = Flux.new("Fram") -- expect-error: typo class name rejected i
 const _badNewAbstract = Flux.new("GuiObject") -- expect-error: abstract NotCreatable class rejected in Flux.new
 const _badNewService = Flux.new("Players") -- expect-error: Service class rejected in Flux.new
 const _badFindClass = Flux.Find.ChildClass("NotAClass") -- expect-error: unknown class name rejected in Flux.Find.ChildClass
-const _badTemplateClass = Flux.template("NotAClass") -- expect-error: unknown class name rejected in Flux.template
+const _BadRow = Flux.template(function(props: { title: string })
+	return Flux.new "TextLabel" { Text = props.title }
+end)
+_BadRow({ title = 5 }) -- expect-error: a row checks its props
 const _badHandlerParam = Flux.new "TextButton" { Activated = function(_input: string) end } -- expect-error: Activated passes an InputObject
 const _badTagName = Flux.tag({ Flux.signal(5) }) -- expect-error: listed tags are names
 const _badTagValue = Flux.tag("Active", "yes") -- expect-error: a tag's value is a boolean

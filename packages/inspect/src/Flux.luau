@@ -196,7 +196,6 @@ export type Children = Flux.Children
 export type Pick<T, G> = Flux.Pick<T, G>
 export type Omit<T, G> = Flux.Omit<T, G>
 export type Portal = Flux.Portal
-export type Template<T = Instance> = Flux.Template<T>
 export type PortalChild = Flux.PortalChild
 export type Directive<T = Instance> = Flux.Directive<T>
 export type Selection = Flux.Selection

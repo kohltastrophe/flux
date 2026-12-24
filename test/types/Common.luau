@@ -327,16 +327,15 @@ const _stopNode: () -> () = Flux.listen(Flux.signal("a"), function(value, previo
 	const _n: string, _p: string = value, previous
 end)
 _stopNode()
-const _rowTpl: Flux.Template<Frame> = Flux.template "Frame" {
-	Size = UDim2.new(1, 0, 0, 28),
-	Flux.new "TextLabel" { Name = "Title", Text = "" },
-}
-const _tplInst: Frame = _rowTpl({ LayoutOrder = 1 }, { Title = { Text = "Hi" } })
-const _tplClone: Frame = _rowTpl:clone()
-const _prefabTpl: Flux.Template<Frame> = Flux.template(_tplClone)
-const _prefabClone: Frame = _prefabTpl:clone()
-_prefabTpl:Destroy()
-_rowTpl:Destroy()
+const _Row = Flux.template(function(props: { order: Flux.Reactive<number>, title: string?, onPick: (() -> ())? })
+	return Flux.new "TextButton" {
+		LayoutOrder = props.order,
+		Activated = props.onPick,
+		Flux.new "TextLabel" { Text = props.title },
+	}
+end)
+const _rowInst: TextButton = _Row({ order = Flux.signal(1), title = "Hi" })
+const _rowMin: TextButton = _Row({ order = 1, onPick = function() end })
 
 -- 8. Event handlers typed `() -> ()`, as component props usually declare them
 type _HandlerProps = Flux.Props<"TextButton", { onSelect: () -> () }>
@@ -352,7 +351,7 @@ const function _HandlerButton(props: _HandlerProps): TextButton
 		end,
 	}
 end
-const _handlerEdit: TextButton = Flux.edit(Flux.new "TextButton" {}) { Activated = (function() end) :: () -> () }
+const _handlerEdit: TextButton = Flux.edit(_rowMin) { Activated = (function() end) :: () -> () }
 const _handlerFind = Flux.Find.ChildClass "TextButton" { Activated = (function() end) :: () -> () }
 const _tagSource = Flux.signal("Idle")
 const _tagNames = Flux.tag({
@@ -408,8 +407,8 @@ return {
 	_voidMount,
 	_batchNum,
 	_batchStr,
-	_tplInst,
-	_prefabClone,
+	_rowInst,
+	_rowMin,
 	_HandlerButton,
 	_handlerEdit,
 	_handlerFind,

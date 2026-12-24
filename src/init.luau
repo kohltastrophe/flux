@@ -150,12 +150,6 @@ Portal handle returned by `Flux.portal(target, children)`.
 ]]
 export type Portal = Type.Portal
 --[[
-Reusable static instance template returned by `Flux.template`.
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
-]]
-export type Template<T = Instance> = Type.Template<T>
---[[
 Value accepted as `children` by `Flux.portal` (`Instance`, reactive node, nested `Portal`, reactive getter, or nested array).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal)

@@ -1,7 +1,7 @@
 --!strict
 --[[
 Type-level machinery for property tables and component props (`Props`, `Listeners`, `Child`, `Children`, `Portal`,
-`PortalChild`, `Template`, `Selection`, `Directive`, `Model`, `PropValue`).
+`PortalChild`, `Selection`, `Directive`, `Model`, `PropValue`).
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
 ]]
@@ -1646,62 +1646,5 @@ export type function CheckProperty(instance: type, key: type): type
 	end
 	return types.unknown
 end
-
---- @within Flux
---- @private
-export type ResolveTemplateTarget<T> = pickTarget<T, Resolve<asClassKey<T>>>
-
--- `_resolved` is unused here, but resolving it reports an unknown class name at the call itself.
---- @within Flux
---- @private
-export type function TemplateArgument(key: type, _resolved: type): type
-	return if key:is("string")
-			or isStringClassKey(key)
-			or key:issubtypeof(RobloxInstance)
-		then types.unknown
-		else types.never
-end
-
---- @within Flux
---- @private
-export type function TemplateReturn(target: type, resolvedBuilder: type, directTemplate: type): type
-	if isStringClassKey(target) or target:is("string") then
-		return resolvedBuilder
-	end
-	return directTemplate
-end
-
---- @ignore
-type TemplateSelf<T> = { read __fluxTemplate: true, read __fluxInstance: T }
-
---[[
-Reusable static instance template returned by
-[`Flux.template`](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template). Call `template(props?,
-slots?)` to clone and hydrate declaratively, `template:clone()` for a scope-owned raw clone (customize with
-`Flux.edit`), or `template:Destroy()` to dispose the internal prototype.
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
-]]
-export type Template<T = Instance> =
-	((props: Properties<T>?, slots: { [string]: { [string | number]: any } }?) -> T)
-	& {
-		--- @ignore
-		read __fluxTemplate: true,
-		--- @ignore
-		read __fluxInstance: T,
-		--[[
-	Clones the template prototype in a single `Clone()` call and registers scope ownership on the active
-	[scope](https://flux.kohl.gg/guide/concepts/scopes).
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
-	]]
-		read clone: (self: TemplateSelf<T>) -> T,
-		--[[
-	Destroys the template's internal prototype instance. Existing clones are unaffected.
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
-	]]
-		read Destroy: (self: TemplateSelf<T>) -> (),
-	}
 
 return nil
