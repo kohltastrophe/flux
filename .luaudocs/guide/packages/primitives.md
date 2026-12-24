@@ -27,14 +27,14 @@ end
 
 ## Installation
 
-`FluxPrimitives` requires `Flux` (`0.6.0` or newer) beside it so both packages share one reactive runtime.
+`FluxPrimitives` requires `Flux` (`0.7.0` or newer) beside it so both packages share one reactive runtime.
 
 ### Wally
 
 ```toml
 [dependencies]
-Flux = "kohltastrophe/flux@0.6.0"
-FluxPrimitives = "kohltastrophe/flux-primitives@0.6.0"
+Flux = "kohltastrophe/flux@0.7.0"
+FluxPrimitives = "kohltastrophe/flux-primitives@0.7.0"
 ```
 
 ### pesde (Roblox)

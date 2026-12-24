@@ -1,9 +1,9 @@
 ---
 name: flux
-description: "Flux 0.6.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.6), or testing Luau UI with Flux (signal, computed, effect, batch, watch, createSignal, createMemo, createEffect, store, Sync, scope, new, edit, template, mount, portal, attr/tag/changed/ref/clean, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
+description: "Flux 0.7.0+ declarative UI, high-performance reactivity, replication, FluxPrimitives, and FluxInspect for Roblox/Luau. Activate on /flux or when writing, optimizing, reviewing, debugging, migrating (0.2-0.6), or testing Luau UI with Flux (signal, computed, effect, batch, watch, createSignal, createMemo, createEffect, store, Sync, scope, new, edit, template, mount, portal, attr/tag/changed/ref/clean, own/prop/splitOwn, show/switch/presence, forKey/selector, spring/tween, Responsive, Clock, FluxPrimitives, FluxInspect). Not for FLUX image models, InfluxDB, Redux, Fusion, Vide, or React-Lua."
 license: MIT
 metadata:
-  version: "0.6.0"
+  version: "0.7.0"
   tags:
     - roblox
     - luau
@@ -11,7 +11,7 @@ metadata:
     - reactive-ui
 ---
 
-# Flux (`0.6.0+`)
+# Flux (`0.7.0+`)
 
 Fine-grained `--!strict` reactive UI and state replication for Roblox/Luau. Components run **once**; dormant `computed`s hold zero subscriptions and stabilize by height before frame-batched `effect`s, UI flush (`PreRender`/`Heartbeat`), and `Flux.Sync`.
 
