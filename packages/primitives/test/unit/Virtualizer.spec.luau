@@ -817,7 +817,7 @@ test("virtualizer · scrollOffset guards NaN, Inf, and count == 0", function()
 	expect.eq(Virtualizer.scrollOffset(fixed, 8, 0 / 0, 100, "nearest"), 60)
 	expect.eq(Virtualizer.scrollOffset(fixed, 5, 0, 0 / 0, "center"), 90)
 	expect.eq(Virtualizer.scrollOffset(fixed, 5, 0, 0 / 0, "end"), 100)
-	expect.eq(Virtualizer.scrollOffset(fixed, 5, math.huge, math.huge, "nearest"), 100)
+	expect.eq(Virtualizer.scrollOffset(fixed, 5, math.huge, math.huge, "nearest"), 80)
 	expect.eq(Virtualizer.scrollOffset(fixed, math.huge, 0, 100, "end"), 100)
 end)
 
@@ -1424,4 +1424,275 @@ test("virtualizer · maxPool = math.huge preserves unbounded pooling instead of 
 	if not ok then
 		error(err, 0)
 	end
+end)
+
+test("virtualizer · a layout change writes only the rows it moves", function()
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = table.freeze({})
+	const UDim2, Vector2 = Compat.UDim2, Compat.Vector2
+	const writes: { [string]: number } = {}
+	const ok, err = pcall(function()
+		const signals: { [string]: any } = {}
+		const scroller: any = {
+			AutomaticCanvasSize = Compat.Enum.AutomaticSize.None,
+			CanvasSize = UDim2.new(),
+			CanvasPosition = Vector2.zero,
+			AbsoluteWindowSize = Vector2.new(300, 100),
+			AncestryChanged = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			GetPropertyChangedSignal = function(_, prop: string)
+				signals[prop] = signals[prop] or Helpers.fakeSignal()
+				return signals[prop]
+			end,
+		}
+		const count, columns, paddingStart = Flux.signal(20), Flux.signal(1), Flux.signal(0)
+		const view = Virtualizer.mount(scroller, {
+			count = count,
+			columns = columns,
+			gap = 4,
+			paddingStart = paddingStart,
+			size = 20,
+			overscan = 0,
+			render = function()
+				const props: any = { Destroy = function() end }
+				return setmetatable({}, {
+					__index = props,
+					__newindex = function(_, key: string, value: any)
+						writes[key] = (writes[key] or 0) + 1
+						props[key] = value
+					end,
+				}) :: any
+			end,
+		})
+		Flux.flush()
+		const visible = view.range:peek().last
+		expect(visible > 1 and writes.Position == visible and writes.Size == visible, "each new row is placed once")
+
+		table.clear(writes)
+		count:set(40)
+		Flux.flush()
+		expect.eq(writes, {}, "appending past the view leaves the rows in view alone")
+
+		paddingStart:set(10)
+		Flux.flush()
+		expect(writes.Position == view.range:peek().last and writes.Size == nil, "moved rows keep their size")
+		expect.eq(view.elementOf(2).Position, UDim2.fromOffset(0, 34))
+
+		columns:set(2)
+		Flux.flush()
+		expect.eq(view.elementOf(2).Position, UDim2.new(0.5, 2, 0, 10), "a column change moves the row")
+		expect.eq(view.elementOf(2).Size, UDim2.new(0.5, -2, 0, 20))
+		view:Destroy()
+	end)
+	fluxCompat.Instance = prevInst
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+-- A scroller that keeps `CanvasPosition` inside the canvas when it is written, as the engine does. Shrinking the canvas
+-- moves nothing by itself: the engine clamps the position in a later layout pass.
+const function withScroller(run: (scroller: any) -> ())
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = table.freeze({})
+	const moved = Helpers.fakeSignal()
+	const state = {
+		AutomaticCanvasSize = Compat.Enum.AutomaticSize.None,
+		CanvasSize = Compat.UDim2.new(),
+		CanvasPosition = Compat.Vector2.zero,
+		AbsoluteWindowSize = Compat.Vector2.new(300, 100),
+		AncestryChanged = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		GetPropertyChangedSignal = function(_, prop: string)
+			return if prop == "CanvasPosition" then moved else Helpers.fakeSignal()
+		end,
+	} :: any
+	const scroller: any = setmetatable({}, {
+		__index = state,
+		__newindex = function(_, key: string, value: any)
+			if key ~= "CanvasPosition" then
+				state[key] = value
+				return
+			end
+			const last = math.max(0, state.CanvasSize.Y.Offset - state.AbsoluteWindowSize.Y)
+			const at = Compat.Vector2.new(value.X, math.clamp(value.Y, 0, last))
+			if at ~= state.CanvasPosition then
+				state.CanvasPosition = at
+				moved:Fire()
+			end
+		end,
+	})
+	const ok, err = pcall(run, scroller)
+	fluxCompat.Instance = prevInst
+	if not ok then
+		error(err, 0)
+	end
+end
+
+const function fakeRow(): any
+	return { Destroy = function() end }
+end
+
+const function ids(first: number, last: number): { number }
+	const list = {}
+	for id = first, last do
+		table.insert(list, id)
+	end
+	return list
+end
+
+const function keyedList(scroller: any, list: any, options: { [string]: any }?): any
+	const all: { [string]: any } = {
+		count = function()
+			return #list:get()
+		end,
+		key = function(index: number)
+			return list:peek()[index]
+		end,
+		render = fakeRow,
+	}
+	for name, value in options or { size = 20 } do
+		all[name] = value
+	end
+	const view = Virtualizer.mount(scroller, all :: any)
+	Flux.flush()
+	return view
+end
+
+const function scrollBy(scroller: any, distance: number)
+	scroller.CanvasPosition += Compat.Vector2.new(0, distance)
+end
+
+test("virtualizer · nearest moves the least distance to a row taller than the view", function()
+	const layout = Virtualizer.layout({ count = 5, size = 200 })
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 0, 50), 200, "from above, its top edge")
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 500, 50), 350, "from below, its bottom edge")
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 0, 50, "end"), 350)
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 500, 50, "start"), 200)
+end)
+
+test("virtualizer · scrollToIndex right after a prepend stays where it scrolled", function()
+	withScroller(function(scroller)
+		const list = Flux.signal(ids(1, 100))
+		const view = keyedList(scroller, list)
+		scrollBy(scroller, 400)
+		list:set(ids(-4, 100))
+		view.scrollToIndex(50, "start")
+		expect.eq(scroller.CanvasPosition.Y, 980, "keyed")
+		list:set(ids(-9, 100))
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 1080, "and the next prepend holds it there")
+		view:Destroy()
+	end)
+	withScroller(function(scroller)
+		const count = Flux.signal(100)
+		const view = Virtualizer.mount(scroller, {
+			count = count,
+			size = 20,
+			anchorPrepend = true,
+			render = fakeRow,
+		})
+		Flux.flush()
+		scrollBy(scroller, 400)
+		count:set(105)
+		view.scrollToIndex(50, "start")
+		expect.eq(scroller.CanvasPosition.Y, 980, "anchorPrepend")
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · a keyed view stays on its row when most of the list goes away", function()
+	withScroller(function(scroller)
+		const list = Flux.signal(ids(1, 1000))
+		const view = keyedList(scroller, list)
+		scrollBy(scroller, 899 * 20 + 5)
+		const kept = ids(861, 960)
+		list:set(kept)
+		Flux.flush()
+		expect.eq(kept[40], 900)
+		expect.eq(scroller.CanvasPosition.Y, 39 * 20 + 5)
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · a keyed view stays on its row when rows above it change height", function()
+	withScroller(function(scroller)
+		const list = Flux.signal(ids(1, 100))
+		const tall = Flux.signal(20)
+		const view = keyedList(scroller, list, {
+			rowSize = function(row: number)
+				return if row == 1 then tall:get() else 20
+			end,
+		})
+		scrollBy(scroller, 405)
+		tall:set(60)
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 445)
+		tall:set(20)
+		scrollBy(scroller, 30)
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 435, "a scroll in the same frame counts too")
+		list:set(ids(-4, 100))
+		scrollBy(scroller, 30)
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 565, "also with rows arriving above")
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · a list that shrinks under the view shows its last rows at once", function()
+	withScroller(function(scroller)
+		const count = Flux.signal(1000)
+		local builds, emptied = 0, 0
+		const view = Virtualizer.mount(scroller, {
+			count = count,
+			size = 20,
+			overscan = 0,
+			render = function(index)
+				builds += 1
+				Flux.effect(function()
+					if index:get() == nil then
+						emptied += 1
+					end
+				end)
+				return fakeRow()
+			end,
+		})
+		Flux.flush()
+		scrollBy(scroller, 19900)
+		Flux.flush()
+		const built = builds
+		count:set(500)
+		Flux.flush()
+		expect.eq(view.range:peek(), { first = 496, last = 500 })
+		expect(view.elementOf(500) ~= nil, "the last row is built")
+		expect.eq({ builds, emptied }, { built, 0 }, "from the rows that were in view")
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · one row's height change measures only the rows near it", function()
+	withScroller(function(scroller)
+		const tall = Flux.signal(20)
+		local measured = 0
+		const view = Virtualizer.mount(scroller, {
+			count = 10000,
+			rowSize = function(row: number)
+				measured += 1
+				return if row == 5000 then tall:get() else 20
+			end,
+			render = fakeRow,
+		})
+		Flux.flush()
+		expect.eq(measured, 10000, "each row once at first")
+		measured = 0
+		tall:set(50)
+		Flux.flush()
+		expect(measured > 0 and measured <= 1000, `{measured} rows measured again`)
+		expect.eq(view.layout:peek().offsetOf(5001), 5000 * 20 + 30)
+		expect.eq(view.layout:peek().total, 10000 * 20 + 30)
+		view:Destroy()
+	end)
 end)
