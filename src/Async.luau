@@ -248,9 +248,13 @@ const function consumePending(self: Data, watcher: Graph.Node<any>, request: any
 		return false
 	end
 	self._refetching = request
-	raw(watcher)
+	const ok, err = pcall(raw, watcher)
 	const consumed = self._refetching == nil
 	self._refetching = nil
+	-- A write doesn't need the source, so a failing one can't stop it.
+	if not ok and request ~= MUTATE then
+		error(err, 0)
+	end
 	return consumed
 end
 

@@ -29,13 +29,13 @@ const rawSignal, getRawSignal, wrapSignal, disposeRawSignal =
 
 type Meta = { [string]: any }
 -- Where a teardown looks for other references to a removed table. `parents` maps each raw table reachable from the live
--- roots above `proxy` to the table holding it. It fills on first use, so one map serves a whole batch of removals.
-type Reach = { proxy: any, parents: { [any]: any }? }
+-- roots above the proxies in `left` to the table holding it. It fills on first use, so one map serves a whole batch.
+type Reach = { left: { [any]: boolean }, parents: { [any]: any }? }
 const WEAK_V, NAN_KEY: any = { __mode = "v" }, table.freeze({})
 const proxyCache: { [any]: any }, proxyToRaw: { [any]: { [any]: any } }, pruneHooked: { [any]: () -> () } =
 	setmetatable({}, WEAK_V), setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
--- How many times each raw table was placed in a store. Removing one of several placements can leave a table live where
--- nobody has read it yet, so only a count above one needs a search before its proxy is destroyed.
+-- How many places in a store hold each raw table, never too low. A removed table can still be live somewhere nobody has
+-- read yet, so only a count of zero lets its proxy be destroyed without a search.
 const placements: { [any]: number } = setmetatable({}, { __mode = "k" }) :: any
 const seenPool: { { [any]: any } }, keyScratchPool: { any } = {}, {}
 local seenDepth, keyScratchDepth = 0, 0
@@ -46,9 +46,6 @@ const function toRaw(v: any): any
 end
 const function isPlainMutable(v: any): boolean
 	return type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v)
-end
-const function isArrayIdx(k: any, n: number): boolean
-	return n > 0 and type(k) == "number" and k >= 1 and k <= n and k == math.floor(k)
 end
 const function clearScratch(sc: any)
 	table.clear(sc.oldElems)
@@ -154,6 +151,12 @@ const function linkIfProxied(rv: any, pp: any)
 		linkParent(proxyCache[rv], pp)
 	end
 end
+const function dropPlacement(row: any)
+	const count = placements[row]
+	if count ~= nil and count > 0 then
+		placements[row] = count - 1
+	end
+end
 -- Counts a row a snapshot adds. Tables already placed need no deeper look, since whatever they hold was counted then.
 const function countPlacement(row: any)
 	if not isPlainMutable(row) then
@@ -192,7 +195,10 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?, reach: Rea
 	if proxyCache[target] == proxy then
 		proxyCache[target] = nil
 	end
-	placements[target] = nil
+	const unplaced = (placements[target] or 0) == 0
+	if unplaced then
+		placements[target] = nil
+	end
 	proxyToRaw[proxy] = nil
 	register(proxy, nil)
 	setmetatable(proxy, nil)
@@ -212,6 +218,9 @@ const function destroyProxy(proxy: any, visited: { [any]: boolean }?, reach: Rea
 		for cp in ch do
 			const cm = getmetatable(cp) :: Meta?
 			if cm then
+				if unplaced then
+					dropPlacement(proxyToRaw[cp])
+				end
 				if cm.parents then
 					cm.parents[proxy] = nil
 				end
@@ -263,6 +272,22 @@ const function hookUnobservedPrune(meta: Meta, key: any, node: any)
 		end
 	end)
 end
+-- Counts one more `Flux.store` call that needs `proxy`. An owned call gives its hold back when its scope ends, and the
+-- last one tears the proxy down unless another store still holds the table.
+const function holdRoot(proxy: any, meta: Meta)
+	meta.root = (meta.root or 0) + 1
+	if getOwner() ~= nil then
+		cleanup(function()
+			if proxyToRaw[proxy] == nil then
+				return
+			end
+			meta.root = if meta.root > 1 then meta.root - 1 else nil
+			if meta.root == nil and not isRootReachable(proxy) then
+				destroyProxy(proxy)
+			end
+		end)
+	end
+end
 const function createProxy<T>(target: T, parentProxy: any?): T
 	const rawTarget: any = target
 	const cached = proxyCache[rawTarget]
@@ -270,13 +295,7 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 		if parentProxy ~= nil then
 			linkParent(cached, parentProxy)
 		else
-			const cm = metaOf(cached)
-			if cm ~= nil and not cm.root then
-				cm.root = true
-				if getOwner() ~= nil then
-					cleanup(cached)
-				end
-			end
+			holdRoot(cached, metaOf(cached) :: Meta)
 		end
 		return cached
 	end
@@ -287,7 +306,7 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 		__len = len,
 		target = rawTarget,
 		nodes = {},
-		root = parentProxy == nil,
+		root = nil,
 		-- Named here so the table is made large enough to hold them when they are set below.
 		proxy = nil :: any,
 		parents = nil,
@@ -297,8 +316,8 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 	register(proxy, destroyProxy :: any)
 	if parentProxy ~= nil then
 		linkParent(proxy, parentProxy)
-	elseif getOwner() ~= nil then
-		cleanup(proxy)
+	else
+		holdRoot(proxy, meta)
 	end
 	return proxy
 end
@@ -381,17 +400,19 @@ const function linkAttached(rv: any, pp: any)
 	end
 end
 function relinkShared(reach: Reach, targetRaw: any, targetProxy: any): boolean
-	if targetRaw == nil or (placements[targetRaw] or 0) < 2 then
+	if targetRaw == nil or (placements[targetRaw] or 0) == 0 then
 		return false
 	end
 	local parents = reach.parents
 	if parents == nil then
 		const found: { [any]: any }, stack: { any } = {}, {}
-		for _, rootProxy in collectLiveRoots(reach.proxy) do
-			const rootRaw = proxyToRaw[rootProxy]
-			if rootRaw ~= nil and not found[rootRaw] then
-				found[rootRaw] = rootRaw
-				table.insert(stack, rootRaw)
+		for proxy in reach.left do
+			for _, rootProxy in collectLiveRoots(proxy) do
+				const rootRaw = proxyToRaw[rootProxy]
+				if rootRaw ~= nil and not found[rootRaw] then
+					found[rootRaw] = rootRaw
+					table.insert(stack, rootRaw)
+				end
 			end
 		end
 		while #stack > 0 do
@@ -413,20 +434,43 @@ function relinkShared(reach: Reach, targetRaw: any, targetProxy: any): boolean
 	materializeLink(container, targetProxy, parents :: { [any]: any }, {}, nil, nil)
 	return true
 end
+-- Rows taken out of a table, and the proxies of the tables they left. They stay usable until the next flush, so
+-- `rows[1], rows[2] = rows[2], rows[1]` puts the same live rows back instead of rows the first write already destroyed.
+local displacedRows: { [any]: boolean }?, leftProxies: { [any]: boolean } = nil, {}
+const function sweepDisplaced()
+	const rows, reach: Reach = displacedRows, { left = leftProxies } :: Reach
+	displacedRows, leftProxies = nil, {}
+	if rows == nil then
+		return
+	end
+	for dp in rows do
+		const raw = proxyToRaw[dp]
+		if raw ~= nil then
+			-- A row only its own `Flux.store` call holds is linked to its other places now, before that hold ends.
+			const held = (metaOf(dp) :: Meta).root ~= nil
+			if (held or not isRootReachable(dp)) and not relinkShared(reach, raw, dp) and not held then
+				destroyProxy(dp, nil, reach)
+			end
+		end
+	end
+end
 const function teardownDisplaced(
 	parentProxy: any,
 	target: { [any]: any },
 	displaced: any,
-	retained: { [any]: boolean }?,
-	batch: Reach?
+	retained: { [any]: boolean }?
 )
 	-- New snapshot containers can hold proxies alongside raw rows.
 	displaced = toRaw(displaced)
-	const dp = if type(displaced) == "table" then proxyCache[displaced] else nil
+	if type(displaced) ~= "table" then
+		return
+	end
+	dropPlacement(displaced)
+	const dp = proxyCache[displaced]
 	if dp == nil or (retained ~= nil and retained[displaced]) then
 		return
-	elseif retained == nil and placements[displaced] ~= 1 then
-		-- Placed more than once, so another slot in this table may still hold it.
+	elseif retained == nil and placements[displaced] ~= 0 then
+		-- Another slot in this table may still hold it.
 		for _, v in target do
 			if v == displaced or v == dp then
 				return
@@ -442,12 +486,12 @@ const function teardownDisplaced(
 		if cm.parents then
 			cm.parents[parentProxy] = nil
 		end
-		if not isRootReachable(dp) then
-			const reach: Reach = batch or { proxy = parentProxy }
-			if not relinkShared(reach, displaced, dp) then
-				destroyProxy(dp, nil, reach)
-			end
+		const rows = displacedRows or {}
+		if displacedRows == nil then
+			displacedRows = rows
+			gi.afterFlush(sweepDisplaced)
 		end
+		rows[dp], leftProxies[parentProxy] = true, true
 	end
 end
 const function setKeyValue(meta: Meta, key: any, value: any)
@@ -504,6 +548,18 @@ const function resyncIndices(meta: Meta, from: number, to: number, includeLen: b
 	notifyTrackers(meta, includeLen)
 end
 
+-- What a read of `value` from `meta`'s table returns. A nested table gives its proxy, linked to this parent once.
+const function readValue(meta: Meta, value: any): any
+	if not isPlainMutable(value) then
+		return value
+	end
+	const cached, children = proxyCache[value], meta.children
+	if cached ~= nil and children ~= nil and children[cached] then
+		return cached
+	end
+	return createProxy(value, meta.proxy)
+end
+
 function index(proxy: any, key: any): any
 	if key == nil or not rawequal(key, key) then
 		return nil
@@ -538,17 +594,7 @@ function index(proxy: any, key: any): any
 		end
 		get(node)
 	end
-	if isPlainMutable(value) then
-		const cached = proxyCache[value]
-		if cached ~= nil then
-			if meta.children == nil or not meta.children[cached] then
-				linkParent(cached, proxy)
-			end
-			return cached
-		end
-		return createProxy(value, proxy)
-	end
-	return value
+	return readValue(meta, value)
 end
 function newindex(proxy: any, key: any, newVal: any)
 	const meta: Meta = getmetatable(proxy)
@@ -575,7 +621,7 @@ function newindex(proxy: any, key: any, newVal: any)
 end
 const function nextProxy(meta: Meta, k: any): (any, any)
 	const key, value = next(meta.target, k)
-	return key, if isPlainMutable(value) then createProxy(value, meta.proxy) else value
+	return key, readValue(meta, value)
 end
 function iter(proxy: any)
 	const meta: Meta = getmetatable(proxy)
@@ -594,9 +640,9 @@ Array mutation (`insert`, `remove`, `move`), snapshot diffing (`reconcile`), unw
 ]]
 const Store = {}
 --[[
-Tears down a store and any nested proxies not reachable from another live root, destroying their per-key nodes (also
-invoked by [`Flux.dispose`](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose)) and
-leaving the raw backing table intact.
+Tears down a store and its nested proxies, destroying their per-key nodes (also invoked by
+[`Flux.dispose`](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose)) and leaving the raw
+backing table intact. A nested table that another store shares stays live if that store has already read it.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/stores#destroying-a-store)
 ]]
@@ -857,7 +903,6 @@ const function teardownUnmatched(
 	seen: { [any]: any }
 )
 	local hasRetained = false
-	const reach: Reach = { proxy = proxy }
 	for i = splitAt, span do
 		const el = oldElems[i]
 		if type(el) ~= "table" or matched[el] then
@@ -873,7 +918,7 @@ const function teardownUnmatched(
 			hasRetained = true
 			fillRetained(target, retained)
 		end
-		teardownDisplaced(proxy, target, el, retained, reach)
+		teardownDisplaced(proxy, target, el, retained)
 	end
 end
 const function releaseKeyScratch(oversized: boolean)
@@ -929,7 +974,9 @@ const function reconcileArrayKeyed(
 				reuse = oldElems[i]
 			end
 			if reuse ~= nil and ((k ~= nil and matched[reuse]) or canReuse(reuse, rawNew, seen)) then
-				matched[reuse], placed, isAdded = true, reuse, false
+				-- A duplicate key places the same row a second time.
+				isAdded = matched[reuse] == true
+				matched[reuse], placed = true, reuse
 				if reuse ~= rawNew then
 					reconcileTable(proxyCache[reuse], reuse, rawNew, rk, seen)
 				end
@@ -977,7 +1024,7 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 		end
 	end
 	for key, newVal in newData do
-		if not isArrayIdx(key, arrayLen) then
+		if not isIntInRange(key, 1, arrayLen) then
 			const rawOld = rawget(target, key)
 			if rawOld ~= newVal then
 				structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
@@ -987,7 +1034,7 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 		end
 	end
 	for key in target do
-		if not isArrayIdx(key, arrayLen) and rawget(newData, key) == nil then
+		if not isIntInRange(key, 1, arrayLen) and rawget(newData, key) == nil then
 			structural = true
 			reconcileLeaf(proxy, meta, target, key, nil, rk, seen)
 		end
@@ -1087,10 +1134,10 @@ const function reconcileSnapshot(proxy: any, target: any, snapshot: any, key: st
 			for parent, rows in displaced do
 				const raw = proxyToRaw[parent]
 				if raw then
-					const retained, reach: Reach = {}, { proxy = parent }
+					const retained = {}
 					fillRetained(raw, retained)
 					for row in rows do
-						teardownDisplaced(parent, raw, row, retained, reach)
+						teardownDisplaced(parent, raw, row, retained)
 					end
 				end
 			end
@@ -1127,7 +1174,7 @@ function Store.reconcile<T>(proxy: T & {}, newData: T, key: string?): T
 		releaseKeyScratch(true)
 	end
 	table.clear(seen)
-	if not ok or (type(resOrErr) == "number" and resOrErr > MAX_SCRATCH_KEYS) then
+	if not ok or resOrErr > MAX_SCRATCH_KEYS then
 		seenPool[seenDepth] = nil
 	end
 	seenDepth -= 1

@@ -210,6 +210,32 @@ test("async · refetch re-runs with the live source value, a node's or a functio
 	fromFn:Destroy()
 end)
 
+test("async · mutate keeps its value while the source is failing", function()
+	const id = Flux.signal(1)
+	local fetches = 0
+	const user = Async(function()
+		if id() == 2 then
+			error("source failed")
+		end
+		return id()
+	end, function(value)
+		fetches += 1
+		return value
+	end)
+	flush()
+	expect(user.data:get() == 1 and fetches == 1, "fetches the first value")
+	id:set(2)
+	user:mutate(99)
+	expect(user.data:get() == 99 and user.state:get() == "ready", "the value is written")
+	env.warnings(flush)
+	expect(user.data:get() == 99, "the failing source doesn't drop it")
+	expect(not pcall(user.refetch, user) or fetches == 1, "a refetch can't use a failing source")
+	id:set(3)
+	flush()
+	expect(user.data:get() == 3 and fetches == 2, "a working source fetches normally again")
+	user:Destroy()
+end)
+
 test("async · refetch, mutate and an in-flight fetch after Destroy are safe no-ops", function()
 	local fetches = 0
 	const source = new(1)

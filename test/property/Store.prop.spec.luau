@@ -12,6 +12,9 @@ const Prop: any = if game ~= nil
 
 const Flux = env.Flux
 const Store = Flux.Store
+const StoreModule: any = if game ~= nil
+	then require(game:GetService("ReplicatedStorage"):WaitForChild("Flux"):WaitForChild("Store")) :: any
+	else require("../../src/Store") :: any
 const sert = env.sert
 const test = sert.test
 const flush = Flux.flush
@@ -275,6 +278,126 @@ test("prop(store): shared diamond references stay alive until all root paths are
 			end
 		end)
 	end, { trials = 40 })
+end)
+
+-- A row must keep its proxy for as long as the store still reaches it, however rows are moved, shared and dropped.
+test("prop(store): reachable rows keep their live proxy through moves, sharing, removal and reconcile", function()
+	const function rawOf(proxy: any): any
+		return StoreModule._internal.rawOf[proxy]
+	end
+	const step = Prop.record({
+		op = Prop.elements({
+			"swap",
+			"share",
+			"stash",
+			"remove",
+			"clear",
+			"insert",
+			"drop",
+			"removeAndDrop",
+			"nest",
+			"reconcile",
+			"read",
+			"read",
+			"read",
+			"flush",
+		}),
+		from = Prop.elements({ "a", "b", "c" }),
+		to = Prop.elements({ "a", "b", "c" }),
+		i = Prop.int(1, 3),
+		j = Prop.int(1, 3),
+	})
+	Prop.forAll("store-placements", Prop.array(step, 60, 120), function(steps: { any })
+		withCleanScope(function()
+			local nextId = 0
+			const function newRow(): any
+				nextId += 1
+				return { id = nextId, value = nextId }
+			end
+			const function newList(): any
+				return { newRow(), newRow() }
+			end
+			const root: any = Flux.store({ a = newList(), b = newList(), c = newList() } :: any)
+			-- Only rows that were read have a proxy to keep, and an unread copy is the hard case, so checking reads nothing.
+			const known: { [any]: any } = {}
+			const function check()
+				const seen: { [any]: boolean } = {}
+				const function visit(raw: any)
+					if seen[raw] then
+						return
+					end
+					seen[raw] = true
+					for _, value in raw do
+						if type(value) == "table" then
+							visit(value)
+						end
+					end
+				end
+				visit(rawOf(root))
+				for raw, proxy in known do
+					if seen[raw] then
+						assertEq(rawOf(proxy), raw, "a reachable row keeps its live proxy")
+					else
+						known[raw] = nil
+					end
+				end
+			end
+			for _, at in steps do
+				const from, to = root[at.from], root[at.to]
+				if at.op == "flush" then
+					flush()
+					check()
+				elseif at.op == "read" then
+					const row = if from ~= nil then from[at.i] else nil
+					if row ~= nil then
+						known[rawOf(row)] = row
+					end
+				elseif at.op == "drop" then
+					root[at.from] = nil
+				elseif at.op == "insert" then
+					if to == nil then
+						root[at.to] = newList()
+					else
+						Store.insert(to, newRow())
+					end
+				elseif from ~= nil and to ~= nil then
+					-- Reading a row makes its proxy, so rows are moved raw and only "read" makes one.
+					const row, other = rawOf(from)[at.i], rawOf(to)[at.j]
+					if at.op == "stash" and row ~= nil then
+						root[`{at.to}Box`] = { list = { row } }
+					elseif at.op == "removeAndDrop" and row ~= nil then
+						Store.remove(from, at.i)
+						root[at.from] = nil
+					elseif at.op == "swap" and row ~= nil and other ~= nil then
+						from[at.i], to[at.j] = other, row
+					elseif at.op == "share" and row ~= nil then
+						Store.insert(to, row)
+					elseif at.op == "remove" and row ~= nil then
+						Store.remove(from, at.i)
+					elseif at.op == "clear" then
+						while #from > 0 do
+							Store.remove(from)
+						end
+					elseif at.op == "nest" and row ~= nil and other ~= nil and other ~= row and other.child == nil then
+						from[at.i].child = { row = newRow(), shared = other }
+					elseif at.op == "reconcile" then
+						const snapshot: { any } = {}
+						for index, old in rawOf(from) do
+							snapshot[#from - index + 1] = { id = old.id, value = old.value + at.j }
+						end
+						if #snapshot > 0 then
+							table.insert(snapshot, table.clone(snapshot[1]))
+						end
+						env.warnings(function()
+							Store.reconcile(from, snapshot, "id")
+						end)
+					end
+				end
+			end
+			flush()
+			check()
+		end)
+	end, { trials = 300 })
 end)
 
 -- B045: Cyclic references and orphaned proxy cycles never loop or leak
