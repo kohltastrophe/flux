@@ -496,7 +496,7 @@ const Flux = table.freeze(setmetatable({
 	Re-evaluates only when read after a dependency changes, and runs `equals` (default SameValueZero, so
 	`NaN == NaN` does not re-propagate; pass `false` to always propagate) untracked to keep the previous cached value
 	and stop propagation when unchanged. Live self-cycles throw a cycle error; dormant or unobserved self-reads keep
-	their cached value until observed.
+	their cached value until observed. `fn` can't yield.
 
 	```luau
 	const total = Flux.computed(function()
@@ -509,7 +509,8 @@ const Flux = table.freeze(setmetatable({
 	computed = Graph.computed,
 	--[[
 	Schedules `fn` to run on the next flush and re-run whenever any node it reads changes. Owned by the enclosing
-	scope or stopped manually with `node:Destroy()`.
+	scope or stopped manually with `node:Destroy()`. `fn` can't yield: use `Flux.listen` or `Flux.async` for code that
+	waits.
 
 	```luau
 	Flux.effect(function()
@@ -521,9 +522,9 @@ const Flux = table.freeze(setmetatable({
 	]]
 	effect = Graph.effect,
 	--[[
-	Creates a lightweight signal without a node wrapper and returns `(getter, setter)`. Uses SameValueZero equality
-	(`NaN == NaN` does not re-propagate) unless `equals` is given. Faster and smaller than `Flux.signal`, with no
-	methods (`Destroy`, `onObserved`, and so on).
+	Creates a signal as a plain `(getter, setter)` pair, with no node methods (`Destroy`, `onObserved`, and so on). Uses
+	SameValueZero equality (`NaN == NaN` does not re-propagate) unless `equals` is given. Meant for large graphs that
+	don't touch UI. For UI, use `Flux.signal`, which binds to a property faster.
 
 	```luau
 	const count, setCount = Flux.createSignal(0)
@@ -537,8 +538,9 @@ const Flux = table.freeze(setmetatable({
 	]]
 	createSignal = Graph.createSignal,
 	--[[
-	Creates a lightweight computed without a node wrapper and returns its tracked getter function. Owned by the
-	active scope or reaction like `Flux.computed`, with the same SameValueZero default equality and cycle rules.
+	Creates a computed and returns only its tracked getter function. Owned by the active scope or reaction like
+	`Flux.computed`, with the same SameValueZero default equality and cycle rules. Meant for large graphs that don't
+	touch UI.
 
 	```luau
 	const count, setCount = Flux.createSignal(1)
@@ -551,8 +553,8 @@ const Flux = table.freeze(setmetatable({
 	]]
 	createMemo = Graph.createMemo,
 	--[[
-	Creates a lightweight effect without returning a node wrapper. Owned by the active scope or reaction like
-	`Flux.effect`; warns at root if called outside an owning scope because it cannot be disposed.
+	Creates an effect without returning a node. Owned by the active scope or reaction like `Flux.effect`, and warns when
+	created outside one because it can never be stopped.
 
 	```luau
 	const scope = Flux.scope(function()
@@ -572,7 +574,7 @@ const Flux = table.freeze(setmetatable({
 	--[[
 	Runs `fn` in a new owner [scope](https://flux.kohl.gg/guide/concepts/scopes) and returns `(scope, ...)` with all
 	values returned by `fn`. Calling `scope:Destroy()` tears down every computed, effect, instance, and `cleanup`
-	created inside `fn`.
+	created inside `fn`. `fn` can't yield.
 
 	```luau
 	const scope, frame = Flux.scope(function()
@@ -621,7 +623,7 @@ const Flux = table.freeze(setmetatable({
 	--[[
 	Runs `fn` with `owner` (from `Flux.getOwner`, a node, or `nil` for unowned roots) as the active owner and
 	restores its captured [context](https://flux.kohl.gg/guide/concepts/context#deferred-code). If `owner` is
-	already destroyed, anything created inside `fn` disposes as soon as `fn` finishes.
+	already destroyed, anything created inside `fn` disposes as soon as `fn` finishes. `fn` can't yield.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#capturing-the-active-scope)
 	]]
@@ -682,8 +684,7 @@ const Flux = table.freeze(setmetatable({
 	Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or
 	[effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)`
 	untracked. Pass `defer = true` to skip the initial run and fire only when `deps` change. Pass a single reactive
-	node/getter or a numeric array `{ a, b }`; array dependency tables accept finite positive integer keys up to
-	`0x1000000` (other tables are read as a single reactive source).
+	node/getter or a numeric array `{ a, b }`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 	]]
@@ -709,6 +710,11 @@ const Flux = table.freeze(setmetatable({
 	--[[
 	Creates a keyed selector that tracks which key matches `source` in O(1) time (or O(observed keys) with a custom
 	`equals` comparator or value-compared keys such as `Vector3`, `Color3`, or tables with `__eq`).
+
+	```luau
+	const isSelected = Flux.selector(selectedId)
+	Flux.new "Frame" { Visible = function() return isSelected(item.id) end }
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#creating-a-selector)
 	]]
@@ -740,9 +746,8 @@ const Flux = table.freeze(setmetatable({
 	splitOwn = Edit.splitOwn,
 	--[[
 	Extracts integer-keyed children into a sorted dense array and returns `(children, rest)` without mutating `props`,
-	keeping non-`GuiObject` instances such as layouts and padding in `rest`. Guards against cyclic child tables to
-	prevent stack overflow. When `orderFrom` is provided, sets `LayoutOrder = orderFrom + index` on extracted
-	`GuiObject`s whose `LayoutOrder` is still `0`.
+	keeping non-`GuiObject` instances such as layouts and padding in `rest`. When `orderFrom` is provided, sets
+	`LayoutOrder = orderFrom + index` on extracted `GuiObject`s whose `LayoutOrder` is still `0`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#accepting-children)
 	]]
@@ -771,9 +776,16 @@ const Flux = table.freeze(setmetatable({
 	--[[
 	Creates a [computed](https://flux.kohl.gg/guide/concepts/computeds) error boundary that evaluates `tryFn` and
 	returns `fallback` (a static value or an untracked `(err, reset) -> T` function) if `tryFn` or any descendant
-	effect created inside it throws. Partial child scopes and cleanups from `tryFn` dispose before `fallback` runs.
+	effect created inside it throws. `err` is the error as thrown, and its stack trace goes to the output. Partial child
+	scopes and cleanups from `tryFn` dispose before `fallback` runs.
 	Recovers automatically on tracked dependency changes or when `reset()` is called asynchronously or from an event
 	handler (calling `reset()` synchronously inside `fallback` warns and is ignored).
+
+	```luau
+	const view = Flux.safe(Inventory, function(err, reset)
+		return Flux.new "TextButton" { Text = `Try again: {err}`, Activated = reset }
+	end)
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/tips/errors#structured-error-handling-flux-safe)
 	]]
@@ -911,7 +923,7 @@ const Flux = table.freeze(setmetatable({
 	place when entries move or rebuild. Entries whose key is `nil` or `NaN` fall back to item identity (`NaN` warns), and
 	keys must be unique. Skips `nil` items (use `Flux.forIndex` for sparse lists). Destroys each removed entry's child
 	scope and any directly returned `Instance` (including raw `Instance.new` values). If `mapFn` throws mid-rebuild,
-	already-created rows stay cached until the next successful update or non-table reset. When `fallback` is provided,
+	already-created rows stay cached until the next successful update. When `fallback` is provided,
 	mounts `fallback()` in a child [scope](https://flux.kohl.gg/guide/concepts/scopes) while `list` is empty.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/mapping#flux-forkey-keyed-by-function)
@@ -934,7 +946,11 @@ const Flux = table.freeze(setmetatable({
 	--[[
 	Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into
 	`target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function. Never
-	destroys `target`.
+	destroys `target`. `fn` can't yield.
+
+	```luau
+	const unmount = Flux.mount(App, player:WaitForChild("PlayerGui"))
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#mounting-a-root-flux-mount)
 	]]

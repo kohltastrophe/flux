@@ -84,6 +84,13 @@ const _okForKey = Flux.forKey(
 )
 const _okOn = Flux.on(_sig, function(v: number) return v end)
 const makeButton = Flux.new("TextButton")
+const Row = Flux.template(function(props: { order: Flux.Reactive<number>, onPick: () -> () })
+	return Flux.new "TextButton" { LayoutOrder = props.order, Activated = props.onPick }
+end)
+const _okRow: TextButton = Row({ order = _sig, onPick = function() end })
+const _okListen = Flux.listen(_sig, function(value: number, previous: number)
+	const _change: number = value - previous
+end)
 const _first: TextButton = makeButton({ Text = "First" })
 const _second: TextButton = makeButton({ Text = "Second" })
 
@@ -99,6 +106,16 @@ const _acReused = makeButton({
 const _acEdit = Flux.edit(box)({
 	
 })
+const _acRow = Row({
+	
+})
+const _acList = Flux.list({
+	
+})
+const _acTween = Flux.tween(_sig, { EasingStyle = "" })
+const _acAlign = Flux.list({ align = "" })
+const _acState = _sig:
+const _acSpring = Flux.spring(_sig):
 const _acClock = Flux.Clock.connect("", function() end)
 const _acColor = Flux.Color.
 const _acResult = _okNew.
@@ -524,14 +541,28 @@ def main() -> int:
 			if leaked:
 				failures.append(f"{label} leaked non-writable props, methods, or legacy keys: {sorted(leaked)}")
 
-		# 4a. Returned instance from Flux.new still exposes all readable and writable properties
+		# 4a. Component props, helper configs, string options, and node methods
+		for label, marker, next_line, expected in [
+			("Template row props", "_acRow = Row({", True, {"order", "onPick"}),
+			("Flux.list config", "_acList = Flux.list({", True, {"gap", "direction", "align", "justify", "wraps"}),
+			("TweenConfig.EasingStyle", 'EasingStyle = "', False, {"Linear", "Quad", "Cubic", "Elastic"}),
+			("Flux.list align", 'align = "', False, {"start", "center", "end", "stretch"}),
+			("Signal methods", "_acState = _sig:", False, {"get", "set", "update", "peek", "onObserved", "Destroy"}),
+			("Spring methods", "_acSpring = Flux.spring(_sig):", False, {"impulse", "setVelocity", "snap", "Destroy"}),
+		]:
+			ln, col = pos_after(marker)
+			labels = {it["label"] for it in complete(client, uri, *((ln + 1, 1) if next_line else (ln, col)))}
+			if not expected <= labels:
+				failures.append(f"{label} missing completions: {sorted(expected - labels)}")
+
+		# 4b. Returned instance from Flux.new still exposes all readable and writable properties
 		ln, col = pos_after("_okNew.")
 		result_labels = {it["label"] for it in complete(client, uri, ln, col)}
 		print(f"Flux.new result (TextButton): {len(result_labels)} member completions")
 		if not {"AbsolutePosition", "AbsoluteSize", "ClassName", "TextBounds", "Size", "Text"} <= result_labels:
 			failures.append("Flux.new result missing readable/writable TextButton members")
 
-		# 4b. Flux.Clock.connect("") and Flux.Color. completions
+		# 4c. Flux.Clock.connect("") and Flux.Color. completions
 		ln, col = pos_after('Flux.Clock.connect("')
 		clock_labels = {it["label"] for it in complete(client, uri, ln, col)}
 		print(f"Flux.Clock.connect: {sorted(clock_labels)}")
@@ -561,6 +592,7 @@ def main() -> int:
 			("Flux.splitOwn", "_okSplitOwn, _okSplitRest = Flux.", ("pickWhere",)),
 			("Flux.forKey", "_okForKey = Flux.", ()),
 			("Flux.on", "_okOn = Flux.", ()),
+			("Flux.listen", "_okListen = Flux.", ()),
 		]:
 			ln, col = pos_after(needle)
 			hover_txt = hover(client, uri, ln, col)

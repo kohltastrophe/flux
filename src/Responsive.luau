@@ -73,7 +73,18 @@ Global responsive defaults shared by `Flux.Responsive` derived nodes (`reference
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
 ]]
-export type Config = { reference: Vector2, mode: ScaleMode, min: number?, max: number?, breakpoints: Breakpoints }
+export type Config = {
+	-- Viewport size where the scale is 1. Defaults to 1920x1080.
+	reference: Vector2,
+	-- Axis the scale follows. Defaults to "min".
+	mode: ScaleMode,
+	-- Lowest scale. No limit by default.
+	min: number?,
+	-- Highest scale. No limit by default.
+	max: number?,
+	-- Width where the next bracket starts. Defaults to 600 (tablet) and 1024 (desktop).
+	breakpoints: Breakpoints,
+}
 
 --[[
 Per-call override configuration accepted by `Flux.Responsive.scaleOf` and `Flux.Responsive.breakpointOf`.
@@ -81,11 +92,17 @@ Per-call override configuration accepted by `Flux.Responsive.scaleOf` and `Flux.
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
 ]]
 export type PartialConfig = {
+	-- Viewport size where the scale is 1.
 	read reference: Vector2?,
+	-- Axis the scale follows.
 	read mode: ScaleMode?,
+	-- Lowest scale.
 	read min: number?,
+	-- Highest scale.
 	read max: number?,
+	-- Width where the next bracket starts.
 	read breakpoints: { read phone: number?, read tablet: number? }?,
+	-- Size to measure in place of the screen.
 	read viewport: Graph.Reactive<Vector2>?,
 }
 

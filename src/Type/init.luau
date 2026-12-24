@@ -171,7 +171,7 @@ Two-way binding descriptor returned by `Flux.model(signal)` for writable propert
 export type Model<T> = setmetatable<{ read __fluxModel: T, read __fluxProp: T, read __fluxWrite: (T) -> () }, {}>
 
 --- @ignore
-type PropSource<T> = setmetatable<{ read __fluxProp: T, read __fluxWrite: ((T) -> ())? }, {}>
+export type PropSource<T> = setmetatable<{ read __fluxProp: T, read __fluxWrite: ((T) -> ())? }, {}>
 
 --[[
 Value accepted by a writable instance property in `Flux.new` / `Flux.edit` tables: either a `Reactive<T>` value or a
@@ -573,9 +573,8 @@ type function isRestricted(map: type?, key: type, className: string): boolean
 	return false
 end
 
---- @within Flux
---- @private
-export type function Properties(instance: type?)
+--- @ignore
+type function buildProperties(instance: type?, noArgHandler: type?)
 	const connectKey = types.singleton("Connect")
 	const propKey = types.singleton("__fluxProp")
 	const emptyMt = types.newtable()
@@ -653,6 +652,9 @@ export type function Properties(instance: type?)
 		propValCache[wt] = out
 		return out
 	end
+	const function eventOf(sigFn: type): type
+		return types.optional(if noArgHandler then types.unionof(sigFn, noArgHandler) else sigFn)
+	end
 	if instance ~= nil and instance:is("extern") then
 		const seen: { [string]: boolean } = {}
 		local class: type? = instance
@@ -679,7 +681,7 @@ export type function Properties(instance: type?)
 				const isSig, sigFn = probeSignal(v.read)
 				if isSig then
 					if sigFn ~= nil then
-						result:setreadproperty(i, types.optional(sigFn))
+						result:setreadproperty(i, eventOf(sigFn))
 					end
 					continue
 				end
@@ -760,7 +762,7 @@ export type function Properties(instance: type?)
 				return
 			end
 			if info.signal then
-				result:setreadproperty(info.key, types.optional(info.signal))
+				result:setreadproperty(info.key, eventOf(info.signal))
 				return
 			end
 			if info.write then
@@ -824,6 +826,20 @@ export type function Properties(instance: type?)
 		end
 	end
 	return result
+end
+--- @within Flux
+--- @private
+export type function Properties(instance: type?)
+	return buildProperties(instance, nil)
+end
+--[[
+`Properties` for a constructor call, which also takes event handlers typed `() -> ()`. `Flux.Props` keeps the exact
+handler type, because a component that calls `props.Activated(input, count)` can't call a union of two function types.
+]]
+--- @within Flux
+--- @private
+export type function ConstructorProperties(instance: type?)
+	return buildProperties(instance, types.newfunction({}, {}))
 end
 
 --- @ignore

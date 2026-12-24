@@ -1184,7 +1184,7 @@ Maps `list` by `keyOf(item)`, running `mapFn(index, item)` once per unique key a
 place when entries move or rebuild. Entries whose key is `nil` or `NaN` fall back to item identity (`NaN` warns), and
 keys must be unique. Skips `nil` items (use `Flux.forIndex` for sparse lists). Destroys each removed entry's child
 scope and any directly returned `Instance` (including raw `Instance.new` values). If `mapFn` throws mid-rebuild,
-already-created rows stay cached until the next successful update or non-table reset. When `fallback` is provided,
+already-created rows stay cached until the next successful update. When `fallback` is provided,
 mounts `fallback()` in a child [scope](https://flux.kohl.gg/guide/concepts/scopes) while `list` is empty.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/mapping#flux-forkey-keyed-by-function)
@@ -1328,6 +1328,11 @@ FastSelectorMT.__index = FastSelectorMT
 --[[
 Creates a keyed selector that tracks which key matches `source` in O(1) time (or O(observed keys) with a custom
 `equals` comparator or value-compared keys such as `Vector3`, `Color3`, or tables with `__eq`).
+
+```luau
+const isSelected = Flux.selector(selectedId)
+Flux.new "Frame" { Visible = function() return isSelected(item.id) end }
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#creating-a-selector)
 ]]

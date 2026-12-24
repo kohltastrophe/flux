@@ -59,7 +59,9 @@ export type Insets = {
 	read bottom: Length?,
 	read left: Length?,
 	read right: Length?,
+	-- Left and right, unless `left` or `right` is set.
 	read x: Length?,
+	-- Top and bottom, unless `top` or `bottom` is set.
 	read y: Length?,
 }
 
@@ -104,9 +106,13 @@ Configuration table for `Flux.flex` (`UIFlexItem`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#flex)
 ]]
 export type FlexConfig = {
+	-- Defaults to "custom" when `grow` or `shrink` is set, otherwise "fill".
 	read mode: Reactive<FlexMode | Enum.UIFlexMode>?,
+	-- Share of the free space to take. Defaults to 0.
 	read grow: Reactive<number>?,
+	-- Share of the overflow to give up. Defaults to 0.
 	read shrink: Reactive<number>?,
+	-- Overrides the list's `lineAlign` for this item. Defaults to "automatic".
 	read lineAlign: Reactive<LineAlign | Enum.ItemLineAlignment>?,
 }
 
@@ -120,7 +126,9 @@ export type PaddingSides = {
 	read bottom: ReactiveLength?,
 	read left: ReactiveLength?,
 	read right: ReactiveLength?,
+	-- Left and right, unless `left` or `right` is set.
 	read x: ReactiveLength?,
+	-- Top and bottom, unless `top` or `bottom` is set.
 	read y: ReactiveLength?,
 }
 
@@ -130,13 +138,21 @@ Configuration table for `Flux.list` (`UIListLayout`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#list)
 ]]
 export type ListConfig = {
+	-- Space between children. Defaults to 0.
 	read gap: ReactiveLength?,
+	-- Defaults to "y".
 	read direction: Reactive<Direction | Enum.FillDirection>?,
+	-- Alignment across `direction`.
 	read align: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
+	-- Alignment or spacing along `direction`.
 	read justify: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
+	-- Sets the horizontal axis whatever the `direction`, over `align` and `justify`.
 	read horizontalAlign: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.UIFlexAlignment>?,
+	-- Sets the vertical axis whatever the `direction`, over `align` and `justify`.
 	read verticalAlign: Reactive<FlexAlign | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
+	-- Alignment of children within a line. Defaults to "automatic".
 	read lineAlign: Reactive<LineAlign | Enum.ItemLineAlignment>?,
+	-- Starts a new line when children don't fit.
 	read wraps: Reactive<boolean>?,
 }
 
@@ -146,11 +162,17 @@ Configuration table for `Flux.grid` (`UIGridLayout`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#grid)
 ]]
 export type GridConfig = {
+	-- A number is a square cell in pixels. Defaults to 100.
 	read cell: Reactive<number | Vector2 | UDim2>?,
+	-- Space between cells. Defaults to 5 pixels.
 	read gap: Reactive<number | Vector2 | UDim2>?,
+	-- Direction cells fill first. Defaults to "x".
 	read fill: Reactive<Direction | Enum.FillDirection>?,
+	-- Alignment across `fill`.
 	read align: Reactive<Align | Enum.HorizontalAlignment | Enum.VerticalAlignment>?,
+	-- Alignment along `fill`.
 	read justify: Reactive<Align | Enum.HorizontalAlignment | Enum.VerticalAlignment>?,
+	-- Cells per line before a new one starts. Defaults to 0 (no limit).
 	read maxCells: Reactive<number>?,
 }
 
@@ -163,10 +185,15 @@ export type StrokeConfig = {
 	read thickness: Reactive<number>?,
 	read color: Reactive<Color3>?,
 	read transparency: Reactive<number>?,
+	-- "contextual" (the default) outlines the text of a text object. "border" always outlines the box.
 	read mode: Reactive<"contextual" | "border" | Enum.ApplyStrokeMode>?,
+	-- Corner shape. Defaults to "round".
 	read joins: Reactive<"round" | "bevel" | "miter" | Enum.LineJoinMode>?,
+	-- Side of the edge the stroke sits on. Defaults to "outer".
 	read position: Reactive<"inner" | "center" | "outer" | Enum.BorderStrokePosition>?,
+	-- Distance from the edge. Defaults to 0.
 	read offset: ReactiveLength?,
+	-- Whether `thickness` is in pixels ("fixed", the default) or relative to the parent ("scaled").
 	read sizing: Reactive<"fixed" | "scaled" | Enum.StrokeSizingMode>?,
 	read enabled: Reactive<boolean>?,
 	read zIndex: Reactive<number>?,
@@ -178,6 +205,7 @@ Corner radius configuration table for `Flux.corner` (`UICorner`), accepting unif
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#corner)
 ]]
 export type CornerSides = {
+	-- Any corner the other keys leave out. A single corner wins over `top` and `bottom`, which win over `left` and `right`.
 	read radius: ReactiveLength?,
 	read topLeft: ReactiveLength?,
 	read topRight: ReactiveLength?,
@@ -195,13 +223,18 @@ Configuration table for `Flux.gradient` (`UIGradient`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#gradient)
 ]]
 export type GradientConfig = {
+	-- One color, stops spread evenly from 0 to 1, or keypoints.
 	read color: Reactive<Color3 | ColorSequence | { Color3 } | { ColorSequenceKeypoint }>?,
+	-- One value, stops spread evenly from 0 to 1, or keypoints.
 	read transparency: Reactive<number | NumberSequence | { number } | { NumberSequenceKeypoint }>?,
+	-- Degrees clockwise.
 	read rotation: Reactive<number>?,
 	read offset: Reactive<Vector2>?,
 	read enabled: Reactive<boolean>?,
+	-- Defaults to "linear".
 	read type: Reactive<"linear" | "radial" | "conical" | "elliptical" | Enum.GradientType>?,
 	read scale: Reactive<number>?,
+	-- What to draw past the ends. Defaults to "clamp".
 	read tileMode: Reactive<"clamp" | "repeat" | "mirror" | Enum.GradientTileMode>?,
 }
 
@@ -213,9 +246,13 @@ Configuration table for `Flux.sizeConstraint` (`UISizeConstraint`).
 export type SizeConstraintConfig = {
 	read min: Reactive<Vector2>?,
 	read max: Reactive<Vector2>?,
+	-- Wins over `min.X`.
 	read minWidth: Reactive<number>?,
+	-- Wins over `min.Y`.
 	read minHeight: Reactive<number>?,
+	-- Wins over `max.X`.
 	read maxWidth: Reactive<number>?,
+	-- Wins over `max.Y`.
 	read maxHeight: Reactive<number>?,
 }
 
@@ -236,10 +273,15 @@ export type ShadowConfig = {
 	read blurRadius: ReactiveLength?,
 	read color: Reactive<Color3>?,
 	read transparency: Reactive<number>?,
+	-- A number or `Vector2` is in pixels.
 	read offset: Reactive<number | Vector2 | UDim2>?,
+	-- Grows the shadow on each side. A number or `Vector2` is in pixels.
 	read spread: Reactive<number | Vector2 | UDim2>?,
+	-- Shadow of the box ("shape", the default) or its text ("text").
 	read mode: Reactive<"shape" | "text" | Enum.ApplyShadowMode>?,
+	-- Draws the shadow inside the box.
 	read inset: Reactive<boolean>?,
+	-- Draws the shadow under a see-through parent. Defaults to false.
 	read showBehindParent: Reactive<boolean>?,
 	read zIndex: Reactive<number>?,
 	read enabled: Reactive<boolean>?,

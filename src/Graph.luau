@@ -4549,7 +4549,17 @@ type StateSelf<T = unknown> = { read __fluxState: true, read __fluxProp: T }
 --- @ignore
 type ScopeSelf = { read __fluxScope: true }
 type Hooks = {
+	--[[
+	Runs `fn()` whenever this node transitions from zero to one or more live observers.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#observer-lifecycle-hooks)
+	]]
 	read onObserved: (self: NodeSelf, fn: () -> ()) -> (),
+	--[[
+	Runs `fn()` whenever this node transitions from observed back to zero live observers.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#observer-lifecycle-hooks)
+	]]
 	read onUnobserved: (self: NodeSelf, fn: () -> ()) -> (),
 }
 type OpReader<T> = { read get: (self: never) -> T }
@@ -5500,7 +5510,7 @@ return table.freeze({
 	Re-evaluates only when read after a dependency changes, and runs `equals` (default SameValueZero, so
 	`NaN == NaN` does not re-propagate; pass `false` to always propagate) untracked to keep the previous cached value
 	and stop propagation when unchanged. Live self-cycles throw a cycle error; dormant or unobserved self-reads keep
-	their cached value until observed.
+	their cached value until observed. `fn` can't yield.
 
 	```luau
 	const total = Flux.computed(function()
@@ -5513,7 +5523,8 @@ return table.freeze({
 	computed = computedImpl :: <T>(fn: (prev: NoInfer<T>?) -> T, equals: (false | (a: T, b: T) -> boolean)?) -> Node<T>,
 	--[[
 	Schedules `fn` to run on the next flush and re-run whenever any node it reads changes. Owned by the enclosing
-	scope or stopped manually with `node:Destroy()`.
+	scope or stopped manually with `node:Destroy()`. `fn` can't yield: use `Flux.listen` or `Flux.async` for code that
+	waits.
 
 	```luau
 	Flux.effect(function()
@@ -5525,9 +5536,9 @@ return table.freeze({
 	]]
 	effect = effectImpl :: (fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)) -> Node<nil>,
 	--[[
-	Creates a lightweight signal without a node wrapper and returns `(getter, setter)`. Uses SameValueZero equality
-	(`NaN == NaN` does not re-propagate) unless `equals` is given. Faster and smaller than `Flux.signal`, with no
-	methods (`Destroy`, `onObserved`, and so on).
+	Creates a signal as a plain `(getter, setter)` pair, with no node methods (`Destroy`, `onObserved`, and so on). Uses
+	SameValueZero equality (`NaN == NaN` does not re-propagate) unless `equals` is given. Meant for large graphs that
+	don't touch UI. For UI, use `Flux.signal`, which binds to a property faster.
 
 	```luau
 	const count, setCount = Flux.createSignal(0)
@@ -5541,8 +5552,9 @@ return table.freeze({
 	]]
 	createSignal = createSignal,
 	--[[
-	Creates a lightweight computed without a node wrapper and returns its tracked getter function. Owned by the
-	active scope or reaction like `Flux.computed`, with the same SameValueZero default equality and cycle rules.
+	Creates a computed and returns only its tracked getter function. Owned by the active scope or reaction like
+	`Flux.computed`, with the same SameValueZero default equality and cycle rules. Meant for large graphs that don't
+	touch UI.
 
 	```luau
 	const count, setCount = Flux.createSignal(1)
@@ -5555,8 +5567,8 @@ return table.freeze({
 	]]
 	createMemo = createMemo,
 	--[[
-	Creates a lightweight effect without returning a node wrapper. Owned by the active scope or reaction like
-	`Flux.effect`; warns at root if called outside an owning scope because it cannot be disposed.
+	Creates an effect without returning a node. Owned by the active scope or reaction like `Flux.effect`, and warns when
+	created outside one because it can never be stopped.
 
 	```luau
 	const scope = Flux.scope(function()
@@ -5599,7 +5611,7 @@ return table.freeze({
 	--[[
 	Runs `fn` in a new owner [scope](https://flux.kohl.gg/guide/concepts/scopes) and returns `(scope, ...)` with all
 	values returned by `fn`. Calling `scope:Destroy()` tears down every computed, effect, instance, and `cleanup`
-	created inside `fn`.
+	created inside `fn`. `fn` can't yield.
 
 	```luau
 	const scope, frame = Flux.scope(function()
@@ -5614,7 +5626,7 @@ return table.freeze({
 	--[[
 	Captures the active scope in a runner that returns all results from `fn`. Throws if called outside a reactive owner.
 	After disposal it skips `fn` and returns `nil`. Strict Luau infers optional types for the first four results and
-	`unknown` for additional results.
+	`unknown` for additional results. `fn` can't yield.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#capturing-the-active-scope)
 	]]
@@ -5675,7 +5687,7 @@ return table.freeze({
 	--[[
 	Runs `fn` with `owner` (from `Flux.getOwner`, a node, or `nil` for unowned roots) as the active owner and
 	restores its captured [context](https://flux.kohl.gg/guide/concepts/context#deferred-code). If `owner` is
-	already destroyed, anything created inside `fn` disposes as soon as `fn` finishes.
+	already destroyed, anything created inside `fn` disposes as soon as `fn` finishes. `fn` can't yield.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/scopes#capturing-the-active-scope)
 	]]
@@ -5734,9 +5746,16 @@ return table.freeze({
 	--[[
 	Creates a [computed](https://flux.kohl.gg/guide/concepts/computeds) error boundary that evaluates `tryFn` and
 	returns `fallback` (a static value or an untracked `(err, reset) -> T` function) if `tryFn` or any descendant
-	effect created inside it throws. Partial child scopes and cleanups from `tryFn` dispose before `fallback` runs.
+	effect created inside it throws. `err` is the error as thrown, and its stack trace goes to the output. Partial child
+	scopes and cleanups from `tryFn` dispose before `fallback` runs.
 	Recovers automatically on tracked dependency changes or when `reset()` is called asynchronously or from an event
 	handler (calling `reset()` synchronously inside `fallback` warns and is ignored).
+
+	```luau
+	const view = Flux.safe(Inventory, function(err, reset)
+		return Flux.new "TextButton" { Text = `Try again: {err}`, Activated = reset }
+	end)
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/tips/errors#structured-error-handling-flux-safe)
 	]]

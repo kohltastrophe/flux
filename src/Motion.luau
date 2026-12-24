@@ -192,6 +192,19 @@ export type Tween<T> = setmetatable<
 	Graph.Operators<T>
 >
 
+--- @ignore
+type EasingStyleName =
+	"Linear"
+	| "Sine"
+	| "Quad"
+	| "Cubic"
+	| "Quart"
+	| "Quint"
+	| "Exponential"
+	| "Circular"
+	| "Back"
+	| "Bounce"
+	| "Elastic"
 --[[
 Table configuration accepted by `Flux.tween` in place of a Roblox `TweenInfo` (also works outside Roblox).
 Non-finite (`math.huge` or `NaN`) and negative `DelayTime` values are sanitized to `0`.
@@ -199,12 +212,19 @@ Non-finite (`math.huge` or `NaN`) and negative `DelayTime` values are sanitized 
 [Open Documentation](https://flux.kohl.gg/guide/motion/tween#reactive-tweeninfo)
 ]]
 export type TweenConfig = {
+	-- Seconds per run. Defaults to 0.3.
 	read Time: number?,
-	read EasingStyle: (Enum.EasingStyle | string)?,
-	read EasingDirection: (Enum.EasingDirection | string)?,
+	-- Defaults to "Cubic".
+	read EasingStyle: (EasingStyleName | Enum.EasingStyle)?,
+	-- Defaults to "InOut".
+	read EasingDirection: ("In" | "Out" | "InOut" | Enum.EasingDirection)?,
+	-- Extra runs after the first. -1 repeats forever.
 	read RepeatCount: number?,
+	-- Plays each run back to the start value.
 	read Reverses: boolean?,
+	-- Seconds to wait before starting.
 	read DelayTime: number?,
+	-- Overrides `Flux.Flags.reducedMotion` for this tween.
 	read reducedMotion: boolean?,
 }
 --- @ignore
@@ -1379,9 +1399,7 @@ const MotionModule = {
 		--[[
 		Advances every active [spring](https://flux.kohl.gg/guide/motion/spring) and
 		[tween](https://flux.kohl.gg/guide/motion/tween) by `dt` seconds (or the elapsed time since the previous step).
-		Springs step with a numerically stable analytical matrix across extreme damping ratios and time steps, and each
-		tween tracks its own relative elapsed time instead of a shared global clock epoch. Wired to `RunService`
-		automatically in Roblox, so call this directly only in tests (`Flux.Motion.step(1 / 60)`).
+		Runs every frame in Roblox, so call this yourself only in tests (`Flux.Motion.step(1 / 60)`).
 
 		[Open Documentation](https://flux.kohl.gg/guide/tips/testing#virtual-time-with-flux-clock)
 		]]
@@ -1392,10 +1410,9 @@ const MotionModule = {
 }
 
 --[[
-Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that animates toward `target` using a numerically stable
-analytical harmonic oscillator across extreme damping ratios and time steps (`frequency` in Hz and `damping` ratio both
-default to `1` and may be reactive). Retargets preserve current velocity, and non-finite goal components are guarded
-against producing `NaN`. Optional `initialVelocity` seeds the starting velocity when reduced motion is off. Pass
+Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that springs toward `target` and keeps its velocity when
+`target` changes. `frequency` is in Hz and `damping` is a ratio (below `1` overshoots). Both default to `1` and may be
+reactive. Stays stable at any frame rate. `initialVelocity` applies when reduced motion is off. Pass
 `reducedMotion = false` to opt out of `Flags.reducedMotion` and `Responsive.reducedMotion`, or `true` to snap retargets
 immediately.
 
@@ -1424,11 +1441,14 @@ end
 --[[
 Creates a [node](https://flux.kohl.gg/guide/concepts/signals) that eases toward `target` over a
 [`TweenInfo`](https://create.roblox.com/docs/reference/engine/datatypes/TweenInfo) or `TweenConfig` curve (defaulting
-to `0.3`s `Cubic` `InOut`). Each tween tracks its own relative elapsed time instead of a shared global clock epoch.
-`DelayTime` (with non-finite or negative values sanitized to `0`) applies when starting from rest or between repeats;
+to `0.3`s `Cubic` `InOut`). `DelayTime` (with non-finite or negative values sanitized to `0`) applies when starting from rest or between repeats;
 retargeting an active tween restarts immediately without waiting for `DelayTime`. Set `reducedMotion = false` in
 `TweenConfig` to opt out of `Flags.reducedMotion` and `Responsive.reducedMotion`, or `true` to snap retargets
 immediately.
+
+```luau
+const fade = Flux.tween(function() return if open() then 0 else 1 end, { Time = 0.2, EasingStyle = "Quad" })
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/tween#basic-usage)
 ]]

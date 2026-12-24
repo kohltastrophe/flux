@@ -337,6 +337,38 @@ const _prefabTpl: Flux.Template<Frame> = Flux.template(_tplClone)
 const _prefabClone: Frame = _prefabTpl:clone()
 _prefabTpl:Destroy()
 _rowTpl:Destroy()
+
+-- 8. Event handlers typed `() -> ()`, as component props usually declare them
+type _HandlerProps = Flux.Props<"TextButton", { onSelect: () -> () }>
+const function _HandlerButton(props: _HandlerProps): TextButton
+	const activated = props.Activated
+	return Flux.new "TextButton" {
+		MouseEnter = props.onSelect,
+		-- `Flux.Props` keeps the exact handler type, so a wrapper can still call it.
+		Activated = function(input, count)
+			if activated then
+				activated(input, count + 1)
+			end
+		end,
+	}
+end
+const _handlerEdit: TextButton = Flux.edit(Flux.new "TextButton" {}) { Activated = (function() end) :: () -> () }
+const _handlerFind = Flux.Find.ChildClass "TextButton" { Activated = (function() end) :: () -> () }
+const _tagSource = Flux.signal("Idle")
+const _tagNames = Flux.tag({
+	_tagSource,
+	function(): string?
+		return nil
+	end,
+	Active = true,
+})
+const function _tagProp(checked: Flux.PropValue<boolean>?, active: Flux.Reactive<boolean>): Flux.Directive
+	const _named = Flux.tag({ Checked = checked, Active = active })
+	return Flux.tag("Checked", checked)
+end
+const _easingName: Flux.TweenConfig = { EasingStyle = "Quad", EasingDirection = "Out" }
+const _easingEnum: Flux.TweenConfig = { EasingStyle = Enum.EasingStyle.Quad }
+
 const _strGet, _strSet = Flux.createSignal("hi")
 const _pairModel: Flux.Model<string> = Flux.model(_strGet, _strSet)
 const _modelBox = Flux.new "TextBox" { Text = _pairModel }
@@ -378,6 +410,13 @@ return {
 	_batchStr,
 	_tplInst,
 	_prefabClone,
+	_HandlerButton,
+	_handlerEdit,
+	_handlerFind,
+	_tagNames,
+	_tagProp,
+	_easingName,
+	_easingEnum,
 	_modelBox,
 	_selHit,
 }

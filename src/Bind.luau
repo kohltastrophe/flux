@@ -2,8 +2,7 @@
 --!optimize 2
 --[[
 Instance property, attribute, tag, child, event, and two-way `model` bindings (`property`, `collection`,
-`fromSignal`, `on`, `listen`, `model`, `isModel`, `modelNode`, `portal`). Reactive child collection guards against cyclic
-child tables to prevent stack overflow.
+`fromSignal`, `on`, `listen`, `model`, `isModel`, `modelNode`, `portal`).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation)
 ]]
@@ -2093,8 +2092,7 @@ end
 Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or
 [effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)`
 untracked. Pass `defer = true` to skip the initial run and fire only when `deps` change. Pass a single reactive
-node/getter or a numeric array `{ a, b }`; array dependency tables accept finite positive integer keys up to
-`0x1000000` (other tables are read as a single reactive source).
+node/getter or a numeric array `{ a, b }`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 ]]

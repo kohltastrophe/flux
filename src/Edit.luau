@@ -129,7 +129,9 @@ end
 --- @ignore
 type Selection = Type.Selection
 --- @ignore
-type ClassSelector = <T>(className: T | keyof<Type.Editable>) -> (Type.Properties<Type.ResolveEditable<T>>) -> Selection
+type ClassSelector = <T>(
+	className: T | keyof<Type.Editable>
+) -> (Type.ConstructorProperties<Type.ResolveEditable<T>>) -> Selection
 --- @ignore
 type QuerySelector = (query: string) -> ({ read [string | number]: any }) -> Selection
 --- @ignore
@@ -789,7 +791,12 @@ end
 -- Directives ----------------------------------------------------------------------------------------------------------
 
 --- @ignore
-type TagValue = Type.PropValue<boolean?> | Type.Model<boolean>
+type TagValue = boolean? | (() -> boolean?) | Type.PropSource<boolean?> | Type.PropSource<boolean>
+--- @ignore
+type TagNames =
+	string
+	| Graph.Node<string | { read [number]: string } | nil>
+	| (() -> string | { read [number]: string } | nil)
 --- @ignore
 type ChangedListener = (value: any) -> ()
 --- @ignore
@@ -2815,25 +2822,42 @@ end)() :: any
 return table.freeze({
 	--[[
 	Applies reactive properties, events, children, and directives to an existing
-	[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance). Guards against cyclic child tables
-	to prevent stack overflow.
+	[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) and returns it. Use `Flux.Find` to
+	reach instances around it.
+
+	```luau
+	Flux.edit(prefab:Clone()) {
+		Parent = gui,
+		Flux.Find.Child "Title" { Text = title },
+	}
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#the-flux-edit-function)
 	]]
 	edit = function<T>(instance: T & Instance)
-		return function(properties: Type.Properties<T>): T
+		return function(properties: Type.ConstructorProperties<T>): T
 			return editInstance(instance, properties :: any) :: any
 		end
 	end,
 	--[[
 	Creates a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) of `className` with
 	its per-class [defaults](https://flux.kohl.gg/guide/roblox/defaults) and applies a table of properties, events,
-	children, and directives. Guards against cyclic child tables to prevent stack overflow.
+	children, and directives. Properties and children accept nodes and getter functions, which stay bound.
+
+	```luau
+	const button = Flux.new "TextButton" {
+		Text = function()
+			return `Clicks: {count()}`
+		end,
+		Activated = onClick,
+		Flux.corner(8),
+	}
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function)
 	]]
 	new = function<T>(className: T | keyof<Type.Creatable>)
-		return Constructors[className] :: (Type.Properties<Type.Resolve<T>>) -> Type.Resolve<T>
+		return Constructors[className] :: (Type.ConstructorProperties<Type.Resolve<T>>) -> Type.Resolve<T>
 	end,
 	--[[
 	Builds a reusable static instance template from a class name and static property table (applying
@@ -2871,11 +2895,7 @@ return table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#tags-flux-tag)
 	]]
-	tag = tag :: ((instance: Instance, tag: string) -> Graph.Node<boolean>) & ((name: string, value: TagValue) -> Type.Directive) & ((
-		tags: string
-			| Graph.Node<string | { read [number]: string } | nil>
-			| (() -> string | { read [number]: string } | nil)
-	) -> Type.Directive) & (<T>(tags: T & CheckMap<T, TagValue, string>) -> Type.Directive),
+	tag = tag :: ((instance: Instance, tag: string) -> Graph.Node<boolean>) & ((name: string, value: TagValue) -> Type.Directive) & ((tags: TagNames) -> Type.Directive) & (<T>(tags: T & CheckMap<T, TagValue, TagNames>) -> Type.Directive),
 	--[[
 	Connects `GetPropertyChangedSignal` listeners inside a `Flux.new` or `Flux.edit` table (`Flux.changed(prop, fn)` or
 	`Flux.changed({ Prop = fn })`). Use `Flux.changed.attr` for attribute changes and `Flux.changed.tag` for tag
@@ -2907,7 +2927,11 @@ return table.freeze({
 	--[[
 	Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into
 	`target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function. Never
-	destroys `target`.
+	destroys `target`. `fn` can't yield.
+
+	```luau
+	const unmount = Flux.mount(App, player:WaitForChild("PlayerGui"))
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#mounting-a-root-flux-mount)
 	]]
@@ -2960,9 +2984,8 @@ return table.freeze({
 	splitOwn = split :: <T, G>(props: T, schema: G) -> (Type.Pick<T, G>, Type.Omit<T, G>),
 	--[[
 	Extracts integer-keyed children into a sorted dense array and returns `(children, rest)` without mutating `props`,
-	keeping non-`GuiObject` instances such as layouts and padding in `rest`. Guards against cyclic child tables to
-	prevent stack overflow. When `orderFrom` is provided, sets `LayoutOrder = orderFrom + index` on extracted
-	`GuiObject`s whose `LayoutOrder` is still `0`.
+	keeping non-`GuiObject` instances such as layouts and padding in `rest`. When `orderFrom` is provided, sets
+	`LayoutOrder = orderFrom + index` on extracted `GuiObject`s whose `LayoutOrder` is still `0`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#accepting-children)
 	]]
