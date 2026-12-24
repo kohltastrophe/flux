@@ -470,7 +470,7 @@ function TouchControls.origin(root: Instance?): Vector2
 end
 
 --[[
-Reads active touch control bounding rectangles without allocating Flux nodes.
+Reads active touch control bounding rectangles without allocating Flux nodes. Empty under a custom root.
 
 [Open Documentation](https://flux.kohl.gg/api/TouchControls#areasnow)
 ]]
@@ -488,7 +488,8 @@ function TouchControls.areasNow(root: Instance?): { Area }
 end
 
 --[[
-Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden.
+Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden or under a custom
+root.
 
 [Open Documentation](https://flux.kohl.gg/api/TouchControls#keyboardnow)
 ]]

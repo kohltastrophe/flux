@@ -199,9 +199,6 @@ const function tick(on: Phase, step: number)
 			warn(`[FluxPrimitives] Ticker subscriber failed: {err}`)
 		end
 	end
-	for index = count + 1, #scratch do
-		scratch[index] = nil :: any
-	end
 	if needsSync then
 		syncPhase(on)
 	end
@@ -324,6 +321,7 @@ end
 --[[
 Calls `fn(step, now)` on `Heartbeat` each frame `anchor` is visible and `Ticker.active` permits (or every frame when
 `anchor` is `nil`). Returns a `Stop` callback that unregisters on call, on `anchor.Destroying`, or on active scope teardown.
+`now` counts the seconds this phase has been ticking.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#frame)
 ]]
@@ -431,7 +429,8 @@ end
 Calls `fn(now)` every `seconds` while `anchor` is visible and `Ticker.active` permits, starting one period after
 subscription. Positive finite intervals run on a `Flux.Clock.slot()` timer (zero Heartbeat overhead while waiting) and
 pause/resume their remaining duration cleanly; non-positive or `NaN` intervals fall back to every `Heartbeat`; infinite
-intervals return a no-op stop without registering a subscriber.
+intervals return a no-op stop without registering a subscriber. `now` counts the seconds `anchor` has been visible since
+you subscribed.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#every)
 ]]

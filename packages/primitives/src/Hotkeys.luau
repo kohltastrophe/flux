@@ -993,7 +993,11 @@ wins.
 
 [Open Documentation](https://flux.kohl.gg/api/Hotkeys#bind)
 ]]
-function Hotkeys.bind(combo: string | { string }, callback: (input: InputObject?) -> (), options: Options?): Binding
+function Hotkeys.bind(
+	combo: string | { string },
+	callback: ((input: InputObject?) -> ()) | (() -> ()),
+	options: Options?
+): Binding
 	const combos: { Combo } = {}
 	for _, text in (if type(combo) == "table" then combo else { combo }) :: { string } do
 		table.insert(combos, parseCombo(text, 3))

@@ -57,13 +57,7 @@ type FocusWatcher = {
 
 const function noop() end
 
-const function getService(name: string): any
-	if game == nil then
-		return nil
-	end
-	const ok, svc = pcall(game.GetService, game, name)
-	return if ok then svc else nil
-end
+const getService = Internal.getService
 
 const HAS_ENUM = Enum ~= nil and Enum.UserInputType ~= nil
 const SINK_NONE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.None else nil

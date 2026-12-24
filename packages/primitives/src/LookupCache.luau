@@ -5,7 +5,7 @@ Shared lookup cache for asynchronous Roblox queries (user names, catalog prices,
 in-flight lookups per slot, caches answers by key, and notifies mounted watchers when values change.
 
 ```luau
-const cache = LookupCache.new() :: LookupCache.Cache<string, boolean>
+const cache = LookupCache.new<<string, boolean>>()
 const found = cache.once(key, function() return service.get(id) end) -- yields; nil when it errored
 if found ~= nil then cache.set(key, found) end
 cache.watch(key, refresh) -- auto-cleaned under active scope
@@ -42,8 +42,8 @@ export type Cache<K, V> = {
 	]]
 	read clear: () -> (),
 	--[[
-	Shares one `finder` result across concurrent callers for the same key. Returns `nil` if the lookup fails or
-	`clear()` runs before it finishes.
+	Shares one `finder` result across concurrent callers for the same key. Doesn't cache the result, so call `set` with
+	it. Returns `nil` if the lookup fails or `clear()` runs before it finishes.
 
 	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
 	]]
@@ -347,8 +347,8 @@ end
 
 --[[
 Creates a new keyed lookup cache. When `capacity` is provided (a positive integer), cached answers beyond `capacity`
-are evicted in LRU order while watched, kept, and in-flight keys stay pinned. Optional `onEvict(key, value)` runs when
-entries are evicted or removed.
+are evicted in LRU order while watched, kept, and in-flight keys stay pinned. Optional `onEvict(key, value)` runs
+for entries dropped to make room, not for `set(key, nil)` or `clear()`.
 
 [Open Documentation](https://flux.kohl.gg/api/LookupCache#new)
 ]]

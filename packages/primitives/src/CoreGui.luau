@@ -477,7 +477,8 @@ end
 
 --[[
 Hides the elements named in `request` and returns an idempotent `release` callback. The engine's original state is
-snapshotted on the first request and restored once the last request releases.
+snapshotted on the first request and restored once the last request releases. A request also releases when the active scope
+is destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/CoreGui#hide)
 ]]

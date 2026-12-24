@@ -35,36 +35,15 @@ Returns the combined `UIScale` multiplier on `object` and its ancestors up to it
 [Open Documentation](https://flux.kohl.gg/api/Geometry#scaleof)
 ]]
 function Geometry.scaleOf(object: Instance): number
-	if game == nil or object:IsA("LayerCollector") then
+	if game == nil then
 		return 1
 	end
-	const uiScale = object:FindFirstChildWhichIsA("UIScale")
 	local scale = 1
-	if uiScale then
-		scale *= (uiScale :: UIScale).Scale
-	end
-	const parent = object.Parent
-	if parent == nil or parent:IsA("LayerCollector") then
-		return scale
-	end
-	const findAncestor = (parent :: any).FindFirstAncestorWhichIsA
-	if type(findAncestor) == "function" then
-		const collector = parent:FindFirstAncestorWhichIsA("LayerCollector")
-		local current: Instance? = parent
-		while current ~= nil and current ~= collector do
-			const childScale = current:FindFirstChildWhichIsA("UIScale")
-			if childScale then
-				scale *= (childScale :: UIScale).Scale
-			end
-			current = current.Parent
-		end
-		return scale
-	end
-	local current: Instance? = parent
+	local current: Instance? = object
 	while current ~= nil and not current:IsA("LayerCollector") do
-		const childScale = current:FindFirstChildWhichIsA("UIScale")
-		if childScale then
-			scale *= (childScale :: UIScale).Scale
+		const uiScale = current:FindFirstChildWhichIsA("UIScale")
+		if uiScale then
+			scale *= (uiScale :: UIScale).Scale
 		end
 		current = current.Parent
 	end
@@ -313,7 +292,10 @@ multiplier into inner offset units.
 
 [Open Documentation](https://flux.kohl.gg/api/Geometry#measure)
 ]]
-function Geometry.measure(object: Instance, property: string?): Flux.Node<Vector2>
+function Geometry.measure(
+	object: Instance,
+	property: ("AbsoluteSize" | "AbsoluteWindowSize" | "AbsoluteCanvasSize" | "AbsoluteContentSize")?
+): Flux.Node<Vector2>
 	const propName: string = property or "AbsoluteSize"
 	const absolute: Flux.State<Vector2>, stopProp: () -> (), committedUnit: Flux.State<number>, stopScaleWatch: () -> () = Flux.withOwner(
 		nil,
@@ -469,9 +451,7 @@ function Geometry.viewportNow(target: Instance?): Vector2
 	if collector ~= nil then
 		const size = (collector :: any).AbsoluteSize
 		if size ~= nil then
-			const rawScale = Geometry.scaleOf(collector)
-			const scale = if rawScale > 0 then rawScale else 1
-			return if scale == 1 then size else size / scale
+			return size
 		end
 	end
 	return Flux.Responsive.viewport:peek() or Vector2.zero

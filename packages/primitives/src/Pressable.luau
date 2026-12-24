@@ -44,7 +44,9 @@ Ambient configuration provided through `Pressable.provide` to descendant `Pressa
 [Open Documentation](https://flux.kohl.gg/api/Pressable#config)
 ]]
 export type Config = {
+	-- Smallest hit area in pixels. Defaults to 48 on touch and 0 otherwise.
 	hitTarget: Flux.Reactive<number>?,
+	-- Handles sound and haptic feedback for every control inside.
 	onFeedback: ((event: FeedbackEvent) -> ())?,
 }
 
@@ -65,7 +67,8 @@ export type Options = {
 	]]
 	onLongPress: ((button: GuiButton) -> ())?,
 	--[[
-	Repeats `onPress` while held; takes precedence over `onLongPress` when both are provided.
+	Repeats `onPress` while held, starting after `delay` seconds (default `0.4`) and then every `interval` seconds
+	(default `0.05`). Takes precedence over `onLongPress`.
 
 	[Open Documentation](https://flux.kohl.gg/api/Pressable#options)
 	]]

@@ -524,6 +524,8 @@ type Slot = {
 --[[
 Mounts a virtualized list or grid onto `scroller`. Drives `scroller.CanvasSize` along the scroll axis and pools item
 elements, rendering visible rows immediately and deferring `overscan` rows by one tick in Roblox to minimize first paint.
+Sets each item's `Parent`, `Position`, `Size`, and `Visible`, so leave those to it. Stops when the active scope is
+destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/Virtualizer#mount)
 ]]

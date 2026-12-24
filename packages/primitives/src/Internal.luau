@@ -29,6 +29,14 @@ function Internal.readProp(obj: any, prop: string): (boolean, any)
 	return pcall(getProp, obj, prop)
 end
 
+function Internal.getService(name: string): any
+	if game == nil then
+		return nil
+	end
+	const ok, svc = pcall(game.GetService, game, name)
+	return if ok then svc else nil
+end
+
 function Internal.tryWriteProp(obj: any, prop: string, value: any): boolean
 	const ok = pcall(setProp, obj, prop, value)
 	return ok

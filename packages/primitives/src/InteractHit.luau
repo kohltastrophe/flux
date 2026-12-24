@@ -5,6 +5,7 @@ Internal hit-testing, GUI-surface geometry, and safe signal/property helpers sha
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 
 const Enum = Flux.Compat.Enum
@@ -36,13 +37,7 @@ const function scheduleClearMemo()
 	end
 end
 
-const function getService(name: string): any
-	if game == nil then
-		return nil
-	end
-	const ok, svc = pcall(game.GetService, game, name)
-	return if ok then svc else nil
-end
+const getService = Internal.getService
 
 const function menuOpen(env: { GuiService: any }?): boolean
 	return env ~= nil and env.GuiService.MenuIsOpen == true
@@ -77,13 +72,7 @@ const function findAncestor(object: any, className: string): any
 	return object:FindFirstAncestorWhichIsA(className)
 end
 
-const function getProp(object: any, prop: string): any
-	return object[prop]
-end
-
-const function readProp(object: any, prop: string): (boolean, any)
-	return pcall(getProp, object, prop)
-end
+const readProp = Internal.readProp
 
 const function connectSignal(object: any, signalName: string, handler: (...any) -> ()): RBXScriptConnection?
 	const sig = object[signalName]

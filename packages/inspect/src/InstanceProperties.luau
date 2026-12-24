@@ -689,7 +689,7 @@ Creates a live `PropertyAdapter` over Instances resolved via `options.instance`.
 `ReflectionService` (`reflect`), wires `Changed` / `AttributeChanged` / `Destroying` listeners, polls silent
 properties and tags up to `watchLimit` (default `WATCH_LIMIT = 20`) with FIFO promotion, and supports
 property, attribute, and tag edits (enforcing `canEdit`, `locked`, `writable`, and reflected `readOnly` rules
-on default write handlers unless overridden by custom write callbacks).
+on default write handlers unless overridden by custom write callbacks). Destroyed with the active scope.
 
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter-1)
 ]]
@@ -1151,21 +1151,6 @@ function InstanceProperties.adapter(options: Options): Adapter
 			return nil
 		end
 
-		const function checkWriteAccessOne(instance: Instance): string?
-			const initialDenied = checkCanEdit()
-			if initialDenied ~= nil then
-				return initialDenied
-			end
-			if options.locked ~= nil then
-				const lockedDenied = checkLockedOne(instance)
-				if lockedDenied ~= nil then
-					return lockedDenied
-				end
-				return checkCanEdit()
-			end
-			return nil
-		end
-
 		const function checkWriteAccess(instances: { Instance }): string?
 			const initialDenied = checkCanEdit()
 			if initialDenied ~= nil then
@@ -1254,11 +1239,11 @@ function InstanceProperties.adapter(options: Options): Adapter
 			if options.canEdit == nil and options.locked == nil and (property == nil or options.writable == nil) then
 				return
 			end
-			local denied = checkWriteAccessOne(instance)
+			local denied = checkWriteAccess({ instance })
 			if denied == nil and property ~= nil and options.writable ~= nil then
 				denied = checkInstancePropertyWritable(instance, property, nil)
 				if denied == nil and (options.canEdit ~= nil or options.locked ~= nil) then
-					denied = checkWriteAccessOne(instance)
+					denied = checkWriteAccess({ instance })
 				end
 			end
 			if denied ~= nil then

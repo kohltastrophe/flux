@@ -160,17 +160,17 @@ export type RovingOptions = {
 	enabled: Flux.Reactive<boolean>?,
 	-- Navigation axes for arrow and D-pad input (`"vertical"` by default).
 	orientation: RovingOrientation?,
-	-- Wrap past the first and last items when moving with arrow keys.
+	-- Wrap past the first and last items when moving with arrow keys (`false` by default).
 	loop: boolean?,
 	-- Callback invoked by `activate()` or `Enter`/`Space` when an item is active.
 	onActivate: ((item: GuiObject) -> ())?,
 	-- Maps an item to searchable text for alphanumeric prefix typeahead (1-second buffer reset).
 	typeahead: ((item: GuiObject) -> string)?,
-	-- Allow arrow and `Home`/`End` navigation while a `TextBox` has focus.
+	-- Allow arrow and `Home`/`End` navigation while a `TextBox` has focus (`false` by default).
 	withTextBox: boolean?,
 	-- Grid column count; enables 2D vertical row stepping across columns.
 	columns: Flux.Reactive<number>?,
-	-- Mirror `GuiService.SelectedObject` / container selection changes into `active` and push `active` back to `SelectedObject`.
+	-- Mirror `GuiService.SelectedObject` / container selection changes into `active` and push `active` back to `SelectedObject` (`false` by default).
 	followSelection: boolean?,
 	-- Focus gate: `true` creates a `Focus.within` watcher on `container`, or pass an existing `WithinHandle`.
 	within: (boolean | WithinHandle)?,

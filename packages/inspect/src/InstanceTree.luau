@@ -172,7 +172,8 @@ export type Adapter = {
 	]]
 	read search: ((query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean))?,
 	--[[
-	Searches the tree asynchronously for nodes matching `query`, yielding between scan slices and returning `(nodes, capped)` (`nil` when `options.search == false`).
+	Searches the tree for nodes matching `query`, yielding every 2,000 rows or 2.5 ms, and returns `(nodes, capped)`. A newer
+	search makes this one return `({}, false)`. Throws inside an effect or computed, which can't yield. `nil` when `options.search == false`.
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
@@ -355,6 +356,10 @@ const trim = Internal.trim
 
 const function getChildrenOf(instance: Instance): { Instance }
 	return instance:GetChildren()
+end
+
+const function readNameAndClass(instance: Instance): (string, string)
+	return instance.Name, instance.ClassName
 end
 
 const function getDescendantsOf(instance: Instance): { Instance }
@@ -1292,16 +1297,16 @@ function InstanceTree.adapter(options: Options): Adapter
 		const function runSearch(
 			query: string,
 			yieldSlices: boolean,
-			limitOverride: number?,
-			liveOverride: boolean?
+			searchOpts: ExplorerTypes.SearchOptions?
 		): ({ ExplorerNode }, boolean)
 			if not alive then
 				return {}, false
 			end
+			const limitOverride = if searchOpts ~= nil then searchOpts.limit else nil
 			const limit = if type(limitOverride) == "number" and limitOverride > 0
 				then math.min(math.floor(limitOverride), InstanceTree.SEARCH_LIMIT)
 				else InstanceTree.SEARCH_LIMIT
-			const allowLive = liveOverride ~= false and not searchPaused
+			const allowLive = (searchOpts == nil or searchOpts.live ~= false) and not searchPaused
 			searchGen += 1
 			const gen = searchGen
 			clearActiveSearchDelta()
@@ -1481,14 +1486,16 @@ function InstanceTree.adapter(options: Options): Adapter
 				if seen[instance] then
 					continue
 				end
-				const okName, name = pcall(readProp, instance, "Name")
-				local matched = okName and type(name) == "string" and string.find(lowerOf(name), wanted, 1, true) ~= nil
-				if not matched then
-					const okClass, className = pcall(readProp, instance, "ClassName")
-					matched = okClass
-						and type(className) == "string"
-						and string.find(lowerOf(className), wanted, 1, true) ~= nil
+				local ok, name, className = pcall(readNameAndClass, instance)
+				if not ok then
+					ok, name = pcall(readProp, instance, "Name")
+					className = nil
 				end
+				const matched = ok
+					and (
+						string.find(lowerOf(name), wanted, 1, true) ~= nil
+						or (className ~= nil and string.find(lowerOf(className), wanted, 1, true) ~= nil)
+					)
 				if matched then
 					if add(instance, true) then
 						break
@@ -1502,9 +1509,7 @@ function InstanceTree.adapter(options: Options): Adapter
 		end
 
 		const function search(query: string, searchOpts: ExplorerTypes.SearchOptions?): ({ ExplorerNode }, boolean)
-			const limit = if searchOpts ~= nil then searchOpts.limit else nil
-			const live = if searchOpts ~= nil then searchOpts.live else nil
-			return runSearch(query, false, limit, live)
+			return runSearch(query, false, searchOpts)
 		end
 
 		const function searchAsync(query: string, searchOpts: ExplorerTypes.SearchOptions?): ({ ExplorerNode }, boolean)
@@ -1514,9 +1519,7 @@ function InstanceTree.adapter(options: Options): Adapter
 					2
 				)
 			end
-			const limit = if searchOpts ~= nil then searchOpts.limit else nil
-			const live = if searchOpts ~= nil then searchOpts.live else nil
-			return runSearch(query, true, limit, live)
+			return runSearch(query, true, searchOpts)
 		end
 
 		const function resolveTarget(targetId: string): Instance?

@@ -5,7 +5,7 @@ Maps an `Instance` to the component handle kept beside it, backing lookups such 
 `Swipe.of(frame)`. Reads and writes use plain indexing, and each entry drops when its instance fires `Destroying`.
 
 ```luau
-const pressables: Handles.Handles<TextButton, Pressable.Pressable> = Handles.new()
+const pressables = Handles.new<<TextButton, Pressable.Pressable>>()
 pressables[button] = pressable
 ```
 

@@ -52,6 +52,7 @@ const _noVariants = FluxPrimitives.Variants -- expect-error: Variants was remove
 const _noFormat = FluxPrimitives.Format -- expect-error: Format was removed
 const _noSecondary = FluxPrimitives.Secondary -- expect-error: Secondary folded into Pressable.secondary
 const _noValueList = FluxPrimitives.ValueList -- expect-error: ValueList folded into Controllable.list
+FluxPrimitives.Geometry.measure(Instance.new("Frame"), "Abslt") -- expect-error: not a measurable property
 const _noDraft = FluxPrimitives.Draft -- expect-error: Draft folded into Controllable.draft
 const _noFocusScope = FluxPrimitives.FocusScope -- expect-error: FocusScope folded into Focus.scope
 const _noFocusWithin = FluxPrimitives.FocusWithin -- expect-error: FocusWithin folded into Focus.within

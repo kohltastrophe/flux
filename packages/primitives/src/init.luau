@@ -284,7 +284,7 @@ Provider options accepted by `LayerHost.provide`.
 ]]
 export type LayerProvideOptions = LayerHost.ProvideOptions
 --[[
-Reserved screen inset margins `{ top, bottom, left, right }` computed by `LayerHost`.
+Reserved screen inset margins `{ top, bottom, left, right }` passed to `LayerHost.reserve`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#layerreserve)
 ]]
@@ -338,7 +338,7 @@ Options accepted by `Pointer.follow`.
 ]]
 export type PointerFollowOptions = Pointer.FollowOptions
 --[[
-Computed floating element placement `{ x, y, side, align, arrow }` returned by `Popper`.
+Computed floating element placement `{ x, y, side, align, arrow, fits }` returned by `Popper`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popperplacement)
 ]]

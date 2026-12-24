@@ -250,7 +250,7 @@ end
 
 --[[
 Registers `surface` as an open modal until the returned release callback runs (hiding Roblox's CoreGui touch controls
-while any modal is counted).
+while any modal is counted). Also releases when the active scope is destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#countmodal)
 ]]

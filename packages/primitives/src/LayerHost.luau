@@ -87,7 +87,7 @@ export type ProvideOptions = {
 
 	[Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
 	]]
-	base: Flux.Reactive<number>?,
+	read base: Flux.Reactive<number>?,
 }
 
 --[[
@@ -221,8 +221,7 @@ end
 
 --[[
 Returns `(freeRect, guiOrigin)` for Roblox's topbar where layers render: `GuiService.TopbarInset` (or `nil` in VR or
-when absent) and the top-left `GuiInset` origin. Under a custom root, returns the scoped display override's topbar
-relative to the root's corner.
+when absent) and the top-left `GuiInset` origin. Under a custom root, `freeRect` is `nil`.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#topbar)
 ]]
@@ -273,10 +272,7 @@ const function rootViewportNode(root: Instance): Flux.Node<Vector2>?
 	end
 	const node: Flux.Node<Vector2> = Flux.untrack(function(): Flux.Node<Vector2>
 		return Flux.withOwner(nil, function(): Flux.Node<Vector2>
-			if root:IsA("GuiBase2d") and (root :: any).AbsoluteSize ~= nil then
-				return Geometry.measure(root)
-			end
-			return Geometry.viewport(root)
+			return if root:IsA("GuiBase2d") then Geometry.measure(root) else Geometry.viewport(root)
 		end)
 	end)
 	local entry: RootViewportEntry
@@ -1109,6 +1105,7 @@ end
 
 --[[
 Acquires and pins a full-bleed backdrop frame placed one `ZIndex` below `layer` (`base + LAYERS[layer] - 1`).
+Reads `base` once.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#backdrop)
 ]]
@@ -1136,8 +1133,8 @@ function LayerHost.get(layer: LayerName, options: Options?): Frame
 end
 
 --[[
-Mounts `children` into the host canvas for `layer` via `Flux.portal`, following reactive `LayerHost.root`,
-`options.base`, and scoped display overrides and pruning empty unpinned hosts when removed.
+Mounts `children` into the host canvas for `layer` via `Flux.portal`, following reactive `LayerHost.root` and
+`options.base`, and removes the host once it is empty and unpinned.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#portal)
 ]]

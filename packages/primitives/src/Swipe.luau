@@ -51,7 +51,7 @@ export type Options = {
 	onSwipe: (direction: Direction) -> (),
 	-- Live pointer drag offset (`newPos - startPos`) emitted while tracking before a swipe commits.
 	onDrag: ((delta: Vector2) -> ())?,
-	-- Called on pointer release with `(velocity, delta)`; return `true` to suppress threshold-based `onSwipe`.
+	-- Called on release with `(velocity, delta)`, or two zero vectors when canceled; return `true` to suppress threshold-based `onSwipe`.
 	onRelease: ((velocity: Vector2, delta: Vector2) -> boolean?)?,
 	-- Axis constraint (`"x"` by default).
 	axis: Axis?,
@@ -63,7 +63,7 @@ export type Options = {
 	maxDuration: number?,
 	-- Minimum cooldown in seconds between `onSwipe` triggers (`0.25` by default).
 	debounce: number?,
-	-- Allow left mouse button drags in addition to touch input.
+	-- Allow left mouse button drags in addition to touch input (`false` by default).
 	allowMouse: boolean?,
 	-- Predicate returning `false` to ignore an input before tracking starts.
 	filter: ((input: InputObject, target: GuiObject) -> boolean)?,

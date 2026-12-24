@@ -530,7 +530,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type LayerOptions = LayerHost.Options`](packages/primitives/src/init.luau): Host layer options accepted by `LayerHost`.
 - [`type LayerEdges = LayerHost.Edges`](packages/primitives/src/init.luau): Viewport edge inset record `{ left, top, right, bottom }` used by `LayerHost`.
 - [`type LayerProvideOptions = LayerHost.ProvideOptions`](packages/primitives/src/init.luau): Provider options accepted by `LayerHost.provide`.
-- [`type LayerReserve = LayerHost.Reserve`](packages/primitives/src/init.luau): Reserved screen inset margins `{ top, bottom, left, right }` computed by `LayerHost`.
+- [`type LayerReserve = LayerHost.Reserve`](packages/primitives/src/init.luau): Reserved screen inset margins `{ top, bottom, left, right }` passed to `LayerHost.reserve`.
 - [`type LayerFill = LayerHost.Fill`](packages/primitives/src/init.luau): Full-layer fill frame geometry `{ position, size, inset }` computed by `LayerHost`.
 - [`type LayerFullscreenBounds = LayerHost.FullscreenBounds`](packages/primitives/src/init.luau): Topbar-aware fullscreen viewport bounds returned by `LayerHost.fullscreenBounds`.
 - [`type LayoutReadyOptions = LayoutReady.Options`](packages/primitives/src/init.luau): Options accepted by `LayoutReady.reveal`.
@@ -539,7 +539,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type OverlayHoldModalOptions = Overlay.HoldModalOptions`](packages/primitives/src/init.luau): Options accepted by `Overlay.holdModal`.
 - [`type PointerAxis = Pointer.Axis`](packages/primitives/src/init.luau): Axis constraint (`"x" | "y"`) accepted by `Pointer.follow`.
 - [`type PointerFollowOptions = Pointer.FollowOptions`](packages/primitives/src/init.luau): Options accepted by `Pointer.follow`.
-- [`type PopperPlacement = Popper.Placement`](packages/primitives/src/init.luau): Computed floating element placement `{ x, y, side, align, arrow }` returned by `Popper`.
+- [`type PopperPlacement = Popper.Placement`](packages/primitives/src/init.luau): Computed floating element placement `{ x, y, side, align, arrow, fits }` returned by `Popper`.
 - [`type PopperRect = Popper.Rect`](packages/primitives/src/init.luau): 2D rectangle `{ x, y, width, height }` used by `Popper`.
 - [`type PopperSize = Popper.Size`](packages/primitives/src/init.luau): 2D size `{ width, height }` used by `Popper`.
 - [`type PopperSide = Popper.Side`](packages/primitives/src/init.luau): Anchor side (`"top" | "bottom" | "left" | "right"`) accepted by `Popper`.
@@ -684,7 +684,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Geometry.sync()`](packages/primitives/src/Geometry.luau): Re-reads every tracked property node and runs every `Geometry.onSync` callback synchronously.
 - [`Geometry.onSync(callback: () -> ()): () -> ()`](packages/primitives/src/Geometry.luau): Subscribes `callback` to run synchronously whenever `Geometry.sync()` runs, returning an unsubscribe callback (also cleaned up with the caller's scope if present).
 - [`Geometry.track(object: Instance, property: string): Flux.Node<unknown>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking `object[property]`, refreshed synchronously when `Geometry.sync()` runs.
-- [`Geometry.measure(object: Instance, property: string?): Flux.Node<Vector2>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking `object`'s `AbsoluteSize` (or `property`) divided by its active `UIScale` multiplier into inner offset units.
+- [`Geometry.measure(object: Instance, property: ("AbsoluteSize" | "AbsoluteWindowSize" | "AbsoluteCanvasSize" | "AbsoluteContentSize")?): Flux.Node<Vector2>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking `object`'s `AbsoluteSize` (or `property`) divided by its active `UIScale` multiplier into inner offset units.
 - [`Geometry.viewport(target: Instance?): Flux.Node<Vector2>`](packages/primitives/src/Geometry.luau): Returns a caller-owned node tracking the unscaled viewport size of `target`'s enclosing `LayerCollector` (or `Flux.Responsive.viewport` when `target` is `nil` or has no enclosing `LayerCollector`).
 - [`Geometry.viewportNow(target: Instance?): Vector2`](packages/primitives/src/Geometry.luau): Reads and returns the current unscaled viewport size of `target`'s enclosing `LayerCollector` (or `Flux.Responsive.viewport:peek()`) synchronously without allocating nodes.
 
@@ -712,7 +712,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Hotkeys.formatBinding(binding: InputBindingLike?): string?`](packages/primitives/src/Hotkeys.luau): Formats a Roblox `InputBinding` (or compatible table) into a canonical `Hotkeys` combo string (for example, `"Ctrl+Shift+K"` or `"ButtonL1+ButtonA"`), or `nil` when unbound.
 - [`Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo)?): boolean`](packages/primitives/src/Hotkeys.luau): Writes a `Hotkeys` combo string or `Combo` onto a Roblox `InputBinding` (`KeyCode`, `PrimaryModifier`, `SecondaryModifier`), or clears all three to `Enum.KeyCode.Unknown` when `combo` is `nil` or empty.
 - [`Hotkeys.image(keyName: string): string?`](packages/primitives/src/Hotkeys.luau): [Client] Returns Roblox's controller button icon asset URI for `keyName`, or `nil` if unavailable or off-Roblox.
-- [`Hotkeys.bind(combo: string | { string }, callback: (input: InputObject?) -> (), options: Options?): Binding`](packages/primitives/src/Hotkeys.luau): Binds one or more combo strings to `callback`, returning a `Binding` handle (also cleaned up with the caller's scope or when `options.target` is destroyed).
+- [`Hotkeys.bind(combo: string | { string }, callback: ((input: InputObject?) -> ()) | (() -> ()), options: Options?): Binding`](packages/primitives/src/Hotkeys.luau): Binds one or more combo strings to `callback`, returning a `Binding` handle (also cleaned up with the caller's scope or when `options.target` is destroyed).
 - [`Hotkeys.trigger(combo: string): boolean`](packages/primitives/src/Hotkeys.luau): Triggers the highest-priority active binding matching `combo` (bypassing typing and processed-input checks), returning `true` if a binding fired.
 - [`Hotkeys.suspend(): () -> ()`](packages/primitives/src/Hotkeys.luau): Suspends all hotkey dispatching until the returned resume callback runs (supports nested suspension; each resume decrements the count once and cleans up with the caller's scope if present).
 - [`Hotkeys.suspended(): boolean`](packages/primitives/src/Hotkeys.luau): Returns `true` while one or more `Hotkeys.suspend()` leases are active.
@@ -782,7 +782,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`LayerHost.viewport(target: Instance?): Flux.Node<Vector2>`](packages/primitives/src/LayerHost.luau): Returns a caller-owned node tracking the unscaled viewport size of `target` (defaulting to `LayerHost.currentRoot()` or `Flux.Responsive.viewport`).
 - [`LayerHost.backdrop(layer: LayerName, base: Flux.Reactive<number>?): Frame`](packages/primitives/src/LayerHost.luau): [Yields] [Client] Acquires and pins a full-bleed backdrop frame placed one `ZIndex` below `layer` (`base + LAYERS[layer] - 1`).
 - [`LayerHost.get(layer: LayerName, options: Options?): Frame`](packages/primitives/src/LayerHost.luau): [Yields] [Client] Acquires and pins a host canvas for `layer`.
-- [`LayerHost.portal(layer: LayerName, children: Flux.PortalChild?, options: Options?): Flux.Portal`](packages/primitives/src/LayerHost.luau): [Client] Mounts `children` into the host canvas for `layer` via `Flux.portal`, following reactive `LayerHost.root`, `options.base`, and scoped display overrides and pruning empty unpinned hosts when removed.
+- [`LayerHost.portal(layer: LayerName, children: Flux.PortalChild?, options: Options?): Flux.Portal`](packages/primitives/src/LayerHost.luau): [Client] Mounts `children` into the host canvas for `layer` via `Flux.portal`, following reactive `LayerHost.root` and `options.base`, and removes the host once it is empty and unpinned.
 - [`LayerHost.hostOf(object: Instance): Instance?`](packages/primitives/src/LayerHost.luau): Walks up from `object` to find its enclosing layer host frame, returning `nil` if `object` is not inside one.
 
 ## FluxPrimitives.LayoutReady
@@ -899,7 +899,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type Area = { left: number, top: number, right: number, bottom: number }`](packages/primitives/src/TouchControls.luau): Screen-pixel bounding rectangle (`left`, `top`, `right`, `bottom` edges).
 - [`TouchControls.origin(root: Instance?): Vector2`](packages/primitives/src/TouchControls.luau): [Client] Returns the pixel offset to add to a `GuiObject.AbsolutePosition` when comparing against `Area` rectangles.
 - [`TouchControls.areasNow(root: Instance?): { Area }`](packages/primitives/src/TouchControls.luau): [Client] Reads active touch control bounding rectangles without allocating Flux nodes.
-- [`TouchControls.keyboardNow(root: Instance?): Area?`](packages/primitives/src/TouchControls.luau): [Client] Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden.
+- [`TouchControls.keyboardNow(root: Instance?): Area?`](packages/primitives/src/TouchControls.luau): [Client] Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden or under a custom root.
 - [`TouchControls.areas(): Flux.Node<{ Area }>`](packages/primitives/src/TouchControls.luau): [Client] Creates a caller-owned `Flux.Node<{ Area }>` tracking active touch control rectangles.
 - [`TouchControls.keyboard(): Flux.Node<Area?>`](packages/primitives/src/TouchControls.luau): [Client] Creates a caller-owned `Flux.Node<Area?>` tracking the active on-screen keyboard rectangle (or `nil` when closed).
 

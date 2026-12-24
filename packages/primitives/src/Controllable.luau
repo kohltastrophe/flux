@@ -21,7 +21,9 @@ Prop descriptor accepted by `Controllable.value`.
 export type Props<T> = {
 	-- A value, node, or getter (controlled), or `Flux.model(signal)` (two-way).
 	read value: (Flux.Reactive<T> | Flux.Model<T>)?,
+	-- Starting value when `value` isn't set.
 	read defaultValue: T?,
+	-- Called with each value the control asks for.
 	read onValueChange: ((value: T) -> ())?,
 }
 
@@ -138,8 +140,11 @@ Prop descriptor accepted by `Controllable.open`.
 [Open Documentation](https://flux.kohl.gg/api/Controllable#openprops)
 ]]
 export type OpenProps = {
+	-- A value, node, or getter (controlled), or `Flux.model(signal)` (two-way).
 	read open: (Flux.Reactive<boolean?> | Flux.Model<boolean> | Flux.Model<boolean?>)?,
+	-- Starting state when `open` isn't set. Defaults to `false`.
 	read defaultOpen: boolean?,
+	-- Called with each state the control asks for.
 	read onOpenChange: ((open: boolean) -> ())?,
 }
 
@@ -435,7 +440,11 @@ const Controllable = {}
 
 --[[
 Creates a `Controllable<T>` from `props.value`, `props.defaultValue`, and `props.onValueChange`, falling back to
-`fallback` when `defaultValue` is `nil`.
+`fallback` when `defaultValue` is `nil`. Luau can't infer the value type, so pass it explicitly.
+
+```luau
+const volume = Controllable.value<<number>>({ value = props.volume, onValueChange = props.onVolume }, 0.5)
+```
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#value)
 ]]

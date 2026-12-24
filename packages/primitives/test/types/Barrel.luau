@@ -497,4 +497,25 @@ const _ = {
 	_winClearing,
 }
 
+-- Inline callbacks infer their argument, and a wrapper can call the one it was given.
+const function _callbacks(button: GuiButton, close: () -> ())
+	const options: FluxPrimitives.PressableOptions = {}
+	FluxPrimitives.Pressable.new(button, {
+		onPress = function(pressed)
+			const _auto: boolean = pressed.AutoButtonColor
+			if options.onPress then
+				options.onPress(pressed)
+			end
+		end,
+	})
+	FluxPrimitives.DismissableLayer.new(button, {
+		onDismiss = function(reason)
+			const _reason: "outside" | "escape" = reason
+		end,
+	})
+	FluxPrimitives.Hotkeys.bind("Ctrl+K", close)
+	FluxPrimitives.LayerHost.provide(button, close, { base = 2 })
+	const _canvas: Flux.Node<Vector2> = FluxPrimitives.Geometry.measure(button, "AbsoluteCanvasSize")
+end
+
 return nil

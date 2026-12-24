@@ -82,8 +82,11 @@ Filtering and sorting callbacks accepted by `ExplorerTypes.arrange`.
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#arrangeoptions)
 ]]
 export type ArrangeOptions = {
+	-- Returns `true` when `a` comes before `b`.
 	sort: ((a: ExplorerNode, b: ExplorerNode) -> boolean)?,
+	-- Returns `true` for rows to leave out.
 	hidden: ((node: ExplorerNode) -> boolean)?,
+	-- Keeps the rows `hidden` would leave out.
 	showHidden: boolean?,
 }
 
@@ -276,7 +279,8 @@ export type ExplorerAdapterBase = {
 	]]
 	read search: ((query: string, options: SearchOptions?) -> ({ ExplorerNode }, boolean))?,
 	--[[
-	Searches the tree asynchronously for nodes matching `query`, yielding between scan slices on large trees and returning `(nodes, capped)`.
+	Searches the tree for nodes matching `query`, yielding every 2,000 rows or 2.5 ms, and returns `(nodes, capped)`. A newer
+	search makes this one return `({}, false)`. Throws inside an effect or computed, which can't yield.
 
 	[Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#exploreradapterbase)
 	]]
@@ -406,9 +410,13 @@ Optional localized or custom validation error messages accepted by `ExplorerType
 [Open Documentation](https://flux.kohl.gg/api/ExplorerTypes#attributenamestrings)
 ]]
 export type AttributeNameStrings = {
+	-- Shown for an empty name.
 	read nameEmpty: string?,
+	-- Shown for a name over the character limit.
 	read tooLong: ((limit: number) -> string)?,
+	-- Shown for characters Roblox rejects.
 	read nameCharacters: string?,
+	-- Shown for names starting with `RBX`.
 	read nameReserved: string?,
 }
 

@@ -259,25 +259,25 @@ Reactive positioning options passed to `Popper.attach`.
 ]]
 export type AttachOptions = {
 	--[[
-	Reactive preferred anchor side.
+	Reactive preferred anchor side (default `"bottom"`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
 	side: Flux.Reactive<Side>?,
 	--[[
-	Reactive alignment along `side`.
+	Reactive alignment along `side` (default `"center"`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
 	align: Flux.Reactive<Align>?,
 	--[[
-	Reactive pixel gap between anchor and floating element.
+	Reactive pixel gap between anchor and floating element (default `0`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
 	offset: Flux.Reactive<number>?,
 	--[[
-	Reactive pixel shift along the aligned edge.
+	Reactive pixel shift along the aligned edge (default `0`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
@@ -295,7 +295,7 @@ export type AttachOptions = {
 	]]
 	shift: Flux.Reactive<boolean>?,
 	--[[
-	Reactive minimum pixel margin from viewport edges.
+	Reactive minimum pixel margin from viewport edges (default `0`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]

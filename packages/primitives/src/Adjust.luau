@@ -55,6 +55,7 @@ Configuration options accepted by `Adjust.keys`.
 [Open Documentation](https://flux.kohl.gg/api/Adjust#keyoptions)
 ]]
 export type KeyOptions = {
+	-- Ignores keys and thumbsticks while `true`.
 	disabled: Flux.Reactive<boolean>?,
 }
 
@@ -70,6 +71,7 @@ const Adjust = {}
 
 --[[
 Starts pointer drag tracking across `options.targets` against `options.area` and returns `(dragging, destroy)`.
+Also stops when the active scope is destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/Adjust#drag)
 ]]
@@ -220,6 +222,7 @@ end
 
 --[[
 Steps `onStep(x, y)` on arrow/D-pad keys and left-thumbstick tilt while `selected` is `true`; returns a `destroy` callback.
+Also stops when the active scope is destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/Adjust#keys)
 ]]
