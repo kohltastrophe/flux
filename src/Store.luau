@@ -686,8 +686,8 @@ Store.insert = (
 	end
 ) :: (<T>(proxy: { T }, value: T) -> ()) & (<T>(proxy: { T }, pos: number, value: T) -> ())
 --[[
-Removes and returns the element at `pos` (defaults to the last element) from a store array and notifies length and
-index observers.
+Removes the element at `pos` (defaults to the last element) from a store array, notifies length and index observers, and
+returns it. A removed table comes back as the plain table, no longer reactive.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/stores#arrays-and-iteration)
 ]]

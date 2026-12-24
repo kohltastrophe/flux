@@ -23,7 +23,7 @@ Add Flux to `[dependencies]` in `wally.toml` and run `wally install`:
 Flux = "kohltastrophe/flux@0.6.0"
 ```
 
-Flux installs as a `shared` dependency in `Packages`, available to both client and server scripts.
+Flux installs as a `shared` dependency in `Packages`, available to both client and server scripts. Map that folder into `ReplicatedStorage` in your Rojo project (`"Packages": { "$path": "Packages" }`), then use `require(ReplicatedStorage.Packages.Flux)`. The examples in these docs use `ReplicatedStorage.Flux`, the path you get from the `.rbxm` install.
 
 ### pesde (Roblox)
 
@@ -103,7 +103,16 @@ Flux.new "TextButton" {
 }
 ```
 
-See [Signals](/guide/concepts/signals) for `Flux.signal`, `Flux(value)`, and zero-wrapper `Flux.createSignal`.
+See [Signals](/guide/concepts/signals) for more on `Flux.signal` and the `Flux(value)` shorthand.
+
+## Next Steps
+
+- [Signals](/guide/concepts/signals): Hold and update reactive state.
+- [Computeds](/guide/concepts/computeds): Derive and cache values from other state.
+- [Effects](/guide/concepts/effects): Run side effects on frame flushes.
+- [Scopes](/guide/concepts/scopes): Group instances and reactions under a single `:Destroy()`.
+- [Components](/guide/concepts/components): Build reusable UI functions and split props with `Flux.split`.
+- [Creation](/guide/roblox/creation): Explore `Flux.new`, two-way `Flux.model` bindings, and directives.
 
 ## Upgrading from 0.6.0 to 0.7.0 {#upgrading-from-0-6-0}
 
@@ -114,7 +123,7 @@ Flux `0.7.0` replaces magic property keys with array-slot directives, standardiz
 | `s(v)`, `s(v, true)` | `s:set(v)`, `s:set(v, true)` | Signals, motions, and synced signals accept only zero-argument reads. Use `s:set(nil)` to clear nullable state and `s:update(fn)` for functional writes. Read-only nodes (`property`, `attr`, `tag`, `fromSignal`, `collection`, `show`, `switch`, `presence`) reject writes at runtime; `Flux.model` and `Flux.ref` also reject read-only nodes. |
 | `s(nil)` to read | `s()` | Passing any argument now raises an error. |
 | `Flux.cleanup` FIFO order | **LIFO (reverse registration) order** | Cleanups inside `effect`, `computed`, and `scope` now tear down in reverse registration order before re-runs and on disposal. |
-| `slot.defer` / `.delay` / `.cancel` / `.active` | `slot:defer` / `:delay` / `:cancel` / `:active` / `:Destroy` | All `Flux.Clock.slot()` methods now use colon syntax; dot calls throw at runtime. |
+| `slot.defer` / `.delay` / `.cancel` / `.active` | `slot:defer` / `:delay` / `:cancel` / `:active` / `:Destroy` | All `Flux.Clock.slot()` methods now use colon syntax. Dot calls to `defer` and `delay` throw. |
 | `Flux.attr(inst, name)` as `Node<any>` | `Node<unknown>` | Narrow the attribute value before use. `Flux.property(inst, dynamicString)` also returns `Node<unknown>`. |
 | 1-arg `Flux.Sync(key)` server broadcast / writes via `Flux.Sync(key)` or `Flux.Sync.get(key)` | Export the typed handle from `Flux.Sync(key, initial)` | Dynamic lookups return separate read-only views (only `get` returns `nil` for a missing key). On the server, 1-arg `Flux.Sync(key)` defers wire ID assignment until declared with `Flux.Sync(key, initial)` so it does not broadcast phantom `nil` keys. `:unreliable()` applies to server-to-client pushes only. |
 | Broad generated instance props/events | `Security=None` & `Capabilities` filtered | `src/Type/Instances.luau` now filters generated properties and events to scriptable engine APIs. |
@@ -139,10 +148,11 @@ Flux `0.7.0` replaces magic property keys with array-slot directives, standardiz
 
 Additional `0.7.0` changes and `--!strict` type tightenings:
 
-- **Core behavior & scopes:** `Flux.scope(fn)` forwards multi-returns `(scope, ...)`. Use `Flux(instance, "Name")` for a known property and `Flux.property(instance, key)` for a dynamic string; use `Flux.signal(instance)` to hold the instance itself. Check results from the runner returned by `Flux.here()` (a disposed scope skips the callback and returns `nil`; strict Luau makes the first four results optional and types later results as `unknown`). Give two-way `Flux.model` bindings the full property type (`Instance?` for `Parent`). `Flux.Store.reconcile` splits shared rows when incoming values differ, even if a snapshot reuses live rows. `forKey`, `forValue`, and `forIndex` dispose any returned `Instance` (including raw `Instance.new`) on row removal.
-- **Core additions & defaults:** Added `Flux.batch(fn)`, `Flux.watch(source, fn, opts?)`, zero-wrapper `Flux.createSignal` / `Flux.createMemo` / `Flux.createEffect`, and reusable `Flux.template` (`Flux.Template<T>`). `Flux.Clock` adds the `"PostSimulation"` `ClockPhase` (runs before `"Heartbeat"`), `Flux.Color.ensureContrast(c, bg, minContrast?)` shifts Oklab lightness to hit a target WCAG contrast ratio (default `4.5`), `Flux.corner` accepts reactive `CornerSides`, `StrokeConfig` adds `enabled` and `zIndex`, and `Flux.shadow` defaults `ShowBehindParent` to `false`. `Flux.forIndex`, `Flux.forValue`, `Flux.forKey`, and `Flux.presence` type reactive callback parameters as `() -> T` (matching `Flux.show`); `Flux.new` and `Flux.edit` accept plain and frozen style tables directly. `Flux.new`, `Flux.template`, and `Flux.Find` class selectors reject unknown class names in strict mode, and `Flux.property` rejects names that are not readable properties.
-- **`FluxPrimitives` updates:** Supply exactly one of `size` or `rowSize` to `Virtualizer.mount` (added `maxPool` and `VirtualizerMountOptions`). `LookupCache.once` uses the cache's key and value types, and `LookupCache.keep` registers automatic cleanup with the active Flux scope. `TextMeasure.maxWidth` accepts mixed `string | TextMeasureEntry` arrays and merges per-entry `options` field-by-field onto shared `options`. Also added `Hotkeys` `InputBinding` bridge helpers (`fromBinding`, `formatBinding`, `applyBinding`), `CoreGui.hide({ chat = true })`, `Popper.attach` lazy `anchorVisible`, `Visible` clip helpers (`clipRect`, `inClip`, `clipped`, `once`), and `Pressable` lazy `hitArea` + ambient `Pressable.provide`. `Pressable.new` no longer accepts `hitTarget`, which it ignored; set it with `Pressable.provide`, `Pressable.target`, or `Pressable.hitArea`.
-- **`FluxInspect` tightenings:** Concrete `InstanceTree.Adapter` makes `children`, `sort`, `watch`, `path`, and `searchVersion` non-optional; `ValueTypes.Value` replaces `: any` across `ExplorerTypes` and `InstanceProperties`; live permission enforcement (`canEdit`, root containment, `locked`, `writable`, `readOnly`) applies across `renameAttribute`, `move`, and `paste`; `ExplorerAdapter` and `PropertyAdapter` widen `Destroy` to `((self: any) -> ())?`.
+- **Core behavior & scopes:** `Flux.scope(fn)` forwards multi-returns `(scope, ...)`. Use `Flux(instance, "Name")` for a known property and `Flux.property(instance, key)` for a dynamic string; use `Flux.signal(instance)` to hold the instance itself. Check results from the runner returned by `Flux.here()` (a disposed scope skips the callback and returns `nil`; strict Luau makes the first four results optional and types later results as `unknown`). Give two-way `Flux.model` bindings the full property type (`Instance?` for `Parent`). `Flux.Store.reconcile` splits shared rows when incoming values differ, even if a snapshot reuses live rows. The callback of `Flux.scope`, `Flux.mount`, `Flux.withOwner`, or the `Flux.here()` runner now throws if it yields, so load data before entering the scope. Those callbacks also nest only about 190 levels deep. `Flux.store` throws on a frozen root table.
+- **Errors, yields & store rows:** `Flux.safe` also catches errors from effects created inside `tryFn`, and prints a stack trace for every error it catches. An effect or computed that yields now fails with an error at that line; before, it silently stopped every later update. A store row you overwrite or remove is destroyed at the next flush, so `rows[1], rows[2] = rows[2], rows[1]` keeps both rows.
+- **Core additions & defaults:** Added `Flux.batch(fn)` and [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), which turns a component into a fast way to make many copies. `Flux.listen` also accepts getter functions and passes the previous value. `Flux.model(get, set)` binds a `createSignal` pair, and `equals = false` notifies on every write. `Flux.Clock` adds the `"PostSimulation"` `ClockPhase` (runs before `"Heartbeat"`), `Flux.Color.ensureContrast(c, bg, minContrast?)` shifts Oklab lightness to hit a target WCAG contrast ratio (default `4.5`), `Flux.corner` accepts reactive `CornerSides`, `StrokeConfig` adds `enabled` and `zIndex`, and `Flux.shadow` defaults `ShowBehindParent` to `false`. `Flux.forIndex`, `Flux.forValue`, `Flux.forKey`, and `Flux.presence` type reactive callback parameters as `() -> T` (matching `Flux.show`); `Flux.new` and `Flux.edit` accept plain and frozen style tables directly. `Flux.new` and `Flux.Find` class selectors reject unknown class names in strict mode, and `Flux.property` rejects names that are not readable properties. `TweenConfig` accepts only real easing names, so cast a variable typed `string`. Event handlers may be typed `() -> ()`. `Flux.Props` fields are read-only in strict mode, so a component can no longer write `props.Name = "Card"`. Pass the override beside the props (`Flux.new "Frame" { Name = "Card", props }`), or copy them first with `Flux.split(props)`.
+- **`FluxPrimitives` updates:** Supply exactly one of `size` or `rowSize` to `Virtualizer.mount` (added `maxPool` and `VirtualizerMountOptions`). `LookupCache.once` uses the cache's key and value types, and `LookupCache.keep` registers automatic cleanup with the active Flux scope. `TextMeasure.maxWidth` accepts mixed `string | TextMeasureEntry` arrays and merges per-entry `options` field-by-field onto shared `options`. `Geometry.measure` accepts only the four `Absolute*Size` properties it can measure. Also added `Hotkeys` `InputBinding` bridge helpers (`fromBinding`, `formatBinding`, `applyBinding`), `CoreGui.hide({ chat = true })`, `Popper.attach` lazy `anchorVisible`, `Visible` clip helpers (`clipRect`, `inClip`, `clipped`, `once`), and `Pressable` lazy `hitArea` + ambient `Pressable.provide`. `Pressable.new` no longer accepts `hitTarget`, which it ignored; set it with `Pressable.provide`, `Pressable.target`, or `Pressable.hitArea`.
+- **`FluxInspect` tightenings:** Concrete `InstanceTree.Adapter` makes `children`, `search`, `searchAsync`, `searchVersion`, `sort`, `watch`, `onSelect`, and `path` non-optional; `ValueTypes.parse` keeps the current value's exact numbers where the text still reads the same, and accepts `inf` for unbounded floats; `ValueTypes.Value` replaces `: any` across `ExplorerTypes` and `InstanceProperties`; live permission enforcement (`canEdit`, root containment, `locked`, `writable`, `readOnly`) applies across `renameAttribute`, `move`, and `paste`; `ExplorerAdapter` and `PropertyAdapter` widen `Destroy` to `((self: any) -> ())?`.
 
 ## Coming from 0.5 {#coming-from-0-5}
 
@@ -189,12 +199,3 @@ If you're upgrading an existing project from `0.2.0` to `0.7.0`, update these re
 | `Flux.viewport`, `Flux.scale`, `Flux.breakpoint`, `Flux.safeArea` | [`Flux.Responsive.*`](/guide/utilities/responsive) | `viewport`, `scale`, and `breakpoint` moved onto `Flux.Responsive` (`scaleFor` -> `scaleOf`, `breakpointFor` -> `breakpointOf`); top-level `Flux.scale(scale?)` now creates a `UIScale` instance. `safeArea` was removed in favor of Roblox `ScreenGui.ScreenInsets`. |
 | `Flux.Color.darken`, `desaturate`, `fromTemperature`, `Oklab.fromHCL` / `toHCL` | [`Flux.Color.lighten(c, -amount)`](/guide/motion/color), `saturate(c, -amount)` | Pass negative amounts to `lighten` and `saturate`; `fromTemperature` and `Oklab` HCL helpers were removed (`readable` and `rotateHue` are unchanged). |
 | `Flux.strict`, `Flux.Bind.*`, `Flux.Graph.*`, `Flux.Layout.*` | Flat `Flux.*` exports | `Flux.strict` and the `Bind`, `Graph`, and `Layout` sub-namespaces were removed; their members live directly on `Flux`. |
-
-## Next Steps
-
-- [Signals](/guide/concepts/signals): Hold and update reactive state.
-- [Computeds](/guide/concepts/computeds): Derive and cache values from other state.
-- [Effects](/guide/concepts/effects): Run side effects on frame flushes.
-- [Scopes](/guide/concepts/scopes): Group instances and reactions under a single `:Destroy()`.
-- [Components](/guide/concepts/components): Build reusable UI functions and split props with `Flux.split`.
-- [Creation](/guide/roblox/creation): Explore `Flux.new`, two-way `Flux.model` bindings, and directives.

@@ -1493,7 +1493,7 @@ const disconnect = Flux.listen(volume, function(level, previous)
 end)
 ```
 
-[Open Documentation](https://flux.kohl.gg/guide/concepts/effects#bridging-to-external-systems)
+[Open Documentation](https://flux.kohl.gg/guide/concepts/effects#listening-for-changes)
 ]]
 function Bind.listen<S>(source: S, fn: (value: Graph.Unwrap<S>, previous: Graph.Unwrap<S>) -> ()): () -> ()
 	if type(fn) ~= "function" then
@@ -1676,6 +1676,10 @@ Creates a [node](https://flux.kohl.gg/guide/concepts/signals#bridging-signals) u
 [`RBXScriptSignal`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal) or signal table with
 `:Connect()` / `:connect()`. Seeds from `initial`, deduplicates equal values, and disconnects automatically when the
 node or its owning scope is destroyed.
+
+```luau
+const lastInput = Flux.fromSignal(UserInputService.LastInputTypeChanged, UserInputService:GetLastInputType())
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals#bridging-signals)
 ]]
@@ -2056,6 +2060,12 @@ Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or
 [effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)`
 untracked. An effect always passes `nil` as `prevResult`. Pass `defer = true` to skip the initial run and fire only when
 `deps` change. Pass a single reactive node/getter or a numeric array `{ a, b }`.
+
+```luau
+Flux.effect(Flux.on(volume, function(level, previous)
+	print(level, previous)
+end, true)) -- true skips the first run
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 ]]

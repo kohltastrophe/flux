@@ -404,12 +404,12 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports `
 - `tagMapCalls`: `number` incremented each time the `forIndex` mapper runs.
 - `taskNodes`: `Flux.Node<{ GuiObject }>` created with **`Flux.forKey`**:
   - Key function returns `item.id`
-  - Mapper `(index: Flux.Node<number>, item: Flux.Node<TaskRecord>)` increments `board.taskMapCalls += 1` and returns a `TextButton` with:
+  - Mapper `(index: Flux.Node<number>, item: Flux.Node<TaskRecord>)` increments `board.taskMapCalls += 1`, captures `const id = Flux.raw(item).id`, and returns a `TextButton` with:
     - `LayoutOrder = index`
-    - `Name = \`Task_{item().id}\``
+    - `Name = \`Task_{id}\``
     - `Text = function() return item().name end`
-    - `Flux.tag("Selected", function() return isSelected(item().id) end)`
-    - `Activated = function() selectedId:set(item().id) end`
+    - `Flux.tag("Selected", function() return isSelected(id) end)`
+    - `Activated = function() selectedId:set(id) end`
   - Empty fallback function `function()` returning `Flux.new "TextLabel" { Name = "EmptyTasks", Text = "No tasks" }`
 - `tagNodes`: `Flux.Node<{ TextLabel }>` created with `Flux.forIndex(tags, function(index, tagNode) ... end)` incrementing `board.tagMapCalls += 1` (`LayoutOrder = index`, `Text = tagNode`).
 - `tabView`: `Flux.Node<TextLabel?>` via `Flux.switch(tab)` (`"tasks"` -> `"Tasks"`, `"stats"` -> `"Stats"`, `[Flux.otherwise]` -> `` `Unknown: {currentTab()}` ``).
@@ -543,8 +543,8 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports:
    - `alphaTween`: `Flux.Tween<number>` created with `Flux.tween(targetAlpha, { Time = 0.4, EasingStyle = "Linear", EasingDirection = "Out" } :: Flux.TweenConfig)`
    - `impulse(deltaVelocity: number)`: calls `posSpring:impulse(deltaVelocity)`
    - `nudgeTarget(delta: number)`: calls `posSpring:update(function(t: number): number return t + delta end)`
-   - `snapSpring(val: number)`: calls `targetPos(val)` and `posSpring:snap(val)`
-   - `snapTween(val: number)`: calls `targetAlpha(val)` and `alphaTween:snap(val)`
+   - `snapSpring(val: number)`: calls `targetPos:set(val)` and `posSpring:snap(val)`
+   - `snapTween(val: number)`: calls `targetAlpha:set(val)` and `alphaTween:snap(val)`
    - `step(seconds: number)`: enables `Flux.Clock.manual(true)` and calls `Flux.Clock.step(seconds)`
    - `destroy()`: destroys `scope` and calls `Flux.Clock.reset()`.
 """,
@@ -1088,10 +1088,10 @@ end
     ),
     BenchmarkTask(
         task_id="T8",
-        title="High-Performance Flux (createSignal/Memo, Bind.to Fanout, Early Cutoff, Invariant forKey + Selector, Single-Pass Props)",
+        title="High-Performance Flux (createSignal/Memo, Direct Node Bindings, Early Cutoff, Invariant forKey + Selector, Single-Pass Props)",
         reference_file="references/performance-and-architecture.md",
         spec_markdown=r"""\
-### Task T8: High-Performance Flux (`createSignal`/`createMemo`/`createEffect`, `Bind.to` Fanout, Early Cutoff, Invariant `forKey`, Single-Pass Components)
+### Task T8: High-Performance Flux (`createSignal`/`createMemo`/`createEffect`, Direct Node Bindings, Early Cutoff, Invariant `forKey`, Single-Pass Components)
 
 Write a `--!strict` (`--!optimize 2`) Luau module (`local Flux = require("./src")`) that exports:
 

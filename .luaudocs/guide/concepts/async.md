@@ -20,12 +20,11 @@ end)
 
 const label = Flux.new "TextLabel" {
 	Text = function()
-		if profile.loading() then
-			return "Loading..."
-		elseif profile.error() then
+		if profile.error() then
 			return `Error: {profile.error()}`
 		end
-		return `Player: {profile.data() or "None"}`
+		const name = profile.data()
+		return if name then `Player: {name}` else "Loading..."
 	end,
 }
 ```

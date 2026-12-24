@@ -33,7 +33,7 @@ loadingProgress:set(1)
 The returned `Flux.Tween<T>` node works like a [Signal](/guide/concepts/signals). Read it with `tween()`, retarget it with `tween:set(newGoal, force?)`, call `tween:update(fn)` to compute a new goal untracked from its current **target** (not mid-flight value), and bind it directly to properties.
 
 > [!NOTE] Automatic Reduced Motion
-> When `Flux.Flags.reducedMotion` is `true` (the default) and [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled, tweens snap directly to their target unless `TweenConfig.reducedMotion = false` opts that tween out (useful for subtle opacity fades or progress bars).
+> When `Flux.Flags.reducedMotion` is `true` (the default) and [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled, tweens snap directly to their target (or back to their start value with `Reverses`) unless `TweenConfig.reducedMotion = false` opts that tween out (useful for subtle opacity fades or progress bars).
 
 ## Reactive Targets
 
@@ -82,6 +82,8 @@ Call `tween:snap(value?)` when you need an animated value to jump cleanly withou
 
 - **`tween:snap(value)`**: Jumps the current value and goal to `value`, clears active repeats or reversals, and leaves the tween at rest.
 - **`tween:snap()`**: Jumps straight to the tween's current goal and settles at rest.
+
+A reactive target sets the goal at the next flush after you create the tween, and again each time it changes. Snapping a new tween to a start value makes it animate from there to the target.
 
 ```luau
 const progress = Flux.tween(0, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))

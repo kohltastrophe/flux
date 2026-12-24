@@ -628,7 +628,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 end
 
 --[[
-Returns the number of active layers on the stack for `pluginGui` (or the main screen when `nil`).
+Returns the number of layers on the stack for `pluginGui` (or the main screen when `nil`), hidden ones included.
 
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#depth)
 ]]

@@ -212,7 +212,6 @@ Flux exports its core reactive and component types directly on the `Flux` module
 | **`Flux.Merge<Base, Extra>`** | Table merge where fields in `Extra` replace matching keys on `Base` |
 | **`Flux.Pick<T, K>` / `Flux.Omit<T, K>`** | Table projection helpers used by [`Flux.split`](#splitting-props-with-flux-split) |
 | **`Flux.Portal` / `Flux.PortalChild`** | Portal handle returned by [`Flux.portal`](/guide/roblox/creation#portals-flux-portal) and valid portal child values |
-| **`Flux.Template<T?>`** | Reusable static instance template returned by [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template) |
 | **`Flux.Directive<T?>`** | Declarative directive token returned by `Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, and `Flux.clean` |
 | **`Flux.Selection`** | Hydration selector descriptor returned by [`Flux.Find.*`](/guide/roblox/hydration#instance-selectors-flux-find) |
 | **`Flux.Child` / `Flux.Children`** | Single child item, portal, directive, or nested array accepted at numeric indices in `Flux.new` / `Flux.edit` |
@@ -220,5 +219,17 @@ Flux exports its core reactive and component types directly on the `Flux` module
 | **`Flux.Owner`** | Active scope/context handle returned by [`Flux.getOwner()`](/guide/concepts/scopes#capturing-the-active-scope) |
 | **`Flux.ClockSlot`** | Single-slot timer handle returned by [`Flux.Clock.slot()`](/guide/tips/testing#virtual-time-with-flux-clock) |
 | **`Flux.Datatypes`** | Cross-runtime Roblox datatype facade exposed on [`Flux.Compat`](/guide/tips/testing#full-engine-tests-in-ci) |
+
+Luau can't work out callback parameters for functions that accept any type, such as `Flux.forValue`, `Flux.forKey`, `Flux.listen`, and `Flux.on`. Wrong uses are still reported, but the editor shows the parameter as `unknown` and offers no completions until you give it a type:
+
+```luau
+type Item = { id: number, name: string }
+
+const rows = Flux.forKey(items, function(item: Item)
+	return item.id
+end, function(_index, item: () -> Item)
+	return Flux.new "TextLabel" { Text = function() return item().name end }
+end)
+```
 
 See the [`Flux` API reference](/api/Flux) for the full list of exported types (including motion, async, context, selector, sync, layout config, and responsive types).

@@ -25,7 +25,7 @@ Flux.effect(function()
 	print(`Health: {state.player.health}`)
 end)
 
-state.player.health -= 10 -- Re-runs the health effect
+state.player.health -= 10 -- The health effect runs on the next frame
 state.settings.volume = 0.8 -- Does NOT wake the health effect
 ```
 
@@ -54,6 +54,17 @@ Store.insert(state.player.inventory, "Potion") -- appends and notifies
 Store.move(state.player.inventory, 1, 3)       -- moves index 1 to 3 in one tracked step
 const last = Store.remove(state.player.inventory)
 ```
+
+Plain assignment works for swaps too. Both rows stay live, so list UI moves them instead of rebuilding them:
+
+```luau
+const quests = Flux.store({ { name = "Find the key" }, { name = "Open the gate" } })
+quests[1], quests[2] = quests[2], quests[1]
+```
+
+A row you take out stays usable until the next flush. If it isn't back in a store by then, Flux destroys its proxy, even if a variable still points to it. Put a row back in the same frame, or insert a new table.
+
+To sort or reorder a long list, pass the rows in their new order to [`Flux.Store.reconcile(rows, order)`](#reconciling-snapshots). Assigning thousands of rows one index at a time makes Flux search the list for each one.
 
 ## Reconciling Snapshots
 
@@ -89,6 +100,8 @@ A store created inside a [`Flux.scope`](/guide/concepts/scopes) tears down autom
 ```luau
 Flux.Store.Destroy(state)
 ```
+
+If two stores hold the same table, it stays live as long as the other store has already read it.
 
 ## Store vs. Signal
 

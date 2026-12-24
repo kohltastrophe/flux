@@ -129,12 +129,15 @@ Flux.edit(existingFrame) {
 
 ## Array Elements (Children, Directives & Deferred Actions)
 
-Elements at numeric indices inside `Flux.edit` (or `Flux.new`) run in order:
-1. **Directives** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`) apply attributes and tags (outer and rightmost entries win), wire change listeners, capture refs, and attach cleanups.
-2. **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`) are parented to the target instance with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
-3. **Nested property or directive tables** flatten into the enclosing `Flux.edit` / `Flux.new` table (outer and rightmost keys win when both set the same property, attribute, or named tag, while `Flux.changed`, `Flux.ref`, and `Flux.clean` accumulate).
-4. **Functions** `(instance) -> ()` schedule via `Flux.Clock.defer` to run with the target instance after `Parent` is set.
-5. **`Flux.Find` selectors** locate related instances and apply nested `Flux.edit` tables to them.
+Elements at numeric indices inside `Flux.edit` (or `Flux.new`) can be:
+
+- **Directives** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), which set attributes and tags (outer and rightmost entries win), listen for changes, capture refs, and attach cleanups.
+- **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`), which are parented to the target with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
+- **Nested property or directive tables**, which flatten into the enclosing table (outer and rightmost keys win when both set the same property, attribute, or named tag, while `Flux.changed`, `Flux.ref`, and `Flux.clean` accumulate).
+- **Functions** `(instance) -> ()`, which `Flux.Clock.defer` runs with the target after `Parent` is set.
+- **`Flux.Find` selectors**, which locate related instances and apply nested `Flux.edit` tables to them.
+
+Attributes and tags apply first, then children and `Flux.Find` in index order, then events, `Flux.changed`, `Flux.ref`, `Parent`, and last the deferred functions.
 
 ## Instance Selectors (`Flux.Find`)
 

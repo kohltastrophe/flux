@@ -4,7 +4,7 @@
 Cached text measurement via `TextService:GetTextBoundsAsync` with character-width estimation before the async result lands.
 
 ```luau
-const width = TextMeasure.width("Ctrl+Shift+K", { font = font, size = 14 })
+const width = TextMeasure.width("Ctrl+Shift+K", { font = Font.fromEnum(Enum.Font.Gotham), size = 14 })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)

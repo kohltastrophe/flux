@@ -20,8 +20,72 @@ const function ActionButton(label: string, onPress: () -> ()): TextButton
 		Size = UDim2.fromOffset(140, 40),
 		Text = label,
 	}
-	FluxPrimitives.Pressable.new(button, { onPress = onPress })
+	FluxPrimitives.Pressable.new(button, {
+		onPress = function()
+			onPress()
+		end,
+	})
 	return button
+end
+```
+
+### Example: Popover {#popover}
+
+A button that opens a panel above other UI. Pressing outside it, or Escape, closes it:
+
+```luau
+const open = Flux.signal(false)
+
+const _unmount = Flux.mount(function()
+	const button = Flux.new("TextButton")({ Text = "Menu", Size = UDim2.fromOffset(120, 36) })
+	FluxPrimitives.Pressable.new(button, {
+		onPress = function()
+			open:set(not open:peek())
+		end,
+	})
+	return {
+		button,
+		FluxPrimitives.LayerHost.portal(
+			"popover",
+			Flux.show(open, function()
+				const panel = Flux.new("Frame")({ Size = UDim2.fromOffset(200, 120) })
+				FluxPrimitives.DismissableLayer.new(panel, {
+					inside = { button },
+					onDismiss = function()
+						open:set(false)
+					end,
+				})
+				return panel
+			end)
+		),
+	}
+end, gui)
+```
+
+### Example: Slider {#slider}
+
+`Adjust.drag` reports the pointer while someone drags a track, with a mouse or by touch:
+
+```luau
+const function Slider(value: Flux.State<number>): Frame -- from 0 to 1
+	const track = Flux.new "Frame" {
+		Size = UDim2.fromOffset(200, 16),
+		Flux.new "Frame" {
+			BackgroundColor3 = Color3.fromRGB(0, 120, 255),
+			Size = function()
+				return UDim2.fromScale(value(), 1)
+			end,
+		},
+	}
+	FluxPrimitives.Adjust.drag({
+		targets = { track },
+		area = track,
+		onMove = function(position)
+			const offset = position.X - track.AbsolutePosition.X
+			value:set(math.clamp(offset / track.AbsoluteSize.X, 0, 1))
+		end,
+	})
+	return track
 end
 ```
 
@@ -55,9 +119,9 @@ Download `FluxPrimitives.rbxm` alongside `Flux.rbxm` from **[GitHub Releases](ht
 - **Interaction & layout:** `Pressable` (with `Pressable.secondary`, lazy `hitArea`, and ambient `Pressable.provide`), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `Popper` (with lazy `anchorVisible`), `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) height, `rowSize` for variable per-row height, `maxPool`, `VirtualizerMountOptions`), `Visible` (`new`, `now`, `onScreen`, `clipRect`, `inClip`, `clipped`, `once`), and `TextMeasure` (`maxWidth` with mixed `string | TextMeasureEntry` arrays that merge per-entry `options` field-by-field onto shared `options`).
 - **Headless state & handles:** `Controllable` (`value`, `field`, `open` accepting `Flux.Model<boolean>` and `Flux.Model<boolean?>`, `draft`, `list`), `Handles`, and `LookupCache`.
 
-Give `Virtualizer.mount` exactly one sizing option. Use `size` for uniform rows or `rowSize` for variable heights. Destroy the mounted handle with `:Destroy()`.
+Give `Virtualizer.mount` exactly one sizing option. Use `size` for uniform rows or `rowSize` for variable heights. Pass `key` to keep the view on its first row when rows above it arrive, leave, or change height. It needs a `count` that reads the list, such as `function() return #rows:get() end`, so a reorder that keeps the same length still updates. Destroy the mounted handle with `:Destroy()`.
 
-Concurrent calls to `cache.once(key, finder)` share a result. For a `FluxPrimitives.LookupCache<string, number>`, each key must be a string and each finder must return `number?`. `cache.keep(key)` pins an entry against LRU eviction, registers automatic cleanup with the active Flux scope if present, and returns an idempotent release callback. Call `cache.clear()` to drop cached values. Call the stop function returned by `cache.watch` to unsubscribe outside a scope.
+Concurrent calls to `cache.once(key, finder)` share a result, but it is not cached until you pass it to `cache.set`. For a `FluxPrimitives.LookupCache<string, number>`, each key must be a string and each finder must return `number?`. `cache.keep(key)` pins an entry against LRU eviction, registers automatic cleanup with the active Flux scope if present, and returns an idempotent release callback. Call `cache.clear()` to drop cached values. Call the stop function returned by `cache.watch` to unsubscribe outside a scope.
 
 ## Strict field names and shortcut bindings
 

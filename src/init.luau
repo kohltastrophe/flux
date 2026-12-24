@@ -93,7 +93,9 @@ Unique sentinel key type of `Flux.otherwise` used for catch-all branches in `Flu
 ]]
 export type Otherwise = Conditional.Otherwise
 --[[
-Value that `Flux.cleanup` or `Flux.dispose` can tear down.
+Value that `Flux.cleanup` or `Flux.dispose` can tear down: a callback, thread, `Instance`, `RBXScriptConnection`,
+table with `Destroy`/`destroy`/`Disconnect`/`disconnect`, or dense/sparse numeric array of cleanables. Plain
+non-numeric record tables are left untouched.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup)
 ]]
@@ -132,13 +134,14 @@ Array of `Child` entries accepted in component props or instance construction ta
 ]]
 export type Children = Type.Children
 --[[
-Subset of properties from `T` extracted into a `Flux.split` group `G`.
+Members of `T` that a `Flux.split` group named by `G` receives. Required members stay required; when key names are only
+known as `string` (an unannotated array), every member becomes optional.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 ]]
 export type Pick<T, G> = Edit.Pick<T, G>
 --[[
-Remaining properties of `T` not claimed by `Flux.split` group `G`.
+Members of `T` that no `Flux.split` group claimed: properties forwarded to the root instance.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 ]]
@@ -487,9 +490,9 @@ const Flux = table.freeze(setmetatable({
 	signal = Graph.signal,
 	--[[
 	Creates a lazily cached [computed](https://flux.kohl.gg/guide/concepts/computeds) node derived from `fn`.
-	Re-evaluates only when read after a dependency changes, and runs `equals` (default SameValueZero, so
-	`NaN == NaN` does not re-propagate; pass `false` to always propagate) untracked to keep the previous cached value
-	and stop propagation when unchanged. Live self-cycles throw a cycle error; dormant or unobserved self-reads keep
+	After a dependency changes, it re-evaluates in the next flush if something live reads it, and otherwise not until it
+	is read. Runs `equals` (default SameValueZero, so `NaN == NaN` does not re-propagate; pass `false` to always
+	propagate) untracked to keep the previous cached value and stop propagation when unchanged. Live self-cycles throw a cycle error; dormant or unobserved self-reads keep
 	their cached value until observed. `fn` can't yield.
 
 	```luau
@@ -680,6 +683,12 @@ const Flux = table.freeze(setmetatable({
 	untracked. An effect always passes `nil` as `prevResult`. Pass `defer = true` to skip the initial run and fire only when
 	`deps` change. Pass a single reactive node/getter or a numeric array `{ a, b }`.
 
+	```luau
+	Flux.effect(Flux.on(volume, function(level, previous)
+		print(level, previous)
+	end, true)) -- true skips the first run
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 	]]
 	on = Bind.on,
@@ -751,6 +760,10 @@ const Flux = table.freeze(setmetatable({
 	(`Flux.prop() :: Flux.Reactive<string>`), or pass `default` (`Flux.prop(16)`) to fill missing or `nil` values
 	automatically.
 
+	```luau
+	const OWN = Flux.own({ label = Flux.prop() :: Flux.Reactive<string>, radius = Flux.prop(8) })
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]
 	prop = Edit.prop,
@@ -791,6 +804,10 @@ const Flux = table.freeze(setmetatable({
 	[`RBXScriptSignal`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal) or signal table with
 	`:Connect()` / `:connect()`. Seeds from `initial`, deduplicates equal values, and disconnects automatically when the
 	node or its owning scope is destroyed.
+
+	```luau
+	const lastInput = Flux.fromSignal(UserInputService.LastInputTypeChanged, UserInputService:GetLastInputType())
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#bridging-signals)
 	]]
@@ -833,6 +850,11 @@ const Flux = table.freeze(setmetatable({
 	values, reactive nodes, getters, and `Flux.model`), or creates a reactive `Node<unknown>` mirroring an existing
 	instance's attribute (`Flux.attr(instance, name)`).
 
+	```luau
+	Flux.new "Frame" { Flux.attr("Kind", "Card"), Flux.attr { Level = level } }
+	const health = Flux.attr(character, "Health") -- reads one from an instance
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#attributes-flux-attr)
 	]]
 	attr = Edit.attr,
@@ -841,6 +863,11 @@ const Flux = table.freeze(setmetatable({
 	tags inside a `Flux.new` or `Flux.edit` table (`Flux.tag("Name")`, `Flux.tag("Name", condOrModel)`,
 	`Flux.tag(nodeOrFn)`, or `Flux.tag({ "Static", Active = cond })`), or creates a reactive `Node<boolean>` mirroring
 	an existing instance's tag (`Flux.tag(instance, tag)`).
+
+	```luau
+	Flux.new "Frame" { Flux.tag("Card"), Flux.tag("Selected", isSelected) }
+	const isEnemy = Flux.tag(character, "Enemy") -- follows one on an instance
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#tags-flux-tag)
 	]]
@@ -888,6 +915,12 @@ const Flux = table.freeze(setmetatable({
 	[scope](https://flux.kohl.gg/guide/concepts/scopes) whenever `condition` changes identity. Only `Flux.new` and
 	scope-owned instances are destroyed automatically when branches remount, so borrowed instances stay intact; register
 	raw `Instance.new` returns with `Flux.cleanup` or create them with `Flux.new`.
+
+	```luau
+	Flux.showKeyed(selectedItem, function(item)
+		return Flux.new "TextLabel" { Text = item().name }
+	end)
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#keyed-show)
 	]]

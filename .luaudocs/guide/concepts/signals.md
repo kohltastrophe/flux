@@ -7,7 +7,9 @@ sidebar_position: 1
 
 # Signals
 
-A **Signal** is a writable reactive node that holds a value and notifies the graph whenever that value changes.
+A **Signal** holds a value you can read and change. When it changes, Flux updates everything that read it.
+
+Signals, [Computeds](/guide/concepts/computeds), and [Springs](/guide/motion/spring) are all **nodes**: values Flux can track. Code that runs again when a node it read changes (a Computed, an [Effect](/guide/concepts/effects), or a property function) is called a **reaction**.
 
 ```luau
 const count = Flux.signal(0)
@@ -31,7 +33,7 @@ const isVisible = Flux.signal(true)
 const score = Flux(0)
 ```
 
-In hot code where you don't need node methods or operator overloading, `const count, setCount = Flux.createSignal(0)` returns a plain `(getter, setter)` function pair with no table wrapper overhead. See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
+For large graphs that don't touch UI, `const count, setCount = Flux.createSignal(0)` returns a plain `(getter, setter)` function pair instead of a node. See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
 
 ## Reading a Signal
 
@@ -105,7 +107,7 @@ print(count == 5)   --> false (compares table identity, not value) [!code warnin
 ```
 
 > [!WARNING] Comparisons Require Reading First
-> Luau only invokes `__lt` and `__le` when **both** operands share the same metatable (such as two signals or two computeds; signals and computeds use distinct metatables), and never invokes `__eq` across different types. Always read the node when comparing against a plain value: `count() > 3` or `count() == 5`.
+> `<`, `<=`, `>`, and `>=` work between two nodes, but Luau throws when only one side is a node, and `==` always compares identity. Read the node when comparing against a plain value: `count() > 3` or `count() == 5`.
 
 ## Custom Equality
 
@@ -162,6 +164,47 @@ end)
 ```
 
 Read-only nodes returned by `Flux.property`, `Flux.attr`, `Flux.tag`, `Flux.fromSignal`, and `Flux.collection` reject writes (`:set` / `:update`) at runtime as well as in `--!strict` types. The underlying `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or `CollectionService` tag connections clean up automatically when `instance`, the node, or its owning [Scope](/guide/concepts/scopes) is destroyed.
+
+### Example: Health and Coins HUD {#example-health-and-coins-hud}
+
+A signal holds what an event tells you, and `Flux.property` follows a value that already lives on an instance:
+
+```luau
+const player = Players.LocalPlayer
+const health = Flux.signal(1) -- from 0 to 1
+const coins = Flux.property(player:WaitForChild("leaderstats"):WaitForChild("Coins") :: IntValue, "Value")
+
+const function onCharacter(character: Model)
+	const humanoid = character:WaitForChild("Humanoid") :: Humanoid
+	const function update()
+		health:set(humanoid.Health / humanoid.MaxHealth)
+	end
+	humanoid.HealthChanged:Connect(update)
+	update()
+end
+
+player.CharacterAdded:Connect(onCharacter) -- runs again on every respawn
+if player.Character then
+	onCharacter(player.Character)
+end
+
+Flux.new "ScreenGui" {
+	Parent = player:WaitForChild("PlayerGui"),
+
+	Flux.new "Frame" {
+		Size = function()
+			return UDim2.new(health(), 0, 0, 12)
+		end,
+	},
+	Flux.new "TextLabel" {
+		Size = UDim2.fromOffset(200, 24),
+		Position = UDim2.fromOffset(0, 16),
+		Text = function()
+			return `{coins()} coins`
+		end,
+	},
+}
+```
 
 ## Bridging Signals {#bridging-signals}
 

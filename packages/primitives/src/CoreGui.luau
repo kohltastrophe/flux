@@ -33,7 +33,8 @@ export type Request = {
 	topbar: boolean?,
 	-- The TextChatService chat window (`ChatWindowConfiguration.Enabled`) and input bar (`ChatInputBarConfiguration.Enabled`).
 	chat: boolean?,
-	-- The reset button (`SetCore("ResetButtonCallback", false)`).
+	-- The reset button (`SetCore("ResetButtonCallback", false)`). Release sets the callback to `true`, so a game
+	-- with its own `BindableEvent` callback must set it again.
 	resetButton: boolean?,
 	-- Touch thumbstick and jump button (`GuiService.TouchControlsEnabled`).
 	touchControls: boolean?,

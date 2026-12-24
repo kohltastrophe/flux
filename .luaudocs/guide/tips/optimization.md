@@ -37,9 +37,11 @@ const healthBar = Flux.new "Frame" { BackgroundColor3 = healthColor }
 const healthLabel = Flux.new "TextLabel" { TextColor3 = healthColor }
 ```
 
-## 4. Zero-Wrapper Fast Paths {#zero-wrapper-primitives}
+## 4. Zero-Wrapper Primitives {#zero-wrapper-primitives}
 
-In hot loops or high-frequency reactive graphs where you want to avoid metatable call dispatch and table wrapper allocations, Flux exposes SolidJS-style function tuple primitives:
+Use [`Flux.signal`](/guide/concepts/signals), [`Flux.computed`](/guide/concepts/computeds), and [`Flux.effect`](/guide/concepts/effects) for UI. They have the full set of methods. When several properties use the same value, make it a computed and pass that node to each one. For a value used by one property, an inline function is fine.
+
+For large graphs that don't touch UI, such as simulation or pathfinding state updated in a tight loop, Flux also has SolidJS-style function primitives. Reads and writes skip metatable dispatch:
 
 | Fast-Path API | Equivalent Object API |
 | :--- | :--- |
@@ -64,11 +66,13 @@ Flux.flush()
 scope:Destroy()
 ```
 
-`createSignal` and `createMemo` closures are valid `Flux.Reactive<T>` sources. You can pass `getCount` or `getDoubled` directly to property bindings (`Flux.new`, `Flux.edit`, `Flux.template`), `Flux.selector`, `Flux.forValue` / `Flux.forKey` / `Flux.forIndex`, `Flux.model(get, set)`, `Flux.watch`, `Flux.spring`, or `Flux.show`, and peek them without tracking via `Flux.raw(getCount)`. Always call `Flux.createEffect` inside a `Flux.scope` or `Flux.mount`; calling it without an active owner logs a warning and leaves the effect running forever.
+`createSignal` and `createMemo` getters are valid `Flux.Reactive<T>` sources, so you can pass them anywhere a node works. Peek one without tracking via `Flux.raw(getCount)`. Always call `Flux.createEffect` inside a `Flux.scope` or `Flux.mount`: without an active owner it logs a warning and keeps running forever.
 
-For large homogeneous lists, combine [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), `Flux.createSignal`, and `Flux.selector`: each row clones once with zero `Defaults` overhead and wires its reactive bindings directly into the row's scope cleanup list. Use [`Flux.batch`](/guide/concepts/effects#batching-updates-with-flux-batch) when applying multi-signal imperative mutations that should flush synchronously once.
+## 5. Large Lists {#large-lists}
 
-## 5. How the Reactive Graph Minimizes Work
+Combine [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template), `Flux.signal`, and [`Flux.selector`](/guide/concepts/selectors): each row is one clone with its bindings attached. [`Flux.forValue`](/guide/concepts/mapping) and `Flux.forKey` update only the rows an edit touches, so changing a few rows of a long list stays cheap. Use [`Flux.batch`](/guide/concepts/effects#batching-updates-with-flux-batch) when several writes should reach the UI together.
+
+## 6. How the Reactive Graph Minimizes Work
 
 ### Height-Ordered Stabilization & Early Cutoff
 

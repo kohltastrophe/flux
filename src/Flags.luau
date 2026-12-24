@@ -23,8 +23,8 @@ const Flags = {
 	--[[
 	Controls whether [`Flux.spring`](https://flux.kohl.gg/guide/motion/spring) and
 	[`Flux.tween`](https://flux.kohl.gg/guide/motion/tween) snap directly to their target when
-	[`Flux.Responsive.reducedMotion`](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion) is `true` (`true`
-	by default).
+	[`Flux.Responsive.reducedMotion`](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion) is `true`. A tween
+	with `Reverses` snaps to its start value. `true` by default.
 
 	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion)
 	]]

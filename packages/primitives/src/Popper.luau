@@ -6,7 +6,12 @@ and edge shift, and an arrow pointing at the anchor. `Popper.compute` performs p
 subscribes to live instance geometry and returns reactive placement nodes.
 
 ```luau
-const placement = Popper.compute({ anchor = anchorRect, size = floatSize, viewport = screen, side = "bottom" })
+const placement = Popper.compute({
+	anchor = { x = 100, y = 40, width = 80, height = 24 },
+	size = { width = 160, height = 120 },
+	viewport = { x = 0, y = 0, width = 1280, height = 720 },
+	side = "bottom",
+})
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -128,9 +133,13 @@ Computed coordinates, resolved `side` and `align`, optional arrow base offset, a
 [Open Documentation](https://flux.kohl.gg/api/Popper#placement)
 ]]
 export type Placement = {
+	-- Left edge of the floating element, in the units of `Options.anchor`.
 	x: number,
+	-- Top edge of the floating element, in the units of `Options.anchor`.
 	y: number,
+	-- Side of the anchor it is on, opposite `Options.side` when flipped.
 	side: Side,
+	-- Alignment along that side.
 	align: Align,
 	--[[
 	Arrow base position relative to the floating element's top-left corner, when `Options.arrow` is provided.

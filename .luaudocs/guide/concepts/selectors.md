@@ -76,7 +76,7 @@ const inRange = Flux.selector(range, function(value, key: number)
 end)
 ```
 
-The default `==` path updates at most **two** per-key nodes per change (`O(1)`). Because a custom comparator can match any subset of keys, it re-tests every currently observed key on each source change (`O(observed keys)`).
+The default `==` path updates at most **two** per-key nodes per change (`O(1)`). Keys compared by value, such as `Vector3` or `Color3`, are the exception. For those, and with a custom comparator, Flux re-tests every currently observed key on each source change (`O(observed keys)`).
 
 ## Cleaning Up
 

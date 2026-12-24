@@ -35,13 +35,12 @@ Reactive graph, event bridges, proxy stores, scopes, contexts, async resources, 
 
 - **`Flux.computed<T>(fn: (prev: NoInfer<T>?) -> T, equals?: false | (old: T, new: T) -> boolean): Node<T>`** (`Flux(fn)`): `fn` receives `prev: T?` (`nil` on first run). Dormant when unobserved; stabilizes by height during `Flux.flush()` before `effect`s. Live cycles error; a dormant self-read returns its cached value. A dormant cycle between computeds returns cached values when it runs and errors when only checked for changes. Default equality is SameValueZero (`NaN == NaN`); pass `false` to always propagate; custom `equals` skips initial run and runs untracked.
 
-## Effects (`Flux.effect`), `batch`, `watch`, `flush` and Cleanup
+## Effects (`Flux.effect`), `batch`, `flush` and Cleanup
 
-- **`Flux.effect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)): Node<nil>`**: Frame-batched, scope-owned (`PreRender` client, `Heartbeat` server). `fn` takes 0 args (accepts `Flux.on`). Call `Flux.flush()` in tests; self-triggering effects cap at 100 reruns/flush.
-- **`Flux.batch<R...>(fn: () -> R...) -> R...`**: Defers frame wake hooks and flushes once synchronously on outermost exit (nesting coalesces; forwards returns; flushes committed writes before rethrowing).
-- **`Flux.watch<S>(source: S, fn: (nextValue: Unwrap<S>, prevValue: Unwrap<S>?) -> (), opts?: { immediate: boolean? }) -> () -> ()`**: Runs `fn(next, prev)` untracked on changes (or initial flush with `prev = nil` if `immediate == true`). Scope-owned; returns `stop()`.
+- **`Flux.effect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)): Node<nil>`**: Frame-batched, scope-owned (`PreRender` client, `Heartbeat` server). `fn` takes 0 args (accepts `Flux.on`). Call `Flux.flush()` in tests; self-triggering effects cap at 100 reruns/flush. Yielding inside an effect or `computed` errors at that line; the rest of the flush continues.
+- **`Flux.batch<R...>(fn: () -> R...) -> R...`**: Flushes once synchronously on outermost exit (nesting coalesces; forwards returns; flushes committed writes before rethrowing). `fn` can't yield (errors at that line).
 - **`Flux.cleanup(obj: Cleanable)`** / **`Flux.dispose(obj: Cleanable?)`**: Registers LIFO teardown on active `effect`/`computed`/`scope` (before re-runs and on disposal), or disposes immediately untracked (errors warned).
-- **Zero-wrapper hot paths:** `createSignal(v, eq?)` -> `(get, set)` (`set(nil)` writes directly; peek via `Flux.raw(get)`), `createMemo(fn, eq?)` -> `get`, `createEffect(fn)`. Direct fast-path in `new`/`edit`/`template`/`selector`/`for*`/`model(get, set)`. Use `signal`/`computed` (`Node`) for public APIs, `listen`, `Sync`, and N-way UI fanout ([performance-and-architecture.md](performance-and-architecture.md)).
+- **Function primitives (large non-UI graphs):** `createSignal(v, eq?)` -> `(get, set)` (`set(nil)` writes directly; peek via `Flux.raw(get)`), `createMemo(fn, eq?)` -> `get`, `createEffect(fn)`. Accepted anywhere a `Reactive` is. Use `signal`/`computed` for UI, public APIs, and `Sync` ([performance-and-architecture.md](performance-and-architecture.md)).
 
 ## Tracking Control and Event Bridges
 
@@ -50,15 +49,15 @@ Reactive graph, event bridges, proxy stores, scopes, contexts, async resources, 
 | `Flux.read(v: Reactive<T>): Unwrap<T>` | Yes | Calls `v()` if `Node` or function, otherwise returns `v` |
 | `Flux.raw(v: Reactive<T>): Unwrap<T>` | No | Calls `v:peek()` if `Node`, runs getter untracked, or returns `v` |
 | `Flux.untrack(fn, ...)` | No | Runs `fn(...)` untracked while keeping active `Scope` ownership (e.g., around `task.spawn`) |
-| `Flux.on(deps, fn, defer?)` | `deps` only | Returns `(prevResult: R?) -> R` (`R?` if `defer = true`) for `effect`/`computed`. Tracks one dep or array `{ a, b }` (dicts fail `--!strict`). Runs `fn(input, prevInput, prevResult)` untracked (`defer` skips 1st run) |
-| `Flux.listen(node, fn): () -> ()` | `node` (scope) | Change-only (`task.spawn`, yield-safe); auto-cleans in `scope`, skips pre-subscribe dirty changes without DOM flush, returns idempotent `disconnect` |
+| `Flux.on(deps, fn, defer?)` | `deps` only | Returns `(prevResult: R?) -> R` (`R?` if `defer = true`) for `effect`/`computed`. Tracks one dep or array `{ a, b }` (dicts fail `--!strict`). Runs `fn(input, prevInput, prevResult)` untracked (`prevResult` is `nil` in effects; `defer` skips 1st run) |
+| `Flux.listen(source, fn): () -> ()` | `source` (scope) | Runs `fn(value, previous)` on later changes of a node or getter, each call on its own `task.spawn` thread (yield-safe, untracked). Auto-cleans in `scope`; returns `disconnect` |
 | `Flux.fromSignal(sig, initial?)` | Signal/event | Bridges `RBXScriptSignal` or `{ Connect \| connect }` (1st arg) to deduplicated read-only `Node` (scope-owned; also `Flux(sig, initial?)`) |
-| `Flux.collection(query, root?)` | Collection | Tracks selector `query` under `root` (`game` default) via `CollectionService:CreateCollection` (`GetTagged` fast path for rootless `.Tag`, else `QueryDescendants`), publishing cloned arrays (scope-owned) |
+| `Flux.collection(query, root?)` | Collection | Tracks selector `query` under `root` (`game` default) via `CollectionService:CreateCollection` (else tag signals for a single `.Tag`, else `QueryDescendants`), publishing cloned arrays (scope-owned) |
 | `Flux.isNode(v)` / `Flux.isReactive(v)` / `Flux.isTracking()` | No | Checks `Node`, `Node`/function, or active tracked reaction |
 
 ## Scopes and Ownership (`scope`, `here`, `getOwner`, `withOwner`)
 
-- **`Flux.scope<R...>(fn: (Scope) -> R...) -> (Scope, R...)`**: Returns `Scope` (0 returns) or `(Scope, ...)` forwarding all values from `fn`. Owns `computed`, `effect`, `watch`, `listen`, `new`/`edit`/`template`/`property`/`fromSignal`/`collection`, `store`, `async`, `selector`, `for*`, `show*`/`switch`/`presence`, `Clock.slot`, `spring`/`tween`, and `cleanup` (LIFO).
+- **`Flux.scope<R...>(fn: (Scope) -> R...) -> (Scope, R...)`**: Returns `Scope` (0 returns) or `(Scope, ...)` forwarding all values from `fn`. Owns `computed`, `effect`, `listen`, `new`/`edit`/`template`/`property`/`fromSignal`/`collection`, `store`, `async`, `selector`, `for*`, `show*`/`switch`/`presence`, `Clock.slot`, `spring`/`tween`, and `cleanup` (LIFO).
 - **`Flux.here()`** requires an active owner (throws at root); runner calls `fn` in captured context or returns `nil` after disposal.
 - `Flux.getOwner(): Owner?` captures context; `Flux.withOwner(owner: Owner?, fn)` restores it (releasing new resources on dead owners; `nil` runs at root).
 
@@ -73,7 +72,7 @@ Keep scope setup and graph computations synchronous; use event handlers or async
 
 - **`Flux.context(defaultValue: T): Context<T>`**: Frozen (`Ctx:get()`, `Ctx:provide(value, fn)`, `Flux.bindContext(fn)`). Root nodes, scopes, conditionals/lists, and `bindContext` isolate from outer `provide`; items retain creation context across re-runs and `withOwner`.
 - **`Flux.async`**: `Flux.async(source, fetcher, initial?)` (gated off on `nil`/`false`) or `Flux.async(fetcher, initial?)`. Runs `fetcher(value, prev, refetching, isStale)` isolated, discarding stale fetches. Exposes `.data`, `.loading`, `.error: Node<string?>`, `.state`, `:refetch(payload?)`, `:mutate(val)`, `:Destroy()`.
-- **`Flux.safe<T, F>(tryFn: () -> T, fallback: F | ((err: unknown, reset: () -> ()) -> F), equals?) -> Node<T | F>`**: Computed error boundary catching `tryFn` and descendant effect errors (`fallback` untracked; `reset()` deferred/event-only; wrap function `F` in `function() return fn end`).
+- **`Flux.safe<T, F>(tryFn: () -> T, fallback: F | ((err: unknown, reset: () -> ()) -> F), equals?) -> Node<T | F>`**: Computed error boundary catching `tryFn` and descendant effect errors (`fallback` untracked; `reset()` deferred/event-only; catches each boundary's first effect error, then gives up after 100 tries in one flush; wrap function `F` in `function() return fn end`).
 
 ```luau
 --!strict

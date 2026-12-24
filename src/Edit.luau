@@ -284,7 +284,7 @@ const Find = table.freeze({
 -- Split, Own, Prop, Merge, TakeChildren -------------------------------------------------------------------------------
 
 --[[
-Members of `T` that a `split` group named by `G` receives. Required members stay required; when key names are only
+Members of `T` that a `Flux.split` group named by `G` receives. Required members stay required; when key names are only
 known as `string` (an unannotated array), every member becomes optional.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
@@ -292,7 +292,7 @@ known as `string` (an unannotated array), every member becomes optional.
 export type Pick<T, G> = Type.Pick<T, G>
 
 --[[
-Members of `T` that no `split` group claimed: properties forwarded to the root instance.
+Members of `T` that no `Flux.split` group claimed: properties forwarded to the root instance.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 ]]
@@ -3077,6 +3077,11 @@ return table.freeze({
 	values, reactive nodes, getters, and `Flux.model`), or creates a reactive `Node<unknown>` mirroring an existing
 	instance's attribute (`Flux.attr(instance, name)`).
 
+	```luau
+	Flux.new "Frame" { Flux.attr("Kind", "Card"), Flux.attr { Level = level } }
+	const health = Flux.attr(character, "Health") -- reads one from an instance
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#attributes-flux-attr)
 	]]
 	attr = attr :: ((instance: Instance, name: string) -> Graph.Node<unknown>) & (<V>(name: string, value: V) -> Type.Directive) & (<T>(attrs: T & CheckAttrMap<T>) -> Type.Directive),
@@ -3085,6 +3090,11 @@ return table.freeze({
 	tags inside a `Flux.new` or `Flux.edit` table (`Flux.tag("Name")`, `Flux.tag("Name", condOrModel)`,
 	`Flux.tag(nodeOrFn)`, or `Flux.tag({ "Static", Active = cond })`), or creates a reactive `Node<boolean>` mirroring
 	an existing instance's tag (`Flux.tag(instance, tag)`).
+
+	```luau
+	Flux.new "Frame" { Flux.tag("Card"), Flux.tag("Selected", isSelected) }
+	const isEnemy = Flux.tag(character, "Enemy") -- follows one on an instance
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#tags-flux-tag)
 	]]
@@ -3187,6 +3197,10 @@ return table.freeze({
 	Marks a key in a component prop schema for `Flux.split`. Cast a bare call to declare the type
 	(`Flux.prop() :: Flux.Reactive<string>`), or pass `default` (`Flux.prop(16)`) to fill missing or `nil` values
 	automatically.
+
+	```luau
+	const OWN = Flux.own({ label = Flux.prop() :: Flux.Reactive<string>, radius = Flux.prop(8) })
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]

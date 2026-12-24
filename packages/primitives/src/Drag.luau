@@ -5,7 +5,12 @@ Pointer drag tracking for floating elements inside a bounded layer, clamping pos
 snapping. Delegates low-level pointer following to `Pointer`.
 
 ```luau
-const drag = Drag.new({ size = panelSize, area = hostSize, position = Flux.model(position), snap = 24 })
+const drag = Drag.new({
+	size = function() return panel.AbsoluteSize end,
+	area = function() return host.AbsoluteSize end,
+	position = Flux.model(position),
+	snap = 24,
+})
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)

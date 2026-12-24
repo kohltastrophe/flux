@@ -1595,6 +1595,12 @@ return table.freeze({
 	scope-owned instances are destroyed automatically when branches remount, so borrowed instances stay intact; register
 	raw `Instance.new` returns with `Flux.cleanup` or create them with `Flux.new`.
 
+	```luau
+	Flux.showKeyed(selectedItem, function(item)
+		return Flux.new "TextLabel" { Text = item().name }
+	end)
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#keyed-show)
 	]]
 	showKeyed = (

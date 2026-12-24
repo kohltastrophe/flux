@@ -76,6 +76,8 @@ const board = Flux.new "Frame" {
 }
 ```
 
+For a scrolling list, such as a shop, put it in a `ScrollingFrame` with `CanvasSize = UDim2.new()` and `AutomaticCanvasSize = Enum.AutomaticSize.Y`. Past about 50 to 100 rows, use [`FluxPrimitives.Virtualizer`](/guide/packages/primitives), which only creates the rows on screen.
+
 Keys returned by `keyOf` must be unique across the list. If `keyOf(item)` returns `nil`, Flux falls back to keying that entry by `item` itself.
 
 ## `Flux.forIndex` (Keyed by Index)

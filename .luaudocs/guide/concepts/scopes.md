@@ -25,13 +25,13 @@ const scope, label = Flux.scope(function()
 	}
 end)
 
--- Tears down the Effect and destroys `label`:
+-- Later, when you close the screen: stops the Effect and destroys `label`
 scope:Destroy()
 ```
 
 ## Creating a Scope
 
-`Flux.scope` and `Flux.withOwner` reject callbacks that yield. Wait for data in an event handler or a [fetcher](/guide/concepts/async), then enter the scope to create UI or register cleanup.
+`Flux.scope`, `Flux.mount`, `Flux.withOwner`, and the `Flux.here()` runner reject callbacks that yield. Wait for data in an event handler or a [fetcher](/guide/concepts/async), then enter the scope to create UI or register cleanup.
 
 `Flux.scope(fn)` runs `fn(scope)` inside a new owner scope and returns `(scope, ...)` forwarding all values returned by `fn` (or only `scope` when `fn` returns nothing). You use the same `Flux.signal`, `Flux.computed`, `Flux.effect`, and `Flux.new` calls inside a scope as outside. Ownership attaches automatically, and `scope:Destroy()` runs registered `Flux.cleanup` handlers in **LIFO (reverse registration) order**.
 
@@ -41,8 +41,8 @@ scope:Destroy()
 
 Everything created while a scope is active that holds a subscription or resource attaches to that scope automatically:
 
-- **Computeds, Effects, and Watchers** (`Flux.computed`, `Flux.createMemo`, `Flux.effect`, `Flux.createEffect`, `Flux.watch`, `Flux(fn)`)
-- **Instances and bindings** from [`Flux.new`](/guide/roblox/creation) and [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template) clones (destroying the created `Instance`), plus bindings and listeners attached by [`Flux.edit`](/guide/roblox/hydration), [`Flux.property`](/guide/concepts/signals#binding-from-an-instance-property), `Flux.attr(inst, name)`, `Flux.tag(inst, tag)`, [`Flux.fromSignal`](/guide/concepts/signals#bridging-signals), [`Flux.collection`](/guide/concepts/signals#tracking-live-collections-flux-collection), and [`Flux.listen`](/guide/concepts/effects#bridging-to-external-systems) (which disconnect without destroying the target `Instance`)
+- **Computeds and Effects** (`Flux.computed`, `Flux.createMemo`, `Flux.effect`, `Flux.createEffect`, `Flux(fn)`)
+- **Instances and bindings** from [`Flux.new`](/guide/roblox/creation) and [`Flux.template`](/guide/roblox/creation#reusable-templates-flux-template) clones (destroying the created `Instance`), plus bindings and listeners attached by [`Flux.edit`](/guide/roblox/hydration), [`Flux.property`](/guide/concepts/signals#binding-from-an-instance-property), `Flux.attr(inst, name)`, `Flux.tag(inst, tag)`, [`Flux.fromSignal`](/guide/concepts/signals#bridging-signals), [`Flux.collection`](/guide/concepts/signals#tracking-live-collections-flux-collection), and [`Flux.listen`](/guide/concepts/effects#listening-for-changes) (which disconnect without destroying the target `Instance`)
 - **State helpers:** [Stores](/guide/concepts/stores), [Async](/guide/concepts/async) tasks, [Selectors](/guide/concepts/selectors), [Mapping](/guide/concepts/mapping) (`forValue`, `forKey`, `forIndex`), and [Conditionals](/guide/concepts/conditionals) (`show`, `showKeyed`, `switch`, `presence`)
 - **Timers & motion nodes:** [`Flux.Clock.slot`](/guide/tips/testing#virtual-time-with-flux-clock) handles, [`Flux.spring`](/guide/motion/spring), and [`Flux.tween`](/guide/motion/tween)
 - **Custom teardown items** registered with [`Flux.cleanup`](/guide/concepts/effects#cleanup-with-flux-cleanup)

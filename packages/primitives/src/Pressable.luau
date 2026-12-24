@@ -1,7 +1,7 @@
 --!strict
 --!optimize 2
 --[[
-Press behavior for a `GuiButton`: activation by mouse, touch, gamepad A, and Enter/Space on a selected button, ambient
+Press behavior for a `GuiButton`: activation by mouse, touch, gamepad A, and Enter on a selected button, ambient
 feedback via `Pressable.provide`, disabled state gating, and optional long-press and hold-to-repeat support. Exposes
 `hover`, `press`, gamepad `selected`, and `disabled` nodes.
 
@@ -58,7 +58,7 @@ Configuration passed to `Pressable.new`.
 export type Options = {
 	-- Reactive flag that blocks activation, feedback, and press state while `true`.
 	disabled: Flux.Reactive<boolean>?,
-	-- Called when the button is activated via pointer, touch, gamepad A, or Enter/Space.
+	-- Called when the button is activated via pointer, touch, gamepad A, or Enter on the selected button.
 	onPress: ((button: GuiButton) -> ())?,
 	--[[
 	Called on touch long press; ignored when `holdRepeat` is set.
@@ -126,8 +126,8 @@ export type SecondaryOptions = {
 }
 
 --[[
-Sizing preset passed to `Pressable.target` and `Pressable.hitArea`: `"auto"`, `"compact"` (capped at 32px), or `false`
-to disable expansion.
+Sizing preset passed to `Pressable.target` and `Pressable.hitArea`: `"auto"` (or `true`), `"compact"` (capped at 32px),
+or `false` to disable expansion.
 
 [Open Documentation](https://flux.kohl.gg/api/Pressable#hittargetmode)
 ]]

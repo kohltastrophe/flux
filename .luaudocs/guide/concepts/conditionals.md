@@ -130,6 +130,8 @@ const modal = Flux.presence(open, function(exiting, done)
 end)
 ```
 
+`modal` is a node. Place it among a parent's children, or use [`Flux.portal`](/guide/roblox/creation#portals-flux-portal) to show it above other UI. To close it on an outside press or Escape, see the popover example in [FluxPrimitives](/guide/packages/primitives#popover).
+
 - While `source` is truthy, `child(exiting, done, value)` mounts with `exiting()` set to `false` and `value: () -> Truthy<Flux.Unwrap<C>>` reading the live truthy value.
 - When `source` turns falsy, the branch **stays mounted**, `exiting()` flips to `true`, and `value()` keeps returning the last truthy value so exiting content doesn't flash blank or `nil`.
 - Calling `done()` finishes the exit and destroys the branch scope. If `source` turns truthy again before `done()` runs, `exiting()` flips back to `false` and the same mount stays alive.

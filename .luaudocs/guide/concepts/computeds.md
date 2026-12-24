@@ -40,7 +40,7 @@ end)
 
 Pass an optional `equals(old, new)` comparator (or `false` to always propagate) as the second argument to stop downstream updates when a recomputed result hasn't logically changed (see [Custom Equality](/guide/concepts/signals#custom-equality)). `equals` skips the initial evaluation and runs untracked; when `equals(old, new)` returns `true` on later runs, the Computed keeps its previous cached value `old` (matching `Flux.signal`) so downstream observers stay asleep. Computeds are strictly read-only at runtime (`computed:set(...)` or `computed(value)` throws).
 
-In hot code where you want to avoid node table wrappers, `const get = Flux.createMemo(fn, equals?)` returns a plain getter closure. See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
+For large graphs that don't touch UI, `const get = Flux.createMemo(fn, equals?)` returns a plain getter function instead of a node. See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
 
 ## How Computeds Evaluate
 

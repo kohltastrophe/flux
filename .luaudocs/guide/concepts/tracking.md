@@ -20,7 +20,7 @@ Whenever a [Computed](/guide/concepts/computeds), [Effect](/guide/concepts/effec
 | **`Flux.isTracking()`** | - | None | Checking whether code is currently running inside a tracked reaction |
 
 > [!CAUTION] Reactive Bodies Must Be Synchronous
-> Never yield (`task.wait`, `:GetAsync()`, `:WaitForChild()`) inside a Computed or Effect body. Use [`Flux.async`](/guide/concepts/async) for yielding work, or fence `task.spawn` inside `Flux.untrack(fn)`.
+> Never yield (`task.wait`, `:GetAsync()`, `:WaitForChild()`) inside a Computed or Effect body. Use [`Flux.listen`](/guide/concepts/effects#listening-for-changes) or [`Flux.async`](/guide/concepts/async) for work that waits, or put `task.spawn` inside `Flux.untrack(fn)`.
 
 ## `Flux.read`
 
@@ -87,7 +87,7 @@ end)
 
 `Flux.on(deps, fn, defer?)` wraps `fn` so only `deps` (a single Node/getter or an array of them) are tracked, while `fn` itself runs untracked. Two-argument `Flux.on(deps, fn)` returns `(prevResult: R?) -> R` (`Node<R>` in `Flux.computed`), and passing `defer` returns `(prevResult: R?) -> R?` (`Node<R?>`).
 
-`fn` receives `(input, previousInput, previousResult)` with `previousInput` set to `nil` on the initial run. It preserves dependency types in `--!strict`. When `deps` is an array, `input` (and `previousInput` on later runs) is an array of their unwrapped values.
+`fn` receives `(input, previousInput, previousResult)` with `previousInput` set to `nil` on the initial run. An effect always passes `nil` as `previousResult`. It preserves dependency types in `--!strict`. When `deps` is an array, `input` (and `previousInput` on later runs) is an array of their unwrapped values.
 
 ```luau
 const trigger = Flux.signal(1)

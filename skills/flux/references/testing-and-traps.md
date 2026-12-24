@@ -68,16 +68,17 @@ Wrap every test in a `Flux.scope` (or `Flux.mount`), check `Flux.getOwner() == n
 | `Flux.forValue` on snapshots or duplicate primitives | Rebuilds rows / collides on duplicates | Use `Flux.forKey` for records, `Flux.forIndex` for primitives |
 | `row().id` inside `Flux.forKey` selection / clicks | Subscribes selection to every row update | Capture `const id = Flux.raw(row).id` once |
 | `selectedId() == row.id` across `N` rows | Re-runs all `N` rows (`O(N)`) | Use `const isSelected = Flux.selector(selectedId)` (`O(1)` default `==`) |
-| `Prop = function() return node() end` | Redundant closure + `Bind.toFn` effect per instance | Pass `Prop = node` directly (`Bind.to` shares 1 fanout effect) |
+| `Prop = function() return node() end` | Redundant closure + `Bind.toFn` effect per instance | Pass `Prop = node` directly (`Bind.to` needs no effect) |
 | `Flux.own({...})` inside a component | Busts `schemasWithDefaults` cache per render | Hoist `const OWN = Flux.own({...})` to module scope |
-| Unannotated `node:update(function(n) ... end)` | Fails New Solver inference | Annotate `node:update(function(n: number) return n + 1 end)` |
+| Unannotated `forValue`/`forKey`/`listen`/`on` callback params, or `own.sig:update(fn)` after `splitOwn` | Luau infers `unknown` (no completions, `#v` fails) | Annotate: `function(_i, item: () -> Item)`, `function(n: number)` |
 | `scope: Flux.Owner` + `scope:Destroy()` | `Flux.Owner` lacks `:Destroy()` | Annotate `function(scope: Flux.Scope)` |
 | `Flux.here()` outside an owner | Throws at runtime | Call inside `Flux.scope`, `Flux.mount`, or `effect` |
 | `Flux.Sync.Key` or assuming global writes | `__index` removed; writes default `"player"` | Write through `Flux.Sync(key, init, fn, "global")` for shared updates. Dynamic lookups are read-only. |
 | Removed `0.6.0` APIs (`Interact`, `retrack`, 0-arg `untrack()`) | Nil field errors | Move interactions to `flux-primitives`; wrap in `Flux.untrack(fn)` |
-| Yielding in `computed`/`effect`/`Sync` validator | Corrupts tracking or rejects remote writes | Use `Flux.async`, `Flux.listen`, or `Flux.untrack(function() task.spawn(...) end)` |
+| Yielding in `computed`/`effect`/`Sync` validator | Errors at that line (rejects the write in a validator) | Use `Flux.async`, `Flux.listen`, or `Flux.untrack(function() task.spawn(...) end)` |
 | Returning `function() ... end` from `effect`/`createEffect` | Ignored silently; leaks (`F025`) | Register teardown via `Flux.cleanup(fn)` |
 | `s.update(fn)` or `s.set(v)` | Missing receiver (`F007`) | Use `s:update(fn)` or `s:set(v)` |
 | Signal write during a memo read | Can trigger another evaluation (`F026`) | Return the derived value and move writes to event handlers |
 | `Flux.createEffect` outside a scope | Warns and runs forever (`F027`) | Call inside `Flux.scope`/`Flux.mount`, or use `Flux.effect` |
+| Reading, calling, or joining a prop inside a `Flux.template` builder | Throws ``no value yet`` (the builder runs once) | Place the prop directly; derive values where you call the template |
 | Mutating table inside `Flux.signal` / `Sync` | `sig:set(sameTable)` skips `==` | Call `sig:update()` / `sig:set(tbl, true)`, or use `Flux.store` |

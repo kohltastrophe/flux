@@ -16,10 +16,10 @@ Bug reports and pull requests are welcome. Open an issue first for anything larg
 src/                     the Flux package (Rojo root, --!strict Luau)
   init.luau              pure re-export barrel + Flux() callable facade (FluxMT)
   Frame.luau             RunService / Clock frame loop and wake arming (Frame.init)
-  Graph.luau             reactive graph (signal, computed, effect, createSignal, createMemo, createEffect, scope, here, batch, watch, and flush)
+  Graph.luau             reactive graph (signal, computed, effect, createSignal, createMemo, createEffect, scope, here, batch, and flush)
   Store.luau             deep reactive proxy tables and array helpers (Flux.Store)
   Conditional.luau       reactive control flow (show, showKeyed, switch, presence, pick, fallback), list mapping, and selector
-  Bind.luau              direct and two-way Instance bindings (bind, model, isModel, modelNode), property, collection, fromSignal, on, listen, and portal
+  Bind.luau              direct and two-way Instance bindings (model, isModel, modelNode), property, collection, fromSignal, on, listen, and portal
   Edit.luau              declarative new, edit, template, mount, directives (attr, tag, changed, ref, clean), Find, Defaults, and prop helpers (own, prop, split, splitOwn, takeChildren, merge)
   Flags.luau             global runtime switches (`Flags.defaults`, `Flags.reducedMotion`)
   Motion.luau            physics springs, parametric tweens, and Motion.step
@@ -151,7 +151,7 @@ The documentation site in `.luaudocs/` is built with [LuauDocs](https://github.c
 
 - Use `--[[ ... ]]` block doc comments ending with `[Open Documentation](https://flux.kohl.gg/...)` on every public module header, `export type`, namespace, handle method, and exported function; reserve `---` strictly for LuauDocs directives (`--- @ignore`, `--- @private`, `--- @class`, `--- @within`).
 - Write a docblock once, on the module member. `luau-lsp` drops the docs of a table field that holds a cast, an overload set, or another local, so those members repeat their docblock on the `src/init.luau` field. Run `python3 test/style_audit.py --fix src` after editing one; `sert lint` fails when the two differ.
-- Expose cross-module private helpers through frozen `_internal` tables tagged `--- @ignore` (excluded from public barrels in `init.luau`), and keep `src/init.luau` as a pure re-export barrel plus callable `FluxMT.__call`.
+- Expose cross-module private helpers through frozen `_internal` tables tagged `--- @ignore` (excluded from public barrels in `init.luau`). A module with no public members, such as `Clean` or `Safe`, returns its helpers directly with `--- @ignore` on each. Keep `src/init.luau` as a pure re-export barrel plus callable `FluxMT.__call`.
 - `test/style_audit.py` (invoked by `sert lint` across `src/`, `packages/primitives/src/`, and `packages/inspect/src/`) enforces documentation coverage, `flux.kohl.gg` URL/anchor validity, and `src/init.luau` barrel purity.
 
 ```sh

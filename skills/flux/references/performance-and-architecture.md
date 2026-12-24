@@ -8,25 +8,25 @@ For large views with many calls to the same class, reuse a typed constructor suc
 
 `Flux.new` and `Flux.edit` dispatch reactive property values onto two distinct internal paths (`src/Bind.luau`):
 
-| Property Value | Internal Path | Allocations & Fanout | When to Use |
+| Property Value | Internal Path | Cost | When to Use |
 |---|---|---|---|
-| `Text = label` (`Node<T>`) | `Bind.to` | Direct fast-bind slot on 1st binding (signals zero-effect); **1 shared effect** across 2+ bindings | **Always** when passing an existing `signal`, `computed`, `spring`, or `tween` |
+| `Text = label` (`Node<T>`) | `Bind.to` | **No effect:** each property subscribes to the node directly | **Always** when passing an existing `signal`, `computed`, `spring`, or `tween` |
 | `Text = function() return \`{n()}\` end` | `Bind.toFn` | **1 raw `syncEffect`** (no `Computed` wrapper, deduped via `lastVal == nextVal`) | **1-to-1 derived bindings** read by a single property |
-| `const c = Flux.computed(...)` + `Prop = c` (2+ bindings) | `Bind.to` | **1 `computed` + 1 shared fanout effect** across all N instances | **1-to-many derived values** shared across 2+ properties or instances |
+| `const c = Flux.computed(...)` + `Prop = c` (2+ bindings) | `Bind.to` | **1 `computed`** that runs once per change, plus one direct subscription per property | **1-to-many derived values** shared across 2+ properties or instances |
 | `Text = function() return label() end` | `Bind.toFn` | **Wasteful:** adds closure + dedicated effect per instance | **Never.** Pass `Text = label` directly (`audit_flux.py` flags `F019`) |
-| `Text = memoGetter` / `sigGetter` (from `createSignal`/`createMemo`) | `bindPropFn` / `bindRawPropSub` | `new`/`template` promote bare getters to direct prop subs (no closure re-eval); `edit` uses direct `bindRawPropSub` (also skips `fnProbe`) | Fast 1-to-1 bindings (`new`, `edit`, `template`); use `Flux.computed` for N-way fanout |
+| `Text = memoGetter` / `sigGetter` (from `createSignal`/`createMemo`) | `bindPropFn` / `bindRawPropSub` | Promoted to a direct prop sub, but costs more to bind than a node | Values that already live in a non-UI graph; otherwise pass a `signal`/`computed` |
 
 - **Prefer static values over redundant bindings:** Static values (`Size = UDim2.fromOffset(120, 36)`) assign once with zero effect or `Destroying` overhead when no reactive props or cleanups exist.
 
-## 2. Zero-Wrapper Primitives (`createSignal`, `createMemo`, `createEffect`)
+## 2. Function Primitives (`createSignal`, `createMemo`, `createEffect`)
 
-Use Solid-style function tuples for private high-frequency state, simulation math, and large dependency graphs. They run under `--!optimize 2`, skip `Node` wrapper tables and metatable `__call` dispatch, and shrink per-node memory footprint:
+Use Solid-style function tuples for simulation math and large dependency graphs that don't touch UI. They skip `Node` wrapper tables and metatable `__call` dispatch:
 
 | Use `createSignal` / `createMemo` / `createEffect` | Use `Flux.signal` / `Flux.computed` / `Flux.effect` |
 |---|---|
-| Internal component state, 60 Hz HUD counters, physics/layout math, dense DAGs | Public module APIs needing `:get()`, `:peek()`, `:update()`, `:Destroy()`, `:onObserved()` |
-| Passing a standalone setter to a callback, `Flux.model(get, set)`, `Flux.selector(get)` | `Flux.listen(node, fn)`, `Flux.Sync`, public `Node` contracts |
-| Reading from hot inner loops (`createSignal` / `createMemo` avoid wrapper dispatch) | Shared UI tokens bound to many instances (`Bind.to` shares 1 fanout effect across all N instances) |
+| Physics, pathfinding, and simulation state; dense DAGs read in tight loops | Anything bound to UI; public module APIs needing `:get()`, `:peek()`, `:update()`, `:Destroy()`, `:onObserved()` |
+| Passing a standalone setter to a callback, `Flux.model(get, set)` | `Flux.Sync`, public `Node` contracts |
+| Reading from hot inner loops (`createSignal` / `createMemo` avoid wrapper dispatch) | Shared UI tokens bound to many instances |
 
 - **Untracked reads on tuples:** `createSignal`/`createMemo` getters have no `:peek()`; read untracked via `Flux.raw(get)` or `Flux.untrack(get)`.
 
@@ -87,13 +87,13 @@ Prefer named boolean `Flux.tag("Active", isActive)` (or `Flux.tag { Active = isA
     }
   end)
   ```
-- **`Flux.template` for large homogeneous lists:** Define static row trees once with `Flux.template "Frame" { ... }` or `Flux.template(prefab)` (`Defaults` run once), then hydrate via `Row(props?, slots?)` or `const r = Row:clone()` + `Flux.edit(r)({ ... })`. Wrap multi-signal sync mutations in `Flux.batch(fn)` to flush once.
+- **`Flux.template` for large lists:** Wrap the row component once: `const Row = Flux.template(function(props: RowProps) return Flux.new "Frame" { ... } end)`, then return `Row({ ... })` from `forValue`/`forKey`. List edits only touch the rows that changed, for plain lists and stores alike. Wrap multi-signal writes in `Flux.batch(fn)`.
 - **`Flux.selector(source)` is `O(1)` by default:** Supports both `Flux.signal` and `Flux.createSignal` getters; updates at most 2 keys per change (custom `equals` scans all live keys in `O(K)`).
-- **Virtualize large lists:** Past ~50-100 rows in a `ScrollingFrame`, use `FluxPrimitives.Virtualizer.mount(scroller, { size = 36, ... })` (`size` is `O(1)` vs `O(N)` `rowSize`).
+- **Virtualize large lists:** When a `ScrollingFrame` holds far more rows than fit on screen, use `FluxPrimitives.Virtualizer.mount(scroller, { size = 36, ... })` (`size` is `O(1)` vs `O(N)` `rowSize`).
 
 ## 6. Stores, Motion, Sync, and Compiler Flags
 
-- **Stores vs flat signals:** Use `Flux.store` + `Flux.Store.reconcile(proxy, snap, "id")` for nested snapshots so unchanged leaves stay silent; use `createSignal` or `signal` for 60 Hz scalars to skip proxy indirection.
+- **Stores vs flat signals:** Use `Flux.store` + `Flux.Store.reconcile(proxy, snap, "id")` for nested snapshots so unchanged leaves stay silent; use `signal` for 60 Hz scalars to skip proxy indirection.
 - **One motion for multi-property transitions:** Drive one `0..1` `Flux.spring`/`Flux.tween` and derive properties via `Bind.toFn`/`Color.mix`. Hoist static `TweenInfo`/`TweenConfig` to module scope, keep `Flux.Flags.reducedMotion = true`, and own bound motions via `Flux.scope`/`mount` or `Flux.clean(motion)`.
 - **Lean `Flux.Sync` payloads:** Split high-frequency values into `:unreliable(true)` signals well below the ~900-byte MTU, keep large static tables in separate reliable signals, and keep server-only state out of `Flux.Sync`.
 - **Compiler header:** Start modules with `--!strict`, `--!optimize 2`, and `const` bindings (Studio ≥ 713 / Luau ≥ 0.713) for tighter bytecode.

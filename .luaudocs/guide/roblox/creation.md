@@ -70,7 +70,7 @@ const panel = Flux.new "Frame" {
 ```
 
 - **Automatic `LayoutOrder`:** Unpinned [`GuiObject`](https://create.roblox.com/docs/reference/engine/classes/GuiObject) children and reactive child-node slots get numbered sequentially (`1, 2, 3, ...`) in array order, skipping non-`GuiObject` modifiers like `UICorner` or `UIListLayout`. Any explicit `LayoutOrder` in the child's table (including `LayoutOrder = 0`) stays pinned at that value.
-- **Configuration order and `Parent`:** `Flux.new` applies (1) class [defaults](/guide/roblox/defaults), (2) properties and `Flux.attr` / `Flux.tag` directives (including flattened nested tables, with outer and rightmost entries winning), (3) array children, `Flux.Find` selectors, and flattened nested children, (4) top-level `RBXScriptSignal` connections, (5) `Flux.changed` listeners, and (6) `Flux.ref` (`Parent` is still `nil` here) before assigning `Parent` (which also accepts reactive nodes, getters, or a model). `Flux.clean` entries register immediately so teardown still runs if a later property throws. Numeric `(instance) -> ()` init callbacks run via `Flux.Clock.defer` after `Parent` is set. On `UICorner`, combining `CornerRadius` (including `Flux.Defaults.UICorner.CornerRadius`) with individual `*Radius` properties applies `CornerRadius` only to the unset corners (static, reactive, or `Flux.model` reverse-syncing from `TopLeftRadius` or the first unset corner), across `Flux.new`, `Flux.edit`, and `Flux.template`.
+- **`Parent` is set last,** after properties, children, events, and `Flux.ref`. `Flux.new` applies (1) class [defaults](/guide/roblox/defaults), (2) properties and `Flux.attr` / `Flux.tag` directives (including flattened nested tables, with outer and rightmost entries winning), (3) array children, `Flux.Find` selectors, and flattened nested children, (4) top-level `RBXScriptSignal` connections, (5) `Flux.changed` listeners, and (6) `Flux.ref` (`Parent` is still `nil` here) before assigning `Parent` (which also accepts reactive nodes, getters, or a model). `Flux.clean` entries register immediately so teardown still runs if a later property throws. Numeric `(instance) -> ()` init callbacks run via `Flux.Clock.defer` after `Parent` is set. On `UICorner`, combining `CornerRadius` (including `Flux.Defaults.UICorner.CornerRadius`) with individual `*Radius` properties applies `CornerRadius` only to the unset corners (static, reactive, or `Flux.model` reverse-syncing from `TopLeftRadius` or the first unset corner), across `Flux.new`, `Flux.edit`, and `Flux.template`.
 
 ## Directives {#directives}
 
@@ -147,7 +147,7 @@ const input = Flux.new "TextBox" {
 
 `Flux.model` sets the property, attribute, or tag from `node` on mount, then listens to `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or `CollectionService` tag signals to update `node` whenever the instance changes. `CollectionService` tag signals fire while the instance is parented under `game` (`AncestryChanged` resyncs on parenting). Pass `Flux.model(node)` under a named tag (`Flux.tag("Selected", Flux.model(node))` or `Flux.tag { Selected = Flux.model(node) }`), not directly as `Flux.tag(Flux.model(node))` or in a numeric tag-name slot.
 
-When writing a custom [component](/guide/concepts/components) that accepts a two-way bound prop, type the prop as `Flux.PropValue<T>` (`Flux.Reactive<T> | Flux.Model<T>`), because `Flux.model(node)` returns a branded `Flux.Model<T>`. Use `Flux.isModel(value)` and `Flux.modelNode(value)` at runtime to extract the underlying `Flux.State<T>?` when the caller opted into two-way binding:
+When writing a custom [component](/guide/concepts/components) that accepts a two-way bound prop, type the prop as `Flux.PropValue<T>` (`Flux.Reactive<T> | Flux.Model<T>`), because `Flux.model(node)` returns a branded `Flux.Model<T>`. Use `Flux.isModel(value)` and `Flux.modelNode(value)` at runtime to extract the underlying `Flux.State<T>?` when the caller opted into two-way binding. For a working slider, see [FluxPrimitives](/guide/packages/primitives#slider).
 
 ```luau
 const function CustomSlider(props: { value: Flux.PropValue<number> })
@@ -210,33 +210,57 @@ const settingsRow = Flux.new "Frame" {
 
 ## Reusable Templates (`Flux.template`) {#reusable-templates-flux-template}
 
-When creating many instances with identical static structure (such as list rows, inventory cards, or Studio prefabs), define the static tree once with `Flux.template` and clone it cheaply per item. Blueprints must be static; pass reactive bindings when instantiating or via `Flux.edit`.
+When you make many copies of the same component, such as list rows or inventory cards, wrap it in `Flux.template`. The function you pass runs once to build the shared structure. Each call to the returned function clones that structure and applies one row's values, which is faster than building every row from scratch:
 
 ```luau
-const RowTemplate = Flux.template "Frame" {
-	Size = UDim2.new(1, 0, 0, 28),
-	Flux.new "TextLabel" { Name = "Title", Size = UDim2.new(1, -90, 1, 0) },
-	Flux.new "TextButton" { Name = "Action", Size = UDim2.new(0, 80, 0, 22), Text = "Select" },
+type RowProps = {
+	order: Flux.Reactive<number>,
+	title: Flux.Reactive<string>,
+	color: Flux.Reactive<Color3>?,
+	onSelect: () -> (),
 }
 
--- Declarative hydration with root props and pre-compiled named child slots:
-const row = RowTemplate({
-	LayoutOrder = order,
-	BackgroundColor3 = rowColor,
-}, {
-	Title = { Text = title },
-	Action = { Text = actionLabel, Activated = onSelect },
+const Row = Flux.template(function(props: RowProps)
+	return Flux.new "Frame" {
+		Size = UDim2.new(1, 0, 0, 28),
+		LayoutOrder = props.order,
+		BackgroundColor3 = props.color,
+		Flux.new "TextLabel" { Size = UDim2.new(1, -90, 1, 0), Text = props.title },
+		Flux.new "TextButton" { Size = UDim2.new(0, 80, 0, 22), Text = "Select", Activated = props.onSelect },
+	}
+end)
+
+const row = Row({ order = 1, title = itemName, onSelect = selectItem })
+```
+
+Rows are typed by your props, belong to the active [Scope](/guide/concepts/scopes), and accept a plain value or a reactive one for any prop typed `Flux.Reactive<T>`. A prop you leave out keeps what the builder set. Handlers, signals, `Flux.attr`, `Flux.tag`, and `Flux.ref` in the builder apply to every row.
+
+Because the builder runs only once, it can't yield, and its props have no values yet. Use each one directly as a property, attribute, tag, handler, or child. Reading, calling, or combining a prop inside the builder throws, so compute derived values where you call the template:
+
+```luau
+Row({
+	order = index,
+	title = function()
+		return `{item.name} x{item.count()}`
+	end,
+	onSelect = selectItem,
 })
 ```
 
-You can also snapshot a Studio-authored prefab directly with `Flux.template(prefabInstance)`. Nested slots support `"Header/Title"` relative paths and unique descendant names. `Flux.Defaults` apply once when the class template is defined, and every clone attaches to the active [Scope](/guide/concepts/scopes) for automatic disposal.
+Layout helpers such as `Flux.list` and `Flux.padding` convert numbers and short names to engine values, which they can't do with a prop. Write the instance out instead (`Flux.new "UIPadding" { PaddingLeft = props.inset }`), and pass each row the engine type, such as a `UDim`.
 
-For raw cloning without hydration, call `RowTemplate:clone()` and attach reactive properties with [`Flux.edit`](/guide/roblox/hydration):
+Give the children of a template their own `LayoutOrder` when one of them takes its `LayoutOrder` from a prop. The builder can't know that value, so the automatic order of its siblings doesn't account for it. Do the same for children you add to a row later, because automatic order starts over at 1 for them.
+
+A row owns the bindings of every child the builder gave it. If you move such a child out of its row, `Flux.edit` can't replace those bindings, and they stop when the row is destroyed. Pass a child that has to move around in as a prop instead.
+
+`if props.color then` can't be checked for you: a prop always counts as true in the builder. Pass reactive children such as [`Flux.show`](/guide/concepts/conditionals) in as a prop, so each row gets its own.
+
+To copy a Studio-authored prefab, clone it in the builder and hydrate the clone with [`Flux.edit`](/guide/roblox/hydration):
 
 ```luau
-const row = RowTemplate:clone()
-Flux.edit(row)({ BackgroundColor3 = rowColor })
-Flux.edit(row:FindFirstChild("Title") :: TextLabel)({ Text = title })
+const Card = Flux.template(function(props: { title: string })
+	return Flux.edit(prefab:Clone()) {
+		Flux.Find.Child "Title" { Text = props.title },
+	}
+end)
 ```
-
-Call `RowTemplate:Destroy()` when a dynamically created template is no longer needed (existing clones remain alive).

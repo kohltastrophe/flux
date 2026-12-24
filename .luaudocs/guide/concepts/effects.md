@@ -21,7 +21,7 @@ count:set(1) -- Queues the effect to run on the next frame flush
 
 ## Creating an Effect
 
-Call `Flux.effect(fn)` to schedule a reactive observer. It runs on the next flush, subscribes to every reactive node read during its execution, and re-runs whenever any of those dependencies change. It returns a `Node` handle so you can stop it early with `effectNode:Destroy()` (and tears down automatically with its enclosing [Scope](/guide/concepts/scopes)). When you don't need a handle, `Flux.createEffect(fn)` attaches the same observer to the active Scope without allocating a wrapper node (see [Optimization](/guide/tips/optimization#zero-wrapper-primitives)).
+Call `Flux.effect(fn)` to schedule a reactive observer. It runs on the next flush, subscribes to every reactive node read during its execution, and re-runs whenever any of those dependencies change. It returns a `Node` handle so you can stop it early with `effectNode:Destroy()` (and tears down automatically with its enclosing [Scope](/guide/concepts/scopes)).
 
 ## Frame Batching and Flushing {#heartbeat-deferral-and-flushing}
 
@@ -48,7 +48,7 @@ count:set(3)
 
 In tests (or when you need synchronous execution), call [`Flux.flush()`](/guide/tips/testing#deterministic-effects-with-flux-flush) or step [`Flux.Clock`](/guide/tips/testing) to drain pending effects right away.
 
-If an Effect writes to a signal that it also read during the same run, Flux re-queues it. If a single Effect runs **100 times** in one flush (re-triggering itself on the 100th run), Flux warns with its `source:line` and disposes the Effect automatically so it can't freeze the client.
+If an Effect writes to a signal that it also read during the same run, Flux re-queues it, even if the run then fails. If a single Effect runs **100 times** in one flush (re-triggering itself on the 100th run), Flux warns with its `source:line` and disposes the Effect automatically so it can't freeze the client.
 
 ## Cleanup with `Flux.cleanup`
 
@@ -103,40 +103,38 @@ Flux.effect(Flux.on(volume, function(level, previousLevel)
 end, true))
 ```
 
-When an external imperative system needs [`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect) semantics, pass a `Node` to `Flux.listen(node, fn)`. It fires during the frame flush only on updates after subscribing, running on its own [`task.spawn`](https://create.roblox.com/docs/reference/engine/libraries/task#spawn) thread so callbacks can yield freely. When called inside an active [Scope](/guide/concepts/scopes), `Flux.listen` registers its `disconnect` function for automatic cleanup when the scope is destroyed (and you can still call `disconnect()` early or at root):
+## Listening for Changes with `Flux.listen` {#listening-for-changes}
+
+Use `Flux.listen(source, fn)` to run code when a value changes, much like [`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect). `source` is a node or a getter function. `fn(value, previous)` runs once per flush after `source` changes, not for the current value, and reading other signals inside it doesn't subscribe to them:
 
 ```luau
-const disconnect = Flux.listen(volume, function(level)
-	SoundService.AmbientReverb = if level > 0.8 then Enum.ReverbType.ConcertHall else Enum.ReverbType.NoReverb
+const disconnect = Flux.listen(volume, function(level, previous)
+	print(`Volume changed from {previous} to {level}`)
+	task.wait(1) -- each call has its own thread, so yielding is fine
 end)
 
 -- Later, when no longer needed:
 disconnect()
 ```
 
+Inside a [Scope](/guide/concepts/scopes) it disconnects by itself when the scope is destroyed.
+
+## Effects Can't Yield {#effects-cant-yield}
+
+Effects, computeds, and bound property functions run inside the frame's flush, so they can't call `task.wait` or anything else that yields. Neither can the function you pass to `Flux.batch`. One that does fails with an error naming the line, and every other effect still runs. Move the waiting work into `Flux.listen`, [`Flux.async`](/guide/concepts/async), or a `task.spawn` inside [`Flux.untrack`](/guide/concepts/tracking#flux-untrack).
+
+A computed you read outside a flush, such as in an event handler, may finish its wait if nothing else updates first. If it is still waiting at the next flush, Flux gives up on it: the read fails with that error, and the computed runs again the next time something reads it.
+
 ## Batching Updates with `Flux.batch`
 
-Wrap multiple synchronous signal writes in `Flux.batch(fn)` to run them atomically and flush all affected computeds, effects, and bindings once when the outermost batch exits (forwarding any return values from `fn`). Nested `Flux.batch` calls coalesce until the outermost batch completes, and errors inside `fn` still restore frame scheduling and flush committed writes before rethrowing:
+Wrap multiple synchronous signal writes in `Flux.batch(fn)` to run them atomically and flush all affected computeds, effects, and bindings once when the outermost batch exits (forwarding any return values from `fn`). Nested `Flux.batch` calls coalesce until the outermost batch completes, and an error inside `fn` still flushes the writes made before it:
 
 ```luau
-const first, setFirst = Flux.createSignal("Ada")
-const last, setLast = Flux.createSignal("Lovelace")
+const first = Flux.signal("Ada")
+const last = Flux.signal("Lovelace")
 
 Flux.batch(function()
-	setFirst("Grace")
-	setLast("Hopper")
+	first:set("Grace")
+	last:set("Hopper")
 end) -- Dependent effects and UI bindings flush synchronously once here
-```
-
-## Watching Changes with `Flux.watch`
-
-Use `Flux.watch(source, fn, opts?)` to observe changes to a signal, computed, `Flux.createSignal` / `Flux.createMemo` getter, or getter function. `fn(nextValue, prevValue)` runs untracked so reading other signals inside the callback never creates accidental subscriptions. By default `watch` skips the initial value and fires only on subsequent changes; pass `{ immediate = true }` to also invoke `fn(initialValue, nil)` on the first flush. It cleans up automatically with the active [Scope](/guide/concepts/scopes) and returns a `stop()` function:
-
-```luau
-const stop = Flux.watch(volume, function(nextLevel, prevLevel)
-	print(`Volume changed from {tostring(prevLevel)} to {nextLevel}`)
-end)
-
--- Later:
-stop()
 ```

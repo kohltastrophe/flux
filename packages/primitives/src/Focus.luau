@@ -8,7 +8,7 @@ selection image (`Focus.blankSelectionImage`) for custom focus rings.
 ```luau
 const scope = Focus.scope(dialog, { initial = confirmButton, restore = triggerButton })
 const gate = Focus.within(tree, { except = { propertiesPane } })
-const roving = Focus.roving(list, { items = rows, enabled = open, onActivate = pick })
+const roving = Focus.roving(list, { items = function() return rows end, enabled = open, onActivate = pick })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)

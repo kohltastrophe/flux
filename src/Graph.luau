@@ -6260,9 +6260,9 @@ return table.freeze({
 	signal = signalImpl :: <T>(initial: T, equals: (false | (a: T, b: T) -> boolean)?) -> Signal<T>,
 	--[[
 	Creates a lazily cached [computed](https://flux.kohl.gg/guide/concepts/computeds) node derived from `fn`.
-	Re-evaluates only when read after a dependency changes, and runs `equals` (default SameValueZero, so
-	`NaN == NaN` does not re-propagate; pass `false` to always propagate) untracked to keep the previous cached value
-	and stop propagation when unchanged. Live self-cycles throw a cycle error; dormant or unobserved self-reads keep
+	After a dependency changes, it re-evaluates in the next flush if something live reads it, and otherwise not until it
+	is read. Runs `equals` (default SameValueZero, so `NaN == NaN` does not re-propagate; pass `false` to always
+	propagate) untracked to keep the previous cached value and stop propagation when unchanged. Live self-cycles throw a cycle error; dormant or unobserved self-reads keep
 	their cached value until observed. `fn` can't yield.
 
 	```luau

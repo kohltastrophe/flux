@@ -10,18 +10,24 @@ sidebar_position: 9
 `Flux.Sync` gives you a signal that has the same value on the server and every client. The server owns the value. When you write it on the server, Sync batches the change at the end of the frame and updates every client when the packet arrives.
 
 ```luau
--- Shared (ReplicatedStorage)
-const round = Flux.Sync("Round", "Lobby")
-const coins = Flux.Sync("Coins", 0)
+-- ReplicatedStorage/GameState (ModuleScript, required by both sides)
+return {
+	round = Flux.Sync("Round", "Lobby"),
+	coins = Flux.Sync("Coins", 0),
+}
+```
 
--- Server
-round:set("Fighting")        -- every client sees "Fighting"
-coins:of(player):set(250)    -- only this player sees 250
+```luau
+-- Server Script
+GameState.round:set("Fighting") -- every client sees "Fighting"
+GameState.coins:of(player):set(250) -- only this player sees 250
+```
 
--- Client
+```luau
+-- LocalScript
 Flux.new "TextLabel" {
 	Text = function()
-		return `{round()}: {coins()} coins`
+		return `{GameState.round()}: {GameState.coins()} coins`
 	end,
 }
 ```
@@ -67,13 +73,21 @@ On the server, `sig:of(player)` returns a signal holding the value that one play
 
 ```luau
 const coins = Flux.Sync("Coins", 0)
+const loaded: { [Player]: boolean } = {}
 
 Players.PlayerAdded:Connect(function(player)
-	coins:of(player):set(loadCoins(player))
+	const saved = loadCoins(player) -- may wait on a DataStore
+	if player.Parent then
+		coins:of(player):set(saved)
+		loaded[player] = true
+	end
 end)
 
 Players.PlayerRemoving:Connect(function(player)
-	saveCoins(player, coins:of(player)()) -- still readable here
+	if loaded[player] then -- skip players who left before their coins loaded
+		loaded[player] = nil
+		saveCoins(player, coins:of(player)()) -- still readable here
+	end
 end)
 ```
 
@@ -127,5 +141,6 @@ Unreliable messages can drop or arrive out of order, and the last value in a bur
 - Sync replicates values, not events. Use a `RemoteEvent` for one-off actions like "play this sound".
 - In Studio Edit Mode (`RunService:IsEdit()` or `RunService:IsStudio() and not RunService:IsRunning()`), Sync runs local-only in memory with `Flux.Sync.ready()` set to `true`, skipping `RemoteEvent` creation and `WaitForChild`.
 - Server inbound batch processing handles at most 256 pairs per remote packet and coalesces duplicate signal IDs within a packet (preserving trailing `nil` clears).
-- Values must be serializable over a `RemoteEvent` (plain values or tables with string or array keys, without functions or metatables).
+- When the server rejects client writes, it corrects at most 16 of them per player per frame, or 4 for signals without a validator.
+- Values must be serializable over a `RemoteEvent` (plain values or tables with string or array keys, without functions or metatables). When Roblox refuses one, such as a table that contains itself, Sync warns with its key and sends everything else.
 - A table changed in place isn't seen as a change. Write a new table, or call `sig:update()` (or `sig:set(value, true)`) to replicate an in-place change.

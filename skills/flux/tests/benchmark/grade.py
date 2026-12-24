@@ -544,17 +544,18 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 			return item.id
 		end, function(index, item: () -> TaskRecord): GuiObject
 			state.taskMapCalls += 1
+			const id = Flux.raw(item).id
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
-				Name = `Task_{item().id}`,
+				Name = `Task_{id}`,
 				Text = function()
 					return item().name
 				end,
 				Flux.tag("Selected", function()
-					return isSelected(item().id)
+					return isSelected(id)
 				end),
 				Activated = function()
-					selectedId:set(item().id)
+					selectedId:set(id)
 				end,
 			}
 		end, function(): GuiObject

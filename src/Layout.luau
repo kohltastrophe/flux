@@ -205,7 +205,8 @@ Corner radius configuration table for `Flux.corner` (`UICorner`), accepting unif
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#corner)
 ]]
 export type CornerSides = {
-	-- Any corner the other keys leave out. A single corner wins over `top` and `bottom`, which win over `left` and `right`.
+	-- Any corner the other keys leave out. Defaults to 0 (`Flux.corner()` without a table rounds by 8 pixels).
+	-- A single corner wins over `top` and `bottom`, which win over `left` and `right`.
 	read radius: ReactiveLength?,
 	read topLeft: ReactiveLength?,
 	read topRight: ReactiveLength?,
@@ -229,10 +230,12 @@ export type GradientConfig = {
 	read transparency: Reactive<number | NumberSequence | { number } | { NumberSequenceKeypoint }>?,
 	-- Degrees clockwise.
 	read rotation: Reactive<number>?,
+	-- Shifts the gradient, as a fraction of the parent's size.
 	read offset: Reactive<Vector2>?,
 	read enabled: Reactive<boolean>?,
 	-- Defaults to "linear".
 	read type: Reactive<"linear" | "radial" | "conical" | "elliptical" | Enum.GradientType>?,
+	-- Stretches the gradient (above 1) or shrinks it (below 1). Defaults to 1.
 	read scale: Reactive<number>?,
 	-- What to draw past the ends. Defaults to "clamp".
 	read tileMode: Reactive<"clamp" | "repeat" | "mirror" | Enum.GradientTileMode>?,

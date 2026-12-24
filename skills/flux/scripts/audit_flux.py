@@ -500,8 +500,7 @@ _RHS_KIND_RULES: list[tuple[re.Pattern[str], frozenset[str]]] = [
     (re.compile(r"^(?:FluxPrimitives\.)?Handles\.new\s*\("), frozenset({"handles"})),
     (
         re.compile(
-            r"^(?:Flux\.template"
-            r"|(?:FluxPrimitives\.)?(?:DismissableLayer|Drag|Pressable|Swipe|WindowManager)\.new"
+            r"^(?:(?:FluxPrimitives\.)?(?:DismissableLayer|Drag|Pressable|Swipe|WindowManager)\.new"
             r"|(?:FluxPrimitives\.)?(?:Focus\.(?:scope|within|roving)|Controllable\.draft|Hotkeys\.bind|Popper\.attach|Virtualizer\.mount)"
             r"|(?:FluxInspect\.)?(?:InstanceTree|InstanceProperties)\.adapter)\s*(?:\(|[\"'])"
         ),
@@ -1398,13 +1397,13 @@ def _skip_first_flux_arg(masked: str, pos: int) -> int | None:
 
 
 def _flux_table_ranges(masked: str) -> list[tuple[int, int]]:
-    """Find `{ ... }` byte ranges passed directly to `Flux.new` / `Flux.edit` / `Flux.template` (including aliases and curried constructors)."""
+    """Find `{ ... }` byte ranges passed directly to `Flux.new` / `Flux.edit` (including aliases and curried constructors)."""
     ranges: list[tuple[int, int]] = []
     seen: set[tuple[int, int]] = set()
     unapplied_aliases: set[str] = set()
     partial_aliases: set[str] = set()
 
-    decl_re = re.compile(r"\b(?:local|const)\s+([A-Za-z_]\w*)(?:\s*:[^=\n;]+)?\s*=\s*Flux\.(?:new|edit|template)\b")
+    decl_re = re.compile(r"\b(?:local|const)\s+([A-Za-z_]\w*)(?:\s*:[^=\n;]+)?\s*=\s*Flux\.(?:new|edit)\b")
     for m in decl_re.finditer(masked):
         name = m.group(1)
         after_head = _skip_ws(masked, m.end())
@@ -1442,7 +1441,7 @@ def _flux_table_ranges(masked: str) -> list[tuple[int, int]]:
                     ranges.append(span)
 
     unapplied_re = re.compile(
-        r"(?<![.\w:])(?:" + "|".join([r"Flux\.(?:new|edit|template)", *(re.escape(a) for a in sorted(unapplied_aliases))]) + r")\b"
+        r"(?<![.\w:])(?:" + "|".join([r"Flux\.(?:new|edit)", *(re.escape(a) for a in sorted(unapplied_aliases))]) + r")\b"
     )
     for m in unapplied_re.finditer(masked):
         pos = _skip_first_flux_arg(masked, _skip_ws(masked, m.end()))
@@ -1626,7 +1625,7 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     (
         re.compile(r"\bFlux\.(?:getter|setter)\b"),
         "Removed 0.7.0 Flux.getter / Flux.setter API",
-        "Use Flux.createSignal / Flux.createMemo for zero-wrapper closures, or call node() / node:set(v) directly.",
+        "Read with node() and write with node:set(v), or use Flux.createSignal / Flux.createMemo for a getter and setter pair.",
     ),
     (
         re.compile(r"\bFlux\.retrack\b"),
@@ -2360,7 +2359,7 @@ def _check_f018_to_f021(ctx: _AuditContext) -> None:
                 hint = (
                     f"Pass `{m.group(1)} = {var_name}` directly to skip the extra wrapper closure."
                     if "getter_fn" in kinds
-                    else f"Pass `{m.group(1)} = {var_name}` directly (`Bind.to` shares one fanout effect across instances)."
+                    else f"Pass `{m.group(1)} = {var_name}` directly (`Bind.to` subscribes without an effect)."
                 )
                 ctx.emit(
                     prop_off,
@@ -2545,7 +2544,7 @@ def _check_f022_to_f027(ctx: _AuditContext) -> None:
     yield_re = re.compile(r"(?:\btask\.wait|\bFlux\.Clock\.wait|\bcoroutine\.yield|:\s*Wait|(?<![.\w:])wait)\s*\(")
     sync_bodies: list[tuple[int, int, str]] = []
     effect_bodies: list[tuple[int, int, str]] = []
-    for m in re.finditer(r"(?<![.\w:])Flux(?:\.(computed|effect|createMemo|createEffect|batch|watch))?\s*\(", ctx.masked):
+    for m in re.finditer(r"(?<![.\w:])Flux(?:\.(computed|effect|createMemo|createEffect|batch))?\s*\(", ctx.masked):
         fn_name = m.group(1)
         if fn_name == "createEffect" and not ctx.scoped.inside_function(m.start()):
             ctx.emit(
@@ -2555,8 +2554,7 @@ def _check_f022_to_f027(ctx: _AuditContext) -> None:
                 "Module-level Flux.createEffect has no visible owner and returns no disposal handle",
                 "Create it inside Flux.scope and destroy the scope when the work ends.",
             )
-        arg_idx = 1 if fn_name == "watch" else 0
-        span = _iter_fn_arg_body(ctx.masked, m.end() - 1, arg_idx)
+        span = _iter_fn_arg_body(ctx.masked, m.end() - 1, 0)
         if span is None and fn_name in (None, "computed", "effect"):
             span = _iter_flux_on_fn_body(ctx.masked, m.end() - 1)
         if span is not None:
@@ -2617,7 +2615,7 @@ def _check_f022_to_f027(ctx: _AuditContext) -> None:
                     r_start + ym.start(),
                     "warning",
                     "F022",
-                    f"Direct yield inside {owner_label} corrupts reactive tracking or rejects Sync remote writes",
+                    f"A yield inside {owner_label} errors at that line, or rejects the write in a Sync validator",
                     "Use `Flux.async`, `Flux.listen`, or run async work inside `Flux.untrack(function() task.spawn(...) end)`.",
                 )
 

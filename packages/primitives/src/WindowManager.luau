@@ -74,7 +74,8 @@ Persistence callbacks accepted by `WindowManager.configure`.
 [Open Documentation](https://flux.kohl.gg/api/WindowManager#config)
 ]]
 export type Config = {
-	-- Optional loader queried once per uncached window ID.
+	-- Optional loader for a window ID with no remembered geometry. A `nil` result isn't remembered, so the next lookup
+	-- calls it again.
 	load: ((id: string) -> Geometry?)?,
 	-- Optional persistence callback invoked when remembered geometry changes.
 	save: ((id: string, geometry: Geometry) -> ())?,
@@ -125,7 +126,7 @@ export type Manager = {
 	]]
 	read focused: Flux.Node<unknown>,
 	--[[
-	Monotonic revision counter incremented whenever stacking order or visibility changes.
+	Revision counter that goes up when windows are added, removed, focused, or refreshed, even if the order stays the same.
 
 	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
 	]]
@@ -848,7 +849,8 @@ Handle of the frontmost visible non-overlay window on the current manager, or `n
 WindowManager.focused = (nil :: any) :: Flux.Node<unknown>
 
 --[[
-Monotonic revision counter on the current manager incremented when window order or visibility changes.
+Revision counter on the current manager that goes up when windows are added, removed, focused, or refreshed, even if the
+order stays the same.
 
 [Open Documentation](https://flux.kohl.gg/api/WindowManager#version)
 ]]

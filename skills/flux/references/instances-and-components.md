@@ -6,7 +6,7 @@ Declarative `Instance` construction (`Flux.new`), hydration (`Flux.edit`), root 
 
 - `Flux.Props<ClassName, Extra = {}>`: Merges writable class properties, events, and children/directives for any class name (`"Frame"`, `"GuiObject"`, `"BasePart"`) or `Instance`/table type with `Extra` (`Extra` wins). `Flux.Listeners<ClassName>` types `Flux.changed` maps (including read-only props).
 - `Flux.Merge<Base, Extra>`: Merges table types (`Extra` wins; `Flux.prop` defaults become optional).
-- `Flux.Portal` / `Flux.Template<T = Instance>` / `Flux.Directive<T = Instance>` / `Flux.Selection`: Descriptors from `Flux.portal`, `Flux.template`, `Flux.attr`/`tag`/`changed`/`ref`/`clean` (contravariant in `T`), and `Flux.Find.*`.
+- `Flux.Portal` / `Flux.Directive<T = Instance>` / `Flux.Selection`: Descriptors from `Flux.portal`, `Flux.attr`/`tag`/`changed`/`ref`/`clean` (contravariant in `T`), and `Flux.Find.*`.
 - `Flux.Model<T>` / `Flux.PropValue<T>`: Two-way binding (`Flux.model`) and `Reactive<T> | Model<T>`.
 - `Flux.Child` / `Flux.Children` / `Flux.PortalChild`: Numeric children (`Instance | Node<unknown> | Portal | Directive | Selection | ((Instance) -> ()) | ChildTable`); `PortalChild` accepts `Instance | Node<unknown> | Portal | (() -> unknown)` arrays.
 - `Flux.Pick<T, G>`, `Flux.Omit<T, G>`: Projection helpers used by `Flux.split` / `Flux.splitOwn`.
@@ -15,7 +15,7 @@ Declarative `Instance` construction (`Flux.new`), hydration (`Flux.edit`), root 
 
 - **`Flux.new<T>(className): (Props<Resolve<T>>) -> Resolve<T>`**: Creates `Instance` (rejects invalid literal class names; dynamic `string` -> `Instance`), applies `Flux.Defaults[className]` when `Flux.Flags.defaults == true`, wires props/events/children/directives, sets `Parent` **last** (scope-owned; destroys on throw).
 - **`Flux.edit<T>(instance: T & Instance): (Flux.Props<T>) -> T`**: Hydrates existing `Instance` without defaults. Claims detach prior bindings per key; scope teardown disconnects bindings without destroying `instance`.
-- **`Flux.template "Class" { ... }` / `Flux.template(prefab): Template<T>`**: Pre-builds a static prototype once (`Defaults` applied once, pre-compiled slot paths). Call `Tpl(rootProps?, slotProps?)` to hydrate, `Tpl:clone()` for a scope-owned raw clone (customize via `Flux.edit`), or `Tpl:Destroy()` to free the prototype.
+- **`Flux.template<P, T>(build: (props: P) -> T): (props: P) -> T`**: Runs `build` once, then clones the result per call and applies that row's props (scope-owned; omitted props keep the built value). Use each prop directly as a property, `attr`/`tag`/`ref` value, handler, or child; reading, calling, joining, or looping over props in `build` throws. Layout helpers that convert values (`gap`, `padding { x }`) reject props: write the instance and pass engine types. Handlers and signals in `build` apply to every row; pass `show`/`for*` children in as props. Prefabs: `return Flux.edit(prefab:Clone()) { ... }`. Handlers can be typed `() -> ()`.
 - **`Flux.mount(fn, target?: Reactive<Instance?>): () -> ()`**: Runs `fn()` in a root scope, mounts UI into `target` (or portals if omitted), returns idempotent `unmount()` without destroying `target`.
 - **`Flux.portal(target: Reactive<Instance?>, children): Portal`**: Projects children into `target` under creator scope (must be returned from `Flux.mount` or embedded in `Flux.new`/`Flux.edit`). Bare function `children` wraps as `Flux.computed(fn)`; moves on target switch and unparents on `nil`/teardown without destroying `target`.
 
@@ -23,8 +23,8 @@ Declarative `Instance` construction (`Flux.new`), hydration (`Flux.edit`), root 
 
 1. **Static values** assign once (`nil` is a no-op).
 2. **Nodes and getters** (`Text = node`, ``Text = function() return `{n()}` end``) apply synchronously on mount and flush per frame (`Parent` also accepts `Node<Instance?>`/getter).
-3. **Events** (`Activated = fn`) connect via `:Connect(fn)` with active `Flux.context` preserved.
-4. **Numeric entries** run in ascending order: `Instance`s, portals, arrays, and child nodes (`show`, `switch`, `presence`, `for*`) auto-assign `LayoutOrder` (`1, 2, ...`) on unpinned `GuiObject`s (explicit `0` stays pinned); nested tables flatten right-to-left (outer/rightmost wins; directives compose); `function(inst)` defers via `Clock.defer` after `Parent`; `Flux.Find.*` runs nested `Flux.edit`.
+3. **Numeric entries** run in ascending order: `Instance`s, portals, arrays, and child nodes (`show`, `switch`, `presence`, `for*`) auto-assign `LayoutOrder` (`1, 2, ...`) on unpinned `GuiObject`s (explicit `0` stays pinned); nested tables flatten right-to-left (outer/rightmost wins; directives compose); `function(inst)` defers via `Clock.defer` after `Parent`; `Flux.Find.*` runs nested `Flux.edit`.
+4. **Events** (`Activated = fn`) connect with active `Flux.context` preserved.
 5. **`Flux.ref` runs before `Parent`** (nested first, outer last); `Parent` assigns last. `Flux.clean` registers immediately. On `UICorner`, `CornerRadius` (incl. `Defaults`) expands to unset `*Radius` corners; omitting `*Radius` in `edit` resets all 4 and releases their bindings.
 
 ## Directives (`--!strict`)

@@ -40,7 +40,7 @@ return table.freeze({
 
 ## Replication and Handshake Lifecycle
 
-- **Frame batching:** Writes coalesce once per frame after `Flux.flush()` (`RunService.Heartbeat`). Call `Flux.Sync.flush()` to send immediately.
+- **Frame batching:** Writes coalesce once per frame after `Flux.flush()` (`Heartbeat` on the server, `PreRender` on clients). Call `Flux.Sync.flush()` to send immediately.
 - **Client handshake:** Clients request current values on join (server must declare a synced signal or access `Flux.Sync.ready` to initialize remotes). Until synced, clients read local `initial`; watch read-only **`Flux.Sync.ready: Node<boolean>`** (writes/`:set`/`:update`/`:Destroy()` throw) to gate loading UI.
 - **Wire capacity:** Up to 65,536 signals (1-byte IDs for first 256, 2-byte beyond); inbound server batches cap at 256 pairs per invoke.
 
@@ -63,4 +63,4 @@ By default, `SyncSignal`s are **server-authoritative**: unvalidated or rejected 
 ## Unreliable Transport (`:unreliable`) and Limitations
 
 - **`sig:unreliable(enabled?: boolean): SyncSignal<T>`**: Applies to **server->client** pushes only, sending updates over `UnreliableRemoteEvent` (`true` default; `false` reverts). Client->server writes and rollbacks always travel reliably over `RemoteEvent`. Keep payloads well below the ~900-byte MTU.
-- **Direct writes and payloads:** Write via `sig:set(v)`/`:update(fn)`; clear per-player via `sig:clear(player)` or `sig:of(player):Destroy()`. Payloads must be `RemoteEvent`-serializable (no functions, metatables, or mixed keys); call `sig:update()` (or `sig:set(t, true)`) after in-place table mutations.
+- **Direct writes and payloads:** Write via `sig:set(v)`/`:update(fn)`; clear per-player via `sig:clear(player)` or `sig:of(player):Destroy()`. Payloads must be `RemoteEvent`-serializable (no functions, metatables, or mixed keys). Roblox refuses cyclic tables and boolean keys, so Flux warns and sends the other values; call `sig:update()` (or `sig:set(t, true)`) after in-place table mutations.

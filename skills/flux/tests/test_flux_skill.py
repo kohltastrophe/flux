@@ -2539,12 +2539,13 @@ local ro = Flux.show(view, function()
 	return Flux.new "Frame" {}
 end)
 ro:set(nil)
-local tpl = Flux.template "Frame" { _ATTR = { X = 1 } }
-tpl:destroy()
+local Row = Flux.template(function()
+	return Flux.new "Frame" { _ATTR = { X = 1 } }
+end)
 Flux.batch(function()
 	task.wait(0.1)
 end)
-Flux.watch(view, function(_next, _prev)
+Flux.listen(view, function(_value, _previous)
 	task.wait(0.1)
 end)
 return bp
@@ -2570,15 +2571,11 @@ return bp
         )
         self.assertTrue(
             any("_ATTR" in f.message for f in by_code.get("F001", [])),
-            f"Flux.template table must be audited for F001: {by_code.get('F001')}",
-        )
-        self.assertTrue(
-            any("destroy" in f.message for f in by_code.get("F014", [])),
-            f"Flux.template :destroy() must emit F014: {by_code.get('F014')}",
+            f"a template builder must be audited for F001: {by_code.get('F001')}",
         )
         f022 = by_code.get("F022", [])
         self.assertTrue(any("Flux.batch" in f.message for f in f022), f"Expected F022 for Flux.batch yield: {f022}")
-        self.assertTrue(any("Flux.watch" in f.message for f in f022), f"Expected F022 for Flux.watch yield: {f022}")
+        self.assertFalse(any("listen" in f.message for f in f022), f"Flux.listen callbacks may yield: {f022}")
 
 
 if __name__ == "__main__":
