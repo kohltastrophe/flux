@@ -5895,13 +5895,13 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		fixedObs += 1
 	end)
 	flush()
-	const verFixed = Graph._internal.version(fixed)
+	const verFixed = Graph._internal.versionOf(rawget(fixed, 1))
 	expect(fixedObs == 1 and fixed:peek() ~= fixed:peek(), "fixed NaN initialized")
 	s:set(1)
 	flush()
 	expect(fixedObs == 1, "NaN SAME_VALUE skips downstream in stabilize() with idx == last")
 	expect(
-		Graph._internal.version(fixed) == verFixed and fixed:peek() ~= fixed:peek(),
+		Graph._internal.versionOf(rawget(fixed, 1)) == verFixed and fixed:peek() ~= fixed:peek(),
 		"fixed NaN version and value preserved"
 	)
 	effFixed:Destroy()
@@ -5926,11 +5926,11 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		dynObs += 1
 	end)
 	flush()
-	const verDyn = Graph._internal.version(dyn)
+	const verDyn = Graph._internal.versionOf(rawget(dyn, 1))
 	flip:set(false)
 	flush()
 	expect(
-		dynObs == 1 and Graph._internal.version(dyn) == verDyn,
+		dynObs == 1 and Graph._internal.versionOf(rawget(dyn, 1)) == verDyn,
 		"NaN SAME_VALUE with idx ~= last preserves version & skips obs"
 	)
 	expect(dyn:peek() ~= dyn:peek(), "dynamic NaN value preserved")
@@ -5947,11 +5947,11 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		return 0 / 0
 	end, eqNaN)
 	const r1 = lc()
-	const verLazy = Graph._internal.version(lc)
+	const verLazy = Graph._internal.versionOf(rawget(lc, 1))
 	ls:set(1)
 	const r2 = lc()
 	expect(
-		r1 ~= r1 and r2 ~= r2 and Graph._internal.version(lc) == verLazy,
+		r1 ~= r1 and r2 ~= r2 and Graph._internal.versionOf(rawget(lc, 1)) == verLazy,
 		"lazy runComputed preserves NaN via SAME_VALUE"
 	)
 	lc:Destroy()
@@ -5969,7 +5969,10 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		nilObs += 1
 	end)
 	flush()
-	expect(nilObs == 1 and Graph._internal.version(cn) > 0, "first-run nil commits via FORCE_COMMIT when observed")
+	expect(
+		nilObs == 1 and Graph._internal.versionOf(rawget(cn, 1)) > 0,
+		"first-run nil commits via FORCE_COMMIT when observed"
+	)
 	effNil:Destroy()
 	cn:Destroy()
 
@@ -5979,7 +5982,7 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		return a == b
 	end)
 	const _ = lcn()
-	expect(Graph._internal.version(lcn) > 0, "first-run nil commits in lazy runComputed")
+	expect(Graph._internal.versionOf(rawget(lcn, 1)) > 0, "first-run nil commits in lazy runComputed")
 	lcn:Destroy()
 
 	-- 2b. FORCE_COMMIT via stabilizeSameSlow on subsequent v == prev when equals returns false
@@ -5997,18 +6000,18 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 		fcRuns += 1
 	end)
 	flush()
-	const verFc0 = Graph._internal.version(fc)
+	const verFc0 = Graph._internal.versionOf(rawget(fc, 1))
 	step:set(1)
 	flush()
 	expect(
-		fcRuns == 2 and Graph._internal.version(fc) > verFc0,
+		fcRuns == 2 and Graph._internal.versionOf(rawget(fc, 1)) > verFc0,
 		"FORCE_COMMIT commits identical value when equals is false"
 	)
-	const verFc1 = Graph._internal.version(fc)
+	const verFc1 = Graph._internal.versionOf(rawget(fc, 1))
 	allowSame = true
 	step:set(2)
 	flush()
-	expect(fcRuns == 2 and Graph._internal.version(fc) == verFc1, "subsequent equals == true skips commit")
+	expect(fcRuns == 2 and Graph._internal.versionOf(rawget(fc, 1)) == verFc1, "subsequent equals == true skips commit")
 	effFc:Destroy()
 	fc:Destroy()
 	step:Destroy()
@@ -6033,11 +6036,11 @@ test("wrapComputedEquals · NaN SAME_VALUE, FORCE_COMMIT, heal and self-dispose"
 	end)
 	flush()
 	expect(not okRead and healCount == 0, "prior error propagated before heal")
-	const verPreHeal = Graph._internal.version(healed)
+	const verPreHeal = Graph._internal.versionOf(rawget(healed, 1))
 	boom:set(false)
 	flush()
 	expect(
-		okRead and lastRead == nil and healCount == 1 and Graph._internal.version(healed) > verPreHeal,
+		okRead and lastRead == nil and healCount == 1 and Graph._internal.versionOf(rawget(healed, 1)) > verPreHeal,
 		"FORCE_COMMIT heals after prior error"
 	)
 	effHeal:Destroy()

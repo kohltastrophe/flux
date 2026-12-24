@@ -24,7 +24,7 @@ const bindContext, cleanup, dispose, effect, getOwner, signal, raw, read, untrac
 	Graph.isNode
 const get, nodePeek, isolate, suspend, restore, kindOf, new =
 	gi.Node.get, gi.Node.peek, gi.isolate, gi.suspend, gi.restore, gi.kindOf, gi.new
-const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, disposeRaw, offDestroy, onDestroyLast, nodeVersion, wrapReadOnlySignal =
+const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, disposeRaw, offDestroy, onDestroyLast, versionOf, wrapReadOnlySignal =
 	gi.isSignal,
 	gi.isComputed,
 	gi.isStale,
@@ -34,7 +34,7 @@ const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, dispose
 	gi.disposeRaw,
 	gi.offDestroy,
 	gi.onDestroyLast,
-	gi.version,
+	gi.versionOf,
 	gi.wrapReadOnlySignal
 const bindRawPropSub, bindSignalProp, resolveGetter, isRawSignalSetter, wrapSignal, hasNodeHooks, hooksFlag, takeFastBinds, flatArrays, PROP_BIND_TAG, FN_BIND_TAG =
 	gi.bindRawPropSub,
@@ -84,8 +84,11 @@ type ParentSlotList = {
 --- @ignore
 type BindData = { [string]: any }
 --- @ignore
-type Claim = (() -> ()) | Graph.Node<any> | { (() -> ()) | Graph.Node<any> } | number
+type Claim = (() -> ()) | { (() -> ()) | Graph.Node<any> } | number
 const WEAK_V: any, BIND_DATA_KEY: any = gi.weakV, table.freeze({})
+const function nodeVersion(node: any): number
+	return versionOf(rawget(node, 1))
+end
 const function wk(mode: string?): any
 	return setmetatable({}, { __mode = mode or "k" })
 end
@@ -95,6 +98,9 @@ const orderState: { [Instance]: number | boolean }, autoOrderFloor: { [Instance]
 	wk(), wk(), wk()
 const parentSlots: { [Instance]: ParentSlotList }, childSlotParent: { [Instance]: Instance }, watchedParents: { [Instance]: boolean } =
 	wk(), wk("kv"), wk()
+-- The list that placed a child last, kept only under parents with several. A list that drops a child leaves it in place
+-- when another one took it over in the same flush.
+const childOwner: { [Instance]: ChildrenState } = wk("kv")
 const hasFrozenBind = { v = false }
 local bindGeneration, writeIdx = 0, 0
 local mountPortal: (portal: any) -> (() -> (), (beforeClear: () -> ()) -> ())
@@ -122,18 +128,11 @@ const function disposeFast(e: any)
 	end
 end
 
-const function getBindDataRaw(node: Graph.Node<any>): any
+const function getBindData(node: Graph.Node<any>): BindData?
 	if type(node) == "table" and not table.isfrozen(node) then
 		return rawget(node :: any, BIND_DATA_KEY)
 	end
 	return bindDataFallback[node]
-end
-const function getBindData(node: Graph.Node<any>): BindData?
-	const cur = getBindDataRaw(node)
-	if cur == nil or isFastBind(cur) then
-		return nil
-	end
-	return cur
 end
 const function setBindData(node: Graph.Node<any>, data: BindData?)
 	if type(node) == "table" and not table.isfrozen(node) then
@@ -481,8 +480,16 @@ const function compactOrderSlots(
 				for _, ch in bs.list do
 					eff = if ch.Parent == parent then applyLayoutOrder(ch, eff) else eff
 				end
+			elseif sl.dirty then
+				-- This clears `dirty` for every list here, so one that lost a child has to check its own next time.
+				for _, ch in bs.list do
+					if ch.Parent ~= parent then
+						bs.allPinned = false
+						break
+					end
+				end
 			end
-			bs.lastEndOrder, slots[w], w, order = eff, slot, w + 1, eff
+			slots[w], w, order = slot, w + 1, eff
 		end
 	end
 	for i = w, #slots do
@@ -579,15 +586,17 @@ const function updateChildrenSlot(parent: Instance?, bindState: ChildrenState, e
 		sl.tail = endOrder
 		return
 	end
-	for i = 1, n do
+	for i = n, 1, -1 do
 		if slots[i].bind == bindState then
 			if endOrder == nil then
 				table.remove(slots, i)
-				refreshParentSlots(parent :: Instance)
-			elseif slots[i + 1] ~= nil then
-				compactOrderSlots(parent :: Instance, sl, i + 1, endOrder, nil, nil)
+				if i < n or n == 1 then
+					refreshParentSlots(parent :: Instance)
+				elseif not sl.dirty then
+					sl.tail = bindState.order
+				end
 			else
-				sl.tail = endOrder
+				compactOrderSlots(parent :: Instance, sl, i + 1, endOrder, nil, nil)
 			end
 			return
 		end
@@ -726,6 +735,12 @@ const function attachRange(
 	end
 	return allPinned, layoutOrder
 end
+const function dropChild(child: Instance, data: ChildrenState)
+	const owner = childOwner[child]
+	if owner == nil or owner == data or childParent(owner) ~= child.Parent or table.find(owner.list, child) == nil then
+		setParent(child, nil)
+	end
+end
 const function commitDom(
 	bind: BindData,
 	data: ChildrenState,
@@ -738,9 +753,12 @@ const function commitDom(
 	const list, oldN, newN = data.list, #data.list, #childList
 	local layoutOrder, prefix, removedCount = data.order or 1, 0, 0
 	local oldMidEnd, newMidEnd = oldN, newN
-	const skipUnchanged = oldN > 0 and data.allPinned == true
+	local skipUnchanged = oldN > 0 and data.allPinned == true
 	const validPrev = flatMeta ~= nil and flatMeta.prevId ~= nil and data.lastFlatId == flatMeta.prevId
 	data.lastFlatId = nil
+	const siblings = parentSlots[parent]
+	-- A child left the parent, and it can be one this list keeps.
+	skipUnchanged = skipUnchanged and siblings ~= nil and not siblings.dirty
 	if oldN > 0 then
 		const minN = if oldN < newN then oldN else newN
 		if validPrev and skipUnchanged then
@@ -773,7 +791,7 @@ const function commitDom(
 				if #portalList > 0 then
 					table.clear(portalList)
 				end
-				bind.scratchPortals, data.lastEndOrder = portalList, layoutOrder
+				bind.scratchPortals = portalList
 				updateChildrenSlot(parent, data, layoutOrder)
 				return
 			end
@@ -797,7 +815,7 @@ const function commitDom(
 					and (not anyIncoming or inc[oldC] == nil)
 				then
 					removedCount += 1
-					setParent(oldC, nil)
+					dropChild(oldC, data)
 				end
 			end
 			if anyIncoming then
@@ -809,6 +827,8 @@ const function commitDom(
 			list[i] = nil
 		end
 	end
+	-- An error while attaching leaves a partial list, so the next commit has to check every child.
+	data.allPinned = false
 	local allPinned = true
 	if skipUnchanged and oldN == newN and removedCount == 0 and prefix == oldMidEnd then
 		-- Identical list with all pinned children: nothing to update.
@@ -816,8 +836,15 @@ const function commitDom(
 		if skipUnchanged and oldN ~= newN and newMidEnd < newN then
 			table.move(childList, newMidEnd + 1, newN, newMidEnd + 1, list)
 		end
+		-- A list can name one child twice, and taking out one of them unparents the other too. Mapped lists can't.
+		skipUnchanged = skipUnchanged and (removedCount == 0 or validPrev)
 		const startIdx = if skipUnchanged then prefix + 1 else 1
 		const endIdx = if skipUnchanged then newMidEnd else newN
+		if siblings ~= nil and #siblings.slots > 1 then
+			for i = prefix + 1, endIdx do
+				childOwner[childList[i]] = data
+			end
+		end
 		if startIdx <= endIdx then
 			if IS_ROBLOX then
 				const state: { number } = bind.scratchAttach or { startIdx, layoutOrder, 1 }
@@ -889,7 +916,7 @@ const function commitDom(
 	if #portalList > 0 then
 		table.clear(portalList)
 	end
-	bind.scratchPortals, data.lastEndOrder = portalList, layoutOrder
+	bind.scratchPortals = portalList
 	updateChildrenSlot(parent, data, layoutOrder)
 end
 const function applyChildren(bind: BindData, value: any)
@@ -1010,7 +1037,7 @@ const function releaseSignalEffectIfIdle<T>(node: Graph.Node<T>, data: BindData)
 	if data.pin ~= nil or (fns ~= nil and fns.count > 0) or (data.binds ~= nil and #data.binds > 0) then
 		return
 	end
-	data.eff, data.flushed, data.value = dropNode(data.eff), false, nil
+	data.eff, data.flushed = dropNode(data.eff), false
 	if getBindData(node) == data and data.children == nil then
 		const fn = data.destroyCleanup
 		setBindData(node, nil)
@@ -1084,7 +1111,7 @@ const function cleanupChildrenBind<T>(node: Graph.Node<T>, parent: Instance?)
 		for i = #list, 1, -1 do
 			const child = list[i]
 			if child and child.Parent == boundParent then
-				setParent(child, nil)
+				dropChild(child, ch)
 			end
 		end
 	end
@@ -1100,7 +1127,6 @@ const function startBindEffect(node: Graph.Node<any>, data: BindData): Graph.Nod
 		const notify, binds: { BindEntry }?, fns: ListenerList? = data.flushed, data.binds, data.fn
 		data.flushed = true
 		const value, ver = nodeGet(node), nodeVersion(node)
-		data.value, data.ver = value, ver
 		local hasFn = fns ~= nil and fns.count > 0
 		if hasFn and not notify and fns ~= nil then
 			hasFn = false
@@ -1172,27 +1198,11 @@ const function bindDestroy(node: Graph.Node<any>, disconnect: () -> ()): () -> (
 	return disconnectOnce
 end
 const function ensureBindData<T>(node: Graph.Node<T>): BindData
-	const existing = getBindDataRaw(node)
-	local promotedList: { any }? = nil
+	const existing = getBindData(node)
 	if existing ~= nil then
-		if not isFastBind(existing) then
-			return existing
-		elseif existing[1] ~= nil then
-			promotedList = { existing }
-		end
+		return existing
 	end
-	const sigFasts = takeFastBinds(node)
-	if sigFasts ~= nil then
-		if promotedList == nil then
-			promotedList = sigFasts
-		else
-			for _, f in sigFasts do
-				if not table.find(promotedList, f) then
-					promotedList[#promotedList + 1] = f
-				end
-			end
-		end
-	end
+	const promotedList = takeFastBinds(node)
 	const data: BindData = { flushed = false }
 	setBindData(node, data)
 	const function onNodeDestroy()
@@ -1429,8 +1439,8 @@ function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: nu
 	end
 	data.children = ch
 	const order = attachChildrenSlot(parent, ch, layoutOrder)
-	ch.cleanupConnection, ch.offset, ch.order, ch.lastEndOrder, ch.parentRef, ch.token =
-		weakConn(parent.Destroying:Once(disconnectBind)), layoutOrder, order, order, parentRef, token
+	ch.cleanupConnection, ch.order, ch.parentRef, ch.token =
+		weakConn(parent.Destroying:Once(disconnectBind)), order, parentRef, token
 	const childEff = isolate(effect, function()
 		if parentRef[1] == nil then
 			disconnectBind()
@@ -1488,7 +1498,7 @@ function Bind.listen<S>(source: S, fn: (value: Graph.Unwrap<S>, previous: Graph.
 	const data = ensureBindData(node)
 	const eff = data.eff or startBindEffect(node, data)
 	data.eff = eff
-	const entry: ListenerEntry = { fn = fn :: any }
+	const entry: ListenerEntry = { fn = if hooksFlag.hasContexts then (bindContext :: any)(fn) else fn :: any }
 	local ok: boolean, err: any
 	if not data.flushed and not (data.binds ~= nil and #data.binds > 0) then
 		ok, err = pcall(nodePeek, eff)
@@ -1773,28 +1783,10 @@ function Bind.collection(query: string, root: Instance?): Graph.Node<{ Instance 
 			publish()
 		end
 	end
-	const function destroyCollection(obj: any)
-		const okD, destroyFn = pcall(readProp, obj, "Destroy")
-		if okD and type(destroyFn) == "function" then
-			const _okDestroy = pcall(destroyFn, obj)
-		end
-	end
-	const function readConnect(obj: any, prop: string): (any, any)
-		const ok, val = pcall(readProp, obj, prop)
-		if ok and val ~= nil then
-			const okC, connFn = pcall(readProp, val, "Connect")
-			if okC and type(connFn) == "function" then
-				return val, connFn
-			end
-		end
-		return nil, nil
-	end
 	const stop = bindDestroy(node, function()
-		const a = collection
+		const live = collection
 		destroyed, collection = true, nil
-		if a ~= nil then
-			destroyCollection(a)
-		end
+		tryMethod(live, "Destroy")
 		for i = 1, #conns do
 			dispose(conns[i])
 		end
@@ -1807,70 +1799,24 @@ function Bind.collection(query: string, root: Instance?): Graph.Node<{ Instance 
 	end
 	const targetRoot: any, cs = if root ~= nil then root else game, Compat.getService("CollectionService")
 	const okCol, created = tryMethod(cs, "CreateCollection", query, targetRoot)
-	local attached = okCol and created ~= nil
-	if attached and destroyed then
-		destroyCollection(created)
-	elseif attached then
-		const addedVal, addConnect = readConnect(created, "OnAdded")
-		const removedVal, remConnect = readConnect(created, "OnRemoved")
-		local wired = false
-		if addConnect ~= nil and remConnect ~= nil then
-			collection = created
-			const okC1, c1 = pcall(addConnect, addedVal, onAdd)
-			if okC1 and c1 ~= nil then
-				if destroyed then
-					dispose(c1)
-				else
-					conns[#conns + 1] = c1
-				end
+	local attached = false
+	if okCol and created ~= nil then
+		collection = created
+		attached = pcall(function()
+			created.OnAdded = onAdd
+			created.OnRemoved = onRem
+		end)
+		if attached and not destroyed then
+			const seeded, seedErr = tryMethod(created, "ForEach", addItem)
+			if not seeded and seedErr ~= nil then
+				warn(`[Flux] collection ForEach error:\n{seedErr}`)
 			end
-			local okC2, c2: any = false, nil
-			if okC1 and c1 ~= nil and not destroyed then
-				okC2, c2 = pcall(remConnect, removedVal, onRem)
-				if okC2 and c2 ~= nil then
-					if destroyed then
-						dispose(c2)
-					else
-						conns[#conns + 1] = c2
-					end
-				end
-			end
-			if okC1 and c1 ~= nil and okC2 and c2 ~= nil then
-				wired = true
-			elseif not destroyed then
-				if okC1 and c1 ~= nil then
-					removeFrom(conns, c1)
-					dispose(c1)
-				end
-				if okC2 and c2 ~= nil then
-					removeFrom(conns, c2)
-					dispose(c2)
-				end
+			if #items > 0 then
+				publish()
 			end
 		else
-			const okAssign = pcall(function()
-				created.OnAdded = onAdd
-				created.OnRemoved = onRem
-			end)
-			if okAssign then
-				collection = created
-				wired = true
-			end
-		end
-		if wired and not destroyed then
-			const okForEach, forEachFn = pcall(readProp, created, "ForEach")
-			if okForEach and type(forEachFn) == "function" then
-				const okE, errE = pcall(forEachFn, created, addItem)
-				if not okE then
-					warn(`[Flux] collection ForEach error:\n{errE}`)
-				end
-				if #items > 0 then
-					publish()
-				end
-			end
-		elseif not wired and not destroyed then
-			collection, attached = nil, false
-			destroyCollection(created)
+			collection = nil
+			tryMethod(created, "Destroy")
 		end
 	end
 	if not attached and not destroyed and cs ~= nil and string.match(query, "^%.[%w_%-]+$") ~= nil then
@@ -2091,8 +2037,8 @@ end
 --[[
 Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or
 [effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)`
-untracked. Pass `defer = true` to skip the initial run and fire only when `deps` change. Pass a single reactive
-node/getter or a numeric array `{ a, b }`.
+untracked. An effect always passes `nil` as `prevResult`. Pass `defer = true` to skip the initial run and fire only when
+`deps` change. Pass a single reactive node/getter or a numeric array `{ a, b }`.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 ]]
@@ -2150,16 +2096,12 @@ const function bindToInit(
 	return initVer
 end
 const function canFastBind(node: Graph.Node<any>): boolean
-	if
-		not (isSignal(node) or isComputed(node))
-		or table.isfrozen(node :: any)
-		or hasNodeHooks(node)
-		or (hooksFlag.hasHooks and isComputed(node))
-	then
-		return false
-	end
-	const cur = rawget(node :: any, BIND_DATA_KEY)
-	return cur == nil or (isFastBind(cur) and cur[1] == nil)
+	const computed = isComputed(node)
+	return (computed or isSignal(node))
+		and not table.isfrozen(node :: any)
+		and not hasNodeHooks(node)
+		and not (computed and hooksFlag.hasHooks)
+		and rawget(node :: any, BIND_DATA_KEY) == nil
 end
 
 const function bindFastClaimed(
@@ -2181,7 +2123,7 @@ const function bindFastClaimed(
 		return true, NOOP, false
 	end
 	const initVal = if node ~= nil then raw(node) elseif isSig then sigVal else untrack(fn)
-	const ver0 = if node ~= nil then nodeVersion(node) else 0
+	const ver0 = versionOf(rawNode)
 	if claims[instance] ~= owned or owned[key] ~= pendingToken then
 		return true, NOOP, false
 	end
@@ -2196,11 +2138,8 @@ const function bindFastClaimed(
 			clearClaim(instance, key, pendingToken)
 			return true, NOOP, true
 		end
-		if node ~= nil then
-			rawset(node :: any, BIND_DATA_KEY, e)
-			if nodeVersion(node) ~= ver0 then
-				writeOneSafe(instance, property, attribute, raw(node), true)
-			end
+		if versionOf(rawNode) ~= ver0 then
+			writeOneSafe(instance, property, attribute, if node ~= nil then raw(node) else untrack(fn), true)
 		end
 		return true, commitClaim(afterOwned, instance, key, function()
 			disposeFast(e)
@@ -2221,8 +2160,7 @@ function Bind.toNew<T>(
 ): boolean
 	const attribute = isAttribute == true
 	if isSignal(node) and not table.isfrozen(node :: any) then
-		const cur = rawget(node :: any, BIND_DATA_KEY)
-		if cur == nil or (isFastBind(cur) and cur[1] == nil) then
+		if rawget(node :: any, BIND_DATA_KEY) == nil then
 			const e, handled =
 				bindSignalProp(node, instance, if scoped then instance else getInstRef(instance), property, attribute)
 			if handled then
@@ -2248,7 +2186,6 @@ function Bind.toNew<T>(
 				attribute
 			)
 			if e ~= nil then
-				rawset(node :: any, BIND_DATA_KEY, e)
 				clean[#clean + 1] = e
 				if nodeVersion(node) ~= ver0 then
 					const latest = raw(node)
@@ -2358,17 +2295,27 @@ function Bind.toFn(
 			return
 		end
 		lastVal = nextVal
-		writeOneSafe(target, property, attribute, nextVal, hasVal)
+		if hasVal then
+			writeOneSafe(target, property, attribute, nextVal, true)
+		end
 		hasVal = true
 	end
 	const ok, effInner: any = syncEffect(runProp)
 	effRef = effInner
+	local okWrite, err = ok, effInner
+	if hasVal then
+		-- The first write waits until the effect listens to its sources, since a listener can change one right away.
+		okWrite, err = (pcall :: any)(writeOneSafe, instance, property, attribute, lastVal, false)
+	end
 	const afterOwned = claims[instance]
-	if not ok or effInner == nil then
+	if not okWrite or effInner == nil then
 		released, lastVal, effRef = true, nil, nil
 		clearClaim(instance, key, pendingToken)
-		if not ok then
-			error(effInner, 0)
+		if ok and effInner ~= nil then
+			disposeRaw(effInner)
+		end
+		if not okWrite then
+			error(err, 0)
 		end
 		return NOOP
 	elseif afterOwned == nil or afterOwned[key] ~= pendingToken then

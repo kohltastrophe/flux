@@ -32,7 +32,7 @@ export type Datatypes = {
 	]]
 	read isRoblox: boolean,
 	--[[
-	Returns the Roblox type name of `value`, including for the stand-in datatypes used outside Roblox.
+	Returns the Roblox type name of `value`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
 	]]

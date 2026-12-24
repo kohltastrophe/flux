@@ -5796,3 +5796,45 @@ test("new · a missing property table says what was expected", function()
 	end)
 	expect.contains(tostring(editErr), "Flux.edit expects a table of properties, got nil")
 end)
+
+test("children · a list drops a child that another list held before it was removed or moved", function()
+	const card = Flux.new "Frame" {}
+	const hand, board = Flux.signal({} :: any), Flux.signal({} :: any)
+	const p = Flux.new "Frame" { board }
+	const scope = Flux.scope(function()
+		Flux.edit(p) {
+			Flux.computed(function()
+				return hand()
+			end),
+		}
+	end)
+	flush()
+	hand:set({ card })
+	flush()
+	scope:Destroy()
+	expect(card.Parent == nil, "the removed list lets go of it")
+	board:set({ card })
+	flush()
+	expect(card.Parent == p, "the other list places it")
+	const warned = env.warnings(function()
+		board:set({})
+		flush()
+	end)
+	expect(card.Parent == nil and #warned == 0, `it leaves with that list: {warned[1]}`)
+
+	const a, b = Flux.new "Frame" {}, Flux.new "Frame" {}
+	const l1, l2 = Flux.signal({} :: any), Flux.signal({} :: any)
+	const first, second = Flux.new "Frame" { l1, l2 }, Flux.new "Frame" {}
+	flush()
+	l1:set({ a })
+	flush()
+	Flux.edit(second) { l1 }
+	flush()
+	expect(a.Parent == second, "the list moved with its child")
+	l2:set({ b, a })
+	flush()
+	expect(a.Parent == first, "the other list takes it back")
+	l2:set({ b })
+	flush()
+	expect(a.Parent == nil, "and drops it")
+end)

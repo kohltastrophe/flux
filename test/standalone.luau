@@ -21,6 +21,141 @@ const Flux = require("../src")
 assert(type(Flux.Compat) == "table" and table.isfrozen(Flux.Compat) and Flux.Compat.isRoblox == false)
 assert(Flux.Compat.typeof(123) == "number" and (Flux.Compat :: any).setWarnHook == nil)
 
+-- Destroying a scope takes a fast path until something registers a hook or an `onDestroy`, which other suites do early on.
+-- Build and tear down random graphs on it, checking every effect against a plain recomputation, then repeat with a hook.
+do
+	const isObserved = require("../src/Graph")._internal.isObserved
+	type Reaction = { ran: number, value: number, expect: () -> number, stoppedAt: number? }
+
+	type Outer = { nodes: { any }, models: { () -> number } }
+
+	const function build(rng: (n: number) -> number, outer: Outer, reactions: { Reaction }): any
+		const own: { Reaction }, nodes, models = {}, table.clone(outer.nodes), table.clone(outer.models)
+		const scope = Flux.scope(function()
+			for _ = 1, rng(12) do
+				const a, b = rng(#nodes), rng(#nodes)
+				const na, nb, ma, mb, kind = nodes[a], nodes[b], models[a], models[b], rng(4)
+				if kind == 1 then
+					table.insert(
+						nodes,
+						Flux.computed(function()
+							return na() + 1
+						end)
+					)
+					table.insert(models, function()
+						return ma() + 1
+					end)
+				elseif kind == 2 then
+					table.insert(
+						nodes,
+						Flux.computed(function()
+							return if na() % 2 == 0 then nb() else na()
+						end)
+					)
+					table.insert(models, function()
+						return if ma() % 2 == 0 then mb() else ma()
+					end)
+				else
+					const reaction: Reaction = { ran = 0, value = 0, expect = ma }
+					if kind == 4 then
+						reaction.expect = function()
+							return ma() + mb()
+						end
+					end
+					table.insert(own, reaction)
+					table.insert(reactions, reaction)
+					Flux.effect(function()
+						reaction.ran += 1
+						reaction.value = if kind == 3 then na() else na() + nb()
+					end)
+				end
+			end
+		end)
+		return {
+			Destroy = function()
+				scope:Destroy()
+				for i = #outer.nodes + 1, #nodes do
+					assert(nodes[i]:peek() == nil, "a destroyed computed kept its value")
+				end
+				for _, reaction in own do
+					reaction.stoppedAt = reaction.ran
+				end
+			end,
+		}
+	end
+
+	const function trial(seed: number)
+		local state = seed
+		const function rng(n: number): number
+			state = (state * 48271) % 2147483647
+			return state % n + 1
+		end
+		const values, sources, reactions, scopes = { 1, 2, 3 }, {}, {}, {}
+		for i, value in values do
+			sources[i] = Flux.signal(value)
+		end
+		-- Computeds that outlive the scopes reading them.
+		const sum = Flux.computed(function()
+			return sources[1]() + sources[2]()
+		end)
+		const double = Flux.computed(function()
+			return sources[3]() * 2
+		end)
+		const outer: Outer = { nodes = { sources[1], sources[2], sources[3], sum, double }, models = {} }
+		for i in sources do
+			outer.models[i] = function()
+				return values[i]
+			end
+		end
+		outer.models[4] = function()
+			return values[1] + values[2]
+		end
+		outer.models[5] = function()
+			return values[3] * 2
+		end
+		for step = 1, 8 do
+			for _ = 1, rng(4) do
+				const action = rng(4)
+				if action == 1 or #scopes == 0 then
+					table.insert(scopes, build(rng, outer, reactions))
+				elseif action == 2 then
+					(table.remove(scopes, rng(#scopes)) :: any):Destroy()
+				else
+					const i = rng(#sources)
+					values[i] = rng(9)
+					sources[i]:set(values[i])
+				end
+			end
+			Flux.flush()
+			for _, reaction in reactions do
+				if reaction.stoppedAt ~= nil then
+					assert(reaction.ran == reaction.stoppedAt, `seed {seed}, step {step}: a destroyed effect ran`)
+				else
+					assert(reaction.value == reaction.expect(), `seed {seed}, step {step}: a live effect is stale`)
+				end
+			end
+		end
+		for _, scope in scopes do
+			scope:Destroy()
+		end
+		for i, source in sources do
+			assert(not isObserved(source), `seed {seed}: signal {i} is still observed after every scope is gone`)
+			source:set(0)
+		end
+		Flux.flush()
+	end
+
+	for seed = 1, 400 do
+		trial(seed)
+	end
+	const hooked = Flux.signal(0)
+	hooked:onObserved(function() end)
+	for seed = 1, 400 do
+		trial(seed)
+	end
+	hooked:Destroy()
+end
+
 -- Exercise the root drain before any contexts or lifecycle hooks are registered.
 do
 	const a, b, c = Flux.signal(1), Flux.signal(2), Flux.signal(3)

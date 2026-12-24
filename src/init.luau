@@ -677,8 +677,8 @@ const Flux = table.freeze(setmetatable({
 	--[[
 	Wraps `fn` so a [computed](https://flux.kohl.gg/guide/concepts/computeds) or
 	[effect](https://flux.kohl.gg/guide/concepts/effects) tracks only `deps` and runs `fn(input, prevInput, prevResult)`
-	untracked. Pass `defer = true` to skip the initial run and fire only when `deps` change. Pass a single reactive
-	node/getter or a numeric array `{ a, b }`.
+	untracked. An effect always passes `nil` as `prevResult`. Pass `defer = true` to skip the initial run and fire only when
+	`deps` change. Pass a single reactive node/getter or a numeric array `{ a, b }`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 	]]

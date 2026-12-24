@@ -72,6 +72,7 @@ local weak: {
 	fnProbeBusy: boolean,
 	yielded: string,
 	dropReads: () -> (),
+	versionOf: (node: any) -> number,
 	callOutside: (node: any, fn: any, arg: any) -> (boolean, any),
 	bindOnError: ((any, any) -> ())?,
 	firePrune: (any) -> (),
@@ -112,6 +113,7 @@ do
 		fnProbeBusy = false,
 		yielded = "effects and computeds can't yield; move the waiting work into task.spawn, Flux.listen, or Flux.async",
 		dropReads = nil :: any,
+		versionOf = nil :: any,
 		callOutside = nil :: any,
 		bindOnError = nil :: ((any, any) -> ())?,
 		firePrune = nil :: any,
@@ -1902,6 +1904,10 @@ const function failComputed(
 		weak.erroredNode = node
 	end
 	error(err, 0)
+end
+weak.versionOf = function(node: any): number
+	const h = node[HEIGHT]
+	return if h == nil then node[SIG_CHANGED] elseif h == INF or h == SCOPE then 0 else node[CHANGED]
 end
 -- Has every computed that a yield left half-evaluated run again: dormant ones when next read, live ones in the next flush.
 weak.dropReads = function()
@@ -6053,18 +6059,22 @@ return table.freeze({
 		end,
 		takeFastBinds = function(nodeObj: any): { any }?
 			const s = rawget(nodeObj, 1)
-			if s == nil or s[HEIGHT] ~= nil then
+			if s == nil or not isNodeObserved(s) then
 				return nil
 			end
-			const n = s[OBSERVERS]
-			if n == nil or n == 0 then
-				return nil
+			const propTag, obs = weak.propTag, s[OBSERVERS]
+			local list: any, first, last = s, SIG_OBS1, 0
+			if s[HEIGHT] == nil then
+				last = obs + SIG_OBS0
+			elseif obs[HEIGHT] then
+				list, first, last = { obs }, 1, 1
+			else
+				list, first, last = obs, OBS1, obs[1]
 			end
-			const propTag = weak.propTag
 			local found: { any }? = nil
-			for i = SIG_OBS1, n + SIG_OBS0 do
-				const o = s[i]
-				if o ~= nil and o[HEIGHT] == INF and o[E_FN] == propTag then
+			for i = first, last do
+				const o = list[i]
+				if o ~= nil and o[E_FN] == propTag then
 					if found == nil then
 						found = { o }
 					else
@@ -6246,185 +6256,187 @@ return table.freeze({
 		end,
 		propBindTag = weak.propTag,
 		fnBindTag = weak.fnPropTag,
-		bindPropFn = (function()
-			return function(
-				fn: (any) -> any,
-				instRef: any,
-				prop: string,
-				isAttr: boolean,
-				isDirect: boolean?,
-				hasSkip: boolean?,
-				skipVal: any?
-			): (boolean, any, boolean)
-				const rawNode, isSig, sigVal = api.resolveGetter(fn)
-				if rawNode ~= nil then
-					const initVal = if isSig then sigVal else untrack(fn)
-					const target = if isDirect then instRef else resolveTarget(instRef)
-					if target ~= nil and not (hasSkip and initVal == skipVal) then
-						writeTarget(target, prop, initVal, isAttr)
-					end
-					const e = api.bindRawPropSub(rawNode, instRef, prop, isAttr)
-					return true, e, hasHooks and (not isSig or rawNode.hooks ~= nil)
-				end
-				hasFastBinds = true
-				const fnTag = weak.fnPropTag
-				const useProbe = not weak.fnProbeBusy
-				const probe: any = if useProbe then weak.fnProbe else { fnTag, INF, INF, E_SRC1, false, nil, nil }
-				if useProbe then
-					weak.fnProbeBusy = true
-					probe[E_FN], probe[E_NSRC], probe[E_CHILDREN], probe[E_SRC1] = fnTag, E_SRC1, false, nil
-				end
-				const pCtx = if hasContexts then currentContext() else nil
-				const pNode, pIdx, pNew, pRun, pEval = curNode, curIdx, curNew, curRun, evalNode
-				const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
-				const pRunning, pSelf = runningEffect, selfWritten
-				curOwner, ownerSet, evalNode = nil, false, probe
-				orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
-					NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
-				local ok: boolean, nextVal: any
-				if pEval == nil and pOwner == nil and not flushing then
-					ok, nextVal = weak.callOutside(probe, fn, nil)
-				else
-					ok, nextVal = pcall(fn, nil)
-				end
-				const idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
-				runningEffect, selfWritten = pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
-				curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
-					pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh
-				pullSelfNode, livePull, ownExtra = pPullSelf, pLivePull, pSet or pCtx ~= nil
-				const probeChildren = probe[E_CHILDREN]
-				if not ok then
-					if weak.hasPrunes and idx > E_SRC1 then
-						for i = E_SRC1, idx - 2, 2 do
-							const s = probe[i]
-							if s and s[OBSERVERS] == 0 and s.prune ~= nil then
-								weak.firePrune(s)
-							end
-						end
-					end
-					if newList then
-						clearRange(newList, 3, newList[2])
-						freeNew = newList
-					end
-					for i = E_SRC1, idx - 2, 2 do
-						probe[i] = nil
-					end
-					probe[E_FN], probe[E_CHILDREN] = if useProbe then fnTag else nil, false
-					if useProbe then
-						weak.fnProbeBusy = false
-					end
-					if probeChildren then
-						disposeDeferred(probeChildren, nil, true)
-					elseif pendingPrunes ~= nil then
-						maybeFlushPrunes()
-					end
-					return false, nextVal, false
-				end
+		bindPropFn = function(
+			fn: (any) -> any,
+			instRef: any,
+			prop: string,
+			isAttr: boolean,
+			isDirect: boolean?,
+			hasSkip: boolean?,
+			skipVal: any?
+		): (boolean, any, boolean)
+			const rawNode, isSig, sigVal = api.resolveGetter(fn)
+			if rawNode ~= nil then
+				const initVal, version = if isSig then sigVal else untrack(fn), weak.versionOf(rawNode)
 				const target = if isDirect then instRef else resolveTarget(instRef)
-				if idx == E_SRC1 and newList == nil and probeChildren == false then
-					if useProbe then
-						probe[E_FN], weak.fnProbeBusy = fnTag, false
-					end
-					if target ~= nil and not (hasSkip and nextVal == skipVal) then
-						writeTarget(target, prop, nextVal, isAttr)
-					end
-					return true, nil, false
+				if target ~= nil and not (hasSkip and initVal == skipVal) then
+					writeTarget(target, prop, initVal, isAttr)
 				end
-				if idx == E_SRC1 + 2 and newList == nil and probeChildren == false then
-					const s = probe[E_SRC1]
-					if not s[HEIGHT] then
-						probe[E_SRC1] = nil
-						if useProbe then
-							probe[E_FN], weak.fnProbeBusy = fnTag, false
+				const e = api.bindRawPropSub(rawNode, instRef, prop, isAttr)
+				if e ~= nil and target ~= nil and weak.versionOf(rawNode) ~= version then
+					-- A listener reacted to the first write by changing the source.
+					writeTarget(target, prop, untrack(fn), isAttr)
+				end
+				return true, e, hasHooks and (not isSig or rawNode.hooks ~= nil)
+			end
+			hasFastBinds = true
+			const fnTag = weak.fnPropTag
+			const useProbe = not weak.fnProbeBusy
+			const probe: any = if useProbe then weak.fnProbe else { fnTag, INF, INF, E_SRC1, false, nil, nil }
+			if useProbe then
+				weak.fnProbeBusy = true
+				probe[E_FN], probe[E_NSRC], probe[E_CHILDREN], probe[E_SRC1] = fnTag, E_SRC1, false, nil
+			end
+			const pCtx = if hasContexts then currentContext() else nil
+			const pNode, pIdx, pNew, pRun, pEval = curNode, curIdx, curNew, curRun, evalNode
+			const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
+			const pRunning, pSelf = runningEffect, selfWritten
+			curOwner, ownerSet, evalNode = nil, false, probe
+			orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
+				NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
+			local ok: boolean, nextVal: any
+			if pEval == nil and pOwner == nil and not flushing then
+				ok, nextVal = weak.callOutside(probe, fn, nil)
+			else
+				ok, nextVal = pcall(fn, nil)
+			end
+			const idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
+			runningEffect, selfWritten = pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
+			curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
+				pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh
+			pullSelfNode, livePull, ownExtra = pPullSelf, pLivePull, pSet or pCtx ~= nil
+			const probeChildren = probe[E_CHILDREN]
+			if not ok then
+				if weak.hasPrunes and idx > E_SRC1 then
+					for i = E_SRC1, idx - 2, 2 do
+						const s = probe[i]
+						if s and s[OBSERVERS] == 0 and s.prune ~= nil then
+							weak.firePrune(s)
 						end
-						const n0 = s[OBSERVERS]
-						const n = if n0 ~= nil then n0 + 1 else 0
-						const e: any = { fnTag, INF, INF, E_SRC1 + 2, false, s, n, fn, instRef, prop, nextVal }
-						if isAttr then
-							e.attr = true
-						end
-						if pCtx ~= nil then
-							e.ctx, hasEffContext = pCtx, true
-						end
-						local hookedSrc = false
-						if n0 ~= nil then
-							s[OBSERVERS], s[n + SIG_OBS0] = n, e
-							if hasHooks and s.hooks ~= nil then
-								hookedSrc = true
-								if n == 1 then
-									fireHook(s)
-								end
-							end
-						end
-						if target ~= nil and not (hasSkip and nextVal == skipVal) then
-							writeTarget(target, prop, nextVal, isAttr)
-						end
-						if wasSelf and e[E_FN] then
-							markOne(e)
-							wakeIfPending()
-						end
-						if pendingPrunes ~= nil then
-							maybeFlushPrunes()
-						end
-						return true, e, hookedSrc
 					end
 				end
-				-- Two sources fit before this has to grow.
-				const e: any = {
-					fnTag,
-					INF,
-					INF,
-					E_SRC1,
-					probeChildren,
-					nil,
-					nil,
-					nil,
-					nil,
-					fn = fn,
-					ref = instRef,
-					prop = prop,
-					val = nextVal,
-				}
-				if isAttr then
-					e.attr = true
-				end
-				if pCtx ~= nil then
-					e.ctx, hasEffContext = pCtx, true
+				if newList then
+					clearRange(newList, 3, newList[2])
+					freeNew = newList
 				end
 				for i = E_SRC1, idx - 2, 2 do
-					e[i] = probe[i]
 					probe[i] = nil
 				end
-				probe[E_CHILDREN] = false
+				probe[E_FN], probe[E_CHILDREN] = if useProbe then fnTag else nil, false
+				if useProbe then
+					weak.fnProbeBusy = false
+				end
+				if probeChildren then
+					disposeDeferred(probeChildren, nil, true)
+				elseif pendingPrunes ~= nil then
+					maybeFlushPrunes()
+				end
+				return false, nextVal, false
+			end
+			const target = if isDirect then instRef else resolveTarget(instRef)
+			if idx == E_SRC1 and newList == nil and probeChildren == false then
 				if useProbe then
 					probe[E_FN], weak.fnProbeBusy = fnTag, false
-				end
-				if idx ~= E_SRC1 or newList ~= nil then
-					reconcile(e, E_NSRC, E_SRC1, if newList then newList[1] else idx, newList, true)
-				end
-				local hookedSrc = probeChildren ~= false
-				if not hookedSrc and hasHooks then
-					for i = E_SRC1, e[E_NSRC] - 2, 2 do
-						const s = e[i]
-						if s and (s.hooks ~= nil or s[HEIGHT] ~= nil) then
-							hookedSrc = true
-							break
-						end
-					end
 				end
 				if target ~= nil and not (hasSkip and nextVal == skipVal) then
 					writeTarget(target, prop, nextVal, isAttr)
 				end
-				if wasSelf and e[E_FN] then
-					markOne(e)
-					wakeIfPending()
-				end
-				if pendingPrunes ~= nil then
-					maybeFlushPrunes()
-				end
-				return true, e, hookedSrc
+				return true, nil, false
 			end
-		end)(),
+			if idx == E_SRC1 + 2 and newList == nil and probeChildren == false then
+				const s = probe[E_SRC1]
+				if not s[HEIGHT] then
+					probe[E_SRC1] = nil
+					if useProbe then
+						probe[E_FN], weak.fnProbeBusy = fnTag, false
+					end
+					const n0 = s[OBSERVERS]
+					const n = if n0 ~= nil then n0 + 1 else 0
+					const e: any = { fnTag, INF, INF, E_SRC1 + 2, false, s, n, fn, instRef, prop, nextVal }
+					if isAttr then
+						e.attr = true
+					end
+					if pCtx ~= nil then
+						e.ctx, hasEffContext = pCtx, true
+					end
+					local hookedSrc = false
+					if n0 ~= nil then
+						s[OBSERVERS], s[n + SIG_OBS0] = n, e
+						if hasHooks and s.hooks ~= nil then
+							hookedSrc = true
+							if n == 1 then
+								fireHook(s)
+							end
+						end
+					end
+					if target ~= nil and not (hasSkip and nextVal == skipVal) then
+						writeTarget(target, prop, nextVal, isAttr)
+					end
+					if wasSelf and e[E_FN] then
+						markOne(e)
+						wakeIfPending()
+					end
+					if pendingPrunes ~= nil then
+						maybeFlushPrunes()
+					end
+					return true, e, hookedSrc
+				end
+			end
+			-- Two sources fit before this has to grow.
+			const e: any = {
+				fnTag,
+				INF,
+				INF,
+				E_SRC1,
+				probeChildren,
+				nil,
+				nil,
+				nil,
+				nil,
+				fn = fn,
+				ref = instRef,
+				prop = prop,
+				val = nextVal,
+			}
+			if isAttr then
+				e.attr = true
+			end
+			if pCtx ~= nil then
+				e.ctx, hasEffContext = pCtx, true
+			end
+			for i = E_SRC1, idx - 2, 2 do
+				e[i] = probe[i]
+				probe[i] = nil
+			end
+			probe[E_CHILDREN] = false
+			if useProbe then
+				probe[E_FN], weak.fnProbeBusy = fnTag, false
+			end
+			if idx ~= E_SRC1 or newList ~= nil then
+				reconcile(e, E_NSRC, E_SRC1, if newList then newList[1] else idx, newList, true)
+			end
+			local hookedSrc = probeChildren ~= false
+			if not hookedSrc and hasHooks then
+				for i = E_SRC1, e[E_NSRC] - 2, 2 do
+					const s = e[i]
+					if s and (s.hooks ~= nil or s[HEIGHT] ~= nil) then
+						hookedSrc = true
+						break
+					end
+				end
+			end
+			if target ~= nil and not (hasSkip and nextVal == skipVal) then
+				writeTarget(target, prop, nextVal, isAttr)
+			end
+			if wasSelf and e[E_FN] then
+				markOne(e)
+				wakeIfPending()
+			end
+			if pendingPrunes ~= nil then
+				maybeFlushPrunes()
+			end
+			return true, e, hookedSrc
+		end,
 		rawOwner = currentOwner,
 		disposeRaw = function(inner: any)
 			if inner == nil then
@@ -6490,11 +6502,7 @@ return table.freeze({
 			end
 			return false
 		end,
-		version = function(n: any): number
-			const inner = rawget(n, 1)
-			const h = inner[HEIGHT]
-			return if h == nil then inner[SIG_CHANGED] elseif h == INF or h == SCOPE then 0 else inner[CHANGED]
-		end,
+		versionOf = weak.versionOf,
 		isObserved = isObserved,
 		isLiveTracking = function(): boolean
 			return curNode ~= nil and (livePull or curNode[HEIGHT] == INF or curNode[OBSERVERS] ~= false)

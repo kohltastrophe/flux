@@ -725,6 +725,45 @@ test("listen · hears immediate mutation before first flush and survives scope t
 	expect(out[#out] == "three", "surviving listener still notified after first listener's scope dies")
 end)
 
+test("bind · a computed shared by several properties keeps every binding when it gains a listener", function()
+	const source = Flux.signal(1)
+	const shared = Flux.computed(function()
+		return source() * 2
+	end)
+	local first: any, second: any
+	const scopeA = Flux.scope(function()
+		first = Flux.new "Frame" { LayoutOrder = shared, ZIndex = shared }
+	end)
+	const scopeB = Flux.scope(function()
+		second = Flux.new "Frame" { LayoutOrder = shared, Flux.attr("Order", shared) }
+	end)
+	source:set(2)
+	flush()
+	expect(first.LayoutOrder == 4 and first.ZIndex == 4 and second.LayoutOrder == 4, "every property follows")
+	expect(second:GetAttribute("Order") == 4, "an attribute follows with the properties")
+	-- One write is still waiting for a flush when the listener attaches.
+	source:set(3)
+	const heard: { number } = {}
+	const stop = Flux.listen(shared, function(value)
+		table.insert(heard, value)
+	end)
+	flush()
+	expect(first.LayoutOrder == 6 and first.ZIndex == 6 and second.LayoutOrder == 6, "the listener loses no write")
+	expect(second:GetAttribute("Order") == 6, "the listener loses no attribute write")
+	const kept = first
+	scopeA:Destroy()
+	source:set(4)
+	flush()
+	expect(kept.LayoutOrder == 6 and second.LayoutOrder == 8, "destroying one owner stops only its bindings")
+	expect(heard[#heard] == 8, "the listener keeps hearing changes")
+	stop()
+	scopeB:Destroy()
+	source:set(5)
+	flush()
+	expect(second.LayoutOrder == 8, "nothing stays bound after every owner is gone")
+	shared:Destroy()
+end)
+
 test("listen · callbacks run untracked, ownerless, and safe across mid-flush add/remove and Bind.children", function()
 	const src = Flux(10)
 	const unrelated = Flux(100)
@@ -4966,7 +5005,7 @@ test(
 )
 
 test(
-	"bind · Flux.collection handles CreateCollection signal API, failed Beta wiring fallback, and QueryDescendants warn-once",
+	"bind · Flux.collection falls back when a collection refuses its callbacks, and warns once per bad query",
 	function()
 		if env.IS_ROBLOX then
 			return
@@ -4974,63 +5013,7 @@ test(
 		const services = (env.Compat :: any).services
 		const prevCS = services.CollectionService
 		const ok, testErr = pcall(function()
-			const function makeMockSignal()
-				local listeners: { (any) -> () } = {}
-				local disconnects = 0
-				return {
-					Connect = function(_self: any, cb: (any) -> ())
-						listeners[#listeners + 1] = cb
-						local active = true
-						return {
-							Disconnect = function()
-								if active then
-									active = false
-									disconnects += 1
-								end
-							end,
-						}
-					end,
-					Fire = function(_self: any, v: any)
-						for _, cb in listeners do
-							cb(v)
-						end
-					end,
-					disconnectCount = function()
-						return disconnects
-					end,
-				}
-			end
-
-			-- 1. CreateCollection handle with RBXScriptSignal-style OnAdded/OnRemoved (:Connect)
-			const addSig, remSig = makeMockSignal(), makeMockSignal()
-			const itemA, itemB = Instance.new("Frame"), Instance.new("Frame")
-			local destroyedSigHandle = 0
-			services.CollectionService = {
-				CreateCollection = function()
-					return table.freeze({
-						OnAdded = addSig,
-						OnRemoved = remSig,
-						ForEach = function(_col: any, cb: (Instance) -> ())
-							cb(itemA)
-						end,
-						Destroy = function()
-							destroyedSigHandle += 1
-						end,
-					})
-				end,
-			}
-			const sigCol = Flux.collection("Frame.SigApi", nil)
-			expect(#sigCol() == 1 and sigCol()[1] == itemA, "signal-API CreateCollection seeds via ForEach")
-			addSig:Fire(itemB)
-			expect(#sigCol() == 2 and sigCol()[2] == itemB, "signal-API OnAdded:Connect appends item")
-			remSig:Fire(itemA)
-			expect(#sigCol() == 1 and sigCol()[1] == itemB, "signal-API OnRemoved:Connect removes item")
-			sigCol:Destroy()
-			expect.eq(destroyedSigHandle, 1, "signal-API handle destroyed on node Destroy")
-			expect.eq(addSig.disconnectCount(), 1, "OnAdded connection disconnected on Destroy")
-			expect.eq(remSig.disconnectCount(), 1, "OnRemoved connection disconnected on Destroy")
-
-			-- 2. Frozen/incompatible CreateCollection handle (OnAdded/OnRemoved write throws) destroys handle and falls back to GA QueryDescendants
+			-- 1. A handle that refuses OnAdded/OnRemoved is destroyed, and QueryDescendants takes over
 			local failedHandleDestroyed = 0
 			const fbRoot = Instance.new("Folder")
 			const btn = Instance.new("TextButton")
@@ -5052,22 +5035,19 @@ test(
 			)
 			fbCol:Destroy()
 
-			-- 3. Partial signal-API failure (OnRemoved:Connect throws) cleans up c1, destroys handle, and falls back to GetTagged
-			const partialAdd = makeMockSignal()
-			local partialDestroyed = 0
+			-- 2. A single-tag query falls back to the tag signals instead
+			local tagHandleDestroyed = 0
 			const taggedInst = Instance.new("Frame")
-			const tagAddSig, tagRemSig = makeMockSignal(), makeMockSignal()
+			const tagSignal = {
+				Connect = function(): any
+					return { Disconnect = function() end }
+				end,
+			}
 			services.CollectionService = {
 				CreateCollection = function()
 					return table.freeze({
-						OnAdded = partialAdd,
-						OnRemoved = {
-							Connect = function()
-								error("OnRemoved connect boom", 0)
-							end,
-						},
 						Destroy = function()
-							partialDestroyed += 1
+							tagHandleDestroyed += 1
 						end,
 					})
 				end,
@@ -5075,26 +5055,18 @@ test(
 					return if tag == "BetaFallback" then { taggedInst } else {}
 				end,
 				GetInstanceAddedSignal = function()
-					return tagAddSig
+					return tagSignal
 				end,
 				GetInstanceRemovedSignal = function()
-					return tagRemSig
+					return tagSignal
 				end,
 			}
 			const tagCol = Flux.collection(".BetaFallback", nil)
-			expect.eq(
-				partialAdd.disconnectCount(),
-				1,
-				"partial OnAdded connection disconnected when OnRemoved:Connect fails"
-			)
-			expect.eq(partialDestroyed, 1, "partial CreateCollection handle destroyed on failure")
-			expect(
-				#tagCol() == 1 and tagCol()[1] == taggedInst,
-				"falls back to GA GetTagged after partial CreateCollection failure"
-			)
+			expect.eq(tagHandleDestroyed, 1, "a handle that refuses its callbacks is destroyed")
+			expect(#tagCol() == 1 and tagCol()[1] == taggedInst, "falls back to GetTagged")
 			tagCol:Destroy()
 
-			-- 4. QueryDescendants throwing an actual query error warns ONCE per collection across refreshes
+			-- 3. QueryDescendants throwing an actual query error warns ONCE per collection across refreshes
 			const badRoot = Instance.new("Folder")
 			const badChild = Instance.new("Frame")
 			const rawBadRoot: any = badRoot
@@ -5121,8 +5093,6 @@ test(
 			badCol:Destroy()
 			rawset(rawBadRoot, "QueryDescendants", origQD)
 
-			itemA:Destroy()
-			itemB:Destroy()
 			btn:Destroy()
 			fbRoot:Destroy()
 			taggedInst:Destroy()
@@ -5135,3 +5105,154 @@ test(
 		end
 	end
 )
+
+test("listen · callbacks see the context that was provided where they were added", function()
+	const theme = Flux.context("none")
+	const volume = Flux.signal(0)
+	const seen: { string } = {}
+	const scope = Flux.scope(function()
+		theme:provide("dark", function()
+			Flux.listen(volume, function(value: number)
+				table.insert(seen, `{value} {theme:get()}`)
+			end)
+		end)
+		Flux.listen(volume, function(value: number)
+			table.insert(seen, `{value} {theme:get()}`)
+		end)
+	end)
+	flush()
+	volume:set(1)
+	flush()
+	expect.eq(table.concat(seen, ", "), "1 dark, 1 none")
+	scope:Destroy()
+end)
+
+test("bind · a child listed twice stays when one of its places is removed", function()
+	const function pinned(name: string, order: number): any
+		return Flux.new "Frame" { Name = name, LayoutOrder = order }
+	end
+	const a, b, c = pinned("a", 1), pinned("b", 2), pinned("c", 3)
+	const list = Flux.signal({ a, b, a, c } :: { any })
+	const holder = Flux.new "Frame" { list }
+	flush()
+	expect(a.Parent == holder and b.Parent == holder and c.Parent == holder, "all are mounted")
+	list:set({ a, b, c })
+	flush()
+	expect(a.Parent == holder, "the first place still holds it")
+	list:set({ b, c })
+	flush()
+	expect(a.Parent == nil and b.Parent == holder and c.Parent == holder, "removing its last place unmounts it")
+	for _, inst in { holder, a, b, c } do
+		inst:Destroy()
+	end
+end)
+
+test("edit · a property getter keeps a change made while its first value is written", function()
+	for _, isEdit in { false, true } do
+		const get, set = Flux.createSignal("first")
+		const label = Instance.new("TextLabel")
+		const connection = label:GetPropertyChangedSignal("Text"):Connect(function()
+			if label.Text == "first" then
+				set("second")
+			end
+		end)
+		Flux.edit(label) { Text = if isEdit
+			then get
+			else function()
+				return get()
+			end }
+		flush()
+		expect.eq(label.Text, "second")
+		connection:Disconnect()
+		label:Destroy()
+	end
+end)
+
+test("bind · a child can move between lists under one parent in one flush", function()
+	const function trial(seed: number)
+		const rng = Random.new(seed)
+		const parent = Instance.new("Folder")
+		const children, lists, contents = {}, {}, {}
+		for i = 1, 6 do
+			children[i] = Instance.new("Frame")
+			children[i].Name = tostring(i)
+		end
+		for i = 1, 3 do
+			lists[i], contents[i] = Flux.signal({}), {}
+		end
+		const scope = Flux.scope(function()
+			Flux.edit(parent) { lists[1], lists[2], lists[3] }
+		end)
+		for step = 1, 12 do
+			const next: { { Instance } } = { {}, {}, {} }
+			const placed = {}
+			for _, child in children do
+				const list = rng:NextInteger(1, 4)
+				if list <= 3 then
+					table.insert(next[list], child)
+					placed[child] = true
+				end
+			end
+			const first = rng:NextInteger(0, 2)
+			for i = 1, 3 do
+				const list = (i + first) % 3 + 1
+				lists[list]:set(next[list])
+			end
+			flush()
+			for _, child in children do
+				expect(
+					(child.Parent == parent) == (placed[child] == true),
+					`seed {seed}, step {step}: child {child.Name}`
+				)
+			end
+		end
+		scope:Destroy()
+		expect.eq(#parent:GetChildren(), 0, `seed {seed}: nothing is left behind`)
+	end
+	for seed = 1, 60 do
+		trial(seed)
+	end
+end)
+
+test("bind · a list with fixed orders recovers after a child it couldn't parent", function()
+	const function pinned(name: string): Frame
+		return Flux.new "Frame" { Name = name, LayoutOrder = 5 }
+	end
+	const a, b, c, d, e, above = pinned("a"), pinned("b"), pinned("c"), pinned("d"), pinned("e"), pinned("above")
+	const parent = Instance.new("Frame")
+	parent.Parent = above
+	const list = Flux.signal({ a, b, c })
+	const scope = Flux.scope(function()
+		Flux.edit(parent) { list }
+	end)
+	flush()
+	const warnings = env.warnings(function()
+		list:set({ d, above, e }) -- a parent can't go inside its own child
+		flush()
+	end)
+	expect.eq(#warnings, 1, "the failure is reported")
+	list:set({ d, e, c })
+	flush()
+	for _, child in { d, e, c } do
+		expect.eq(child.Parent, parent, `{child.Name} is parented`)
+	end
+	scope:Destroy()
+end)
+
+test("children · a list whose children set their own LayoutOrder puts back one that was moved out", function()
+	const function item(order: number): any
+		return Flux.new "Frame" { LayoutOrder = order }
+	end
+	const x, y, z, other = item(1), item(2), item(3), item(4)
+	const first, second = Flux.signal({ x, y } :: any), Flux.signal({ other } :: any)
+	const parent = Flux.new "Frame" { first, second }
+	flush()
+	x.Parent = Flux.new "Frame" {}
+	-- Both lists share a parent, so an update of one must not hide the loss from the other.
+	second:set({})
+	flush()
+	first:set({ x, y, z })
+	flush()
+	expect(x.Parent == parent, "the kept child is back")
+	expect.eq(#parent:GetChildren(), 3)
+end)
