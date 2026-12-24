@@ -27,7 +27,8 @@ type ValueType = ValueTypes.ValueType
 --[[
 Property-adapter options accepted inline under `InstanceTree.Options.properties` without providing an `instance` resolver.
 Default write handlers enforce `canEdit`, `locked`, `writable`, and reflected `readOnly` checks; custom write callbacks
-(`set`, `setAttribute`, `renameAttribute`, `addTag`, `removeTag`) bypass those default guards.
+(`set`, `setAttribute`, `renameAttribute`, `addTag`, `removeTag`) bypass those default guards. A renamed attribute's new
+name is always validated.
 
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
 ]]
@@ -45,7 +46,8 @@ export type TreeOptions = {
 	]]
 	setAttribute: ((instances: { Instance }, name: string, value: ValueTypes.Value) -> (boolean, string?))?,
 	--[[
-	Custom attribute rename handler overriding the default rename path and its built-in guards.
+	Custom attribute rename handler overriding the default rename path and its permission guards. It runs only when `to`
+	is a valid name that differs from `from`.
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
 	]]
@@ -104,6 +106,12 @@ export type TreeOptions = {
 	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
 	]]
 	canEdit: Flux.Reactive<boolean>?,
+	--[[
+	Category order for panels to use instead of `ExplorerTypes.CATEGORIES`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
+	categories: { string }?,
 }
 
 --[[
@@ -217,7 +225,7 @@ export type Adapter = {
 	]]
 	read label: (id: string) -> (string, string?),
 	--[[
-	Optional custom Studio category display order overriding `ExplorerTypes.CATEGORIES`.
+	Category order from `options.categories`, for panels to use instead of `ExplorerTypes.CATEGORIES`.
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
 	]]
@@ -1502,6 +1510,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 				return if okName and type(name) == "string" then name else id, readClassName(instance)
 			end,
 			canEdit = options.canEdit,
+			categories = options.categories,
 			setActive = setActive,
 			Destroy = function(_self: unknown)
 				scope:Destroy()

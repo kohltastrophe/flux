@@ -459,6 +459,7 @@ end
 --[[
 Parses typed `text` into a value of `valueType`. `current` fills in what the text leaves out: `CFrame` rotation, and
 the full precision of any number, color channel, or date typed back the way `format` shows it.
+Float numbers, `Vector2`, and `Vector3` accept `inf` and `-inf` where no bound rules them out. NaN is always rejected.
 Returns `(true, value)` on success or `(false, reason)` on failure.
 
 [Open Documentation](https://flux.kohl.gg/api/ValueTypes#parse)

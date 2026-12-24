@@ -86,6 +86,7 @@ export type Parts<T> = {
 	join: (parts: { number }) -> T,
 }
 type Numeric<T> = Parts<T> & {
+	infinite: boolean?,
 	format: ((value: T) -> string)?,
 	parse: (((text: string, valueType: ValueType, current: Value) -> (boolean, (T | string)?)) | false)?,
 	default: (() -> T)?,
@@ -315,15 +316,24 @@ const function vector3Parts(value: Vector3 | Vector3int16): { number }
 	return { value.X, value.Y, value.Z }
 end
 
+-- `tonumber` also turns an overflow such as `1e400` into infinity, so only the word counts.
+const function readNumber(token: string, infinite: boolean?): number?
+	const value = tonumber(token)
+	if value == nil or math.isfinite(value) then
+		return value
+	end
+	return if infinite and string.find(string.lower(token), "^[+-]?inf") ~= nil then value else nil
+end
+
 --[[
-Parses finite numbers from `text` separated by commas, whitespace, brackets, or semicolons.
-Returns `nil` if any token fails `tonumber` or is non-finite.
+Parses numbers from `text` separated by commas, whitespace, brackets, or semicolons.
+Returns `nil` if any token fails `tonumber`, is NaN, or is infinite (unless `infinite` allows it).
 ]]
-function Codecs.numbers(text: string): { number }?
+function Codecs.numbers(text: string, infinite: boolean?): { number }?
 	const out: { number } = {}
 	for token in string.gmatch(text, "[^,%s{}%[%]();]+") do
-		const value = tonumber(token)
-		if value == nil or not math.isfinite(value) then
+		const value = readNumber(token, infinite)
+		if value == nil then
 			return nil
 		end
 		table.insert(out, value)
@@ -343,12 +353,12 @@ end
 
 --[[
 Parses `text` for exactly `count` finite numbers satisfying optional `options` (`integer`, `min`, `max`),
-returning `(numbers, nil)` or `(nil, reason)`.
+returning `(numbers, nil)` or `(nil, reason)`. `infinite` also accepts `inf` and `-inf`, whatever the bounds.
 ]]
-function Codecs.exactly(text: string, count: number, options: Bounds?): ({ number }?, string?)
-	const found = Codecs.numbers(text)
+function Codecs.exactly(text: string, count: number, options: Bounds?, infinite: boolean?): ({ number }?, string?)
+	const found = Codecs.numbers(text, infinite)
 	if found == nil or #found ~= count then
-		return nil, `Expected {count} finite number{if count == 1 then "" else "s"}`
+		return nil, `Expected {count} {if infinite then "" else "finite "}number{if count == 1 then "" else "s"}`
 	end
 	const opts: Bounds = options or {}
 	const low: number = opts.min or -math.huge
@@ -357,6 +367,9 @@ function Codecs.exactly(text: string, count: number, options: Bounds?): ({ numbe
 		return nil, "Invalid numeric bounds"
 	end
 	for _, value in found do
+		if infinite and not math.isfinite(value) then
+			continue
+		end
 		if opts.integer == true and value ~= math.floor(value) then
 			return nil, "Expected whole numbers"
 		end
@@ -497,13 +510,13 @@ const function keepParts(typed: { number }, kind: string, current: Value): { num
 	return if Codecs.typeTag(current) == kind then keepPrecision(typed, parts[kind].split(current)) else typed
 end
 
-const function numbersParse<T>(kind: string, count: number, bounds: Bounds?, make: (found: { number }) -> T)
+const function numbersParse<T>(kind: string, shape: Numeric<T>)
 	return function(text: string, _valueType: ValueType, current: Value): (boolean, (T | string)?)
-		const found, why = Codecs.exactly(text, count, bounds)
+		const found, why = Codecs.exactly(text, shape.count, shape.bounds, shape.infinite)
 		if found == nil then
 			return false, why
 		end
-		return true, make(keepParts(found, kind, current))
+		return true, shape.join(keepParts(found, kind, current))
 	end
 end
 
@@ -514,7 +527,7 @@ const function registerNumeric<T>(kind: string, shape: Numeric<T>)
 			== false
 		then nil
 		elseif customParse then customParse
-		else numbersParse(kind, shape.count, shape.bounds, shape.join)
+		else numbersParse(kind, shape)
 	const typedDefault: ((valueType: ValueType) -> T?)? = if customDefault
 		then function(_valueType: ValueType): T?
 			return customDefault()
@@ -646,12 +659,12 @@ registerCodec("number", {
 	format = Codecs.number,
 	typed = true,
 	parse = function(text: string, valueType: ValueType, current: Value): (boolean, (number | string)?)
-		const value = tonumber(trim(text))
-		if value == nil or not math.isfinite(value) then
-			return false, "Expected a finite number"
+		const value = readNumber(trim(text), not valueType.integer)
+		if value == nil then
+			return false, if valueType.integer then "Expected a whole number" else "Expected a number"
 		elseif valueType.integer and value ~= math.floor(value) then
 			return false, "Expected a whole number"
-		elseif valueType.name == "float" and math.abs(value) > FLOAT32_MAX then
+		elseif valueType.name == "float" and math.isfinite(value) and math.abs(value) > FLOAT32_MAX then
 			return false, "Value exceeds 32-bit float range"
 		elseif
 			(valueType.min ~= nil and math.isnan(valueType.min))
@@ -829,6 +842,7 @@ end
 registerNumeric("Vector2", {
 	count = 2,
 	bounds = FLOAT32_BOUNDS,
+	infinite = true,
 	split = vector2Parts,
 	join = function(n: { number }): Vector2
 		return Vector2.new(n[1], n[2])
@@ -841,6 +855,7 @@ registerNumeric("Vector2", {
 registerNumeric("Vector3", {
 	count = 3,
 	bounds = FLOAT32_BOUNDS,
+	infinite = true,
 	split = vector3Parts,
 	join = function(n: { number }): Vector3
 		return Vector3.new(n[1], n[2], n[3])

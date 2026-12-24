@@ -2447,3 +2447,15 @@ test(
 		env:destroy()
 	end
 )
+
+test("instance properties · a custom category order reaches the panel", function()
+	const order = { "Data", "Appearance" }
+	const props = InstanceProperties.adapter({
+		instance = function(): Instance?
+			return nil
+		end,
+		categories = order,
+	})
+	expect.eq(props.categories, order)
+	props:Destroy()
+end)

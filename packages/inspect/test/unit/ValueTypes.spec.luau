@@ -58,7 +58,6 @@ test("value types · numbers format cleanly and typed text parses by kind", func
 	expect.eq(select(2, ValueTypes.parse(" 2.5 ", number)), 2.5)
 	expect.eq(ValueTypes.parse("abc", number), false, "text that isn't a number")
 	expect.eq(ValueTypes.parse("nan", number), false, "nor NaN")
-	expect.eq(ValueTypes.parse("inf", number), false, "nor infinity")
 	const int = ValueTypes.typeFor("int")
 	expect.eq(int.integer, true)
 	expect.eq(int.name, "int", "Roblox's own name stays with it")
@@ -1112,4 +1111,49 @@ test("value types · dates and physical properties typed back as shown keep thei
 	const okPhysics, parsed = ValueTypes.parse(ValueTypes.format(physics), { kind = "PhysicalProperties" }, physics)
 	expect.eq(okPhysics, true)
 	same(parsed, physics)
+end)
+
+test("value types · unbounded floats accept infinity, and nothing accepts NaN", function()
+	const huge = math.huge
+	const float, double = ValueTypes.typeFor("float"), ValueTypes.typeFor("double")
+	const accepted: { { any } } = {
+		{ float, "inf", huge },
+		{ float, " -INF ", -huge },
+		{ double, "+inf", huge },
+		{ { kind = "number", min = 0 }, "inf", huge },
+		{ { kind = "Vector2" }, "300, inf", Vector2.new(300, huge) },
+		{ { kind = "Vector3" }, "inf, -inf, 1", Vector3.new(huge, -huge, 1) },
+	}
+	for _, case in accepted do
+		const ok, value = ValueTypes.parse(case[2], case[1])
+		expect.eq(ok, true, `{case[1].kind} "{case[2]}": {tostring(value)}`)
+		same(value, case[3])
+		const okAgain, again = ValueTypes.parse(ValueTypes.format(value, case[1]), case[1], value)
+		expect.eq(okAgain, true, "the shown text parses")
+		same(again, case[3])
+	end
+
+	const rejected: { { any } } = {
+		{ float, "nan" },
+		{ float, "1e400" },
+		{ double, "1e400" },
+		{ ValueTypes.typeFor("int"), "inf" },
+		{ { kind = "number", integer = true }, "inf" },
+		{ { kind = "number", min = 0 }, "-inf" },
+		{ { kind = "number", max = 10 }, "inf" },
+		{ { kind = "Vector2" }, "nan, 0" },
+		{ { kind = "Vector2" }, "1e400, 0" },
+		{ { kind = "Vector3" }, "0, 0, 1e39" },
+		{ { kind = "Vector2int16" }, "inf, 0" },
+		{ { kind = "Color3" }, "inf, 0, 0" },
+		{ { kind = "CFrame" }, "inf, 0, 0" },
+		{ { kind = "UDim" }, "0, inf" },
+		{ { kind = "Region3" }, "0, 0, 0; inf, 0, 0" },
+		{ { kind = "NumberSequence" }, "inf" },
+	}
+	for _, case in rejected do
+		expect.eq(ValueTypes.parse(case[2], case[1]), false, `{case[1].kind} rejects "{case[2]}"`)
+	end
+	expect.eq(ValueTypes.numbers("inf"), nil, "numbers stays finite")
+	expect.eq(ValueTypes.exactly("inf", 1), nil, "exactly stays finite")
 end)

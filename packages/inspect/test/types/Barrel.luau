@@ -108,16 +108,21 @@ const _treeSort: (a: FluxInspect.ExplorerNode, b: FluxInspect.ExplorerNode) -> b
 const _treeWatch: (id: string, changed: () -> ()) -> () -> () = _treeAdapter.watch
 const _treeWatchDelta: (id: string, onDelta: (delta: FluxInspect.TreeDelta) -> ()) -> () -> () = _treeAdapter.watchDelta
 const _treeSetSearchPaused: (paused: boolean) -> () = _treeAdapter.setSearchPaused
-const _treeSearch: ((query: string, options: FluxInspect.SearchOptions?) -> ({ FluxInspect.ExplorerNode }, boolean))? =
-	_treeAdapter.search
-const _searchAsync: ((query: string, options: FluxInspect.SearchOptions?) -> ({ FluxInspect.ExplorerNode }, boolean))? =
+const _hits: { FluxInspect.ExplorerNode }, _capped: boolean = _treeAdapter.search("Part", _searchOpts)
+const _searchAsync: (query: string, options: FluxInspect.SearchOptions?) -> ({ FluxInspect.ExplorerNode }, boolean) =
 	_treeAdapter.searchAsync
-if _treeSearch ~= nil then
-	const _hits: { FluxInspect.ExplorerNode }, _capped: boolean = _treeSearch("Part", _searchOpts)
-	const _keepSearch = { _hits, _capped }
-	local _ = _keepSearch
-end
+const _treeOnSelect: (ids: { string }) -> () = _treeAdapter.onSelect
+const _treeProps: FluxInspect.InstancePropertiesAdapter = assert(_treeAdapter.properties)
+const _treePropsBase = _treeAdapter.properties :: FluxInspect.PropertyAdapter
+const _treeSetOk: boolean, _treeSetWhy: string? = _treeProps.set({ "1" }, "Name", "Renamed")
+const _customProps = FluxInspect.InstanceTree.adapter({
+	root = workspace,
+	properties = function(_lookup: (id: string) -> Instance?): FluxInspect.PropertyAdapter
+		return _propAdapter
+	end,
+})
 const _propsOpts: FluxInspect.InstancePropertiesOptions = {
+	categories = { "Data" },
 	instance = function(_id: string): Instance?
 		return workspace
 	end,
@@ -191,7 +196,13 @@ const _keep = {
 	_treeWatch,
 	_treeWatchDelta,
 	_treeSetSearchPaused,
-	_treeSearch,
+	_hits,
+	_capped,
+	_treeOnSelect,
+	_treePropsBase,
+	_treeSetOk,
+	_treeSetWhy,
+	_customProps,
 	_searchAsync,
 	_delta,
 	_propsAdapter,

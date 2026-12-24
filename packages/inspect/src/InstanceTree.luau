@@ -168,18 +168,20 @@ export type Adapter = {
 	]]
 	read children: (id: string) -> { ExplorerNode },
 	--[[
-	Searches the tree synchronously for nodes matching `query`, returning `(nodes, capped)` (`nil` when `options.search == false`).
+	Searches the tree synchronously for nodes matching `query`, returning `(nodes, capped)`. Missing at runtime when
+	`options.search` is `false`.
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
-	read search: ((query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean))?,
+	read search: (query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean),
 	--[[
 	Searches the tree for nodes matching `query`, yielding every 2,000 rows or 2.5 ms, and returns `(nodes, capped)`. A newer
-	search makes this one return `({}, false)`. Throws inside an effect or computed, which can't yield. `nil` when `options.search == false`.
+	search makes this one return `({}, false)`. Throws inside an effect or computed, which can't yield. Missing at runtime
+	when `options.search` is `false`.
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
-	read searchAsync: ((query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean))?,
+	read searchAsync: (query: string, options: ExplorerTypes.SearchOptions?) -> ({ ExplorerNode }, boolean),
 	--[[
 	Monotonic version node bumped when live search matches change.
 
@@ -267,11 +269,12 @@ export type Adapter = {
 	]]
 	read canEdit: Flux.Reactive<boolean>?,
 	--[[
-	Companion `PropertyAdapter` paired with this explorer tree, if any.
+	Property adapter paired with this tree, or `nil` when `options.properties` was omitted. A custom factory's result is
+	passed through as is, so any optional `PropertyAdapter` method it leaves out is `nil` here.
 
 	[Open Documentation](https://flux.kohl.gg/api/InstanceTree#adapter)
 	]]
-	read properties: ExplorerTypes.PropertyAdapter?,
+	read properties: InstanceProperties.Adapter?,
 	--[[
 	Returns the ancestor breadcrumb string for `id`, or `nil` for direct root children or missing ids.
 
@@ -1913,8 +1916,8 @@ function InstanceTree.adapter(options: Options): Adapter
 				const instance = resolveTarget(id)
 				return if instance ~= nil then rows(instance) else {}
 			end,
-			search = if options.search ~= false then search else nil,
-			searchAsync = if options.search ~= false then searchAsync else nil,
+			search = (if options.search ~= false then search else nil) :: typeof(search),
+			searchAsync = (if options.search ~= false then searchAsync else nil) :: typeof(searchAsync),
 			searchVersion = searchVersion,
 			setSearchPaused = function(paused: boolean)
 				if paused == searchPaused or not alive then
@@ -2025,7 +2028,7 @@ function InstanceTree.adapter(options: Options): Adapter
 				end
 			end,
 			canEdit = options.canEdit,
-			properties = properties,
+			properties = properties :: InstanceProperties.Adapter?,
 			instance = lookup,
 			id = function(instance: Instance): string?
 				return if alive and ids[instance] ~= nil and isDescendantOf(instance, root) then ids[instance] else nil
