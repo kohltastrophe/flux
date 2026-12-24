@@ -648,7 +648,7 @@ test(
 	end
 )
 
-test("responsive · 0.6.0 regressions: PartialConfig validation and IsTenFootInterface platform priority", function()
+test("responsive · PartialConfig validation and IsTenFootInterface platform priority", function()
 	expect(not pcall(function()
 		Responsive.scaleOf({ min = 0 / 0 })
 	end), "scaleOf rejects NaN min")

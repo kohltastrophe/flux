@@ -1689,137 +1689,134 @@ test("sync · onEvent survives adversarial client payloads", function()
 	w.destroy()
 end)
 
-test(
-	"sync · 0.6.0 review fixes: kicked player during validator (accept, reject, multi-key) and multi-pair dedup",
-	function()
-		-- 1. Validator kicks player while accepting (player-scoped and global-scoped)
-		do
-			const w = world(2)
-			const c1, c2 = w.clients[1], w.clients[2]
-			const scoped = w.server("Scoped", 0, function(player, val)
-				w.serverInst:playerRemoving(player)
-				return true, val
-			end)
-			const globalSig = w.server("Global", 0, function(player, val)
-				w.serverInst:playerRemoving(player)
-				return true, val
-			end, "global")
-			w.joinAll()
+test("sync · kicked player during validator (accept, reject, multi-key) and multi-pair dedup", function()
+	-- 1. Validator kicks player while accepting (player-scoped and global-scoped)
+	do
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
+		const scoped = w.server("Scoped", 0, function(player, val)
+			w.serverInst:playerRemoving(player)
+			return true, val
+		end)
+		const globalSig = w.server("Global", 0, function(player, val)
+			w.serverInst:playerRemoving(player)
+			return true, val
+		end, "global")
+		w.joinAll()
 
-			c1.sync("Scoped", nil):set(42)
-			c2.sync("Global", nil):set(77)
-			flush()
-			c1.inst:flush()
-			c2.inst:flush()
-			w.deliverServer()
-			w.step()
-			expect(
-				scoped() == 0
-					and globalSig() == 0
-					and w.serverInst.playerDirty[c1] == nil
-					and w.serverInst.rollbackDirty[c1] == nil
-					and w.serverInst.playerDirty[c2] == nil
-					and w.serverInst.rollbackDirty[c2] == nil,
-				"accepting validator that kicks player bails before :of/global write and dirty-map updates"
-			)
-			w.destroy()
-		end
-
-		-- 2. Validator kicks player while rejecting (reliable and unreliable) without leaking playerDirty/rollbackDirty
-		do
-			const w = world(2)
-			const c1, c2 = w.clients[1], w.clients[2]
-			const rel = w.server("Rel", 1, function(player, _val)
-				w.serverInst:playerRemoving(player)
-				return false
-			end)
-			const unrel = w.server("Unrel", 1, function(player, _val)
-				w.serverInst:playerRemoving(player)
-				return false
-			end):unreliable(true)
-			w.joinAll()
-
-			c1.sync("Rel", nil):set(99)
-			c2.sync("Unrel", nil):set(99)
-			flush()
-			c1.inst:flush()
-			c2.inst:flush()
-			w.deliverServer()
-			w.step()
-			expect(
-				rel() == 1
-					and unrel() == 1
-					and w.serverInst.playerDirty[c1] == nil
-					and w.serverInst.rollbackDirty[c1] == nil
-					and w.serverInst.playerDirty[c2] == nil
-					and w.serverInst.rollbackDirty[c2] == nil,
-				"rejecting validator that kicks player does not repopulate playerDirty or rollbackDirty"
-			)
-			w.destroy()
-		end
-
-		-- 3. Multi-key batch: kicking player in first key's validator stops remaining keys in batch
-		do
-			const w = world(1)
-			const c1 = w.clients[1]
-			local secondCalled = false
-			const first = w.server("First", 0, function(player, val)
-				w.serverInst:playerRemoving(player)
-				return true, val
-			end, "global")
-			const second = w.server("Second", 0, function(_player, val)
-				secondCalled = true
-				return true, val
-			end, "global")
-			w.joinAll()
-
-			w.serverInst:receive(c1, (first :: any)._id, 10, (second :: any)._id, 20)
-			w.step()
-			expect(
-				not secondCalled
-					and first() == 0
-					and second() == 0
-					and w.serverInst.playerDirty[c1] == nil
-					and w.serverInst.rollbackDirty[c1] == nil,
-				"kicking player on key 1 of multi-key batch aborts remaining keys cleanly"
-			)
-			w.destroy()
-		end
-
-		-- 4. Multi-pair batch uses O(N) table unpack with last-write-wins dedup
-		do
-			const w = world(1)
-			const c1 = w.clients[1]
-			const keys = {}
-			local calls = 0
-			for i = 1, 20 do
-				keys[i] = w.server(`K{i}`, 0, function(_player, v)
-					calls += 1
-					return type(v) == "number", v
-				end, "global")
-			end
-			w.joinAll()
-
-			const payload = {}
-			for i = 1, 20 do
-				table.insert(payload, (keys[i] :: any)._id)
-				table.insert(payload, i)
-			end
-			-- duplicate overwrites in same batch
-			for i = 1, 20 do
-				table.insert(payload, (keys[i] :: any)._id)
-				table.insert(payload, i * 10)
-			end
-			w.serverInst:receive(c1, table.unpack(payload))
-			w.step()
-			expect(
-				calls == 20 and keys[1]() == 10 and keys[20]() == 200,
-				"multi-pair batch deduplicates to last value per key in O(N)"
-			)
-			w.destroy()
-		end
+		c1.sync("Scoped", nil):set(42)
+		c2.sync("Global", nil):set(77)
+		flush()
+		c1.inst:flush()
+		c2.inst:flush()
+		w.deliverServer()
+		w.step()
+		expect(
+			scoped() == 0
+				and globalSig() == 0
+				and w.serverInst.playerDirty[c1] == nil
+				and w.serverInst.rollbackDirty[c1] == nil
+				and w.serverInst.playerDirty[c2] == nil
+				and w.serverInst.rollbackDirty[c2] == nil,
+			"accepting validator that kicks player bails before :of/global write and dirty-map updates"
+		)
+		w.destroy()
 	end
-)
+
+	-- 2. Validator kicks player while rejecting (reliable and unreliable) without leaking playerDirty/rollbackDirty
+	do
+		const w = world(2)
+		const c1, c2 = w.clients[1], w.clients[2]
+		const rel = w.server("Rel", 1, function(player, _val)
+			w.serverInst:playerRemoving(player)
+			return false
+		end)
+		const unrel = w.server("Unrel", 1, function(player, _val)
+			w.serverInst:playerRemoving(player)
+			return false
+		end):unreliable(true)
+		w.joinAll()
+
+		c1.sync("Rel", nil):set(99)
+		c2.sync("Unrel", nil):set(99)
+		flush()
+		c1.inst:flush()
+		c2.inst:flush()
+		w.deliverServer()
+		w.step()
+		expect(
+			rel() == 1
+				and unrel() == 1
+				and w.serverInst.playerDirty[c1] == nil
+				and w.serverInst.rollbackDirty[c1] == nil
+				and w.serverInst.playerDirty[c2] == nil
+				and w.serverInst.rollbackDirty[c2] == nil,
+			"rejecting validator that kicks player does not repopulate playerDirty or rollbackDirty"
+		)
+		w.destroy()
+	end
+
+	-- 3. Multi-key batch: kicking player in first key's validator stops remaining keys in batch
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		local secondCalled = false
+		const first = w.server("First", 0, function(player, val)
+			w.serverInst:playerRemoving(player)
+			return true, val
+		end, "global")
+		const second = w.server("Second", 0, function(_player, val)
+			secondCalled = true
+			return true, val
+		end, "global")
+		w.joinAll()
+
+		w.serverInst:receive(c1, (first :: any)._id, 10, (second :: any)._id, 20)
+		w.step()
+		expect(
+			not secondCalled
+				and first() == 0
+				and second() == 0
+				and w.serverInst.playerDirty[c1] == nil
+				and w.serverInst.rollbackDirty[c1] == nil,
+			"kicking player on key 1 of multi-key batch aborts remaining keys cleanly"
+		)
+		w.destroy()
+	end
+
+	-- 4. Multi-pair batch uses O(N) table unpack with last-write-wins dedup
+	do
+		const w = world(1)
+		const c1 = w.clients[1]
+		const keys = {}
+		local calls = 0
+		for i = 1, 20 do
+			keys[i] = w.server(`K{i}`, 0, function(_player, v)
+				calls += 1
+				return type(v) == "number", v
+			end, "global")
+		end
+		w.joinAll()
+
+		const payload = {}
+		for i = 1, 20 do
+			table.insert(payload, (keys[i] :: any)._id)
+			table.insert(payload, i)
+		end
+		-- duplicate overwrites in same batch
+		for i = 1, 20 do
+			table.insert(payload, (keys[i] :: any)._id)
+			table.insert(payload, i * 10)
+		end
+		w.serverInst:receive(c1, table.unpack(payload))
+		w.step()
+		expect(
+			calls == 20 and keys[1]() == 10 and keys[20]() == 200,
+			"multi-pair batch deduplicates to last value per key in O(N)"
+		)
+		w.destroy()
+	end
+end)
 
 test("sync · dirty tracking, hasPending, flushAll, wakeHook, and headless default guards", function()
 	SyncMod._internal.flushAll()
@@ -2573,12 +2570,12 @@ test("sync · validator error with throwing __tostring does not abort multi-entr
 end)
 
 test(
-	"sync · P1-10 unreliable byte-budget chunking, single-entry fallback, P1-11 rollback throttling, P1-15 no dup global, and A2 1-arg lookup",
+	"sync · unreliable byte-budget chunking, single-entry fallback, rollback throttling, no dup global, and 1-arg lookup",
 	function()
 		const w = world(2)
 		const c1, c2 = w.clients[1], w.clients[2]
 
-		-- 1. P1-10: Serialized byte budget splits medium unreliable strings well below 900B, with single-entry fallback
+		-- 1. Serialized byte budget splits medium unreliable strings well below 900B, with single-entry fallback
 		const unrelSigs = {}
 		for i = 1, 10 do
 			unrelSigs[i] = w.server(`UnrelStr{i}`, ""):unreliable(true)
@@ -2611,7 +2608,7 @@ test(
 		expect.eq(c1.sync("UnrelBig")(), string.rep("B", 1100), "oversized single-entry fallback delivered intact")
 		expect.eq((c1.sync("UnrelTbl")() :: any).b.c, 123, "table unreliable payload delivered intact")
 
-		-- 2. P1-11: Rate-limit rejected-write rollbacks per player per frame
+		-- 2. Rate-limit rejected-write rollbacks per player per frame
 		const authSigs = {}
 		const valSigs = {}
 		for i = 1, 30 do
@@ -2659,7 +2656,7 @@ test(
 			`validated rollback spam capped to <=16 pairs/frame (got {valRollbackPairs})`
 		)
 
-		-- 3. P1-15: Validator directly writing a global signal sends NO duplicate per-player FireClient
+		-- 3. Validator directly writing a global signal sends NO duplicate per-player FireClient
 		local directGlobal: any = nil
 		directGlobal = w.server("DirectGlobal", 0, function(_p, v)
 			if type(v) == "number" then
@@ -2685,7 +2682,7 @@ test(
 		expect.eq(c1.sync("DirectGlobal")(), 10, "writing client receives clamped global value")
 		expect.eq(c2.sync("DirectGlobal")(), 10, "other client receives clamped global value")
 
-		-- 4. A2: 1-arg server Flux.Sync(key) does NOT announce a phantom nil key until declared
+		-- 4. 1-arg server Flux.Sync(key) does NOT announce a phantom nil key until declared
 		const beforePhantom = #w.log
 		const phantomView = w.server("PhantomKey")
 		expect(phantomView() == nil, "1-arg server lookup starts nil locally")
@@ -2700,7 +2697,7 @@ test(
 		expect.eq(c1.sync("PhantomKey")(), 77, "connected client receives signal once declared")
 		expect.eq(c3.sync("PhantomKey")(), 77, "newly joined client receives signal once declared")
 
-		-- 5. P3: PlayerMT registered with Flux.dispose & normalized SyncSignal:update error prefix
+		-- 5. PlayerMT registered with Flux.dispose & normalized SyncSignal:update error prefix
 		const p1Handle = declared:of(c1)
 		p1Handle:set(123)
 		w.settle()

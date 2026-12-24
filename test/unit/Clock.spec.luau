@@ -947,7 +947,7 @@ test(
 			connDrop()
 			Clock.manual(true)
 
-			-- 7. Live Clock.connect (live == true) is preserved across Clock.reset() and steps under manual(true) (Q7), or guards when RunService missing
+			-- 7. Live Clock.connect (live == true) is preserved across Clock.reset() and steps under manual(true), or guards when RunService missing
 			if IS_ROBLOX then
 				Clock.manual(false)
 				local liveCalls = 0
@@ -1146,64 +1146,61 @@ if not IS_ROBLOX then
 	end)
 end
 
-test(
-	"clock · 0.6.0 regressions: reset drops deferredNext, manual(false) aborts frame, slot:Destroy and active after reset",
-	function()
-		const wasManual = Clock.isManual()
-		Clock.manual(true)
-		Clock.reset()
+test("clock · reset drops deferredNext, manual(false) aborts frame, slot:Destroy and active after reset", function()
+	const wasManual = Clock.isManual()
+	Clock.manual(true)
+	Clock.reset()
 
-		-- 1. Clock.reset() inside a timer callback does not resurrect deferredNext timers
-		local resurrected = false
+	-- 1. Clock.reset() inside a timer callback does not resurrect deferredNext timers
+	local resurrected = false
+	Clock.delay(0, function()
 		Clock.delay(0, function()
-			Clock.delay(0, function()
-				resurrected = true
-			end)
+			resurrected = true
 		end)
-		Clock.delay(0.01 + 1e-10, function()
-			Clock.reset()
-		end)
-		Clock.step(0.01, 0.01)
-		Clock.step(0.01, 0.01)
-		expect(not resurrected, "Clock.reset() drops deferredNext timers scheduled earlier in the same frame")
+	end)
+	Clock.delay(0.01 + 1e-10, function()
+		Clock.reset()
+	end)
+	Clock.step(0.01, 0.01)
+	Clock.step(0.01, 0.01)
+	expect(not resurrected, "Clock.reset() drops deferredNext timers scheduled earlier in the same frame")
 
-		-- 2. Clock.slot():active() clears after Clock.reset(), and slot:Destroy() is Cleanable
-		const slot = Clock.slot()
-		local slotFired = false
-		slot:delay(1, function()
+	-- 2. Clock.slot():active() clears after Clock.reset(), and slot:Destroy() is Cleanable
+	const slot = Clock.slot()
+	local slotFired = false
+	slot:delay(1, function()
+		slotFired = true
+	end)
+	expect(slot:active(), "slot active after delay")
+	Clock.reset()
+	expect(not slot:active(), "slot:active() is false after Clock.reset()")
+	Clock.step(5)
+	expect(not slotFired, "reset slot never fires")
+
+	const slot2 = Clock.slot()
+	slot2:delay(1, function()
+		slotFired = true
+	end)
+	slot2:Destroy()
+	expect(not slot2:active(), "slot:Destroy() cancels pending work")
+
+	local cleanedActive = true
+	const sc = Flux.scope(function()
+		const s3 = Clock.slot()
+		s3:delay(1, function()
 			slotFired = true
 		end)
-		expect(slot:active(), "slot active after delay")
-		Clock.reset()
-		expect(not slot:active(), "slot:active() is false after Clock.reset()")
-		Clock.step(5)
-		expect(not slotFired, "reset slot never fires")
+		Flux.cleanup(s3)
+		cleanedActive = s3:active()
+	end)
+	expect(cleanedActive, "slot is Cleanable with Flux.cleanup")
+	sc:Destroy()
+	Clock.step(5)
+	expect(not slotFired, "scope teardown cleans up registered slot")
 
-		const slot2 = Clock.slot()
-		slot2:delay(1, function()
-			slotFired = true
-		end)
-		slot2:Destroy()
-		expect(not slot2:active(), "slot:Destroy() cancels pending work")
-
-		local cleanedActive = true
-		const sc = Flux.scope(function()
-			const s3 = Clock.slot()
-			s3:delay(1, function()
-				slotFired = true
-			end)
-			Flux.cleanup(s3)
-			cleanedActive = s3:active()
-		end)
-		expect(cleanedActive, "slot is Cleanable with Flux.cleanup")
-		sc:Destroy()
-		Clock.step(5)
-		expect(not slotFired, "scope teardown cleans up registered slot")
-
-		Clock.reset()
-		Clock.manual(wasManual)
-	end
-)
+	Clock.reset()
+	Clock.manual(wasManual)
+end)
 
 test("clock · min-heap FIFO tie-breaking, leaf sift-down boundaries, and monotonic multi-frame step time", function()
 	manual(function()

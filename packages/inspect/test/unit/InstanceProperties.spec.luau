@@ -2089,7 +2089,7 @@ end)
 test(
 	"instance properties · frozen reflected ValueType, renameAttribute permission order, post-Destroy guards, and interval validation",
 	function()
-		-- P1-29: reflectCache freezes PropertyInfo.type, while ExplorerTypes.merge still clones cleanly.
+		-- reflectCache freezes PropertyInfo.type, while ExplorerTypes.merge still clones cleanly.
 		Helpers.Testing.reset()
 		const propSeam = Helpers.Testing.seam("InstanceProperties")
 		propSeam.setEnv({
@@ -2127,7 +2127,7 @@ test(
 		expect.eq(mergedFrozen[1].type.name, nil)
 		Helpers.Testing.reset()
 
-		-- P1-30: renameAttribute checks write access BEFORE validateAttributeName and from == to on the default path.
+		-- renameAttribute checks write access BEFORE validateAttributeName and from == to on the default path.
 		const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
 		const part = env.Instance.new("Part")
 		part.Name = "GuardedPart"
@@ -2173,7 +2173,7 @@ test(
 		expect.eq(okBadNameLocked, false, "renameAttribute(empty to) denied before name validation when locked")
 		expect.eq(errBadNameLocked, "Part is locked")
 
-		-- P3-2: invalid interval (0, -1, NaN, inf) falls back to default 1s without spinning or crashing.
+		-- Invalid interval (0, -1, NaN, inf) falls back to default 1s without spinning or crashing.
 		const seenBadInterval: { string } = {}
 		const stopBadInterval = adapter.watch("p", function(name: string?)
 			table.insert(seenBadInterval, name or "")
@@ -2205,7 +2205,7 @@ test(
 			badAdapter:Destroy()
 		end
 
-		-- P1-33: post-Destroy() guards prevent calling options.instance and return empty/nil cleanly.
+		-- Post-Destroy() guards prevent calling options.instance and return empty/nil cleanly.
 		adapter:Destroy()
 		const callsBefore = lookupCalls
 		expect.eq(#adapter.properties("p"), 0, "properties() returns {} after Destroy()")

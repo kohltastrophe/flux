@@ -2041,7 +2041,7 @@ test("model · same-frame clamp back to prior value and forced single-instance w
 end)
 
 test(
-	"bind · 0.6.0 regressions: Bind.to error/re-entrancy, listen auto-clean & dirty computed, sparse on, sync portal, rootless collection",
+	"bind · Bind.to error/re-entrancy, listen auto-clean & dirty computed, sparse on, sync portal, rootless collection",
 	function()
 		-- 1. Bind.to error restores caller owner
 		const badSig = Flux.signal("not-a-color" :: any)
@@ -4504,7 +4504,7 @@ test("edit · releases adopted fast property binding after reparenting to anothe
 	parent2Name:Destroy()
 end)
 
-test("bind · P1-13 read-only producers reject writes and Flux.model rejects read-only/computed nodes", function()
+test("bind · read-only producers reject writes and Flux.model rejects read-only/computed nodes", function()
 	const box = Flux.new("TextBox")({ Text = "Hello", Parent = workspace })
 	box:SetAttribute("Score", 10)
 	box:AddTag("Hero")

@@ -2877,7 +2877,7 @@ test(
 	end
 )
 
-test("edit · 0.6.0 regressions: takeChildren filtering + mixed orderFrom and tag model initial push", function()
+test("edit · takeChildren filtering + mixed orderFrom and tag model initial push", function()
 	-- 1. takeChildren keeps Find selectors, directives, action functions, and plain prop tables in rest
 	const kid = Flux.new("Frame")({ Name = "Kid" })
 	const cond = Flux.signal(true)
@@ -4408,7 +4408,7 @@ test(
 	end
 )
 
-test("edit · P1-9 child adoption rollback leaks zero unparented children across all 4 paths", function()
+test("edit · child adoption rollback leaks zero unparented children across all 4 paths", function()
 	const function checkRollback(label: string, makeHost: (c1: Frame, bad: Frame, c3: Frame) -> ())
 		local c1: Frame, bad: Frame, c3: Frame
 		const s = Flux.scope(function()
@@ -4445,7 +4445,7 @@ test("edit · P1-9 child adoption rollback leaks zero unparented children across
 	end)
 end)
 
-test("edit · P1-13 Flux.ref rejects computed and read-only nodes at call time", function()
+test("edit · Flux.ref rejects computed and read-only nodes at call time", function()
 	const box = Flux.new("Frame")({})
 	const comp = Flux.computed(function()
 		return box
@@ -4478,7 +4478,7 @@ test("edit · P1-13 Flux.ref rejects computed and read-only nodes at call time",
 end)
 
 test(
-	"edit · P1-14 runNew fallback avoids getter double-eval, isolates connectModel, and enforces Font/FontFace defaults",
+	"edit · runNew fallback avoids getter double-eval, isolates connectModel, and enforces Font/FontFace defaults",
 	function()
 		-- 1. Mixed string getter + sparse numeric directive (triggers runNew -> fallbackNew): getter runs ONCE!
 		local evals = 0
@@ -4525,7 +4525,7 @@ test(
 	end
 )
 
-test("edit · P1-16 Flux.ref(signal) rolls back on parent error and 0.6 magic keys emit migration hints", function()
+test("edit · Flux.ref(signal) rolls back on parent error and 0.6 magic keys emit migration hints", function()
 	const destroyedParent = Flux.new("Frame")({})
 	destroyedParent:Destroy()
 
@@ -4567,7 +4567,7 @@ test("edit · P1-16 Flux.ref(signal) rolls back on parent error and 0.6 magic ke
 		end, pair[2], `0.6 magic key {pair[1]} emits 0.7 migration hint ({pair[2]})`)
 	end
 
-	-- P3: bindTag cycle guard prevents stack overflow on cyclic tag tables
+	-- bindTag cycle guard prevents stack overflow on cyclic tag tables
 	const cyclicTags: any = { "TagA" }
 	cyclicTags[2] = cyclicTags
 	const tagged = Flux.new("Frame")({ Flux.tag(cyclicTags) })

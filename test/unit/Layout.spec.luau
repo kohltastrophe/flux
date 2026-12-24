@@ -1025,9 +1025,9 @@ test("layout · reactive FlexConfig, nil reactive fallbacks, and sequence keypoi
 end)
 
 test(
-	"layout · grid Q6 axis routing, corner fallbacks, stroke offset nil reset, and dynamic flex/gradient paths",
+	"layout · grid axis routing, corner fallbacks, stroke offset nil reset, and dynamic flex/gradient paths",
 	function()
-		-- 1. Q6: Layout.grid routes justify to fill axis and align to cross axis (static + reactive)
+		-- 1. Layout.grid routes justify to fill axis and align to cross axis (static + reactive)
 		const gx = Flux.grid({
 			fill = "x",
 			justify = "end",

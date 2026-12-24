@@ -1115,7 +1115,7 @@ test("async · explicit nil source stays gated off on initial flush and manual r
 	free:Destroy()
 end)
 
-test("async · 0.7.0 P1-1 isStale detects pre-flush source changes and eager fetcher validation", function()
+test("async · isStale detects pre-flush source changes and eager fetcher validation", function()
 	-- 1. Signal source write before next flush makes in-flight isStale() immediately true
 	const src = new(1)
 	local staleFn: (() -> boolean)? = nil

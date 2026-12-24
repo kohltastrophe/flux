@@ -2425,7 +2425,7 @@ test("motion · nil fallback cleans up with owning scope and unwraps nodes in sn
 end)
 
 test(
-	"motion · 0.6.0 regressions: reducedMotion, NaN spring params, snap+force tween, idle config wake, reverse easing, Color clamp",
+	"motion · reducedMotion, NaN spring params, snap+force tween, idle config wake, reverse easing, Color clamp",
 	function()
 		const Responsive = Flux.Responsive
 		const prevFlag = Flux.Flags.reducedMotion
@@ -3680,7 +3680,7 @@ test("motion · default tweenInfo and userdata TweenInfo proxies never crash on 
 end)
 
 test(
-	"motion · P3 zero-duration repeating tween skips intermediate delay fires and Color clamps HDR luminance/ensureContrast",
+	"motion · zero-duration repeating tween skips intermediate delay fires and Color clamps HDR luminance/ensureContrast",
 	function()
 		-- 1. Zero-duration repeating tween with DelayTime > 0 does not notify every frame during delay
 		const zTw = Flux.tween(0, { Time = 0, RepeatCount = -1, DelayTime = 0.5 })

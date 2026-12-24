@@ -162,7 +162,7 @@ test(
 		Testing.reset()
 		const seam = Testing.seam("Pressable")
 
-		-- P0: Pressable:Destroy() with >=2 secondary listeners tears down every listener cleanly.
+		-- Pressable:Destroy() with >=2 secondary listeners tears down every listener cleanly.
 		const btn = makeFakeButton()
 		const press = Pressable.new(btn, { sound = false, haptics = false })
 		const hits = {}

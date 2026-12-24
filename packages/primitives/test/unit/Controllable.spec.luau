@@ -197,7 +197,7 @@ test("controllable · list handles single, multiple, required, stable order, and
 	expect.eq(List.remove({ "a" }, "missing"), { "a" })
 end)
 
-test("controllable · draft P0 untouched focus->external->blur, typing, holds, commit, reset, and destroy", function()
+test("controllable · draft untouched focus->external->blur, typing, holds, commit, reset, and destroy", function()
 	const backing = Flux.signal(10)
 	const inputs = {}
 	const commits = {}
@@ -231,7 +231,7 @@ test("controllable · draft P0 untouched focus->external->blur, typing, holds, c
 	expect.eq(draft.text:get(), "10px")
 	expect.eq(draft.editing:get(), false)
 
-	-- P0 regression: focus -> external update -> blur without typing follows external value,
+	-- Focus -> external update -> blur without typing follows external value,
 	-- never sets editing = true, and never commits stale text!
 	draft.focus()
 	expect.eq(draft.editing:get(), false, "focus alone does not mark editing")

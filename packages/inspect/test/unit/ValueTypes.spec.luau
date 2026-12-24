@@ -877,7 +877,7 @@ end)
 test(
 	"value types · fontName O(N) scan, Content Opaque equality, int64 bounds, NaN/float defaults, and string format guard",
 	function()
-		-- P1-28: fontName O(N) suffix scan (no quadratic ReDoS on long non-matching strings) + edge stems.
+		-- fontName O(N) suffix scan (no quadratic ReDoS on long non-matching strings) + edge stems.
 		const longNonMatching = string.rep("a", 20000)
 		const start = os.clock()
 		const longResult = ValueTypes.fontName({ Family = longNonMatching } :: any)
@@ -896,7 +896,7 @@ test(
 			"empty stem after slash falls back to full family"
 		)
 
-		-- P1-32: Content Opaque equality returns false for distinct opaque references and checks SourceType.
+		-- Content Opaque equality returns false for distinct opaque references and checks SourceType.
 		const opaqueEnum: any = if (Enum :: any) ~= nil and (Enum :: any).ContentSourceType ~= nil
 			then (Enum :: any).ContentSourceType.Opaque
 			else { Name = "Opaque", Value = 3 }
@@ -914,7 +914,7 @@ test(
 		expect.eq(ValueTypes.equal(opaqueA, opaqueB), false, "distinct Opaque Content references are not equal")
 		expect.eq(ValueTypes.equal(noneContent, uriContent), false, "mismatched SourceType compares unequal")
 
-		-- P2-5: int64 ±2^53 exact bound formatting in number.parse and Codecs.exactly while keeping format(1e15) == "1e+15".
+		-- Int64 ±2^53 exact bound formatting in number.parse and Codecs.exactly while keeping format(1e15) == "1e+15".
 		const int64Type = ValueTypes.typeFor("int64")
 		expect.eq(ValueTypes.format(1e15), "1e+15", "ValueTypes.format(1e15) preserves scientific format")
 		const okHigh, errHigh = ValueTypes.parse("9007199254740994", int64Type)
@@ -934,7 +934,7 @@ test(
 		expect.eq(exactNums, nil)
 		expect.eq(exactErr, "Values must be between -9007199254740992 and 9007199254740992")
 
-		-- P2-6: NaN bounds rejected in number.parse / Codecs.exactly, and number.default guards non-finite / float32 overflow.
+		-- NaN bounds rejected in number.parse / Codecs.exactly, and number.default guards non-finite / float32 overflow.
 		const nan = 0 / 0
 		const okNanMin, errNanMin = ValueTypes.parse("5", { kind = "number", min = nan })
 		expect.eq(okNanMin, false)
@@ -965,7 +965,7 @@ test(
 			"double allows > FLOAT32_MAX"
 		)
 
-		-- P3-3: string codec format rejects non-strings so direct calls error and ValueTypes.format falls back cleanly.
+		-- String codec format rejects non-strings so direct calls error and ValueTypes.format falls back cleanly.
 		const stringCodec = ValueTypes.codec("string")
 		expect(stringCodec ~= nil)
 		const okStrFmt, strFmtErr = pcall(function()

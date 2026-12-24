@@ -3225,7 +3225,7 @@ test("show / showKeyed / switch / presence · mount synchronously on frame 0 wit
 	presVis:Destroy()
 end)
 
-test("conditional · 0.6.0 regressions: presence narrowed value arg and forKey nil item skip", function()
+test("conditional · presence narrowed value arg and forKey nil item skip", function()
 	const user = Flux.signal({ name = "Alice" } :: { name: string }?)
 	local lastSeen = ""
 	local finishExit: (() -> ())? = nil
@@ -4669,7 +4669,7 @@ test(
 	end
 )
 
-test("conditional · P0-6 mapper mid-rebuild error invalidates dense cache and recovers cleanly", function()
+test("conditional · mapper mid-rebuild error invalidates dense cache and recovers cleanly", function()
 	for _, mode in { "forKey", "forValue" } do
 		const src = Flux.signal({ { id = "a" }, { id = "b" }, { id = "c" } })
 		local failOn = nil :: string?
@@ -4718,7 +4718,7 @@ test("conditional · P0-6 mapper mid-rebuild error invalidates dense cache and r
 	end
 end)
 
-test("conditional · P1-13 show/showKeyed/switch/presence return strictly read-only nodes", function()
+test("conditional · show/showKeyed/switch/presence return strictly read-only nodes", function()
 	const cond = Flux.signal(true)
 	const keySig = Flux.signal("a")
 	const s = Flux.scope(function()

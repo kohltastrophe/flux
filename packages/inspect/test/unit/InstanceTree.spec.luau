@@ -2751,7 +2751,7 @@ test(
 		item.Name = "Item"
 		item.Parent = folderA
 
-		-- P1-31 & P1-33: move/paste check alive and canEdit before resolving parent/target, avoiding leaks and TOCTOU.
+		-- Move/paste check alive and canEdit before resolving parent/target, avoiding leaks and TOCTOU.
 		local allowEdit = false
 		local canEditCalls = 0
 		local unparentOnCheck: Instance? = nil
@@ -2814,7 +2814,7 @@ test(
 		expect.eq(errPasteToctou, InstanceTree.GONE, "paste re-validates target after canEdit()")
 		expect.eq(pasteCalls, 0, "paste handler never receives unparented target")
 
-		-- P3-1: setActive(false) cancels pending throttled readRoots and branch fire timers.
+		-- setActive(false) cancels pending throttled readRoots and branch fire timers.
 		local branchFires = 0
 		const stopWatch = tree.watch(folderAId, function()
 			branchFires += 1
@@ -2842,7 +2842,7 @@ test(
 		expect.eq(branchFires, 2, "setActive(true) refreshes active branch watchers")
 		stopWatch()
 
-		-- P1-33: post-Destroy() request() returns GONE without calling reactive options.canEdit.
+		-- Post-Destroy() request() returns GONE without calling reactive options.canEdit.
 		tree:Destroy()
 		const callsBeforeDestroy = canEditCalls
 		const okRenameDead, errRenameDead = (tree.rename :: any)(itemId, "NewName")
@@ -2859,7 +2859,7 @@ test(
 		expect.eq(errPasteDead, InstanceTree.GONE)
 		expect.eq(canEditCalls, callsBeforeDestroy, "post-Destroy() requests never invoke options.canEdit")
 
-		-- P3-2: invalid options.interval (0, -1, NaN, inf) falls back to default 0.2s throttle.
+		-- Invalid options.interval (0, -1, NaN, inf) falls back to default 0.2s throttle.
 		for _, badInterval in { 0, -1, 0 / 0, math.huge } do
 			const badTree = InstanceTree.adapter({ root = root, interval = badInterval })
 			const initialCount = #badTree.roots:peek()

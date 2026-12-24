@@ -1809,7 +1809,7 @@ test(
 )
 
 test(
-	"store · 0.6.0 regressions: insert(s, 1, nil), syncUnproxied keyed match, Store.new(subProxy), s.a=s.a, unobserved key prune",
+	"store · insert(s, 1, nil), syncUnproxied keyed match, Store.new(subProxy), s.a=s.a, unobserved key prune",
 	function()
 		-- 1. Store.insert(s, 1, nil) does not append the index 1
 		const arr = Flux.store({ "a", "b" } :: { any })
@@ -1882,7 +1882,7 @@ test(
 	end
 )
 
-test("store · 0.6.0 review fixes: deleted-key hook detach on reassign and insert(arr, pos, nil) observers", function()
+test("store · deleted-key hook detach on reassign and insert(arr, pos, nil) observers", function()
 	-- 1. Reassigning a non-nil value after setting nil detaches the prune hook cleanly without leaking or mis-pruning
 	const s = Flux.store({ temp = "hi" :: string? } :: any)
 	local observed: string? = nil
@@ -3029,9 +3029,9 @@ test("store · reconcile relinks live proxy nested in fresh wrapper even when no
 end)
 
 test(
-	"store · 0.7.0 P1/P3: keyed NaN reconcile, sparse resyncIndices >32, plain Store.move bounds, proxy unwrap, frozen store",
+	"store · keyed NaN reconcile, sparse resyncIndices >32, plain Store.move bounds, proxy unwrap, frozen store",
 	function()
-		-- P1-5: keyed array reconcile with unchanged NaN elements does not trigger structural notifications
+		-- Keyed array reconcile with unchanged NaN elements does not trigger structural notifications
 		do
 			const s: any = Flux.store({ { id = 1, v = 1 }, 0 / 0, { id = 2, v = 2 } } :: { any })
 			local iterRuns = 0
@@ -3049,7 +3049,7 @@ test(
 			Store.Destroy(s)
 		end
 
-		-- P1-7: sparse resyncIndices (>32 range) updates both tracked nodes and absent indices accurately
+		-- Sparse resyncIndices (>32 range) updates both tracked nodes and absent indices accurately
 		do
 			const init: { number } = {}
 			for i = 1, 60 do
@@ -3084,7 +3084,7 @@ test(
 			Store.Destroy(arr)
 		end
 
-		-- P3: plain-table Store.move validates bounds and handles from == to as a no-op
+		-- Plain-table Store.move validates bounds and handles from == to as a no-op
 		do
 			const plain = { "a", "b", "c" }
 			Store.move(plain, 2, 2)
@@ -3102,7 +3102,7 @@ test(
 			end, "empty array", "plain Store.move rejects empty table")
 		end
 
-		-- P3: reconcile unwraps if rawget(target, key) and newVal are the exact same store proxy
+		-- Reconcile unwraps if rawget(target, key) and newVal are the exact same store proxy
 		do
 			const child = Flux.store({ x = 5 })
 			const rawParent: any = { sub = child }
@@ -3116,7 +3116,7 @@ test(
 			Store.Destroy(child)
 		end
 
-		-- P3: Store.new rejects frozen tables eagerly
+		-- Store.new rejects frozen tables eagerly
 		do
 			const frozen = table.freeze({ a = 1 })
 			expect.throws(function()
