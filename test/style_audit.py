@@ -2,8 +2,8 @@
 """Check Luau source trees against Flux monorepo style rules (`prefer-const` is enforced via `[lint.rules]`).
 
 Profiles:
-- core (default): enforces module/export `--[[ ... ]]` docblocks, `flux.kohl.gg` URL/anchor validity, and `src/init.luau`
-  barrel purity.
+- core (default): enforces module/export `--[[ ... ]]` docblocks, `flux.kohl.gg` URL/anchor validity, `src/init.luau`
+  barrel purity, and room for more locals before a module reaches Luau's limit of 200.
 - primitives: enforces core doc checks plus FluxPrimitives rules (Compat datatype imports, UIStroke ApplyStrokeMode,
   ClipsDescendants/ScrollingFrame reasons, no CanvasGroup, Flux.own schemas, layout helpers, no mixed rest keys,
   no removed legacy Flux syntax).
@@ -17,9 +17,12 @@ import argparse
 from dataclasses import dataclass
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+SPARE_LOCALS = 8
 DOC_SOURCE_PREFIXES = ("src/", "packages/primitives/src/", "packages/inspect/src/")
 DOC_URL_RE = re.compile(r"https://flux\.kohl\.gg(/[^\s\)\"\>]+)")
 TRIPLE_DASH_DIRECTIVE = re.compile(r"^---\s*@(ignore|private|within|class|param|return|deprecated|tag)\b")
@@ -946,6 +949,22 @@ def mirror_findings(barrel: pathlib.Path, fix: bool) -> list[str]:
     return hits
 
 
+def local_limit_findings(path: pathlib.Path, text: str, repo_rel: str) -> list[str]:
+    """Compile the module with extra locals on top, since vendoring and test tools wrap modules in a few of their own."""
+    names = [f"spare_{i}" for i in range(SPARE_LOCALS)]
+    probe = f"if ... == nil then return end\nlocal {', '.join(names)} = ...\nfunction _G.keep() return {', '.join(names)} end\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        module = pathlib.Path(tmp) / "module.luau"
+        module.write_text(probe + text)
+        run = subprocess.run(["luau", "-O2", str(module)], capture_output=True, text=True, timeout=60, check=False)
+    if "exceeded limit" in run.stdout + run.stderr:
+        return [
+            f"{repo_rel}:1: [local_limit] fewer than {SPARE_LOCALS} locals left before Luau's limit of 200;"
+            " move locals into the block that uses them"
+        ]
+    return []
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -972,6 +991,7 @@ def main(argv: list[str]) -> int:
             code_lines = code_of(lines)
             hits.extend(runtime_mode_findings(path, lines, code_lines, repo_rel))
             hits.extend(doc_findings(path, lines, repo_rel, excludes, link_routes))
+            hits.extend(local_limit_findings(path, raw_text, repo_rel))
             if repo_rel == "src/init.luau":
                 tokens = _tokenize_luau(raw_text)
                 hits.extend(barrel_findings(path, tokens, repo_rel))

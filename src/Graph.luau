@@ -11,8 +11,8 @@ const doubled = Flux.computed(function()
 end)
 Flux.effect(function()
 	print(doubled())
-end) -- prints 0, then 10 on the flush after `count:set(5)`
-count:set(5)
+end)
+count:set(5) -- prints 10 on the next frame
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/signals)
@@ -21,7 +21,6 @@ count:set(5)
 const Clean = require("./Clean")
 const Compat = require("./Compat")
 const Context = require("./Context")
-const Clock = require("./Clock")
 
 const compatTypeof, traceback, warn = Compat.typeof, Compat.traceback, Compat.warn
 const register, isCleanable, clean = Clean._internal.register, Clean._internal.isCleanable, Clean._internal.clean
@@ -53,7 +52,7 @@ const VALUE, HEIGHT, STAMP, OBSERVERS, SEEN, CHANGED, FN, NSRC, NEXT, CHILDREN, 
 const SIG_CHANGED, SIG_OBS0, SIG_OBS1, OBS1 = 3, 5, 6, 3
 const E_FN, E_NSRC, E_CHILDREN, E_SRC1 = 1, 4, 5, 6
 const INF, SCOPE, DEFERRED, STALE, ERRORED, LIVE_MAX_IDLE, LIVE_BASE = math.huge, -1, -1, -2, -3, -4, -1073741824
-const RERUN_LIMIT, GUARD_PASSES, IDLE_IDX, DIVERGED, DISPOSED_NSRC = 100, 32, 1, 2, 2 ^ 30
+const RERUN_LIMIT, IDLE_IDX, DIVERGED, DISPOSED_NSRC = 100, 1, 2, 2 ^ 30
 const OWNER_TOKEN: any, SAME_VALUE: any, OUTER_ACTIVE: any, ACTIVATING: any, TOMB: any = {}, {}, {}, {}, {}
 const CYCLE_ERR = "Flux detected a circular dependency between computeds"
 
@@ -71,6 +70,9 @@ local weak: {
 	fnPropTag: any,
 	fnProbe: any,
 	fnProbeBusy: boolean,
+	yielded: string,
+	dropReads: () -> (),
+	callOutside: (node: any, fn: any, arg: any) -> (boolean, any),
 	bindOnError: ((any, any) -> ())?,
 	firePrune: (any) -> (),
 	pushPrune: (any, any) -> (),
@@ -82,13 +84,13 @@ local weak: {
 	hasPrunes: boolean,
 	hasHooks: boolean,
 	hasContexts: boolean,
-	anyCleanups: boolean,
 	pruneDefer: number,
 	instCleanTag: any,
 	instCleanFn: ((any) -> ())?,
 	instCleanMap: any,
 	disposeFallbackFn: ((any) -> ())?,
 	lastScopedInst: any,
+	ownerTokens: { [any]: any },
 	weakV: any,
 	flatArrays: { [any]: any },
 }
@@ -109,6 +111,9 @@ do
 		fnPropTag = fnPropTag,
 		fnProbe = { fnPropTag, INF, INF, E_SRC1, false, nil, nil } :: any,
 		fnProbeBusy = false,
+		yielded = "effects and computeds can't yield; move the waiting work into task.spawn, Flux.listen, or Flux.async",
+		dropReads = nil :: any,
+		callOutside = nil :: any,
 		bindOnError = nil :: ((any, any) -> ())?,
 		firePrune = nil :: any,
 		pushPrune = nil :: any,
@@ -120,13 +125,13 @@ do
 		hasPrunes = false,
 		hasHooks = false,
 		hasContexts = false,
-		anyCleanups = false,
 		pruneDefer = 0,
 		instCleanTag = nil :: any,
 		instCleanFn = nil :: ((any) -> ())?,
 		instCleanMap = nil :: any,
 		disposeFallbackFn = nil :: ((any) -> ())?,
 		lastScopedInst = setmetatable({}, wv) :: any,
+		ownerTokens = setmetatable({}, { __mode = "kv" }) :: any,
 		weakV = wv,
 		flatArrays = setmetatable({}, wk) :: any,
 	}
@@ -139,9 +144,8 @@ const heap: { any } = table.create(512, false)
 local checkHeap = false
 local queue: { any }, queueHead, queueTail, queueCap, flushing = {}, 1, 0, 0, false
 local wakeHook: (() -> ())? = nil
-local batchDepth = 0
-local passes, counted, anyReruns, compRunActive = 0, 0, false, false
-const reruns: { [any]: number }, cycles: { [any]: number }, compRuns: { [any]: number } = {}, {}, {}
+const reruns: { [any]: number } = {}
+local anyReruns = false
 
 local curNode: any, curIdx, curNew: any, curRun, runId = nil, IDLE_IDX, nil, -1, 0
 -- During a height-ordered drain the previous sources of a live reader
@@ -149,21 +153,25 @@ local curNode: any, curIdx, curNew: any, curRun, runId = nil, IDLE_IDX, nil, -1,
 -- revokes that shortcut for the rest of the callback.
 const NO_READER: any = table.create(SRC1, false)
 local orderedReader: any = NO_READER
-local hasDeferred = false
 local curOwner: any, curChildren: any, ownerSet, evalNode: any = nil, nil, false, nil
 local runningEffect: any, noEffect: any, selfWritten: any = nil, nil, nil
+-- Computeds that ran another one during the current read outside a flush. Some may have finished since.
+const openReads: { any } = setmetatable({}, weak.weakV) :: any
+local openN = 0
+-- A yield can leave computeds half-evaluated. Dormant ones stamped up to this epoch run again when read.
+local lostEpoch = 0
 const activeEffects: { [any]: RunningFrame }, outerSlot: RunningFrame = {}, { 0, nil, -1, true, false, -1, nil }
 local nestedRunning, effEpoch, outerEpoch, pullSelfNode: any, livePull = 0, -1, -1, nil, false
-local pendingPrunes: { any }? = nil
-local liveSigEquals, liveCompEquals, liveReactionChildren = 0, 0, 0
+local pendingPrunes: { any }?, settleFn: (() -> ())? = nil, nil
+local liveSigEquals, liveCompEquals = 0, 0
 local hasHooks, hasDestroys, anyCleanups, hasSigEquals, slowCommit, ownExtra, hasEffContext =
 	false, false, false, false, false, false, false
 local hasContexts, hasFastBinds, slowPost = false, false, false
-const currentContext, dispatchContext = Context._internal.current, Context._internal.dispatchFrom
+const currentContext = Context._internal.current
 const safeErrorCtx = Context.context(nil :: ((unknown) -> boolean)?)
 
 const function hasPending(): boolean
-	return heapMin ~= INF or queueHead <= queueTail
+	return heapMin ~= INF or queueHead <= queueTail or pendingPrunes ~= nil or settleFn ~= nil
 end
 const function wakeIfPending()
 	if wakeHook ~= nil and not flushing and hasPending() then
@@ -382,16 +390,6 @@ const function readThisRunFrom(r: any, idx: number, newList: any, run: number, s
 	end
 	return false
 end
--- vararg prevents Luau -O2 from inlining cold path into hot loop
-const function checkCompRun(node: any, ...: any)
-	compRunActive, anyReruns = true, true
-	const cn = (compRuns[node] or 0) + 1
-	compRuns[node] = cn
-	if cn > RERUN_LIMIT then
-		curNode, curIdx, curNew, evalNode = node, node[NSRC], nil, node
-		error("Flux detected a cyclic or unstable computed during flush", 0)
-	end
-end
 const function markOne(o: any)
 	if o[STAMP] ~= 0 then
 		o[STAMP] = 0
@@ -546,6 +544,55 @@ const function popOuterEffect(eff: any, frame: RunningFrame, ...: any): boolean
 		noEffect = nil
 	end
 	return wasWritten
+end
+
+-- Returns a function that runs `fn(arg)` on its own thread, so a yield becomes an error naming the line that yielded
+-- instead of leaving the graph suspended halfway through. Creating a thread costs more than most jobs, so the last one to
+-- finish waits for the next call. Returns nil first for a yield, and false for an error.
+const function newRunner(message: string, addTrace: boolean): (fn: any, arg: any) -> (boolean?, ...any)
+	const DONE = {}
+	local idleThread: thread?, idleJob: { any }? = nil, nil
+	-- Emptying the slot first keeps a waiting thread from holding on to the scope it last built.
+	const function runJob(job: { any }): ...any
+		const fn, arg = job[1], job[2]
+		job[1], job[2] = nil, nil
+		if arg == nil then
+			return fn()
+		end
+		return fn(arg)
+	end
+	const function work(job: { any })
+		while true do
+			coroutine.yield(DONE, runJob(job))
+		end
+	end
+	const function finish(thread: thread, job: { any }, ok: boolean, result: any, ...: any): (boolean?, ...any)
+		if hasContexts then
+			Context._internal.setCurrent(nil, thread)
+		end
+		if ok and result == DONE then
+			idleThread, idleJob = thread, job
+			return true, ...
+		elseif ok then
+			const err = debug.traceback(thread, message)
+			coroutine.close(thread)
+			weak.dropReads()
+			return nil, err
+		end
+		return false, if addTrace and type(result) == "string" then debug.traceback(thread, result) else result
+	end
+	return function(fn: any, arg: any): (boolean?, ...any)
+		if type(fn) ~= "function" then
+			return false, `Flux scope setup expects a function, got {compatTypeof(fn)}`
+		end
+		const thread, job = idleThread or coroutine.create(work), idleJob or {}
+		idleThread, idleJob = nil, nil
+		job[1], job[2] = fn, arg
+		if hasContexts then
+			Context._internal.setCurrent(currentContext(), thread)
+		end
+		return finish(thread, job, coroutine.resume(thread, job))
+	end
 end
 
 -- Heights & hooks -----------------------------------------------------------------------------------------------------
@@ -1453,6 +1500,9 @@ do
 			node[i], node[i + 1] = nil, nil
 		end
 	end
+	const function canDisposeInBulk(): boolean
+		return not hasHooks and not hasDestroys and nFailed == 0 and liveCompEquals == 0
+	end
 	function disposeChildList(c: any, value: any, destroyed: boolean)
 		if c[1] == weak.instCleanTag then
 			if curNode ~= nil or curOwner ~= nil then
@@ -1467,19 +1517,12 @@ do
 			return
 		end
 		curChildren, c.disposing = nil, true
-		const last = c[1]
-		if
-			not hasHooks
-			and not hasDestroys
-			and nFailed == 0
-			and liveCompEquals == 0
-			and liveReactionChildren == 0
-			and not c.hasNested
-			and last >= 2
-		then
+		local last = c[1]
+		if last >= 2 and not c.hasNested and canDisposeInBulk() then
 			const hasCtx, hasHoles, checkPrunes = c.hasContext, c.holes ~= nil and c.holes > 0, weak.hasPrunes
 			-- Single reverse pass: effects/consumers created after their producers unlink them in L1 cache.
-			local k = last
+			-- A cleanup can add what this pass skips, so what is left then goes through `disposeOne`.
+			local k, hasUserCode = last, false
 			while k >= 2 do
 				const node = c[k]
 				if hasHoles and node == TOMB then
@@ -1491,7 +1534,10 @@ do
 				end
 				if node[HEIGHT] == INF then
 					const nsrc = node[E_NSRC]
-					if nsrc ~= DISPOSED_NSRC then
+					if node[E_CHILDREN] then
+						disposeOne(node)
+						hasUserCode = true
+					elseif nsrc ~= DISPOSED_NSRC then
 						node[E_FN], node[STAMP], node[E_NSRC] = nil, INF, DISPOSED_NSRC
 						if nsrc == E_SRC1 + 2 then
 							const s = node[E_SRC1]
@@ -1501,7 +1547,7 @@ do
 								const ss = s[SRC1]
 								if not ss[HEIGHT] then
 									unsubSignalFast(ss, s, s[SRC1 + 1], checkPrunes)
-									if c[k - 1] == s and s[FN] ~= nil then
+									if c[k - 1] == s and s[FN] ~= nil and not s[CHILDREN] then
 										if hasCtx and s.ctx and s ~= curOwner and s ~= curNode then
 											s.ctx = nil
 										end
@@ -1538,8 +1584,7 @@ do
 						end
 					end
 				else
-					const obs = node[OBSERVERS]
-					if not obs then
+					if not node[OBSERVERS] and not node[CHILDREN] then
 						const nsrc = node[NSRC]
 						if nsrc ~= DISPOSED_NSRC then
 							node[FN], node[STAMP], node[NSRC], node[VALUE], node[OBSERVERS] =
@@ -1553,14 +1598,18 @@ do
 						end
 					else
 						disposeOne(node)
+						hasUserCode = true
 					end
 				end
 				k -= 1
+				if hasUserCode then
+					hasUserCode = false
+					if not canDisposeInBulk() then
+						break
+					end
+				end
 			end
-			if anyCleanups and c.fns then
-				runProtected(c.fns, value, destroyed, "cleanup")
-			end
-			return
+			last = k
 		end
 		for k = last, 2, -1 do
 			disposeOne(c[k])
@@ -1572,14 +1621,12 @@ do
 	function disposeChildren(owner: any, slot: number, value: any, destroyed: boolean)
 		const c = owner[slot]
 		owner[slot] = false
-		if owner[HEIGHT] ~= SCOPE then
-			liveReactionChildren -= 1
-		end
 		weak.pruneDefer += 1
 		disposeChildList(c, value, destroyed)
 		weak.pruneDefer -= 1
 		-- An effect that registers a cleanup usually does so on every run, so keep one emptied list for the next.
-		if c[1] == 1 and c.fns ~= nil and not c.hasNested and not c.indexed then
+		-- A scope can own thousands of cleanups, and clearing a table that once held them stays slow.
+		if c[1] == 1 and c.fns ~= nil and c.fns[17] == nil and not c.hasNested and not c.indexed then
 			table.clear(c.fns)
 			c.disposing, spareChildren = nil, c
 		end
@@ -1823,15 +1870,6 @@ const function finishErrored(node: any, idx: number, newList: any, err: any, isS
 	end
 	weak.failed[node] = node[CHANGED]
 end
-const function reconcileComputed(node: any, idx: number, last: number, newList: any): boolean
-	if not node[FN] then
-		node[VALUE] = nil
-		reap(node)
-		return false
-	end
-	reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
-	return node[FN] ~= nil
-end
 const function changedSlow(node: any, new: any, prev: any, selfPull: boolean): boolean
 	-- The comparator has already decided. Never call a value's __eq again here.
 	const eq = node.equals
@@ -1883,6 +1921,55 @@ const function failComputed(
 		weak.erroredNode = node
 	end
 	error(err, 0)
+end
+-- Has every computed that a yield left half-evaluated run again: dormant ones when next read, live ones in the next flush.
+weak.dropReads = function()
+	lostEpoch, epoch = epoch, epoch + 1
+	openReads[openN + 1] = evalNode
+	for k = 1, openN + 1 do
+		const node = openReads[k]
+		if node ~= nil and node[HEIGHT] ~= INF and node[FN] then
+			-- A first run writes its sources past the end of the committed ones.
+			local i = node[NSRC]
+			while node[i] do
+				node[i], node[i + 1] = nil, nil
+				i += 2
+			end
+			if isLiveNode(node) then
+				markOne(node)
+			end
+		end
+	end
+	openN = 0
+	for h = heapMin, if heapMin == INF then 0 else heapMax do
+		local node = heap[h]
+		while node and node ~= true do
+			if node[STAMP] > 0 then
+				node[STAMP] = 0
+			end
+			node = node[NEXT]
+		end
+	end
+end
+do
+	const run = newRunner(weak.yielded, false)
+	-- Runs the first call of a property function or effect created outside a flush or scope, where a yield would otherwise
+	-- hold up every flush.
+	weak.callOutside = function(node: any, fn: any, arg: any): (boolean, any)
+		const ok, value = run(fn, arg)
+		if ok ~= nil then
+			return ok, value
+		end
+		if curNode ~= node then
+			-- It yielded inside something it called, so count every source it had reached.
+			local i = E_SRC1
+			while node[i] do
+				i += 2
+			end
+			curIdx, curNew = i, nil
+		end
+		return false, value
+	end
 end
 const function compareComputed(
 	node: any,
@@ -1981,7 +2068,21 @@ function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 		node[STAMP] = startEp
 		orderedReader, evalNode, curRun, curNode, curIdx, curNew, curChildren =
 			NO_READER, node, -1, node, SRC1, nil, nil
+		if pEval == nil then
+			openN = 0
+		elseif not flushing then
+			openN += 1
+			openReads[openN] = pEval
+		end
+		const lost = lostEpoch
 		const ok, new = pcall(node[FN], node[VALUE])
+		if curNode ~= node or lostEpoch ~= lost then
+			-- This yielded, and the graph moved on while it waited. Leave the graph's state alone and fail its reader.
+			if lostEpoch == lost then
+				weak.dropReads()
+			end
+			error(weak.yielded, 0)
+		end
 		const idx, newList = curIdx, curNew
 		curNode, curIdx, curNew, curRun, curChildren, runningEffect, curOwner =
 			pNode, pIdx, pNew, pRun, nil, pRunning, pOwner
@@ -2128,7 +2229,7 @@ local pullGraph: (root: any) -> ()
 do
 	const function initSlot(n: any): number
 		const st, live = n[STAMP], isLiveNode(n)
-		return if (live and st == DEFERRED) or (not live and st <= 0) then 0 else SRC1
+		return if (live and st == DEFERRED) or (not live and st <= lostEpoch) then 0 else SRC1
 	end
 	function pullGraph(root: any)
 		const pNode, wasBusy = curNode, pullPoolBusy
@@ -2223,6 +2324,8 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 	local ok, err = pcall(f, node)
 	if ok then
 		return
+	elseif err == weak.yielded then
+		error(err, 0)
 	end
 	if not wasPullBusy and pullPoolBusy then
 		pullPoolBusy = false
@@ -2293,7 +2396,7 @@ const function pull(node: any, forSelf: boolean?)
 				error(node.err, 0)
 			end
 		end
-	elseif ((st == 0 and not live) or (live and st == DEFERRED)) and node[FN] then
+	elseif ((not live and st >= 0 and st <= lostEpoch) or (live and st == DEFERRED)) and node[FN] then
 		runComputed(node, pPullSelf, pLivePull)
 		if pendingPrunes ~= nil then
 			maybeFlushPrunes()
@@ -2448,7 +2551,12 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 	end
 	orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
 		NO_READER, hasContexts and currentContext() ~= nil, if isSync then noEffect else e, nil, e, E_SRC1, nil, -1, nil
-	const ok, err = pcall(e[E_FN])
+	local ok: boolean, err: any
+	if isSync and pEval == nil and pOwner == nil and not flushing then
+		ok, err = weak.callOutside(e, e[E_FN], nil)
+	else
+		ok, err = pcall(e[E_FN])
+	end
 	const idx, newList, wasSelf = curIdx, curNew, selfWritten == e
 	setCtx(pCtx)
 	effEpoch, runningEffect = pEffEpoch, pRunning
@@ -2508,8 +2616,30 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 	return true, if isSync then e else nil
 end
 
-local flush: () -> ()
+local flush: () -> (), flushFrame: () -> ()
 do
+	const GUARD_PASSES, dispatchContext = 32, Context._internal.dispatchFrom
+	local passes, counted, compRunActive, hasDeferred = 0, 0, false, false
+	const cycles: { [any]: number }, compRuns: { [any]: number } = {}, {}
+	-- vararg prevents Luau -O2 from inlining cold path into hot loop
+	const function checkCompRun(node: any, ...: any)
+		compRunActive, anyReruns = true, true
+		const cn = (compRuns[node] or 0) + 1
+		compRuns[node] = cn
+		if cn > RERUN_LIMIT then
+			curNode, curIdx, curNew, evalNode = node, node[NSRC], nil, node
+			error("Flux detected a cyclic or unstable computed during flush", 0)
+		end
+	end
+	const function reconcileComputed(node: any, idx: number, last: number, newList: any): boolean
+		if not node[FN] then
+			node[VALUE] = nil
+			reap(node)
+			return false
+		end
+		reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
+		return node[FN] ~= nil
+	end
 	-- A deferred source can outlive a drain. Weak values keep dormant graphs collectible without weak-key hashing.
 	local deferredList: { any } = setmetatable({}, weak.weakV)
 	local deferredSeen: { [any]: boolean } = {}
@@ -3195,6 +3325,31 @@ do
 		rawError = err
 		return traceback(err)
 	end
+	-- A yield skips the cleanup that an error unwinding through the graph would run, so put back what it would have.
+	const function settleYield(err: any)
+		weak.pruneDefer, hookDepth, weak.fnProbeBusy = 0, 0, false
+		if nestedRunning > 0 then
+			table.clear(activeEffects)
+			outerSlot[2], outerSlot[4], outerSlot[5], outerSlot[7] = nil, true, false, nil
+			nestedRunning, outerEpoch, noEffect = 0, -1, nil
+		end
+		const eff = runningEffect
+		if eff ~= nil and eff ~= noEffect and curNode ~= eff then
+			-- It yielded inside something it called, so its own dependencies can't be trusted.
+			orderedReader, curNode, curOwner, ownerSet, evalNode, curNew, curChildren, ownExtra, runningEffect, selfWritten =
+				NO_READER, nil, nil, false, nil, nil, nil, false, noEffect, nil
+			disposeOne(eff)
+			warn(`[Flux] stopped an effect:\n{err}`)
+		elseif curNode == nil and evalNode == nil then
+			-- A cleanup yielded before its effect re-ran. Its cleanups are already gone, so the effect can still run.
+			warn(`[Flux] stopped a cleanup:\n{err}`)
+			const waiting = queue[queueHead - 1]
+			if waiting ~= nil and waiting[STAMP] == 0 and waiting[E_FN] then
+				queueHead -= 1
+			end
+		end
+		rawError = err
+	end
 	const function recover(err: any)
 		local recoverCount = 0
 		local ok = false
@@ -3236,12 +3391,11 @@ do
 				curNew = nil
 				const h = e[HEIGHT]
 				if (h == INF and e[E_FN]) or (h and h ~= SCOPE and e[FN] and not e[OBSERVERS]) then
-					if
-						recoverCount > RERUN_LIMIT
-						or not (hasEffContext and e.ctx and dispatchContext(e.ctx, safeErrorCtx, rawErr))
-					then
-						warn(`[Flux] suppressed effect error:\n{err}`)
-					end
+					const isCaught = recoverCount <= RERUN_LIMIT
+						and hasEffContext
+						and e.ctx
+						and dispatchContext(e.ctx, safeErrorCtx, rawErr)
+					warn(`[Flux] {if isCaught then "Flux.safe caught an error" else "suppressed effect error"}:\n{err}`)
 				end
 			end
 			ok, err = (xpcall :: (any, any) -> (boolean, any))(drain, drainTraceback)
@@ -3256,6 +3410,14 @@ do
 			table.clear(compRuns)
 			compRunActive = false
 		end
+	end
+	-- Ends a flush: queues what waited for it, then prunes.
+	const function settle()
+		if settleFn ~= nil then
+			weak.pushPrune(settleFn, nil)
+			settleFn = nil
+		end
+		maybeFlushPrunes()
 	end
 	const function flushSlow()
 		const baseCtx, pNode, pIdx, pNew, pRun, pEval = currentContext(), curNode, curIdx, curNew, curRun, evalNode
@@ -3285,38 +3447,84 @@ do
 		runningEffect, selfWritten, curOwner, ownerSet, ownExtra =
 			pRunning, if outerWritten then pRunning else pSelf, pOwner, pSet, pSet or baseCtx ~= nil
 		flushing = false
-		if pendingPrunes ~= nil then
-			maybeFlushPrunes()
+		if pendingPrunes ~= nil or settleFn ~= nil then
+			settle()
 		end
 		if not okFlush then
 			error(flushErr, 0)
 		end
 	end
+	local flushThread: thread? = nil
 	const function flushRecoverFast(err: any)
+		flushThread = coroutine.running()
 		const okRec, recErr = pcall(recover, err)
 		curNew, curIdx, passes = nil, IDLE_IDX, 0
 		if anyReruns then
 			clearReruns()
 		end
 		flushing = false
-		if pendingPrunes ~= nil then
-			maybeFlushPrunes()
+		if pendingPrunes ~= nil or settleFn ~= nil then
+			settle()
 		end
 		if not okRec then
 			error(recErr, 0)
 		end
 	end
+	const runFrame = newRunner(weak.yielded, true)
+	-- Gives up on a computed that yielded while something outside a flush read it, since waiting would hold up every flush.
+	-- When the thread comes back, `runComputed` sees that it is no longer the current node and throws to its reader.
+	const function abandonRead()
+		const node = evalNode
+		if node[HEIGHT] ~= INF and node[FN] then
+			const src, line = (debug.info :: (any, string) -> (string, number))(node[FN], "sl")
+			warn(`[Flux] stopped a computed ({src}:{line}): {weak.yielded}`)
+		end
+		weak.dropReads()
+		orderedReader, curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, ownExtra, curChildren =
+			NO_READER, nil, IDLE_IDX, nil, -1, nil, nil, false, false, nil
+		runningEffect, selfWritten, pullSelfNode, livePull, weak.erroredNode = noEffect, nil, nil, false, nil
+		if pullPoolBusy then
+			pullPoolBusy = false
+			table.clear(pullPoolNode)
+		end
+	end
+	-- Flushes for the frame loop. An effect that yields fails on the spot and the rest still run.
+	function flushFrame()
+		if not flushing and evalNode ~= nil then
+			abandonRead()
+		end
+		local ran, err = runFrame(flush, nil)
+		while ran == nil do
+			settleYield(err)
+			ran, err = runFrame(flushRecoverFast, err)
+		end
+		if not ran then
+			error(err, 0)
+		end
+	end
 	function flush()
 		if flushing then
+			-- A direct `Flux.flush()` runs effects on its caller's thread. If one yielded there, or was cancelled while it
+			-- waited, this flush takes over.
+			const status = if flushThread ~= nil then coroutine.status(flushThread) else nil
+			if status == "suspended" or status == "dead" then
+				const err = debug.traceback(flushThread :: thread, weak.yielded)
+				coroutine.close(flushThread :: thread)
+				settleYield(err)
+				flushRecoverFast(err)
+			end
 			return
 		end
 		const hMin = heapMin
 		if hMin == INF and queueHead > queueTail then
+			if pendingPrunes ~= nil or settleFn ~= nil then
+				settle()
+			end
 			return
 		end
 		-- A tracked pull always owns an active cursor (> IDLE_IDX), even while tracking is suspended.
 		if curIdx == IDLE_IDX and evalNode == nil and curOwner == nil and not ownExtra and not hasContexts then
-			flushing = true
+			flushing, flushThread = true, coroutine.running()
 			const ok, err = (xpcall :: (any, any) -> (boolean, any))(
 				if hMin ~= INF then stabilize else drainEffects,
 				drainTraceback
@@ -3327,8 +3535,8 @@ do
 					clearReruns()
 				end
 				flushing = false
-				if pendingPrunes ~= nil then
-					maybeFlushPrunes()
+				if pendingPrunes ~= nil or settleFn ~= nil then
+					settle()
 				end
 				return
 			end
@@ -3338,7 +3546,7 @@ do
 		if (evalNode ~= nil and evalNode[HEIGHT] ~= INF) or (curNode ~= nil and curNode[HEIGHT] ~= INF) then
 			return
 		end
-		flushing = true
+		flushing, flushThread = true, coroutine.running()
 		flushSlow()
 	end
 end
@@ -3356,9 +3564,6 @@ const function childrenOf(o: any): any
 			c = { 1 }
 		end
 		o[slot] = c
-		if h ~= nil and h ~= SCOPE then
-			liveReactionChildren += 1
-		end
 	elseif h == nil and c[1] == weak.instCleanTag then
 		c = { 1, fns = { c } }
 		o.owned = c
@@ -3532,27 +3737,9 @@ const function memoMiss(node: any): any
 	const st = node[STAMP]
 	if st > liveMax and st ~= epoch then
 		if node[OBSERVERS] == false and node[FN] then
-			if st == 0 then
-				if forSelf then
-					const pLivePull, pPullSelf = livePull, pullSelfNode
-					if not pLivePull and (r[HEIGHT] == INF or r[OBSERVERS] ~= false) then
-						livePull = true
-					end
-					pullSelfNode = node
-					runComputed(node, pPullSelf, pLivePull)
-				elseif livePull or pullSelfNode ~= nil then
-					const pLivePull, pPullSelf = livePull, pullSelfNode
-					livePull, pullSelfNode = false, nil
-					runComputed(node, pPullSelf, pLivePull)
-				else
-					runComputed(node, nil, false)
-				end
-				if pendingPrunes ~= nil then
-					maybeFlushPrunes()
-				end
-				return node[VALUE]
-			elseif st > 0 then
-				local dirty, needGraph = false, false
+			local dirty = st >= 0 and st <= lostEpoch
+			if st > 0 and not dirty then
+				local needGraph = false
 				const nsrc = node[NSRC]
 				if nsrc == SRC1 + 2 then
 					const s = node[SRC1]
@@ -3588,29 +3775,30 @@ const function memoMiss(node: any): any
 						end
 					end
 				end
-				if dirty then
-					if forSelf then
-						const pLivePull, pPullSelf = livePull, pullSelfNode
-						if not pLivePull and (r[HEIGHT] == INF or r[OBSERVERS] ~= false) then
-							livePull = true
-						end
-						pullSelfNode = node
-						runComputed(node, pPullSelf, pLivePull)
-					elseif livePull or pullSelfNode ~= nil then
-						const pLivePull, pPullSelf = livePull, pullSelfNode
-						livePull, pullSelfNode = false, nil
-						runComputed(node, pPullSelf, pLivePull)
-					else
-						runComputed(node, nil, false)
-					end
-					if pendingPrunes ~= nil then
-						maybeFlushPrunes()
-					end
-					return node[VALUE]
-				elseif not needGraph then
+				if not dirty and not needGraph then
 					node[STAMP] = epoch
 					return node[VALUE]
 				end
+			end
+			if dirty then
+				if forSelf then
+					const pLivePull, pPullSelf = livePull, pullSelfNode
+					if not pLivePull and (r[HEIGHT] == INF or r[OBSERVERS] ~= false) then
+						livePull = true
+					end
+					pullSelfNode = node
+					runComputed(node, pPullSelf, pLivePull)
+				elseif livePull or pullSelfNode ~= nil then
+					const pLivePull, pPullSelf = livePull, pullSelfNode
+					livePull, pullSelfNode = false, nil
+					runComputed(node, pPullSelf, pLivePull)
+				else
+					runComputed(node, nil, false)
+				end
+				if pendingPrunes ~= nil then
+					maybeFlushPrunes()
+				end
+				return node[VALUE]
 			end
 		end
 		pull(node, forSelf)
@@ -4279,13 +4467,12 @@ const function cleanup(obj: Clean.Cleanable)
 		c.fns = { obj }
 	end
 end
-const rootOwnerTokens: { [any]: any } = setmetatable({}, { __mode = "kv" })
 const function getOwner(): Owner?
 	const o, ctx = currentOwner(), if hasContexts then currentContext() else nil
 	-- Disposal can clear o.ctx while a nested callback is running. A captured
 	-- handle must keep the same context and identity across that boundary.
 	if o ~= nil and (ctx ~= nil or o.ctx ~= nil) then
-		const tokens = if ctx ~= nil then (ctx.tokens or setmetatable({}, { __mode = "kv" })) else rootOwnerTokens
+		const tokens = if ctx ~= nil then (ctx.tokens or setmetatable({}, { __mode = "kv" })) else weak.ownerTokens
 		if ctx ~= nil then
 			ctx.tokens = tokens
 		end
@@ -4295,7 +4482,7 @@ const function getOwner(): Owner?
 	end
 	return o :: any
 end
-Clock._internal.setOwnerHooks(getOwner, cleanup)
+require("./Clock")._internal.setOwnerHooks(getOwner, cleanup)
 
 const function suspend(): (boolean, any, any, boolean, any, any, any)
 	const pNode, pOwner, pSet, pEval, pCh = curNode, curOwner, ownerSet, evalNode, curChildren
@@ -4324,7 +4511,7 @@ const function finishScoped(
 	lbl: string?,
 	owner: any,
 	root: any,
-	ok: boolean,
+	ok: boolean?,
 	...: any
 ): ...any
 	restore(true, n, o, s, c, ev, ch)
@@ -4339,53 +4526,7 @@ const function finishScoped(
 	end
 	return ...
 end
--- Scope setup is synchronous. Reject a suspended callback before it can
--- leave an owner installed across an unrelated task.
--- Runs `fn` on its own thread, so a yield becomes an error instead of leaving the graph switched to a half-built scope.
--- Creating a thread costs more than the rest of a small scope, so the last one to finish waits here for the next call.
-const runSetup: (fn: any, arg: any) -> (boolean, ...any) = (function()
-	const DONE = {}
-	local idleThread: thread?, idleJob: { any }? = nil, nil
-	-- Emptying the slot first keeps a waiting thread from holding on to the scope it last built.
-	const function runJob(job: { any }): ...any
-		const fn, arg = job[1], job[2]
-		job[1], job[2] = nil, nil
-		if arg == nil then
-			return fn()
-		end
-		return fn(arg)
-	end
-	const function work(job: { any })
-		while true do
-			coroutine.yield(DONE, runJob(job))
-		end
-	end
-	const function finish(thread: thread, job: { any }, ok: boolean, result: any, ...: any): (boolean, ...any)
-		if hasContexts then
-			Context._internal.setCurrent(nil, thread)
-		end
-		if ok and result == DONE then
-			idleThread, idleJob = thread, job
-			return true, ...
-		elseif ok then
-			coroutine.close(thread)
-			return false, "Flux scope setup cannot yield"
-		end
-		return false, if type(result) == "string" then debug.traceback(thread, result) else result
-	end
-	return function(fn: any, arg: any): (boolean, ...any)
-		if type(fn) ~= "function" then
-			return false, `Flux scope setup expects a function, got {compatTypeof(fn)}`
-		end
-		const thread, job = idleThread or coroutine.create(work), idleJob or {}
-		idleThread, idleJob = nil, nil
-		job[1], job[2] = fn, arg
-		if hasContexts then
-			Context._internal.setCurrent(currentContext(), thread)
-		end
-		return finish(thread, job, coroutine.resume(thread, job))
-	end
-end)()
+const runSetup = newRunner("Flux scope setup cannot yield", true)
 const function withOwner(node: any, fn: () -> ...any): ...any
 	if type(fn) ~= "function" then
 		error(`Flux.withOwner expects a function, got {compatTypeof(fn)}`, 2)
@@ -5021,17 +5162,35 @@ end
 		end
 		return nil, false
 	end
-	const function finishBatch(ok: boolean, ...: any): ...any
-		batchDepth -= 1
-		if batchDepth == 0 then
-			wakeHook = api.savedWakeHook
-			api.savedWakeHook = nil
-			if ok then
-				flush()
-			else
-				pcall(flush)
-			end
+	local batchDepth = 0
+	const runBatch = newRunner("Flux.batch can't yield; wait before or after it", false)
+	const function finishBatch(
+		n: any,
+		o: any,
+		s: boolean,
+		ev: any,
+		idx: number,
+		new: any,
+		ok: boolean?,
+		...: any
+	): ...any
+		batchDepth = 0
+		if ok == nil then
+			-- It yielded partway through, so put back what an error unwinding through the graph would have.
+			restore(true, n, o, s, if hasContexts then currentContext() else nil, ev, nil)
+			curIdx, curNew = idx, new
 		end
+		if ok then
+			flush()
+		else
+			pcall(flush)
+			const err = ...
+			error(err, 0)
+		end
+		return ...
+	end
+	const function finishNested(ok: boolean, ...: any): ...any
+		batchDepth -= 1
 		if not ok then
 			const err = ...
 			error(err, 0)
@@ -5042,12 +5201,11 @@ end
 		if type(fn) ~= "function" then
 			error(`Flux.batch expects a function, got {compatTypeof(fn)}`, 3)
 		end
-		if batchDepth == 0 then
-			api.savedWakeHook = wakeHook
-			wakeHook = nil
-		end
 		batchDepth += 1
-		return finishBatch((pcall :: (...any) -> (boolean, ...any))(fn))
+		if batchDepth > 1 then
+			return finishNested((pcall :: (...any) -> (boolean, ...any))(fn))
+		end
+		return finishBatch(curNode, curOwner, ownerSet, evalNode, curIdx, curNew, runBatch(fn, nil))
 	end
 	-- Slot 9 picks the write path: nil for a direct instance, false for a weak instance reference, true for an attribute.
 	const function newPropBind(prop: string, s: any, back: number, instRef: any, isAttr: boolean): any
@@ -5254,12 +5412,6 @@ const function effectImpl(fn: (...any) -> ...any): any
 	return setmetatable({ node }, Node)
 end
 api.effectImpl = effectImpl
--- A fallback gets the plain error to show or act on, so the trace goes to the output for whoever is debugging it.
-const function warnCaught(trace: any)
-	if type(trace) == "string" then
-		warn(`[Flux] Flux.safe caught an error:\n{trace}`)
-	end
-end
 const safeBoundary: any = require("./Safe").create({
 	computed = computedImpl,
 	signal = signalImpl,
@@ -5296,8 +5448,9 @@ const safeBoundary: any = require("./Safe").create({
 		end)
 		if ok and not caught then
 			return true, result, self
-		elseif caught then
-			warnCaught(result)
+		elseif caught and type(result) == "string" then
+			-- A fallback gets the plain error to show or act on, so the trace goes to the output for debugging.
+			warn(`[Flux] Flux.safe caught an error:\n{result}`)
 		end
 		restore(true, self, pOwner, pSet, pCtx, pEval, nil)
 		if self and self[CHILDREN] then
@@ -5396,7 +5549,7 @@ const function disposeFastBindEntries(
 	end
 end
 
-const Graph = {
+return table.freeze({
 	--[[
 	Creates a writable [signal](https://flux.kohl.gg/guide/concepts/signals) holding `initial`. Uses `equals`
 	(default SameValueZero, so `NaN == NaN` does not re-propagate; pass `false` to notify on every write) to skip
@@ -5481,6 +5634,7 @@ const Graph = {
 		end)
 		setCount(1)
 	end)
+	Flux.flush() -- prints "count is 1"
 	scope:Destroy()
 	```
 
@@ -5495,9 +5649,8 @@ const Graph = {
 	]]
 	flush = flush,
 	--[[
-	Groups reactive writes inside `fn`, suppressing intermediate frame wakeups, and flushes pending
-	[effects](https://flux.kohl.gg/guide/concepts/effects) once synchronously when the outermost batch exits.
-	Forwards all return values from `fn`.
+	Groups the writes inside `fn` and flushes pending [effects](https://flux.kohl.gg/guide/concepts/effects) once,
+	synchronously, when the outermost batch exits. Forwards all return values from `fn`, which can't yield.
 
 	```luau
 	Flux.batch(function()
@@ -5924,7 +6077,7 @@ const Graph = {
 		end)(),
 		commitInstClean = function(owner: any, obj: any, isClean: boolean)
 			if not anyCleanups then
-				anyCleanups, weak.anyCleanups = true, true
+				anyCleanups = true
 			end
 			const h = owner[HEIGHT]
 			if h == nil then
@@ -6185,7 +6338,12 @@ const Graph = {
 				curOwner, ownerSet, evalNode = nil, false, probe
 				orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
 					NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
-				const ok, nextVal = pcall(fn, nil)
+				local ok: boolean, nextVal: any
+				if pEval == nil and pOwner == nil and not flushing then
+					ok, nextVal = weak.callOutside(probe, fn, nil)
+				else
+					ok, nextVal = pcall(fn, nil)
+				end
 				const idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
 				runningEffect, selfWritten = pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
 				curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
@@ -6213,7 +6371,6 @@ const Graph = {
 						weak.fnProbeBusy = false
 					end
 					if probeChildren then
-						liveReactionChildren -= 1
 						weak.pruneDefer += 1
 						disposeChildList(probeChildren, nil, true)
 						weak.pruneDefer -= 1
@@ -6412,16 +6569,21 @@ const Graph = {
 		isolate = isolate,
 		suspend = suspend,
 		restore = restore,
-		hasPending = hasPending,
+		-- A read or flush that is still waiting on a yield counts, since only the next frame can give up on it.
+		hasPending = function(): boolean
+			return flushing or evalNode ~= nil or hasPending()
+		end,
+		flushFrame = flushFrame,
+		-- Runs `fn` once when the next flush ends, waking the frame loop if nothing else is due. Only `Store` uses it, so
+		-- there is one slot.
+		afterFlush = function(fn: () -> ())
+			settleFn = fn
+			wakeIfPending()
+		end,
 		snapshot = function(): (any, any, boolean, any, any, any)
 			return curNode, curOwner, ownerSet, if hasContexts then currentContext() else nil, evalNode, curChildren
 		end,
 		setWake = function(fn: (() -> ())?): (() -> ())?
-			if batchDepth > 0 then
-				const p = api.savedWakeHook
-				api.savedWakeHook = fn
-				return p
-			end
 			const p = wakeHook
 			wakeHook = fn
 			return p
@@ -6567,5 +6729,4 @@ const Graph = {
 			end
 		end,
 	}),
-}
-return table.freeze(Graph)
+})

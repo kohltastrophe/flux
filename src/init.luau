@@ -562,6 +562,7 @@ const Flux = table.freeze(setmetatable({
 		end)
 		setCount(1)
 	end)
+	Flux.flush() -- prints "count is 1"
 	scope:Destroy()
 	```
 

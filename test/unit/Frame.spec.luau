@@ -169,6 +169,100 @@ if not IS_ROBLOX then
 		end)
 	end)
 
+	-- An effect that waited during a direct flush used to stop every effect once the frame loop had gone back to sleep.
+	test("frame · the next frame recovers from an effect that waits during a direct flush", function()
+		withFakeFrame(function(sig)
+			const starts: { [string]: (source: any) -> () } = {
+				["Flux.flush"] = function(source)
+					source:set(1)
+					Flux.flush()
+				end,
+				["Flux.batch"] = function(source)
+					Flux.batch(function()
+						source:set(1)
+					end)
+				end,
+			}
+			for name, start in starts do
+				for _, isCanceled in { false, true } do
+					const where = `{name}{if isCanceled then ", then canceled" else ""}`
+					const source = Flux.signal(0)
+					local seen = -1
+					const scope = Flux.scope(function()
+						Flux.effect(function()
+							if source() == 1 then
+								coroutine.yield()
+							end
+						end)
+						Flux.effect(function()
+							seen = source()
+						end)
+					end)
+					Flux.flush()
+					const thread = coroutine.create(start)
+					coroutine.resume(thread, source)
+					expect.eq(coroutine.status(thread), "suspended", `{where}: the effect is waiting`)
+					if isCanceled then
+						coroutine.close(thread)
+					end
+					source:set(2)
+					const warnings = env.warnings(function()
+						for _ = 1, 8 do
+							const listener = sig.listeners[1]
+							if listener then
+								listener(1 / 60)
+							end
+						end
+					end)
+					expect.eq(seen, 2, `{where}: other effects run on the next frame`)
+					expect.eq(#warnings, 1, `{where}: reports the effect once`)
+					source:set(3)
+					expect(Frame._internal.isConnected(), `{where}: a later write wakes the frame loop`)
+					scope:Destroy()
+					Flux.flush()
+				end
+			end
+		end)
+	end)
+
+	test("frame · Flux.batch fails where it waits and later writes still wake the frame loop", function()
+		withFakeFrame(function(sig)
+			const source = Flux.signal(0)
+			local seen = -1
+			const scope = Flux.scope(function()
+				Flux.effect(function()
+					seen = source()
+				end)
+			end)
+			Flux.flush()
+			for _, isNested in { false, true } do
+				local ok, err = true, nil :: any
+				const thread = coroutine.create(function()
+					ok, err = pcall(Flux.batch, function()
+						source:set(source:peek() + 1)
+						if isNested then
+							Flux.batch(coroutine.yield :: any)
+						else
+							coroutine.yield()
+						end
+					end)
+				end)
+				coroutine.resume(thread)
+				expect.eq(coroutine.status(thread), "dead", "the batch doesn't wait")
+				expect(not ok and string.find(tostring(err), "batch can't yield", 1, true) ~= nil, "says why")
+				expect.eq(seen, source:peek(), "the writes before the wait are flushed")
+				while #sig.listeners > 0 do
+					sig.listeners[1](1 / 60)
+				end
+				source:set(source:peek() + 1)
+				expect(Frame._internal.isConnected(), "a later write wakes the frame loop")
+				Flux.flush()
+				expect.eq(seen, source:peek(), "later flushes run")
+			end
+			scope:Destroy()
+		end)
+	end)
+
 	test("frame · Clock.manual(true) disconnects immediately without waiting for idle grace", function()
 		withFakeFrame(function(sig)
 			const s = Flux.signal(0)

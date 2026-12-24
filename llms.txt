@@ -376,7 +376,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Graph.createMemo<T>(fn: (prev: NoInfer<T>?) -> T, equals: (false | (a: T, b: T) -> boolean)?): () -> T`](src/Graph.luau): Creates a lightweight computed without a node wrapper and returns its tracked getter function.
 - [`Graph.createEffect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown))`](src/Graph.luau): Creates a lightweight effect without returning a node wrapper.
 - [`Graph.flush()`](src/Graph.luau): Runs all queued [effects](https://flux.kohl.gg/guide/concepts/effects) immediately instead of waiting for the next frame.
-- [`Graph.batch<R...>(fn: () -> R...): R...`](src/Graph.luau): Groups reactive writes inside `fn`, suppressing intermediate frame wakeups, and flushes pending [effects](https://flux.kohl.gg/guide/concepts/effects) once synchronously when the outermost batch exits.
+- [`Graph.batch<R...>(fn: () -> R...): R...`](src/Graph.luau): Groups the writes inside `fn` and flushes pending [effects](https://flux.kohl.gg/guide/concepts/effects) once, synchronously, when the outermost batch exits.
 - [`Graph.scope<R...>(fn: (scope: Scope) -> R...): (Scope, R...)`](src/Graph.luau): Runs `fn` in a new owner [scope](https://flux.kohl.gg/guide/concepts/scopes) and returns `(scope, ...)` with all values returned by `fn`.
 - [`Graph.here(): Here`](src/Graph.luau): Captures the active scope in a runner that returns all results from `fn`.
 - [`Graph.cleanup(obj: Clean.Cleanable)`](src/Graph.luau): Registers `obj` to be disposed in LIFO (reverse registration) order via [`Flux.dispose`](https://flux.kohl.gg/guide/concepts/scopes#disposing-by-hand-with-flux-dispose) before the running reaction re-runs and when its owner is destroyed.

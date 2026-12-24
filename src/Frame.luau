@@ -16,7 +16,7 @@ const MotionModule = require("./Motion")
 const Sync = require("./Sync")
 
 const isManual, stepMotion = ClockModule.Clock.isManual, MotionModule.Motion.step
-const hasActiveMotion, flushGraph = MotionModule._internal.hasActive, Graph.flush
+const hasActiveMotion, flushGraph = MotionModule._internal.hasActive, Graph._internal.flushFrame
 const syncStep, hasPendingSync, hasPendingGraph =
 	Sync._internal.flushAll, Sync._internal.hasPending, Graph._internal.hasPending
 
