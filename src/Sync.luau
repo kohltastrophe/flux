@@ -806,13 +806,17 @@ end
 const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, reliable: any, unreliable: any)
 	sync.rollbackCount[player], sync.unvalRollbackCount[player] = nil, nil
 	const dirty, rollback, ackDirty = sync.playerDirty[player], sync.rollbackDirty[player], sync.ackDirty
-	const hasDirty, hasRollback = dirty ~= nil and next(dirty) ~= nil, rollback ~= nil and next(rollback) ~= nil
-	if sn == 0 and not hasDirty and not hasRollback and not ackDirty[player] then
+	if
+		sn == 0
+		and (dirty == nil or next(dirty) == nil)
+		and (rollback == nil or next(rollback) == nil)
+		and not ackDirty[player]
+	then
 		return
 	end
 	reliableBuf[1] = ack
 	local rn, un = 1, 0
-	if hasRollback and rollback ~= nil then
+	if rollback ~= nil then
 		for entry in rollback do
 			reliableBuf[rn + 1], reliableBuf[rn + 2], rn = entry._id, valueFor(entry, player), rn + 2
 			if dirty then
@@ -820,7 +824,7 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 			end
 		end
 	end
-	if hasDirty and dirty ~= nil then
+	if dirty ~= nil then
 		for entry in dirty do
 			rn, un = pushEntry(rn, un, entry, valueFor(entry, player))
 		end
@@ -830,15 +834,15 @@ const function flushPlayer(sync: Sync, player: any, ack: number, sn: number, rel
 		if
 			(entry._own == nil or entry._own[player] == nil)
 			and not (dirty ~= nil and dirty[entry])
-			and not (hasRollback and rollback ~= nil and rollback[entry])
+			and not (rollback ~= nil and rollback[entry])
 		then
 			rn, un = pushEntry(rn, un, entry, nodeValue(entry))
 		end
 	end
-	if hasRollback and rollback ~= nil then
+	if rollback ~= nil then
 		table.clear(rollback)
 	end
-	if hasDirty and dirty ~= nil then
+	if dirty ~= nil then
 		table.clear(dirty)
 	end
 	const sendRel = rn > 1 or ackDirty[player]
@@ -910,26 +914,22 @@ const function flushServer(sync: Sync)
 		end
 		table.clear(dirtyPlayers)
 	end
+	local rn, un = 0, 0
 	if hasUnscoped and next(received) ~= nil then
-		local rn, un = 0, 0
 		for e in globalDirty do
 			if e._ownCount == 0 then
 				rn, un = pushEntry(rn, un, e, nodeValue(e))
 			end
 		end
-		table.clear(globalDirty)
-		table.clear(scopedBuf)
-		clearDirty(sync)
-		if rn > 0 then
-			fireAllChunked(rel, reliableBuf, rn)
-		end
-		if un > 0 then
-			fireUnreliableChunked(unrel, nil, unreliableBuf, un)
-		end
-	else
-		table.clear(globalDirty)
-		table.clear(scopedBuf)
-		clearDirty(sync)
+	end
+	table.clear(globalDirty)
+	table.clear(scopedBuf)
+	clearDirty(sync)
+	if rn > 0 then
+		fireAllChunked(rel, reliableBuf, rn)
+	end
+	if un > 0 then
+		fireUnreliableChunked(unrel, nil, unreliableBuf, un)
 	end
 	table.clear(reliableBuf)
 	table.clear(unreliableBuf)

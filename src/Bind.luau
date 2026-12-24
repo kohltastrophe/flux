@@ -96,7 +96,7 @@ const orderState: { [Instance]: number | boolean }, autoOrderFloor: { [Instance]
 	wk(), wk(), wk()
 const parentSlots: { [Instance]: ParentSlotList }, childSlotParent: { [Instance]: Instance }, watchedParents: { [Instance]: boolean } =
 	wk(), wk("kv"), wk()
-const hasAutoFloors, hasFrozenBind = { v = false }, { v = false }
+const hasFrozenBind = { v = false }
 local bindGeneration, writeIdx = 0, 0
 local mountPortal: (portal: any) -> (() -> (), (beforeClear: () -> ()) -> ())
 
@@ -239,9 +239,6 @@ end
 const function setProperty(inst: Instance, prop: string, v: any)
 	(inst :: any)[prop] = v
 end
-const function getProp(obj: any, key: string): any
-	return obj[key]
-end
 const function warnWrite(isAttr: boolean, prop: string, inst: Instance, err: any)
 	warn(`[Flux] failed to set {if isAttr then "attribute" else "property"} "{prop}" of {inst:GetFullName()}: {err}`)
 end
@@ -375,6 +372,19 @@ const function releaseInstClean(inst: Instance, prop: string, isAttr: boolean)
 	end
 	releaseFastBindInList(found :: { any }, inst, prop, isAttr)
 end
+const function undoClaim(claim: any)
+	if type(claim) == "function" then
+		(claim :: () -> ())()
+	elseif type(claim) == "table" then
+		for _, r in claim :: { any } do
+			if type(r) == "function" then
+				(r :: any)()
+			else
+				dispose(r)
+			end
+		end
+	end
+end
 const function release(inst: Instance, prop: string, isAttr: boolean?)
 	const attr = isAttr == true
 	releaseInstClean(inst, prop, attr)
@@ -385,17 +395,7 @@ const function release(inst: Instance, prop: string, isAttr: boolean?)
 	end
 	owned[key] = nil
 	claims[inst] = if next(owned) == nil then nil else owned
-	if type(claim) == "function" then
-		claim()
-	elseif type(claim) == "table" then
-		for _, r in claim :: { any } do
-			if type(r) == "function" then
-				(r :: any)()
-			else
-				dispose(r)
-			end
-		end
-	end
+	undoClaim(claim)
 end
 
 const function watchParent(parent: Instance)
@@ -1275,7 +1275,6 @@ const Bind = {
 		end
 		gui.LayoutOrder = order
 		if order > 0 then
-			hasAutoFloors.v = true
 			orderState[inst], autoOrderFloor[inst] = order, order
 		else
 			orderState[inst], autoOrderFloor[inst] = if order == 0 then false else nil, nil
@@ -1307,10 +1306,6 @@ const Bind = {
 	instClean = instClean,
 	--- @ignore
 	orderState = orderState,
-	--- @ignore
-	staticOrder = staticOrder,
-	--- @ignore
-	hasAutoFloors = hasAutoFloors,
 	--- @ignore
 	hasFrozenBind = hasFrozenBind,
 	--- @ignore
@@ -1608,7 +1603,7 @@ const function getSignalConnector(obj: any): ((any, (any) -> ()) -> any)?
 				return c
 			end
 		else
-			const ok, c = isolate(pcall, getProp, obj, k)
+			const ok, c = isolate(pcall, readProp, obj, k)
 			if ok and type(c) == "function" then
 				return c
 			end
@@ -2125,19 +2120,7 @@ const function reserveClaim(inst: Instance, key: string, pending: number, skipRe
 	const prev: any = owned[key]
 	claims[inst], owned[key] = owned, pending
 	if not skipRelease and prev ~= nil then
-		const ok, err = pcall(function()
-			if type(prev) == "function" then
-				(prev :: () -> ())()
-			elseif type(prev) == "table" then
-				for _, r in prev :: { any } do
-					if type(r) == "function" then
-						(r :: any)()
-					else
-						dispose(r)
-					end
-				end
-			end
-		end)
+		const ok, err = pcall(undoClaim, prev)
 		if not ok then
 			clearClaim(inst, key, pending)
 			error(err, 0)

@@ -75,7 +75,6 @@ local weak: {
 	callOutside: (node: any, fn: any, arg: any) -> (boolean, any),
 	bindOnError: ((any, any) -> ())?,
 	firePrune: (any) -> (),
-	pushPrune: (any, any) -> (),
 	recheckWeak: () -> (),
 	dropHook: (any) -> (),
 	dropDestroy: (any) -> (),
@@ -116,7 +115,6 @@ do
 		callOutside = nil :: any,
 		bindOnError = nil :: ((any, any) -> ())?,
 		firePrune = nil :: any,
-		pushPrune = nil :: any,
 		recheckWeak = nil :: any,
 		dropHook = nil :: any,
 		dropDestroy = nil :: any,
@@ -241,11 +239,12 @@ weak.recheckWeak = function()
 		weak.liveDestroys, hasDestroys = 0, false
 	end
 end
-weak.pushPrune = function(pr: any, arg: any)
+-- Queues `fn(arg)` for the end of the current work. A signal as `target` holds it until nothing observes that signal.
+const function pushPrune(target: any, fn: any, arg: any)
 	const list = pendingPrunes or {}
 	pendingPrunes = list
 	const k = #list
-	list[k + 1], list[k + 2], list[k + 3] = true, pr, if arg ~= nil then arg else false
+	list[k + 1], list[k + 2], list[k + 3] = target, fn, if arg ~= nil then arg else false
 end
 const function clearRange(t: any, from: number, to: number)
 	for c = from, to do
@@ -263,7 +262,7 @@ const function maybeFlushPrunes()
 			curOwner, ownerSet, curChildren = nil, false, nil
 			for i = 1, #list, 3 do
 				const target, fn: any, arg: any = list[i], list[i + 1], list[i + 2]
-				if type(target) == "boolean" then
+				if target == true then
 					fn(arg)
 				elseif not isDisposed(target) then
 					if isNodeObserved(target) then
@@ -291,7 +290,7 @@ weak.firePrune = function(s: any)
 		p(arg)
 		curOwner, ownerSet, curChildren = pOwner, pSet, pCh
 	else
-		weak.pushPrune(p, arg)
+		pushPrune(true, p, arg)
 	end
 end
 Context._internal.onChange(function(active)
@@ -1402,90 +1401,87 @@ end
 -- Keep the reverse link weak so retaining one child never retains its siblings.
 const parents: { [any]: any } = setmetatable({}, { __mode = "kv" })
 -- Only handles with independent lifetimes need an index for early removal.
--- Build per-list reverse indices lazily on the first early non-tail detach so
--- scopes that tear down in batch stay pure arrays with zero hash allocations.
-const function appendChild(list: any, child: any, detachable: boolean)
-	const index = list[1] + 1
-	list[1], list[index] = index, child
-	if detachable then
-		parents[child] = list
-		if list.indexed then
-			list[child] = index
-		end
-	end
-end
-const function detachChild(child: any)
-	const list = parents[child]
-	if not list then
-		return
-	end
-	parents[child] = nil
-	if list.disposing then
-		return
-	end
-	const last = list[1]
-	if list[last] == child then
-		if list.indexed then
-			list[child] = nil
-		end
-		list[last], list[1] = nil, last - 1
-		return
-	end
-	local index: number? = nil
-	if list.indexed then
-		index = list[child]
-		list[child] = nil
-	elseif last <= 16 then
-		for i = last - 1, 2, -1 do
-			if list[i] == child then
-				index = i
-				break
-			end
-		end
-	else
-		list.indexed = true
-		for i = 2, last do
-			const item = list[i]
-			if item == child then
-				index = i
-			elseif item ~= TOMB then
-				list[item] = i
-			end
-		end
-	end
-	if index == nil then
-		return
-	end
-	-- Preserve reverse teardown order. Pack only when at least half the slots are empty.
-	list[index] = TOMB
-	const holes = (list.holes or 0) + 1
-	list.holes = holes
-	if holes * 2 >= last - 1 then
-		local write = 1
-		const indexed = list.indexed
-		for i = 2, last do
-			const item = list[i]
-			if item ~= TOMB then
-				write += 1
-				list[write] = item
-				if indexed and list[item] then
-					list[item] = write
-				end
-			end
-		end
-		for i = write + 1, last do
-			list[i] = nil
-		end
-		list[1], list.holes = write, 0
-	end
-end
 local disposeOne: (any) -> ()
 local disposeChildList: (c: any, value: any, destroyed: boolean) -> ()
+-- Holds back pruning until the whole list is gone.
+const function disposeDeferred(list: any, value: any, destroyed: boolean)
+	weak.pruneDefer += 1
+	disposeChildList(list, value, destroyed)
+	weak.pruneDefer -= 1
+	if pendingPrunes ~= nil then
+		maybeFlushPrunes()
+	end
+end
 local disposeChildren: (owner: any, slot: number, value: any, destroyed: boolean) -> ()
 local spareChildren: { any }? = nil
 local unfail: (node: any) -> boolean
 
 do
+	const function detachChild(child: any)
+		const list = parents[child]
+		if not list then
+			return
+		end
+		parents[child] = nil
+		if list.disposing then
+			return
+		end
+		const last = list[1]
+		if list[last] == child then
+			if list.indexed then
+				list[child] = nil
+			end
+			list[last], list[1] = nil, last - 1
+			return
+		end
+		local index: number? = nil
+		if list.indexed then
+			index = list[child]
+			list[child] = nil
+		elseif last <= 16 then
+			for i = last - 1, 2, -1 do
+				if list[i] == child then
+					index = i
+					break
+				end
+			end
+		else
+			list.indexed = true
+			for i = 2, last do
+				const item = list[i]
+				if item == child then
+					index = i
+				elseif item ~= TOMB then
+					list[item] = i
+				end
+			end
+		end
+		if index == nil then
+			return
+		end
+		-- Preserve reverse teardown order. Pack only when at least half the slots are empty.
+		list[index] = TOMB
+		const holes = (list.holes or 0) + 1
+		list.holes = holes
+		if holes * 2 >= last - 1 then
+			local write = 1
+			const indexed = list.indexed
+			for i = 2, last do
+				const item = list[i]
+				if item ~= TOMB then
+					write += 1
+					list[write] = item
+					if indexed and list[item] then
+						list[item] = write
+					end
+				end
+			end
+			for i = write + 1, last do
+				list[i] = nil
+			end
+			list[1], list.holes = write, 0
+		end
+	end
 	const function unsubSources(node: any, base: number, nsrc: number)
 		for i = nsrc - 2, base, -2 do
 			const s, back = node[i], node[i + 1]
@@ -1621,17 +1617,12 @@ do
 	function disposeChildren(owner: any, slot: number, value: any, destroyed: boolean)
 		const c = owner[slot]
 		owner[slot] = false
-		weak.pruneDefer += 1
-		disposeChildList(c, value, destroyed)
-		weak.pruneDefer -= 1
+		disposeDeferred(c, value, destroyed)
 		-- An effect that registers a cleanup usually does so on every run, so keep one emptied list for the next.
 		-- A scope can own thousands of cleanups, and clearing a table that once held them stays slow.
 		if c[1] == 1 and c.fns ~= nil and c.fns[17] == nil and not c.hasNested and not c.indexed then
 			table.clear(c.fns)
 			c.disposing, spareChildren = nil, c
-		end
-		if pendingPrunes ~= nil and weak.pruneDefer == 0 then
-			maybeFlushPrunes()
 		end
 	end
 	const function runDestroys(node: any, destroys: { any }?, value: any)
@@ -1683,12 +1674,7 @@ do
 			end
 			table.clear(node)
 			if owned then
-				weak.pruneDefer += 1
-				disposeChildList(owned, value, true)
-				weak.pruneDefer -= 1
-				if pendingPrunes ~= nil and weak.pruneDefer == 0 then
-					maybeFlushPrunes()
-				end
+				disposeDeferred(owned, value, true)
 			end
 			if unobs then
 				runHookNow(unobs, "onUnobserved")
@@ -1775,12 +1761,7 @@ const function reap(o: any)
 		const owned = o.owned
 		if owned then
 			o.owned = nil
-			weak.pruneDefer += 1
-			disposeChildList(owned, nil, true)
-			weak.pruneDefer -= 1
-			if pendingPrunes ~= nil and weak.pruneDefer == 0 then
-				maybeFlushPrunes()
-			end
+			disposeDeferred(owned, nil, true)
 		end
 		return
 	end
@@ -2026,7 +2007,7 @@ const function compareComputed(
 	failComputed(node, node[NSRC], nil, res, isSelfPull, pPullSelf, rPullSelf, rLivePull)
 	return false
 end
-function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
+const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 	if node[NEXT] then
 		checkHeap = true
 	end
@@ -2223,10 +2204,11 @@ function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 end
 
 -- stI: 0 = run now (dirty/DEFERRED), <0 = waiting on source at -i, >=SRC1 = scanning from i.
-const pullPoolNode: { any }, pullPoolI: { number } = {}, {}
+const pullPoolNode: { any } = {}
 local pullPoolBusy = false
 local pullGraph: (root: any) -> ()
 do
+	const pullPoolI: { number } = {}
 	const function initSlot(n: any): number
 		const st, live = n[STAMP], isLiveNode(n)
 		return if (live and st == DEFERRED) or (not live and st <= lostEpoch) then 0 else SRC1
@@ -2689,43 +2671,25 @@ do
 		deferredN, hasDeferred = w, w > 0
 	end
 
-	const function checkDeferOrDispose(node: any, obs0: any, children: any): boolean
+	const function checkObsDeferred(node: any, obs0: any, children: any): boolean
 		if children then
 			curNode = nil
 			disposeChildren(node, CHILDREN, node[VALUE], false)
 			return node[FN] ~= nil
 		end
-		const isList = not obs0[HEIGHT]
-		for i = OBS1, if isList then obs0[1] else OBS1 do
-			const o = if isList then obs0[i] else obs0
+		const oh0 = obs0[HEIGHT]
+		if oh0 then
+			const st1 = obs0[STAMP]
+			return (st1 ~= 0 and st1 ~= DEFERRED) or oh0 == INF or deferNode(node)
+		end
+		for i = OBS1, obs0[1] do
+			const o = obs0[i]
 			const ost = o[STAMP]
 			if (ost ~= 0 and ost ~= DEFERRED) or o[HEIGHT] == INF then
 				return true
 			end
 		end
 		return deferNode(node)
-	end
-
-	const function checkObsDeferred(node: any, obs0: any, children: any): boolean
-		if children then
-			return checkDeferOrDispose(node, obs0, children)
-		end
-		const oh0 = obs0[HEIGHT]
-		if oh0 then
-			const st1 = obs0[STAMP]
-			if (st1 == 0 or st1 == DEFERRED) and oh0 ~= INF then
-				node[STAMP] = DEFERRED
-				const n = deferredN
-				if n == 0 or deferredList[n] ~= node then
-					deferredN = n + 1
-					deferredList[n + 1] = node
-				end
-				hasDeferred, checkHeap, orderedReader = true, true, NO_READER
-				return false
-			end
-			return true
-		end
-		return checkDeferOrDispose(node, obs0, nil)
 	end
 	const function stabilizeReconcile(node: any, idx: number, last: number): boolean
 		const newList = curNew
@@ -3414,7 +3378,7 @@ do
 	-- Ends a flush: queues what waited for it, then prunes.
 	const function settle()
 		if settleFn ~= nil then
-			weak.pushPrune(settleFn, nil)
+			pushPrune(true, settleFn, nil)
 			settleFn = nil
 		end
 		maybeFlushPrunes()
@@ -3573,6 +3537,18 @@ end
 
 local attachChild: (node: any, detachable: boolean) -> ()
 do
+	-- Build per-list reverse indices lazily on the first early non-tail detach so
+	-- scopes that tear down in batch stay pure arrays with zero hash allocations.
+	const function appendChild(list: any, child: any, detachable: boolean)
+		const index = list[1] + 1
+		list[1], list[index] = index, child
+		if detachable then
+			parents[child] = list
+			if list.indexed then
+				list[child] = index
+			end
+		end
+	end
 	const function attachSlow(node: any, detachable: boolean)
 		const o = if ownExtra then currentOwner() else (curNode or curOwner)
 		const ctx = if hasContexts then currentContext() else nil
@@ -4050,15 +4026,6 @@ end
 local untrack: <A..., R...>(fn: (A...) -> R..., A...) -> R...
 
 const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (function(): (any, any, any, any)
-	const function setData(n: any, v: any, f: boolean?): any
-		const h = n[HEIGHT]
-		if h == nil then
-			return (setSignal(n, v, f))
-		elseif h ~= INF and h ~= SCOPE then
-			error("cannot write to a read-only Flux node", 3)
-		end
-		return v
-	end
 	const function updateNode(n: any)
 		const h = n[HEIGHT]
 		if h == nil then
@@ -4080,12 +4047,26 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		end
 		return getData(rawget(a, 1))
 	end
+	local signalSet: (self: any, value: any, force: boolean?) -> any
+	-- Its errors name whoever called the `set` that led here.
+	const function setSlow(self: any, mt: any, value: any, force: boolean?): any
+		const custom = mt.set
+		if custom ~= nil and custom ~= signalSet and custom ~= Node.set and mt ~= ReadOnlySignalMT then
+			return (custom :: any)(self, value, force)
+		end
+		const node = rawget(self, 1)
+		const h = node[HEIGHT]
+		if mt.__readOnly or (h ~= nil and h ~= INF and h ~= SCOPE) then
+			error("cannot write to a read-only Flux node", 3)
+		elseif h == nil then
+			setSignal(node, value, force)
+		end
+		return value
+	end
 	const function nodeUpdate(self: any, fn: ((current: any) -> any)?): any
 		const mt: any = getmetatable(self)
 		if type(mt) == "table" then
-			if mt == ComputedMT then
-				error("cannot update a read-only Flux node", 2)
-			elseif mt == ReadOnlySignalMT then
+			if mt == ComputedMT or mt == ReadOnlySignalMT then
 				error("cannot update a read-only Flux node", 2)
 			elseif type(mt.update) == "function" and mt.update ~= nodeUpdate then
 				return (mt.update :: (...any) -> ...any)(self, fn)
@@ -4172,19 +4153,7 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		[Open Documentation](https://flux.kohl.gg/guide/concepts/signals#updating-a-signal)
 		]]
 		set = function(self: any, value: any, force: boolean?): any
-			const mt: any = getmetatable(self)
-			if type(mt) == "table" then
-				if mt == ComputedMT then
-					error("cannot write to a read-only Flux node", 2)
-				elseif mt == ReadOnlySignalMT then
-					error("cannot write to a read-only Flux node", 2)
-				elseif type(mt.set) == "function" and mt.set ~= Node.set and mt.set ~= SignalMT.set then
-					return (mt.set :: (...any) -> ...any)(self, value, force)
-				elseif mt.__readOnly then
-					error("cannot write to a read-only Flux node", 2)
-				end
-			end
-			return setData(rawget(self, 1), value, force)
+			return setSlow(self, getmetatable(self), value, force)
 		end,
 		--[[
 		Notifies the node's dependents without changing its value, or updates it untracked via `fn(current)` when `fn`
@@ -4250,27 +4219,12 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		mt.__index = mt
 		return table.freeze(mt)
 	end
-	local signalSet: (self: any, value: any, force: boolean?) -> any
-	const function signalSetSlow(self: any, mt: any, value: any, force: boolean?): any
-		if type(mt) == "table" then
-			if mt == ComputedMT then
-				error("cannot write to a read-only Flux node", 3)
-			elseif mt == ReadOnlySignalMT then
-				error("cannot write to a read-only Flux node", 3)
-			elseif type(mt.set) == "function" and mt.set ~= signalSet and mt.set ~= Node.set then
-				return (mt.set :: (...any) -> ...any)(self, value, force)
-			elseif mt.__readOnly then
-				error("cannot write to a read-only Flux node", 3)
-			end
-		end
-		return setData(rawget(self, 1), value, force)
-	end
 	function signalSet(self: any, value: any, force: boolean?): any
 		const mt: any = getmetatable(self)
 		if mt == SignalMT then
 			return (setSignal(self[1], value, force))
 		end
-		return (signalSetSlow(self, mt, value, force))
+		return (setSlow(self, mt, value, force))
 	end
 	const function signalPeek(self: any): any
 		return rawget(self, 1)[VALUE]
@@ -4982,6 +4936,8 @@ const api: any = {
 	end,
 }
 weak.runDisposer = api.runDisposer
+-- Getters mapped to their node and setters to `false`, kept only where `debug.info` can't recognize the closures below.
+local unseen: { [any]: any }? = nil
 const function createSignal<T>(
 	initial: T,
 	equals: (false | (a: T, b: T) -> boolean)?
@@ -5017,9 +4973,8 @@ const function createSignal<T>(
 	const function set(v: any, f: boolean?): any
 		return setSignal(node, v, f)
 	end
-	if api.getterFallback ~= nil then
-		api.getterFallback[get] = node
-		api.setterFallback[set] = true
+	if unseen ~= nil then
+		unseen[get], unseen[set] = node, false
 	end
 	return get :: any, set :: any
 end
@@ -5055,8 +5010,8 @@ const function createMemo<T>(fn: (prev: NoInfer<T>?) -> T, equals: (false | (a: 
 		end
 		return (memoMiss(n))
 	end
-	if api.getterFallback ~= nil then
-		api.getterFallback[get] = node
+	if unseen ~= nil then
+		unseen[get] = node
 	end
 	return get :: any
 end
@@ -5077,36 +5032,21 @@ end
 		and sLine ~= mLine
 		and sLine ~= setLine
 	if not canIntrospect then
-		api.getterFallback = setmetatable({}, { __mode = "k" })
-		api.setterFallback = setmetatable({}, { __mode = "k" })
-	end
-	const function getterKind(fn: any): number
-		if canIntrospect then
-			const line = (debug.info :: any)(fn, "l")
-			if line == sLine and (debug.info :: any)(fn, "s") == sSrc then
-				return 1
-			elseif line == mLine and (debug.info :: any)(fn, "s") == mSrc then
-				return 2
-			end
-		elseif api.getterFallback ~= nil then
-			const inner = api.getterFallback[fn]
-			if inner ~= nil then
-				return if inner[HEIGHT] == nil then 1 else 2
-			end
-		end
-		return 0
+		unseen = setmetatable({}, { __mode = "k" }) :: any
 	end
 	const idProbe: any = { nil, INF, INF, E_SRC1, false, nil, nil }
 	local probeRun = -2
 	const function resolveGetter(fn: any): (any, boolean, any)
-		const kind = getterKind(fn)
-		if kind == 0 then
-			return nil, false, nil
-		elseif not canIntrospect then
-			const inner = api.getterFallback[fn]
-			const isSig = inner[HEIGHT] == nil
+		if not canIntrospect then
+			const inner = (unseen :: any)[fn] or nil
+			const isSig = inner ~= nil and inner[HEIGHT] == nil
 			return inner, isSig, if isSig then inner[VALUE] else nil
-		elseif kind == 1 then
+		end
+		const line = (debug.info :: any)(fn, "l")
+		const isSig = line == sLine
+		if not (isSig or line == mLine) or (debug.info :: any)(fn, "s") ~= (if isSig then sSrc else mSrc) then
+			return nil, false, nil
+		elseif isSig then
 			const pNode, pIdx, pRun = curNode, curIdx, curRun
 			probeRun -= 1
 			curNode, curIdx, curRun = idProbe, E_SRC1, probeRun
@@ -5140,27 +5080,20 @@ end
 		elseif canIntrospect then
 			const src, line = (debug.info :: any)(fn, "sl")
 			return src == setSrc and line == setLine
-		elseif api.setterFallback ~= nil then
-			return api.setterFallback[fn] == true
 		end
-		return false
+		return (unseen :: any)[fn] == false
 	end
-	const function resolveRawNode(obj: any): (any, boolean)
+	-- Returns the graph node behind a signal or a createSignal getter, and nil for any other source.
+	const function resolveRawSignal(obj: any): any
 		const t = type(obj)
 		if t == "table" then
 			const mt = getmetatable(obj)
-			if mt == SignalMT or mt == ReadOnlySignalMT then
-				return rawget(obj, 1), true
-			elseif mt == ComputedMT then
-				return rawget(obj, 1), false
-			elseif mt == Node then
-				const inner = rawget(obj, 1)
-				return inner, inner ~= nil and inner[HEIGHT] == nil
-			end
+			return if mt == SignalMT or mt == ReadOnlySignalMT then rawget(obj, 1) else nil
 		elseif t == "function" then
-			return resolveGetter(obj)
+			const inner, isSig = resolveGetter(obj)
+			return if isSig then inner else nil
 		end
-		return nil, false
+		return nil
 	end
 	local batchDepth = 0
 	const runBatch = newRunner("Flux.batch can't yield; wait before or after it", false)
@@ -5292,7 +5225,7 @@ end
 	api.bindRawPropSub = bindRawPropSub
 	api.bindSignalProp = bindSignalProp
 	api.resolveGetter = resolveGetter
-	api.resolveRawNode = resolveRawNode
+	api.resolveRawSignal = resolveRawSignal
 	api.isRawSignalSetter = isRawSignalSetter
 	api.batch = batchImpl
 end)()
@@ -5411,7 +5344,6 @@ const function effectImpl(fn: (...any) -> ...any): any
 	end
 	return setmetatable({ node }, Node)
 end
-api.effectImpl = effectImpl
 const safeBoundary: any = require("./Safe").create({
 	computed = computedImpl,
 	signal = signalImpl,
@@ -5877,11 +5809,8 @@ return table.freeze({
 			end
 			return false
 		end,
-		new = function(obj: any, isEff: boolean?, eq: any): any
-			return if isNode(obj)
-				then obj
-				elseif type(obj) == "function" then (if isEff then effectImpl(obj) else computedImpl(obj, eq))
-				else signalImpl(obj, eq)
+		new = function(obj: any): any
+			return if isNode(obj) then obj elseif type(obj) == "function" then computedImpl(obj) else signalImpl(obj)
 		end,
 		isDynamic = isReactive,
 		isRawStale = function(inner: any): boolean
@@ -6057,10 +5986,7 @@ return table.freeze({
 								ns.pruneArg = key
 								weak.hasPrunes = true
 							else
-								const list = pendingPrunes or {}
-								pendingPrunes = list
-								const k = #list
-								list[k + 1], list[k + 2], list[k + 3] = ns, self._evictSlot, key
+								pushPrune(ns, self._evictSlot, key)
 							end
 						else
 							self._pending[ns] = key
@@ -6150,10 +6076,7 @@ return table.freeze({
 					end
 					weak.hasPrunes = true
 				else
-					const list = pendingPrunes or {}
-					pendingPrunes = list
-					const k = #list
-					list[k + 1], list[k + 2], list[k + 3] = s, evictFn, if slot ~= nil then slot else false
+					pushPrune(s, evictFn, slot)
 				end
 				return s, val, true
 			end
@@ -6291,7 +6214,7 @@ return table.freeze({
 		end,
 		flatArrays = weak.flatArrays,
 		resolveGetter = api.resolveGetter,
-		resolveRawNode = api.resolveRawNode,
+		resolveRawSignal = api.resolveRawSignal,
 		isRawSignalSetter = api.isRawSignalSetter,
 		bindRawPropSub = api.bindRawPropSub,
 		bindSignalProp = api.bindSignalProp,
@@ -6372,11 +6295,8 @@ return table.freeze({
 						weak.fnProbeBusy = false
 					end
 					if probeChildren then
-						weak.pruneDefer += 1
-						disposeChildList(probeChildren, nil, true)
-						weak.pruneDefer -= 1
-					end
-					if pendingPrunes ~= nil and weak.pruneDefer == 0 then
+						disposeDeferred(probeChildren, nil, true)
+					elseif pendingPrunes ~= nil then
 						maybeFlushPrunes()
 					end
 					return false, nextVal, false
@@ -6703,22 +6623,18 @@ return table.freeze({
 				return watchUnobserved(nodeObj, fn)
 			end
 			local active, detach: (() -> ())? = true, nil
-			const list = pendingPrunes or {}
-			pendingPrunes = list
-			const k = #list
-			list[k + 1], list[k + 2], list[k + 3] =
-				false, function()
-					if active and isObserved(nodeObj) then
-						detach = watchUnobserved(nodeObj, function()
-							if active then
-								fn()
-							end
-						end)
-					elseif active then
-						active = false
-						fn()
-					end
-				end, false
+			pushPrune(true, function()
+				if active and isObserved(nodeObj) then
+					detach = watchUnobserved(nodeObj, function()
+						if active then
+							fn()
+						end
+					end)
+				elseif active then
+					active = false
+					fn()
+				end
+			end)
 			return function()
 				if active then
 					active = false

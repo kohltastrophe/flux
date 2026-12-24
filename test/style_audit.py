@@ -965,6 +965,19 @@ def local_limit_findings(path: pathlib.Path, text: str, repo_rel: str) -> list[s
     return []
 
 
+def global_function_findings(path: pathlib.Path, code: list[str]) -> list[str]:
+    """Find `function name()` without `const`, `local`, or an earlier declaration. Luau makes it a global without a warning,
+    so two copies of the module in one runtime would share it."""
+    hits: list[str] = []
+    declared: set[str] = set()
+    for i, line in enumerate(code):
+        if m := re.match(r"\s*(?:local|const) (?!function\b)([^=]+)", line):
+            declared.update(re.findall(r"\w+", m[1]))
+        elif (m := re.match(r"\s*function (\w+)\s*[(<]", line)) and m[1] not in declared:
+            hits.append(f"{path}:{i + 1}: `function {m[1]}` creates a global; write `const function`")
+    return hits
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -992,6 +1005,7 @@ def main(argv: list[str]) -> int:
             hits.extend(runtime_mode_findings(path, lines, code_lines, repo_rel))
             hits.extend(doc_findings(path, lines, repo_rel, excludes, link_routes))
             hits.extend(local_limit_findings(path, raw_text, repo_rel))
+            hits.extend(global_function_findings(path, code_lines))
             if repo_rel == "src/init.luau":
                 tokens = _tokenize_luau(raw_text)
                 hits.extend(barrel_findings(path, tokens, repo_rel))

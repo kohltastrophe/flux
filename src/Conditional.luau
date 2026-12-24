@@ -26,7 +26,7 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, isTracking
 	Graph.untrack,
 	Graph.scope,
 	Graph.isTracking
-const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawNode =
+const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawSignal =
 	gi.Node.set,
 	gi.Node.peek,
 	gi.Node.Destroy,
@@ -49,7 +49,7 @@ const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kin
 	gi.mountKeyedRow,
 	gi.fastSelectorGet,
 	gi.wrapReadOnlySignal,
-	gi.resolveRawNode
+	gi.resolveRawSignal
 --- @ignore
 type Node<T> = Graph.Node<T>
 --- @ignore
@@ -1116,9 +1116,9 @@ const function createMapper(
 		destroyRowsBatch(rows, disposeExtra)
 		cacheN, rebuildAborted, lastSlots = 0, false, nil
 	end
-	const rawList, listIsRawSig = resolveRawNode(list)
+	const rawList = resolveRawSignal(list)
 	const self = computed(function()
-		const current = (if listIsRawSig then getRawSignal(rawList) else read(list)) :: { any }
+		const current = (if rawList ~= nil then getRawSignal(rawList) else read(list)) :: { any }
 		if type(current) ~= "table" then
 			lastOut, lastOutCount, lastFlatId = nil, -1, nil
 			if cacheN > 0 or rebuildAborted or next(rows) ~= nil then
@@ -1332,7 +1332,8 @@ Creates a keyed selector that tracks which key matches `source` in O(1) time (or
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#creating-a-selector)
 ]]
 const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>, key: K) -> boolean)?): Selector<K>
-	const rawSource, sourceIsSignal = resolveRawNode(source)
+	const rawSource = resolveRawSignal(source)
+	const sourceIsSignal = rawSource ~= nil
 	const nodes: { [any]: any } = {}
 	const pending: { [any]: any }, sweepSignal = {}, newValue(false)
 	local selDestroyed = false

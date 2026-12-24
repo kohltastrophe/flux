@@ -38,7 +38,7 @@ const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindLis
 	gi.Node,
 	gi.hooksFlag,
 	gi.isComputed
-const newNode: (init: any, equals: any?) -> Graph.Node<any> = gi.new
+const newNode: (init: any) -> Graph.Node<any> = gi.new
 const bindFrom, bindTo, bindToNew, bindToFn, releaseBinding = Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.release
 const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeChildOrder =
 	Bind.disposeFast,
@@ -1126,7 +1126,7 @@ const function applyVal(
 				state.needsDestroy = true
 			end
 		else
-			clean[#clean + 1] = bindToFn(val, inst, name, isAttr, isNew)
+			clean[#clean + 1] = bindToFn(val, inst, name, isAttr)
 		end
 	elseif isModel(val) then
 		if state then
@@ -1146,7 +1146,7 @@ const function applyVal(
 				state.needsDestroy = true
 			end
 		else
-			clean[#clean + 1] = bindTo(val, inst, name, isAttr, isNew)
+			clean[#clean + 1] = bindTo(val, inst, name, isAttr)
 		end
 	else
 		if not isNew then
@@ -1252,20 +1252,25 @@ const function probeMemberKind(rawInst: any, prop: string): MemberKind
 	end
 	return "other"
 end
-const function memberKind(inst: Instance, rawInst: any, prop: string, state: EditState): MemberKind
-	if IS_ROBLOX or type(rawInst) == "userdata" then
-		const cls = state.className or inst.ClassName
-		state.className = cls
-		const known = classMemberKinds[cls] or {}
-		classMemberKinds[cls] = known
-		local hit = known[prop]
-		if hit == nil then
-			hit = probeMemberKind(rawInst, prop)
-			known[prop] = hit
+-- `kinds` caches what each member of a class is. Without one, only a real engine class gets a cache.
+const function memberKind(
+	rawInst: any,
+	key: string,
+	cls: string,
+	kinds: { [string]: MemberKind }?
+): (MemberKind, { [string]: MemberKind }?)
+	local known = kinds
+	if known == nil then
+		if not IS_ROBLOX and type(rawInst) ~= "userdata" then
+			return probeMemberKind(rawInst, key), nil
 		end
-		return hit
+		known = classMemberKinds[cls] or {}
+		classMemberKinds[cls] = known :: { [string]: MemberKind }
 	end
-	return probeMemberKind(rawInst, prop)
+	const cache = known :: { [string]: MemberKind }
+	const hit = cache[key] or probeMemberKind(rawInst, key)
+	cache[key] = hit
+	return hit, cache
 end
 const function connectChanged(
 	inst: Instance,
@@ -1342,6 +1347,23 @@ const function collectNestedPlans(
 	visited[props] = nil
 	return np
 end
+const function pushSignal(signals: { any }?, rawInst: any, key: string, val: any): { any }
+	local sg: { any }
+	if signals ~= nil then
+		sg = signals
+	else
+		const pooledSigs = freeSigs
+		if pooledSigs ~= nil then
+			sg = pooledSigs
+			freeSigs = nil
+		else
+			sg = {}
+		end
+	end
+	sg[#sg + 1], sg[#sg + 2] = rawInst[key], val
+	return sg
+end
+
 const function collectProps(
 	inst: Instance,
 	props: Type.Map<any>,
@@ -1440,22 +1462,11 @@ const function collectProps(
 			restore(sa, s1, s2, s3, s4, s5, s6)
 		end
 		if vt == "function" then
-			const mk = memberKind(inst, rawInst, key, state)
+			const cls = state.className or inst.ClassName
+			state.className = cls
+			const mk = memberKind(rawInst, key, cls, nil)
 			if mk == "signal" then
-				local sg: { any }
-				if signals ~= nil then
-					sg = signals
-				else
-					const pooledSigs = freeSigs
-					if pooledSigs ~= nil then
-						sg = pooledSigs
-						freeSigs = nil
-					else
-						sg = {}
-					end
-					signals = sg
-				end
-				sg[#sg + 1], sg[#sg + 2] = rawInst[key], val
+				signals = pushSignal(signals, rawInst, key, val)
 				continue
 			elseif mk == "callback" then
 				if seenProps == nil or not seenProps[key] then
@@ -1836,6 +1847,31 @@ const function runEdit(
 	end
 	return registeredDestroy
 end
+-- Runs `runEdit`. When it fails, puts back the reactive state, pooled state, and refs it had changed.
+const function tryEdit(
+	inst: Instance,
+	props: Type.Map<any>,
+	clean: { any },
+	defaults: any,
+	isNew: boolean,
+	cls: string?
+): (boolean, any)
+	const prevPool, prevRefs = stateInUse, pendingRefRollback
+	pendingRefRollback = nil
+	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
+	const ok, res = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, isNew, cls)
+	const failedRefs = pendingRefRollback
+	pendingRefRollback = prevRefs
+	if not ok then
+		if not prevPool then
+			table.clear(pooledState)
+		end
+		stateInUse = prevPool
+		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
+		rollbackRefs(failedRefs)
+	end
+	return ok, res
+end
 const function runEditFallback(
 	inst: Instance,
 	props: Type.Map<any>,
@@ -1843,51 +1879,12 @@ const function runEditFallback(
 	defaults: any,
 	cls: string
 ): boolean
-	const prevPool = stateInUse
-	const prevRefs = pendingRefRollback
-	pendingRefRollback = nil
-	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
-	const ok, res = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, true, cls)
+	const ok, res = tryEdit(inst, props, clean, defaults, true, cls)
 	if not ok then
-		const failedRefs = pendingRefRollback
-		pendingRefRollback = prevRefs
-		if not prevPool then
-			table.clear(pooledState)
-		end
-		stateInUse = prevPool
-		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
-		rollbackRefs(failedRefs)
 		error(res, 0)
 	end
-	pendingRefRollback = prevRefs
 	return res == true
 end
-const function lookupMemberKindSlow(
-	rawInst: any,
-	key: string,
-	cls: string,
-	knownKinds: { [string]: MemberKind }?
-): (MemberKind, { [string]: MemberKind }?)
-	if knownKinds ~= nil then
-		const hit = probeMemberKind(rawInst, key)
-		knownKinds[key] = hit
-		return hit, knownKinds
-	elseif IS_ROBLOX or type(rawInst) == "userdata" then
-		local km = classMemberKinds[cls]
-		if km == nil then
-			km = {}
-			classMemberKinds[cls] = km
-		end
-		local hit = km[key]
-		if hit == nil then
-			hit = probeMemberKind(rawInst, key)
-			km[key] = hit
-		end
-		return hit, km
-	end
-	return probeMemberKind(rawInst, key), nil
-end
-
 const function connectExtraSignals(signals: { any }, clean: { any }, cleanLen: number, useCtx: boolean): number
 	for i = 1, #signals, 2 do
 		const cb = signals[i + 1]
@@ -1993,23 +1990,6 @@ const function setCallbackProp(rawInst: any, key: string, val: any)
 	if not ok then
 		error(err, 0)
 	end
-end
-
-const function pushExtraSignal(signals: { any }?, rawInst: any, key: string, val: any): { any }
-	local sg: { any }
-	if signals ~= nil then
-		sg = signals
-	else
-		const pooledSigs = freeSigs
-		if pooledSigs ~= nil then
-			sg = pooledSigs
-			freeSigs = nil
-		else
-			sg = {}
-		end
-	end
-	sg[#sg + 1], sg[#sg + 2] = rawInst[key], val
-	return sg
 end
 
 const function pushExtraDyn(dynExtra: { any }?, kind: number, key: string, val: any): { any }
@@ -2154,7 +2134,7 @@ const function runNew(
 			elseif vt == "function" then
 				local hit: MemberKind? = if knownKinds ~= nil then knownKinds[key] else nil
 				if hit == nil then
-					hit, knownKinds = lookupMemberKindSlow(rawInst, key, cls, knownKinds)
+					hit, knownKinds = memberKind(rawInst, key, cls, knownKinds)
 				end
 				if hit == "other" then
 					if dynKind1 == 0 then
@@ -2166,7 +2146,7 @@ const function runNew(
 					if sig1 == nil then
 						sig1, cb1 = rawInst[key], val
 					else
-						signals = pushExtraSignal(signals, rawInst, key, val)
+						signals = pushSignal(signals, rawInst, key, val)
 					end
 				else
 					setCallbackProp(rawInst, key, val)
@@ -2266,47 +2246,16 @@ const function recycleClean(clean: { any })
 		freeCleans[freeCleanN] = clean
 	end
 end
-const function runProtectedEdit(
-	inst: Instance,
-	props: Type.Map<any>,
-	defaults: any,
-	isNew: boolean,
-	cls: string?
-): (Instance, boolean)
-	const clean = allocClean()
-	const prevPool = stateInUse
-	const prevRefs = pendingRefRollback
-	pendingRefRollback = nil
-	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
-	local ok: boolean, errOrReg: any
-	if isNew and cls ~= nil then
-		ok, errOrReg = (pcall :: (...any) -> (boolean, any))(runNew, inst, props, clean, defaults, cls, nil)
-	else
-		ok, errOrReg = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, isNew, cls)
-	end
-	if not ok then
-		const failedRefs = pendingRefRollback
-		pendingRefRollback = prevRefs
-		if not prevPool then
-			table.clear(pooledState)
-		end
-		stateInUse = prevPool
-		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
-		rollbackRefs(failedRefs)
-		disposeCleanList(clean)
-		if isNew then
-			inst:Destroy()
-		end
-		error(withMigrationHint(errOrReg), 0)
-	end
-	pendingRefRollback = prevRefs
-	recycleClean(clean)
-	return inst, errOrReg == true
-end
-function editInstance(instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?): Instance
+function editInstance(instance: Instance, props: Type.Map<any>, defaults: { [string]: unknown }?): Instance
 	Compat.requireRoblox("Flux.edit", 4)
-	const inst = runProtectedEdit(instance, properties, defaults, false, nil)
-	return inst
+	const clean = allocClean()
+	const ok, err = tryEdit(instance, props, clean, defaults, false, nil)
+	if not ok then
+		disposeCleanList(clean)
+		error(withMigrationHint(err), 0)
+	end
+	recycleClean(clean)
+	return instance
 end
 
 const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
