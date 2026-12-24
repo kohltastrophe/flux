@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -1100,8 +1101,9 @@ return {
 def run_self_test() -> int:
     print(f"Running self-test against gold solutions for T1-T{len(TASKS)}...")
     all_ok = True
-    for task in TASKS:
-        res = grade_task(task, GOLD_SOLUTIONS[task.task_id])
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda task: grade_task(task, GOLD_SOLUTIONS[task.task_id]), TASKS))
+    for task, res in zip(TASKS, results):
         print(
             f"  {task.task_id} ({task.title}): "
             f"total={res['total_points']}/100 "

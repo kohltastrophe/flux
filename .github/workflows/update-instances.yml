@@ -29,6 +29,8 @@ jobs:
         run: stylua src/Type/Instances.luau
       - name: sert lint
         run: python3 tools/sert.py lint
+      - name: sert run
+        run: python3 tools/sert.py run
       - name: LSP UX regression check
         run: python3 test/test_lsp_ux.py
       - uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0

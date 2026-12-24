@@ -71,7 +71,7 @@ Use `--root packages/primitives` or `--root packages/inspect` with `python3 tool
 
 ## Tests
 
-CI runs static checks, unit tests, line coverage, and mutation testing in fastest-first order.
+CI runs static checks, unit tests, and line coverage first, then splits mutation testing across parallel jobs.
 
 ```sh
 npx --yes luaudocs@0.6.2 check                       # verify API docs, links, and root llms.txt

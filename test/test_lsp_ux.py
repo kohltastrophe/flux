@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFS = ROOT / ".sert/types/globalTypes.d.luau"
@@ -373,26 +374,106 @@ def slow_call_shapes() -> list[str]:
 	"""Time one keystroke below 30 calls of each typed API whose arguments resolve against engine classes."""
 	header = ["--!strict", 'const Flux = require("../../src")', 'const box = Instance.new("TextBox")']
 	slow: list[str] = []
-	for label, call in {
-		"Flux.property": 'Flux.property(box, "Text")',
-		"Flux.edit": 'Flux.edit(box) { Text = "a" }',
-		"Flux.Find.ChildClass": 'Flux.Find.ChildClass("TextLabel") { Text = "a" }',
-	}.items():
-		client = start_client()
-		try:
+	client = start_client()
+	try:
+		for index, (label, call) in enumerate(
+			{
+				"Flux.property": 'Flux.property(box, "Text")',
+				"Flux.edit": 'Flux.edit(box) { Text = "a" }',
+				"Flux.Find.ChildClass": 'Flux.Find.ChildClass("TextLabel") { Text = "a" }',
+			}.items()
+		):
 			lines = header + [f"const _{i} = {call}" for i in range(30)] + ["const _last = Flux."]
-			uri = open_virtual(client, ROOT / "test/types/_lsp_calls_virtual.luau", lines)
+			uri = open_virtual(client, ROOT / f"test/types/_lsp_calls_{index}_virtual.luau", lines)
 			complete(client, uri, len(lines) - 1, len(lines[-1]))
 			lines[-1] += "s"
 			change = {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": "\n".join(lines)}]}
 			client.send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": change})
 			_, ms = complete_timed(client, uri, len(lines) - 1, len(lines[-1]))
-		finally:
-			client.close()
-		print(f"keystroke below 30 {label} calls: {ms:.1f} ms")
-		if ms > KEYSTROKE_LIMIT_MS:
-			slow.append(f"A keystroke below 30 {label} calls took {ms:.0f} ms (limit {KEYSTROKE_LIMIT_MS} ms)")
+			print(f"keystroke below 30 {label} calls: {ms:.1f} ms")
+			if ms > KEYSTROKE_LIMIT_MS:
+				slow.append(f"A keystroke below 30 {label} calls took {ms:.0f} ms (limit {KEYSTROKE_LIMIT_MS} ms)")
+	finally:
+		client.close()
 	return slow
+
+
+def undocumented_failures(package: str, source: str) -> list[str]:
+	count, missing = undocumented_members(ROOT / source / "test/types", "../../src")
+	print(f"{package}: {count - len(missing)}/{count} public members documented or exempt on hover")
+	return [f"{package}.{name} hover shows no documentation" for name in missing]
+
+
+def production_flag_errors() -> list[str]:
+	"""Check the source and clean probes with Roblox's production FFlags, which match Studio, Zed, and VS Code."""
+	failures: list[str] = []
+	clean_probes = sorted(str(p) for p in (ROOT / "test/types").glob("*.luau") if not p.name.startswith("_"))
+	prod_targets = ["src", "packages/primitives/src", "packages/inspect/src", *clean_probes]
+	prod_cmd = [
+		"luau-lsp",
+		"analyze",
+		f"--definitions={DEFS}",
+		"--flag:LuauSolverV2=true",
+		"--flag:LuauSubtypingMissingPropertiesAsNil=false",
+		*prod_targets,
+	]
+	prod = subprocess.run(prod_cmd, cwd=ROOT, capture_output=True, text=True)
+	prod_errs = [ln for ln in (prod.stdout + "\n" + prod.stderr).splitlines() if "TypeError:" in ln]
+	if prod.returncode != 0 or prod_errs:
+		for err in prod_errs[:10]:
+			failures.append(f"Roblox-prod FFlag probe error: {err[:220]}")
+		if not prod_errs:
+			failures.append(f"Roblox-prod FFlag probe exited with code {prod.returncode}")
+	else:
+		print(f"Roblox-prod FFlag parity: src + packages + {len(clean_probes)} clean probes ok")
+	return failures
+
+
+def production_write_errors() -> list[str]:
+	"""Require errors for read-only, CoreScript-only, and unknown props under the production FFlags."""
+	failures: list[str] = []
+	ro_code = (
+		"--!strict\n"
+		'const Flux = require("../../src")\n'
+		'const box = Instance.new("TextBox")\n'
+		'const _f = Flux.new("Frame")({ AbsolutePosition = Vector2.new(1, 2) })\n'
+		"const _e = Flux.edit(box)({ TextBounds = Vector2.zero })\n"
+		'const _w = Flux.new("WeldConstraint")({ Active = true })\n'
+		'const function _Btn(_p: Flux.Props<"TextButton", { label: string }>) end\n'
+		'_Btn({ label = "Save", nonexistent = 1 })\n'
+		'_Btn({ label = "Save", __EVENT = { Text = 123 } })\n'
+	)
+	prod_client = LspClient(["--flag:LuauSubtypingMissingPropertiesAsNil=false"])
+	try:
+		prod_client.request(
+			"initialize",
+			{
+				"processId": os.getpid(),
+				"rootUri": ROOT.as_uri(),
+				"capabilities": {},
+				"initializationOptions": {"fflags": {"enableNewSolver": True}},
+			},
+		)
+		prod_client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+		ro_uri = (ROOT / "test/types/_lsp_ux_ro_virtual.luau").as_uri()
+		prod_client.send(
+			{
+				"jsonrpc": "2.0",
+				"method": "textDocument/didOpen",
+				"params": {"textDocument": {"uri": ro_uri, "languageId": "luau", "version": 1, "text": ro_code}},
+			}
+		)
+		ro_diags = pull_diagnostics(prod_client, ro_uri)
+		ro_lines = {d["range"]["start"]["line"] + 1 for d in ro_diags if d.get("severity") == 1}
+		if ro_lines != {4, 5, 6, 8, 9}:
+			failures.append(
+				f"Roblox-prod read-only/unknown prop check expected errors on lines {{4, 5, 6, 8, 9}}, got {sorted(ro_lines)}"
+			)
+		else:
+			print("Roblox-prod read-only/unknown prop errors: 5/5 ok")
+	finally:
+		prod_client.close()
+	return failures
 
 
 def main() -> int:
@@ -706,74 +787,17 @@ const _badRead: string = memo()
 		client.close()
 
 	failures += slow_call_shapes()
-	for package, source in (("Flux", "."), ("FluxPrimitives", "packages/primitives"), ("FluxInspect", "packages/inspect")):
-		count, missing = undocumented_members(ROOT / source / "test/types", "../../src")
-		print(f"{package}: {count - len(missing)}/{count} public members documented or exempt on hover")
-		failures += [f"{package}.{name} hover shows no documentation" for name in missing]
-
-	# 8. Roblox production FFlag parity (LuauSubtypingMissingPropertiesAsNil=false, matching Studio & Zed/VS Code)
-	clean_probes = sorted(str(p) for p in (ROOT / "test/types").glob("*.luau") if not p.name.startswith("_"))
-	prod_targets = ["src", "packages/primitives/src", "packages/inspect/src", *clean_probes]
-	prod_cmd = [
-		"luau-lsp",
-		"analyze",
-		f"--definitions={DEFS}",
-		"--flag:LuauSolverV2=true",
-		"--flag:LuauSubtypingMissingPropertiesAsNil=false",
-		*prod_targets,
-	]
-	prod = subprocess.run(prod_cmd, cwd=ROOT, capture_output=True, text=True)
-	prod_errs = [ln for ln in (prod.stdout + "\n" + prod.stderr).splitlines() if "TypeError:" in ln]
-	if prod.returncode != 0 or prod_errs:
-		for err in prod_errs[:10]:
-			failures.append(f"Roblox-prod FFlag probe error: {err[:220]}")
-		if not prod_errs:
-			failures.append(f"Roblox-prod FFlag probe exited with code {prod.returncode}")
-	else:
-		print(f"Roblox-prod FFlag parity: src + packages + {len(clean_probes)} clean probes ok")
-
-	# 8b. Roblox-prod FFlag write rejection for omitted read-only, CoreScript-only, & unknown props in Flux.new / Flux.edit / Flux.Props
-	ro_code = (
-		"--!strict\n"
-		'const Flux = require("../../src")\n'
-		'const box = Instance.new("TextBox")\n'
-		'const _f = Flux.new("Frame")({ AbsolutePosition = Vector2.new(1, 2) })\n'
-		"const _e = Flux.edit(box)({ TextBounds = Vector2.zero })\n"
-		'const _w = Flux.new("WeldConstraint")({ Active = true })\n'
-		'const function _Btn(_p: Flux.Props<"TextButton", { label: string }>) end\n'
-		'_Btn({ label = "Save", nonexistent = 1 })\n'
-		'_Btn({ label = "Save", __EVENT = { Text = 123 } })\n'
-	)
-	prod_client = LspClient(["--flag:LuauSubtypingMissingPropertiesAsNil=false"])
-	try:
-		prod_client.request(
-			"initialize",
-			{
-				"processId": os.getpid(),
-				"rootUri": ROOT.as_uri(),
-				"capabilities": {},
-				"initializationOptions": {"fflags": {"enableNewSolver": True}},
-			},
-		)
-		prod_client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-		ro_uri = (ROOT / "test/types/_lsp_ux_ro_virtual.luau").as_uri()
-		prod_client.send(
-			{
-				"jsonrpc": "2.0",
-				"method": "textDocument/didOpen",
-				"params": {"textDocument": {"uri": ro_uri, "languageId": "luau", "version": 1, "text": ro_code}},
-			}
-		)
-		ro_diags = pull_diagnostics(prod_client, ro_uri)
-		ro_lines = {d["range"]["start"]["line"] + 1 for d in ro_diags if d.get("severity") == 1}
-		if ro_lines != {4, 5, 6, 8, 9}:
-			failures.append(
-				f"Roblox-prod read-only/unknown prop check expected errors on lines {{4, 5, 6, 8, 9}}, got {sorted(ro_lines)}"
-			)
-		else:
-			print("Roblox-prod read-only/unknown prop errors: 5/5 ok")
-	finally:
-		prod_client.close()
+	# Nothing below is timed, so these can share the CPU.
+	with ThreadPoolExecutor(max_workers=4) as pool:
+		checks = [
+			pool.submit(production_flag_errors),
+			pool.submit(undocumented_failures, "FluxPrimitives", "packages/primitives"),
+			pool.submit(undocumented_failures, "FluxInspect", "packages/inspect"),
+			pool.submit(undocumented_failures, "Flux", "."),
+			pool.submit(production_write_errors),
+		]
+		for check in checks:
+			failures += check.result()
 
 	if failures:
 		for f in failures:

@@ -27,12 +27,13 @@ defaults:
 
 jobs:
   check:
-    name: Lint, Test, Coverage & Mutation
+    name: Lint, Test & Coverage
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 30
     outputs:
+      src: ${{ steps.changes.outputs.src }}
       releasable: ${{ steps.changes.outputs.releasable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,7 +53,9 @@ jobs:
             else
               echo "src=false" >> "$GITHUB_OUTPUT"
             fi
-            if git log --format='%s%n%b' "$base..HEAD" | grep -E '^(feat|fix|perf|security)(\([^)]*\))?(!)?:|^[a-z]+(\([^)]*\))?!:|^BREAKING[ -]CHANGE:|^chore(\(release\))?:[[:space:]]*release[[:space:]]|^Revert "' >/dev/null; then
+            # Compare with the last release, not this push, so a docs-only push still updates a pending release PR.
+            last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || echo "$base")
+            if git log --format='%s%n%b' "$last..HEAD" | grep -E '^(feat|fix|perf|security)(\([^)]*\))?(!)?:|^[a-z]+(\([^)]*\))?!:|^BREAKING[ -]CHANGE:|^chore(\(release\))?:[[:space:]]*release[[:space:]]|^Revert "' >/dev/null; then
               echo "releasable=true" >> "$GITHUB_OUTPUT"
             else
               echo "releasable=false" >> "$GITHUB_OUTPUT"
@@ -151,20 +154,6 @@ jobs:
       - name: sert audit
         run: python3 tools/sert.py audit --no-run
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: "steps.changes.outputs.src == 'true' && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release') && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore(release):')"
-        with:
-          path: |
-            .sert/mutate
-            .sert/coverage-map.json
-          key: sert-mutate-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            sert-mutate-${{ runner.os }}-
-
-      - name: sert mutate
-        if: "steps.changes.outputs.src == 'true' && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release') && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore(release):')"
-        run: python3 tools/sert.py mutate --no-coverage-run --min 80
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
@@ -172,6 +161,51 @@ jobs:
           path: coverage.json
           if-no-files-found: error
           overwrite: true
+
+  mutate:
+    name: Mutation (${{ matrix.name }})
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    # Steps are skipped, never the job: a skipped job would also skip the release jobs that need it.
+    env:
+      MUTATE: "${{ needs.check.outputs.src == 'true' && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore: release') && !startsWith(github.event.head_commit.message || github.event.pull_request.title, 'chore(release):') }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        # Graph takes longer than every other file together. Each part's floor sits just under its score, and together
+        # they hold all of src/ above 80%.
+        include:
+          - name: graph statements
+            args: --min 78 --operators stmt_del,ret_val src/Graph.luau
+          - name: graph conditions
+            args: --min 77 --operators logic_op,cond_inv src/Graph.luau
+          - name: graph comparisons and arithmetic
+            args: --min 75 --operators rel_flip,arith_op,math_fn,off_by_one,nil_guard,remote_guard src/Graph.luau
+          - name: other files
+            args: --min 84 $(find src -name '*.luau' ! -name Graph.luau ! -path 'src/Type/*')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.MUTATE == 'true'
+
+      - uses: kohltastrophe/sert/actions/setup@v0.4.0
+        if: env.MUTATE == 'true'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.MUTATE == 'true'
+        with:
+          path: |
+            .sert/mutate
+            .sert/coverage-map.json
+          key: sert-mutate-${{ matrix.name }}-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            sert-mutate-${{ matrix.name }}-${{ runner.os }}-
+
+      - name: sert mutate
+        if: env.MUTATE == 'true'
+        run: python3 tools/sert.py mutate ${{ matrix.args }}
 
   check-primitives:
     name: FluxPrimitives Lint, Test & Coverage
@@ -337,7 +371,7 @@ jobs:
           fi
 
   prepare:
-    needs: [check, check-primitives, check-inspect, cloud]
+    needs: [check, mutate, check-primitives, check-inspect, cloud]
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.dry_run == true || github.ref == 'refs/heads/main')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check.outputs.releasable == 'true')
