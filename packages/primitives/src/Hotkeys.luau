@@ -773,6 +773,10 @@ const function modifiersMatch(
 		and (own == "meta" or meta == combo.meta)
 end
 
+const function unmounted(target: GuiObject): boolean
+	return game ~= nil and typeof(target) == "Instance" and not target:IsDescendantOf(game)
+end
+
 const function outranks(record: Record, other: Record): boolean
 	const mine, theirs = record.options.priority or 0, other.options.priority or 0
 	return mine > theirs or (mine == theirs and record.order > other.order)
@@ -801,16 +805,20 @@ const function selectBest(
 			continue
 		end
 		const target = record.options.target
-		if target ~= nil then
-			if
-				(game ~= nil and typeof(target) == "Instance" and not (target :: Instance):IsDescendantOf(game))
-				or PluginHost.of(target) ~= source
-			then
-				continue
-			end
+		if target ~= nil and (unmounted(target) or PluginHost.of(target) ~= source) then
+			continue
 		end
 		if processed and not record.options.processed then
-			continue
+			-- Roblox marks every key as handled while a TextBox has focus, so `typing` has to accept those too.
+			if not record.options.typing then
+				continue
+			end
+			if typing == nil then
+				typing = Input.isTyping()
+			end
+			if not typing then
+				continue
+			end
 		end
 		if best ~= nil and best.index ~= 0 and not outranks(record, best) then
 			continue
@@ -862,12 +870,6 @@ const function dispatch(input: any, processed: boolean, source: PluginGui?)
 	if suspended > 0 then
 		return
 	end
-	const menuOpen = if menuOpenOverride ~= nil
-		then menuOpenOverride
-		else IS_ROBLOX and game:GetService("GuiService").MenuIsOpen
-	if source == nil and menuOpen then
-		return
-	end
 	const keyName, gamepad = keyNameOfInput(input)
 	if keyName == nil then
 		return
@@ -878,6 +880,12 @@ const function dispatch(input: any, processed: boolean, source: PluginGui?)
 	end
 	const bucketLen = #bucket
 	if bucketLen == 0 then
+		return
+	end
+	const menuOpen = if menuOpenOverride ~= nil
+		then menuOpenOverride
+		else IS_ROBLOX and game:GetService("GuiService").MenuIsOpen
+	if source == nil and menuOpen then
 		return
 	end
 	const own = SELF_MODIFIERS[keyName]
@@ -1007,7 +1015,7 @@ function Hotkeys.bind(
 	const opts: Options = options or {}
 	const boundRoot: any = if opts.target ~= nil then opts.target else LayerHost.scopedRoot()
 	local watchStop: (() -> ())? = if boundRoot ~= nil then watchPluginTarget(boundRoot) else nil
-	local targetDestroying: any = nil
+	local stopDestroying: (() -> ())? = nil
 
 	local destroyed = false
 	local record: Record
@@ -1016,9 +1024,9 @@ function Hotkeys.bind(
 			return
 		end
 		destroyed = true
-		if targetDestroying ~= nil then
-			targetDestroying:Disconnect()
-			targetDestroying = nil
+		if stopDestroying ~= nil then
+			stopDestroying()
+			stopDestroying = nil
 		end
 		if watchStop ~= nil then
 			watchStop()
@@ -1029,8 +1037,7 @@ function Hotkeys.bind(
 	end
 
 	if opts.target ~= nil then
-		const stopDestroy = Handles.onDestroying(opts.target, destroy)
-		targetDestroying = { Disconnect = stopDestroy } :: any
+		stopDestroying = Handles.onDestroying(opts.target, destroy)
 	end
 
 	const keyIndices: { [string]: number } = {}
@@ -1090,8 +1097,8 @@ const function comboMatchesTrigger(bound: Combo, wanted: Combo, wantedKey: strin
 end
 
 --[[
-Triggers the highest-priority active binding matching `combo` (bypassing typing and processed-input checks), returning
-`true` if a binding fired.
+Triggers the highest-priority active binding matching `combo`, returning `true` if one fired. Skips the typing and
+processed-input checks, but not `when` or a `target` outside the game.
 
 [Open Documentation](https://flux.kohl.gg/api/Hotkeys#trigger)
 ]]
@@ -1107,7 +1114,8 @@ function Hotkeys.trigger(combo: string): boolean
 	const wantedKey = Hotkeys.format(wanted)
 	local found: Record? = nil
 	for _, record in table.clone(bucket) do
-		if record.index == 0 then
+		const target = record.options.target
+		if record.index == 0 or (target ~= nil and unmounted(target)) then
 			continue
 		end
 		if found ~= nil and found.index ~= 0 and not outranks(record, found) then

@@ -8,8 +8,6 @@ const Flux = require("./Flux")
 const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 
-const Enum = Flux.Compat.Enum
-const HAS_INPUT_SINK = (Enum :: any) ~= nil and (Enum :: any).InputSink ~= nil
 const EMPTY_GUI_LIST: { GuiObject } = table.freeze({}) :: any
 const pluginGuiOf = PluginHost.of
 
@@ -72,6 +70,7 @@ const function findAncestor(object: any, className: string): any
 	return object:FindFirstAncestorWhichIsA(className)
 end
 
+const hasActiveInputSink = Internal.hasActiveInputSink
 const readProp = Internal.readProp
 
 const function connectSignal(object: any, signalName: string, handler: (...any) -> ()): RBXScriptConnection?
@@ -133,8 +132,19 @@ const function is3DVisible(object: any, collector: any): boolean
 	if collector == nil then
 		return false
 	end
-	if game ~= nil and typeof(collector) == "Instance" and not (collector :: Instance):IsDescendantOf(game) then
-		return false
+	if typeof(collector) == "Instance" and typeof(object) == "Instance" then
+		const gui = collector :: LayerCollector
+		if not gui.Enabled or (game ~= nil and not gui:IsDescendantOf(game)) then
+			return false
+		end
+		local current: Instance? = object
+		while current ~= nil and current ~= collector do
+			if current:IsA("GuiObject") and not current.Visible then
+				return false
+			end
+			current = current.Parent
+		end
+		return true
 	end
 	const okEnabled, enabled = readProp(collector, "Enabled")
 	if okEnabled and enabled == false then
@@ -175,14 +185,6 @@ const function hits(root: Instance, x: number, y: number, token: any?): { GuiObj
 		scheduleClearMemo()
 	end
 	return list
-end
-
-const function hasActiveInputSink(gui: any): boolean
-	if not HAS_INPUT_SINK then
-		return false
-	end
-	const okSink, sink = readProp(gui, "InputSink")
-	return okSink and sink ~= nil and sink.Value ~= 0
 end
 
 const function isInteractable(gui: any): boolean

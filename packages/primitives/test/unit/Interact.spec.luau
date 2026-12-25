@@ -703,6 +703,23 @@ test("interact · the native menu releases touch hover without a mouse position"
 	hovering:Destroy()
 end)
 
+test("interact · a window losing focus releases touch hover", function()
+	const world = hoverWorld()
+	const card = world.gui()
+	world.at = function()
+		return { card }
+	end
+	const hovering = InteractSeam.hoverWith(card, world.env)
+	card.InputBegan:Fire(fakeInput(TOUCH))
+	expect.eq(hovering:get(), true)
+	world.env.UserInputService.WindowFocusReleased:Fire()
+	expect.eq(hovering:get(), false, "the release may never arrive once the window is gone")
+	expect.eq(world.listening(), 0)
+	card.InputBegan:Fire(fakeInput(TOUCH))
+	expect.eq(hovering:get(), true, "a fresh contact works when focus returns")
+	hovering:Destroy()
+end)
+
 test("interact · touch and gamepad leave no hover behind", function()
 	const world = hoverWorld()
 	const card = world.gui()
@@ -1744,6 +1761,27 @@ test("interact · LayerCollector / PluginGui fallback isolates dock widget curso
 	expect.eq(hovering:get(), false, "moving outside PluginGui control leaves tracker")
 	hovering:Destroy()
 	screenHovering:Destroy()
+end)
+
+Helpers.ctest("interact · an object in a 3D gui is hidden by its gui, its ancestors, or leaving the game", function()
+	const hit: any = require(game:GetService("ReplicatedStorage").FluxPrimitives.InteractHit)
+	const surface = Instance.new("SurfaceGui")
+	surface.Name = "FluxPrimitives.Visible3DSpec"
+	surface.Parent = Helpers.stage()
+	const holder = Instance.new("Frame")
+	holder.Parent = surface
+	const button = Instance.new("TextButton")
+	button.Parent = holder
+	expect.eq(hit.is3DVisible(button, surface), true)
+	holder.Visible = false
+	expect.eq(hit.is3DVisible(button, surface), false, "a hidden ancestor")
+	holder.Visible = true
+	surface.Enabled = false
+	expect.eq(hit.is3DVisible(button, surface), false, "a disabled gui")
+	surface.Enabled = true
+	surface.Parent = nil
+	expect.eq(hit.is3DVisible(button, surface), false, "outside the game")
+	surface:Destroy()
 end)
 
 test("interact · BillboardGui / SurfaceGuiBase excluded and dynamic root reparenting tracks focus", function()

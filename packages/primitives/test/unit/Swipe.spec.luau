@@ -229,6 +229,50 @@ test("swipe · cancellation releases once and teardown disconnects a held gestur
 	expect.eq(moves, 0, "teardown disconnects movement while a pointer is held")
 end)
 
+test("swipe · disabling a held gesture releases it as canceled", function()
+	const target = fakeElement()
+	const disabled = Flux.signal(false)
+	const swipes, releases = {}, {}
+	const handle = Swipe.new(target, {
+		disabled = disabled,
+		onSwipe = function(direction)
+			table.insert(swipes, direction)
+		end,
+		onRelease = function(velocity, delta)
+			table.insert(releases, { velocity, delta })
+		end,
+	})
+	const input, finish, move = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(150, 50))
+	target.InputBegan:Fire(input)
+	move(Vector2.new(90, 50))
+	target.InputChanged:Fire(input)
+	disabled:set(true)
+	finish()
+	expect.eq(releases, { { Vector2.zero, Vector2.zero } }, "a dragged sheet hears that it should settle back")
+	expect.eq(swipes, {})
+	handle:Destroy()
+end)
+
+test("swipe · a press heard twice is judged once", function()
+	const target = fakeElement()
+	local judged = 0
+	const handle = Swipe.new(target, {
+		onSwipe = function() end,
+		filter = function()
+			judged += 1
+			return false
+		end,
+	})
+	const input = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(150, 50))
+	target.InputBegan:Fire(input)
+	target.InputBegan:Fire(input)
+	expect.eq(judged, 1)
+	nextGesture()
+	target.InputBegan:Fire(input)
+	expect.eq(judged, 2, "Roblox may reuse the input for a later press")
+	handle:Destroy()
+end)
+
 test("swipe · mouse movement tracking with allowMouse works via InputChanged", function()
 	const target = fakeElement()
 	const received = {}

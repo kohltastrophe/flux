@@ -429,6 +429,35 @@ ptest("touch controls · hiding an intermediate ancestor Frame updates InputBind
 	gui:Destroy()
 end)
 
+ptest("touch controls · stops following the player's bindings once the last areas node is destroyed", function()
+	const okBind, binding = pcall(Instance.new, "InputBinding" :: any)
+	if not okBind then
+		return
+	end
+	const seam = Testing.seam("TouchControls")
+	seam.reset()
+	binding.Parent = Helpers.stage()
+	const first, second = TouchControls.areas(), TouchControls.areas()
+	expect(seam.trackedBindingCount() >= 1, "followed while a node is alive")
+	first:Destroy()
+	expect(seam.trackedBindingCount() >= 1, "and while another still is")
+	second:Destroy()
+	expect.eq(seam.trackedBindingCount(), 0)
+
+	const scope = Flux.scope(function()
+		TouchControls.areas()
+	end)
+	expect(seam.trackedBindingCount() >= 1, "a later node follows them again")
+	scope:Destroy()
+	expect.eq(seam.trackedBindingCount(), 0, "a scope's teardown counts too")
+
+	TouchControls.areasNow()
+	TouchControls.areas():Destroy()
+	expect(seam.trackedBindingCount() >= 1, "a caller that polls doesn't scan again on each read")
+	seam.reset()
+	binding:Destroy()
+end)
+
 ptest("touch controls · InputBinding UIButton in ScreenInsets.None uses GuiInset origin consistently", function()
 	const okBind, binding = pcall(Instance.new, "InputBinding" :: any)
 	if not okBind then

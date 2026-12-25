@@ -569,6 +569,49 @@ test("pressable · guards onInputBegan during active hold and while disabled", f
 	disP:Destroy()
 end)
 
+test("pressable · press stays false while disabled", function()
+	const function button(): any
+		return {
+			Activated = Helpers.fakeSignal(),
+			SecondaryActivated = Helpers.fakeSignal(),
+			InputBegan = Helpers.fakeSignal(),
+			InputChanged = Helpers.fakeSignal(),
+			InputEnded = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			FindFirstAncestorWhichIsA = function()
+				return nil
+			end,
+			IsA = function()
+				return false
+			end,
+		}
+	end
+	const with = Testing.seam("Pressable").with
+	const held = Flux.signal(true)
+	const off = with(button(), { disabled = true }, held)
+	expect.eq(off.press:get(), false, "always disabled")
+	off:Destroy()
+
+	const disabled = Flux.signal(true)
+	local repeats = 0
+	const live = with(button(), {
+		disabled = disabled,
+		holdRepeat = { delay = 0.5, interval = 0.2 },
+		onPress = function()
+			repeats += 1
+		end,
+	}, held)
+	expect.eq(live.press:get(), false)
+	disabled:set(false)
+	expect.eq(live.press:get(), true)
+	expect.eq(repeats, 0, "enabling a button that is already held isn't a press")
+	disabled:set(true)
+	expect.eq(live.press:get(), false)
+	live:Destroy()
+	expect.eq(live.press:peek(), nil)
+	held:Destroy()
+end)
+
 test("pressable · Pressable.secondary is decoupled from Pressable.new order and survives Pressable:Destroy", function()
 	const seam = Testing.seam("Pressable")
 	const target = fakeElement(10, 20, 40, 30)

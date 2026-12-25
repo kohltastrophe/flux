@@ -34,9 +34,7 @@ type Subscriber = {
 	active: Flux.Node<boolean>?,
 	shown: boolean,
 	checkedAt: number,
-	-- `every` subscribers: the interval and timer state.
-	period: number?,
-	due: number,
+	-- `every` subscribers: the timer state.
 	slot: Flux.ClockSlot?,
 	elapsed: number?,
 	remaining: number?,
@@ -72,7 +70,7 @@ type Phase = {
 	scratch: { Subscriber },
 	count: number,
 	disconnect: (() -> ())?,
-	-- Seconds of ticks so far: the clock `every` schedules against, and visibility re-reads are paced by.
+	-- Seconds of ticks so far, which `now` reports and visibility re-reads are paced by.
 	clock: number,
 }
 
@@ -183,18 +181,7 @@ const function tick(on: Phase, step: number)
 				continue
 			end
 		end
-		const period = subscriber.period
-		local ok, err
-		if period ~= nil then
-			if clock >= subscriber.due then
-				subscriber.due = clock + period
-				ok, err = pcall(subscriber.fn, clock, step)
-			else
-				ok = true
-			end
-		else
-			ok, err = pcall(subscriber.fn, step, clock)
-		end
+		const ok, err = pcall(subscriber.fn, step, clock)
 		if not ok then
 			warn(`[FluxPrimitives] Ticker subscriber failed: {err}`)
 		end
@@ -280,7 +267,7 @@ const function attachWatchers(subscriber: Subscriber, onActiveChange: () -> (), 
 	end
 end
 
-const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> (), period: number?): Stop
+const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> ()): Stop
 	const activeNode = Ticker.active:get()
 	const subscriber: Subscriber = {
 		fn = fn,
@@ -288,8 +275,6 @@ const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> (
 		active = activeNode,
 		shown = if anchor ~= nil then shows(anchor) else true,
 		checkedAt = on.clock,
-		period = period,
-		due = on.clock + (period or 0),
 	}
 	on.subscribers[subscriber] = true
 	on.count += 1
@@ -348,8 +333,6 @@ const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: 
 		active = activeNode,
 		shown = if anchor ~= nil then shows(anchor) else true,
 		checkedAt = 0,
-		period = period,
-		due = 0,
 		slot = slot,
 		elapsed = 0,
 		remaining = period,
@@ -436,7 +419,11 @@ you subscribed.
 ]]
 function Ticker.every(anchor: Instance?, seconds: number, fn: (now: number) -> ()): Stop
 	if math.isnan(seconds) or seconds <= 0 then
-		return subscribe(heartbeat, anchor, fn :: any, 0)
+		local shownFor = 0
+		return subscribe(heartbeat, anchor, function(step: number)
+			shownFor += step
+			fn(shownFor)
+		end)
 	elseif not math.isfinite(seconds) then
 		return noop
 	end

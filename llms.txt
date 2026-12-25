@@ -717,7 +717,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Hotkeys.applyBinding(binding: InputBindingLike?, combo: (string | Combo)?): boolean`](packages/primitives/src/Hotkeys.luau): Writes a `Hotkeys` combo string or `Combo` onto a Roblox `InputBinding` (`KeyCode`, `PrimaryModifier`, `SecondaryModifier`), or clears all three to `Enum.KeyCode.Unknown` when `combo` is `nil` or empty.
 - [`Hotkeys.image(keyName: string): string?`](packages/primitives/src/Hotkeys.luau): [Client] Returns Roblox's controller button icon asset URI for `keyName`, or `nil` if unavailable or off-Roblox.
 - [`Hotkeys.bind(combo: string | { string }, callback: ((input: InputObject?) -> ()) | (() -> ()), options: Options?): Binding`](packages/primitives/src/Hotkeys.luau): Binds one or more combo strings to `callback`, returning a `Binding` handle (also cleaned up with the caller's scope or when `options.target` is destroyed).
-- [`Hotkeys.trigger(combo: string): boolean`](packages/primitives/src/Hotkeys.luau): Triggers the highest-priority active binding matching `combo` (bypassing typing and processed-input checks), returning `true` if a binding fired.
+- [`Hotkeys.trigger(combo: string): boolean`](packages/primitives/src/Hotkeys.luau): Triggers the highest-priority active binding matching `combo`, returning `true` if one fired.
 - [`Hotkeys.suspend(): () -> ()`](packages/primitives/src/Hotkeys.luau): Suspends all hotkey dispatching until the returned resume callback runs (supports nested suspension; each resume decrements the count once and cleans up with the caller's scope if present).
 - [`Hotkeys.suspended(): boolean`](packages/primitives/src/Hotkeys.luau): Returns `true` while one or more `Hotkeys.suspend()` leases are active.
 - [`Hotkeys.list(): { Entry }`](packages/primitives/src/Hotkeys.luau): Returns described bindings deduplicated by canonical `Hotkeys.format` combo, sorted by `group`, `label`, and `combo`.
@@ -764,7 +764,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [LayerHost](packages/primitives/src/LayerHost.luau): Hosts for floating UI: one `ScreenGui` per category under `PlayerGui`, created on first use with `DisplayOrder` bound to the layer's base offset plus a 3-bucket stride (`0` content, `1` topbar, `2` overlays).
 - [`type LayerName`](packages/primitives/src/LayerHost.luau): Named Z-order tier accepted by `LayerHost.get`, `LayerHost.portal`, and `LayerHost.backdrop`.
 - [`type Options`](packages/primitives/src/LayerHost.luau): Options passed to `LayerHost.get` and `LayerHost.portal`.
-- [`type Edges = { left: number, top: number, right: number, bottom: number }`](packages/primitives/src/LayerHost.luau): Edge inset distances in pixels (`left`, `top`, `right`, `bottom`).
+- [`type Edges = Reserve`](packages/primitives/src/LayerHost.luau): Edge distances in pixels, the same shape as `Reserve`.
 - [`type ProvideOptions`](packages/primitives/src/LayerHost.luau): Scoped options passed to `LayerHost.provide`.
 - [`type Reserve = { top: number, bottom: number, left: number, right: number }`](packages/primitives/src/LayerHost.luau): Reserved edge padding in pixels set on `LayerHost.reserve`.
 - [`type Fill = { position: UDim2, size: UDim2, inset: number }`](packages/primitives/src/LayerHost.luau): Full-bleed frame position, size, and inset margin emitted by `LayerHost.fill`.

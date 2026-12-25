@@ -538,17 +538,17 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		if destroyed then
 			return function() end
 		end
-		const was: { { entry: Entry, setMinimized: (boolean, boolean?) -> (), minimized: boolean } } = {}
+		const was: { { entry: Entry, setMinimized: (boolean, boolean?) -> () } } = {}
 		for _, entry in table.clone(order) do
 			if not entries[entry] or entry.handle == except or isOverlay(entry) or not entry.visible() then
 				continue
 			end
 			const minimizedFn = entry.minimized
 			const setMinimized = entry.setMinimized
-			if minimizedFn == nil or setMinimized == nil then
+			if minimizedFn == nil or setMinimized == nil or minimizedFn() then
 				continue
 			end
-			table.insert(was, { entry = entry, setMinimized = setMinimized, minimized = minimizedFn() == true })
+			table.insert(was, { entry = entry, setMinimized = setMinimized })
 			const ok, problem = pcall(setMinimized, true, true)
 			if not ok then
 				warnFn(`[FluxPrimitives] WindowManager couldn't minimize a window: {problem}`)
@@ -562,7 +562,7 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			restored = true
 			for _, previous in was do
 				if not destroyed and entries[previous.entry] then
-					const ok, problem = pcall(previous.setMinimized, previous.minimized, nil)
+					const ok, problem = pcall(previous.setMinimized, false, nil)
 					if not ok then
 						warnFn(`[FluxPrimitives] WindowManager couldn't restore a window: {problem}`)
 					end
@@ -611,9 +611,6 @@ const function createManager(owned: boolean): (Manager, () -> ())
 	end
 
 	const function resetState()
-		if not owned then
-			destroyed = false
-		end
 		for _, dispose in table.clone(clearDisposers) do
 			dispose()
 		end
@@ -875,27 +872,9 @@ Testing.register("WindowManager", {
 })
 
 --- @ignore
-type WindowManagerModule = typeof(WindowManager) & {
-	--[[
-	Handle of the frontmost visible non-overlay window on the current manager, or `nil` when none is visible.
+type WindowManagerModule = typeof(WindowManager)
 
-	[Open Documentation](https://flux.kohl.gg/api/WindowManager#focused)
-	]]
-	read focused: Flux.Node<unknown>,
-	--[[
-	Monotonic revision counter on the current manager incremented when window order or visibility changes.
-
-	[Open Documentation](https://flux.kohl.gg/api/WindowManager#version)
-	]]
-	read version: Flux.Node<number>,
-	--[[
-	Reactive array of keep-clear regions registered on the current manager.
-
-	[Open Documentation](https://flux.kohl.gg/api/WindowManager#clearing)
-	]]
-	read clearing: Flux.Node<{ Clear }>,
-}
-
+-- `focused`, `version`, and `clearing` belong to the current manager, so each read looks them up.
 const WindowManagerMT = table.freeze({
 	__index = function(_self: any, key: any): any
 		if key == "focused" then

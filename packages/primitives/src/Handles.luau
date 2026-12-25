@@ -136,9 +136,6 @@ function Handles.onDestroying(instance: unknown, callback: () -> ()): () -> ()
 			end
 		elseif targetWatcher.singleCb == callback then
 			targetWatcher.singleCount += 1
-		elseif targetWatcher.singleCb == nil then
-			targetWatcher.singleCb = callback
-			targetWatcher.singleCount = 1
 		else
 			const prevCb = targetWatcher.singleCb :: () -> ()
 			const promoted: { [() -> ()]: number } = {

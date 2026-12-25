@@ -14,6 +14,7 @@ Testing.seam("Drag").gesture(drag, from, to, true)               -- anything els
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 
 --[[
 Edge inset distances in pixels (`left`, `top`, `right`, `bottom`) used by `DisplayOverride`.
@@ -58,13 +59,7 @@ Provides virtual `display` metrics while calling `fn(...)`, then restores the pr
 consumed by `LayerHost` and `TouchControls`.
 ]]
 function Testing.provideDisplay<R..., A...>(display: Flux.Reactive<DisplayOverride?>, fn: (A...) -> R..., ...: A...): R...
-	if select("#", ...) == 0 then
-		return DisplayContext:provide(display, fn :: () -> R...)
-	end
-	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
-	return DisplayContext:provide(display, function(): R...
-		return (fn :: any)(table.unpack(args, 1, args.n))
-	end)
+	return Internal.provideWithArgs(DisplayContext, display, fn, ...)
 end
 
 --[[

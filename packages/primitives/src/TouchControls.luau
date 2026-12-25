@@ -71,6 +71,9 @@ const bindingConns: { [Instance]: { RBXScriptConnection } } = {}
 const bindingButtonConns: { [Instance]: { RBXScriptConnection } } = {}
 const trackedBindings: { [Instance]: true } = {}
 local waitConn: RBXScriptConnection? = nil
+-- `areas` nodes not yet destroyed. The last one to go stops the watching, unless `areasNow` polls and has no end to wait for.
+const live: { [Flux.Node<{ Area }>]: true } = setmetatable({}, { __mode = "k" }) :: any
+local polled = false
 
 const function bump()
 	version:update(function(n)
@@ -349,6 +352,19 @@ const function watch()
 	watchPlayer(player)
 end
 
+const function unwatch()
+	clearTouchGuiConns()
+	clearAllBindings()
+	Internal.disconnectList(playerGuiConns)
+	if waitConn ~= nil then
+		waitConn:Disconnect()
+		waitConn = nil
+	end
+	watching = false
+	waitingPlayer = nil
+	touchGui = nil
+end
+
 const function visible(object: Instance?): GuiObject?
 	if object ~= nil and object:IsA("GuiObject") and object.Visible then
 		return object
@@ -483,6 +499,7 @@ function TouchControls.areasNow(root: Instance?): { Area }
 	elseif resolved ~= nil then
 		return {}
 	end
+	polled = true
 	watch()
 	return readRealAreas(on)
 end
@@ -513,7 +530,7 @@ function TouchControls.areas(): Flux.Node<{ Area }>
 	watch()
 	const scopedRoot = LayerHost.scopedRoot()
 	const scopedDisplay = Testing.currentDisplaySource()
-	return Flux.computed(function(): { Area }
+	const node = Flux.computed(function(): { Area }
 		const on = enabled()
 		const display: Testing.DisplayOverride? = if scopedDisplay ~= nil then Flux.read(scopedDisplay) else nil
 		if display ~= nil and display.touchAreas ~= nil then
@@ -525,6 +542,14 @@ function TouchControls.areas(): Flux.Node<{ Area }>
 		Flux.Responsive.viewport:get()
 		return readRealAreas(on)
 	end, sameAreas)
+	live[node] = true
+	node:onDestroy(function()
+		live[node] = nil
+		if next(live) == nil and not polled then
+			unwatch()
+		end
+	end)
+	return node
 end
 
 --- @ignore
@@ -585,16 +610,9 @@ Testing.register("TouchControls", {
 		return n
 	end,
 	reset = function()
-		clearTouchGuiConns()
-		clearAllBindings()
-		Internal.disconnectList(playerGuiConns)
-		if waitConn ~= nil then
-			waitConn:Disconnect()
-			waitConn = nil
-		end
-		watching = false
-		waitingPlayer = nil
-		touchGui = nil
+		unwatch()
+		polled = false
+		table.clear(live)
 		version:set(0)
 		if enabledNode ~= nil then
 			enabledNode:Destroy()

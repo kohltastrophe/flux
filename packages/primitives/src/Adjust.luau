@@ -34,11 +34,11 @@ export type DragOptions = {
 	area: GuiObject,
 	-- Optional axis constraint (`"x"` or `"y"`; omit for both axes) passed to `Pointer.follow`.
 	axis: Flux.Reactive<Pointer.Axis?>?,
-	-- Reactive disabled gate suppressing pointer drags while `true`.
+	-- Blocks new drags while `true`. Turning it on during a drag cancels that drag on the next move or release.
 	disabled: Flux.Reactive<boolean>?,
 	-- Called on pointer press and each move with the current pointer position in screen coordinates.
 	onMove: (position: Vector2) -> (),
-	-- Called when the drag ends. `canceled` is `true` when the menu or a lost window focus ended it.
+	-- Called when the drag ends. `canceled` is `true` when the menu, a lost window focus, or `disabled` ended it.
 	onEnd: ((canceled: boolean) -> ())?,
 	-- Called when the pointer drag starts.
 	onStart: (() -> ())?,
@@ -199,17 +199,25 @@ function Adjust.drag(options: DragOptions): Drag
 			end
 		end
 		stopFollow = Pointer.follow(input, function(at: Vector2)
-			if not destroyed then
-				moveTo(at)
+			if destroyed then
+				return
+			elseif Flux.read(options.disabled) == true then
+				if stopFollow ~= nil then
+					stopFollow()
+				end
+				finish(true)
+				return
 			end
+			moveTo(at)
 		end, function(canceled: boolean)
 			if destroyed then
 				return
 			end
-			if not canceled and not dragging:peek() then
+			const stopped = canceled or Flux.read(options.disabled) == true
+			if not stopped and not dragging:peek() then
 				moveTo(position)
 			end
-			finish(canceled)
+			finish(stopped)
 		end, { target = options.area, axis = options.axis })
 	end
 
@@ -297,13 +305,13 @@ function Adjust.keys(
 			if input.KeyCode ~= Enum.KeyCode.Thumbstick1 then
 				return
 			end
+			const x, y = tilt(input.Position.X), tilt(input.Position.Y)
+			if x == tiltX and y == tiltY then
+				return
+			end
 			if blocked() then
 				tiltX, tiltY = 0, 0
 				stepSlot:cancel()
-				return
-			end
-			const x, y = tilt(input.Position.X), tilt(input.Position.Y)
-			if x == tiltX and y == tiltY then
 				return
 			end
 			tiltX, tiltY = x, y

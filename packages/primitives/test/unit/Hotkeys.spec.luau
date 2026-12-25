@@ -215,8 +215,14 @@ test("hotkeys · typing, handled input, when, priority and the newest binding", 
 	press("F")
 	press("Slash")
 	expect.eq(log, { "base", "window", "find", "slash" }, "only typing = true fires while typing")
+	table.remove(log)
+	press("Escape", true)
+	press("Tab", true)
+	press("Slash", true)
+	expect.eq(log, { "base", "window", "find", "slash" }, "Roblox marks every key handled while a TextBox has focus")
 	InputSeam.setTyping(false)
 	press("Escape", true)
+	press("Slash", true)
 	press("Tab", true)
 	expect.eq(log, { "base", "window", "find", "slash", "tab" }, "handled input needs processed = true")
 
@@ -792,10 +798,13 @@ ctest("hotkeys · unparented Instance targets ignore main-viewport input until m
 	const ok, err = pcall(function()
 		InputSeam.dispatchBegan(makeInput("Ctrl+Shift+F8"), false, nil)
 		expect.eq(hits, 0, "detached Instance target ignores main-viewport input")
+		expect.eq(Hotkeys.trigger("Ctrl+Shift+F8"), false, "and trigger")
+		expect.eq(hits, 0)
 
 		panel.Parent = gui
 		InputSeam.dispatchBegan(makeInput("Ctrl+Shift+F8"), false, nil)
 		expect.eq(hits, 1, "mounted Instance target responds to main-viewport input")
+		expect.eq(Hotkeys.trigger("Ctrl+Shift+F8"), true, "and to trigger")
 	end)
 
 	binding:Destroy()

@@ -277,6 +277,12 @@ test("window manager · stack ordering, overlays, minimized presenter, claims, a
 	expect.eq(w1.minimized:get(), false)
 	expect.eq(w2.minimized:get(), true)
 
+	const restoreAgain = WindowManager.minimizeOthers(w3.handle)
+	w2.setMinimized(false)
+	restoreAgain()
+	expect.eq(w1.minimized:get(), false)
+	expect.eq(w2.minimized:get(), false, "a window the user opened meanwhile stays open")
+
 	WindowManager.closeAll()
 	expect.eq(w1.open:get(), false)
 	expect.eq(WindowManager.overlays(), { overlayElem })

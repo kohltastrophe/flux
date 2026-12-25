@@ -264,34 +264,36 @@ const function setSelectedObject(guiService: GuiService, target: GuiObject?)
 	Internal.tryWriteProp(guiService, "SelectedObject", target)
 end
 
-const function selectable(object: GuiObject, root: Instance?): boolean
-	if root ~= nil and not isDescendantOrSelf(object, root) then
-		return false
-	end
-	return canSelect(object)
-end
-
 const function firstSelectable(container: GuiObject): GuiObject?
 	if not (Visible.now(container) and canSelectHost(container)) then
 		return nil
 	end
-	local best: GuiObject? = nil
-	local bestOrder = math.huge
 	local hidden: GuiObject? = nil
-	local hiddenOrder = math.huge
-	for _, descendant in container:GetDescendants() do
-		if descendant:IsA("GuiObject") and selectable(descendant, container) then
-			const order = descendant.LayoutOrder
-			if Visible.onScreen(descendant, container) then
-				if order < bestOrder then
-					best, bestOrder = descendant, order
+	const function search(parent: Instance): GuiObject?
+		const children = parent:GetChildren()
+		-- LayoutOrder only ranks siblings. The fraction keeps siblings with the same order in child order.
+		const rank: { [Instance]: number } = {}
+		for index, child in children do
+			rank[child] = (if child:IsA("GuiObject") then child.LayoutOrder else 0) + index / (#children + 1)
+		end
+		table.sort(children, function(a: Instance, b: Instance): boolean
+			return rank[a] < rank[b]
+		end)
+		for _, child in children do
+			if child:IsA("GuiObject") and canSelect(child) then
+				if Visible.onScreen(child, container) then
+					return child
 				end
-			elseif order < hiddenOrder then
-				hidden, hiddenOrder = descendant, order
+				hidden = hidden or child
+			end
+			const found = search(child)
+			if found ~= nil then
+				return found
 			end
 		end
+		return nil
 	end
-	return best or hidden
+	return search(container) or hidden
 end
 
 const function blankSelectionImage(): Frame
@@ -1107,7 +1109,15 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 			if selected == nil or not table.find(getItems(), selected) then
 				activate()
 			end
-		elseif typeaheadFn and IS_ROBLOX then
+		elseif
+			typeaheadFn
+			and IS_ROBLOX
+			and not (
+				input:IsModifierKeyDown(Enum.ModifierKey.Ctrl)
+				or input:IsModifierKeyDown(Enum.ModifierKey.Alt)
+				or input:IsModifierKeyDown(Enum.ModifierKey.Meta)
+			)
+		then
 			const text = game:GetService("UserInputService"):GetStringForKeyCode(key)
 			if #text == 1 and string.match(text, "^%w$") then
 				typeCharacter(text)

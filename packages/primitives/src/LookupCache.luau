@@ -266,10 +266,11 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 			local result: V? = nil
 			const activeQueue: { thread } = { leader }
 			const callGen = generation
+			const find = Flux.bindContext(finder)
 			waiting[slot] = activeQueue
 			syncNode(slot, false)
 			spawnWorker(function()
-				const ok, found = pcall(finder)
+				const ok, found = pcall(find)
 				const stale = callGen ~= generation
 				const value = if ok and not stale then found else nil
 				if not stale and waiting[slot] == activeQueue then

@@ -252,8 +252,6 @@ const function syncGlobalListeners()
 			end)
 		end
 	else
-		clearDismissSlot:cancel()
-		lastDismissInput = nil
 		if inputStop ~= nil then
 			const stop = inputStop
 			inputStop = nil
@@ -488,6 +486,9 @@ end
 Registers `element` onto its surface dismiss stack, managing outside-press, Escape/ButtonB dismissal, optional
 pointer-blocking catchers, and optional `Focus.scope`.
 
+The newest layer handles dismissal even while its element is hidden, so one that is still opening keeps Escape from the
+layer below. For an element that stays mounted, create the layer when it opens and destroy it when it closes.
+
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#new)
 ]]
 function DismissableLayer.new(element: GuiObject, options: Options): Layer
@@ -501,7 +502,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 	local syncPluginWatch: (() -> ())? = nil
 	local pluginWatch: (() -> ())? = nil
 	local ancestryConn: RBXScriptConnection? = nil
-	local destroyingConn: any = nil
+	local stopDestroying: (() -> ())? = nil
 
 	const function clearCatcher()
 		if catcherScope ~= nil then
@@ -570,10 +571,9 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 			return
 		end
 		destroyed = true
-		const dConn = destroyingConn
-		if dConn ~= nil then
-			destroyingConn = nil
-			dConn:Disconnect()
+		if stopDestroying ~= nil then
+			stopDestroying()
+			stopDestroying = nil
 		end
 		const aConn = ancestryConn
 		if aConn ~= nil then
@@ -611,8 +611,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		error(errInit, 0)
 	end
 
-	const stopDestroy = Handles.onDestroying(element, destroy)
-	destroyingConn = { Disconnect = stopDestroy } :: any
+	stopDestroying = Handles.onDestroying(element, destroy)
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
 	end

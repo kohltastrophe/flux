@@ -64,6 +64,78 @@ test(
 	end
 )
 
+test("drag · a parent resized mid-drag leaves later size, margin, and edge changes watched", function()
+	Testing.reset()
+	const area = Flux.signal(Compat.Vector2.new(300, 200))
+	const size = Flux.signal(Compat.Vector2.new(40, 40))
+	const margin = Flux.signal(0)
+	const drag = Drag.new({ size = size, area = area, margin = margin, snap = false })
+	const gesture = Testing.seam("Drag").gesture
+	gesture(drag, Compat.Vector2.zero, Compat.Vector2.new(260, 100), false)
+	area:set(Compat.Vector2.new(280, 200))
+	Flux.flush()
+	gesture(drag, Compat.Vector2.zero, Compat.Vector2.new(260, 0), true)
+	expect.eq(drag.position:peek(), Compat.Vector2.new(240, 100))
+
+	size:set(Compat.Vector2.new(80, 40))
+	Flux.flush()
+	expect.eq(drag.position:peek(), Compat.Vector2.new(200, 100), "a wider panel moves back inside")
+	margin:set(10)
+	Flux.flush()
+	expect.eq(drag.position:peek(), Compat.Vector2.new(190, 100), "a new margin moves it in again")
+	drag:Destroy()
+	Testing.reset()
+end)
+
+ctest("drag · disabling a held drag ends it on the next move", function()
+	Testing.reset()
+	const target: any = {
+		InputBegan = Helpers.fakeSignal(),
+		IsA = function(_, className)
+			return className == "LayerCollector"
+		end,
+		FindFirstAncestorWhichIsA = function()
+			return nil
+		end,
+	}
+	const disabled = Flux.signal(false)
+	const log = {}
+	const drag = Drag.new({
+		size = function()
+			return Compat.Vector2.new(40, 40)
+		end,
+		area = function()
+			return Compat.Vector2.new(300, 200)
+		end,
+		disabled = disabled,
+		snap = false,
+		onDragStart = function()
+			table.insert(log, "start")
+		end,
+		onDragEnd = function(position)
+			table.insert(log, position.X)
+		end,
+	})
+	drag.attach(target)
+	const function pointer(kind: any, x: number): any
+		return { UserInputType = kind, Position = Compat.Vector3.new(x, 0, 0) }
+	end
+	const Kind = Compat.Enum.UserInputType
+	const move = Testing.seam("Pointer").dispatchMove
+	target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
+	move(pointer(Kind.MouseMovement, 50))
+	disabled:set(true)
+	move(pointer(Kind.MouseMovement, 90))
+	move(pointer(Kind.MouseMovement, 120))
+	expect.eq(log, { "start", 50 }, "the drag ends where it was")
+	expect.eq(drag.dragging:peek(), false)
+	disabled:set(false)
+	target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
+	expect.eq(#log, 3, "the next press starts a new drag without waiting for the old release")
+	drag:Destroy()
+	Testing.reset()
+end)
+
 test("pointer · isPrimary and headless follow returns safe noop", function()
 	Testing.reset()
 	expect.eq(Pointer.isPrimary({ UserInputType = Compat.Enum.UserInputType.MouseButton1 } :: any), true)

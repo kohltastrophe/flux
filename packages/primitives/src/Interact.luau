@@ -285,6 +285,21 @@ const function copySet<T>(source: { [T]: true }): { T }
 	return out
 end
 
+-- Calls `visit(entry, a, b)` for each entry, skipping any an earlier call removed. `visit` takes its arguments instead
+-- of capturing them, so an event allocates nothing.
+const function forEachLive<T, A, B>(set: { [T]: true }, visit: (entry: T, a: A, b: B) -> (), a: A, b: B)
+	if next(set) == nil then
+		return
+	end
+	const list = copySet(set)
+	for _, entry in list do
+		if set[entry] then
+			visit(entry, a, b)
+		end
+	end
+	returnScratch(list)
+end
+
 const function dispatch(hub: Hub, object: Instance?, value: any)
 	const set = if object ~= nil then hub.handlers[object] else nil
 	if set == nil then
@@ -359,6 +374,16 @@ const function settleTouch(tracker: Tracker, entry: Entry)
 end
 
 local leave: (tracker: Tracker, entry: Entry) -> ()
+
+const function leaveInside(entry: Entry, tracker: Tracker)
+	leave(tracker, entry)
+end
+
+const function leaveRoot(entry: Entry, tracker: Tracker, root: any)
+	if entry.root == root then
+		leave(tracker, entry)
+	end
+end
 
 const function leave3D(tracker: Tracker, entry: Entry)
 	if entry.inWorld3d then
@@ -467,15 +492,7 @@ const function retainRoot(tracker: Tracker, root: any)
 			return nil
 		end
 		return sig:Connect(function()
-			if next(tracker.inside) ~= nil then
-				const list = copySet(tracker.inside)
-				for _, entry in list do
-					if tracker.inside[entry] and entry.root == root then
-						leave(tracker, entry)
-					end
-				end
-				returnScratch(list)
-			end
+			forEachLive(tracker.inside, leaveRoot, tracker, root)
 			clearMemoFor(root)
 		end)
 	end)
@@ -514,29 +531,41 @@ leave = function(tracker: Tracker, entry: Entry)
 	end
 end
 
+const function leaveViewport(entry: Entry, tracker: Tracker)
+	if not isPluginGui(entry.root) then
+		leave(tracker, entry)
+	end
+end
+
+const function leaveWorld(entry: Entry, tracker: Tracker)
+	leave3D(tracker, entry)
+end
+
+const function leave3DViewport(entry: Entry, tracker: Tracker)
+	if entryPluginGui(entry) == nil then
+		leave3D(tracker, entry)
+	end
+end
+
+const function settleTouchUnder(entry: Entry, tracker: Tracker, pluginGui: PluginGui?)
+	if entryPluginGui(entry) == pluginGui then
+		settleTouch(tracker, entry)
+	end
+end
+
+const function endTouch(entry: Entry, tracker: Tracker, ended: InputObject)
+	if entry.touch == ended then
+		settleTouch(tracker, entry)
+	end
+end
+
 const function stepTracker(tracker: Tracker)
 	clearMemo()
 	const curEnv: HoverServices? = tracker.envRef.env
 	const open = menuOpen(curEnv)
 	if open then
-		if next(tracker.touched) ~= nil then
-			const list = copySet(tracker.touched)
-			for _, entry in list do
-				if tracker.touched[entry] and entryPluginGui(entry) == nil then
-					settleTouch(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
-		if next(tracker.world3d) ~= nil then
-			const list = copySet(tracker.world3d)
-			for _, entry in list do
-				if tracker.world3d[entry] and entryPluginGui(entry) == nil then
-					leave3D(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
+		forEachLive(tracker.touched, settleTouchUnder, tracker, nil)
+		forEachLive(tracker.world3d, leave3DViewport, tracker, nil)
 	elseif next(tracker.world3d) ~= nil then
 		const list = copySet(tracker.world3d)
 		for _, entry in list do
@@ -603,37 +632,9 @@ const function connectTracker(tracker: Tracker): { CleanFn }
 	tracker.x, tracker.y = nil, nil
 	const uis = env.UserInputService
 	const function clearViewportMouse()
-		if next(tracker.inside) ~= nil then
-			const list = copySet(tracker.inside)
-			for _, entry in list do
-				if tracker.inside[entry] and not isPluginGui(entry.root) then
-					leave(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
-		if next(tracker.world3d) ~= nil then
-			const list = copySet(tracker.world3d)
-			for _, entry in list do
-				if tracker.world3d[entry] then
-					leave3D(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
+		forEachLive(tracker.inside, leaveViewport, tracker, nil)
+		forEachLive(tracker.world3d, leaveWorld, tracker, nil)
 		clearMemo()
-	end
-	const function clearAllMouse()
-		clearViewportMouse()
-		if next(tracker.inside) ~= nil then
-			const list = copySet(tracker.inside)
-			for _, entry in list do
-				if tracker.inside[entry] then
-					leave(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
 	end
 	const onHeartbeat = env.RunService.Heartbeat:Connect(function()
 		stepTracker(tracker)
@@ -644,45 +645,34 @@ const function connectTracker(tracker: Tracker): { CleanFn }
 		end
 	end)
 	const function handleTouchEnded(ended: InputObject)
-		if ended.UserInputType == TOUCH and next(tracker.touched) ~= nil then
-			const list = copySet(tracker.touched)
-			for _, entry in list do
-				if tracker.touched[entry] and entry.touch == ended then
-					settleTouch(tracker, entry)
-				end
-			end
-			returnScratch(list)
+		if ended.UserInputType == TOUCH then
+			forEachLive(tracker.touched, endTouch, tracker, ended)
+		end
+	end
+	const function handleFocusReleased(source: PluginGui?)
+		forEachLive(tracker.touched, settleTouchUnder, tracker, source)
+		if source == nil then
+			clearViewportMouse()
+		else
+			forEachLive(tracker.inside, leaveRoot, tracker, source)
+			clearMemoFor(source)
 		end
 	end
 	const onLastInput = uis.LastInputTypeChanged:Connect(function(kind: any)
 		if leavesMouse(kind) then
-			clearAllMouse()
+			clearViewportMouse()
+			forEachLive(tracker.inside, leaveInside, tracker, nil)
 		end
 	end)
 	if tracker.isDefault then
-		const onEnded: CleanFn = Input.onInputEnded(function(ended: InputObject)
-			handleTouchEnded(ended)
-		end)
-		const onFocusReleased: CleanFn = Input.onWindowFocusReleased(function(source: PluginGui?)
-			if source == nil then
-				clearViewportMouse()
-				return
-			end
-			if next(tracker.inside) ~= nil then
-				const list = copySet(tracker.inside)
-				for _, entry in list do
-					if tracker.inside[entry] and entry.root == source then
-						leave(tracker, entry)
-					end
-				end
-				returnScratch(list)
-			end
-			clearMemoFor(source)
-		end)
+		const onEnded: CleanFn = Input.onInputEnded(handleTouchEnded)
+		const onFocusReleased: CleanFn = Input.onWindowFocusReleased(handleFocusReleased)
 		return { onHeartbeat, onChanged, onEnded, onLastInput, onFocusReleased }
 	end
 	const onEnded = uis.InputEnded:Connect(handleTouchEnded)
-	const onFocusReleased = uis.WindowFocusReleased:Connect(clearViewportMouse)
+	const onFocusReleased = uis.WindowFocusReleased:Connect(function()
+		handleFocusReleased(nil)
+	end)
 	return { onHeartbeat, onChanged, onEnded, onLastInput, onFocusReleased }
 end
 
@@ -694,6 +684,22 @@ const function matchesHeld(current: InputObject?, input: InputObject): boolean
 	end
 	const kind = current.UserInputType
 	return kind ~= TOUCH and input.UserInputType == kind and input.KeyCode == current.KeyCode
+end
+
+const function releasePress(entry: PressEntry)
+	entry.release()
+end
+
+const function releaseUnder(entry: PressEntry, pluginRoot: PluginGui?)
+	if entry.pluginRoot == pluginRoot then
+		entry.release()
+	end
+end
+
+const function releaseHeld(entry: PressEntry, ended: InputObject)
+	if matchesHeld(entry.held, ended) then
+		entry.release()
+	end
 end
 
 const function retainPressPluginFocus(hub: PressHub, pluginRoot: PluginGui)
@@ -711,16 +717,7 @@ const function retainPressPluginFocus(hub: PressHub, pluginRoot: PluginGui)
 		return
 	end
 	const conn = tryConnect(pluginRoot, "WindowFocusReleased", function()
-		if next(hub.active) == nil then
-			return
-		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] and entry.pluginRoot == pluginRoot then
-				entry.release()
-			end
-		end
-		returnScratch(list)
+		forEachLive(hub.active, releaseUnder, pluginRoot, nil)
 	end)
 	if conn ~= nil then
 		map[pluginRoot] = { count = 1, conn = conn }
@@ -748,67 +745,32 @@ const function openPressGlobal(hub: PressHub)
 	if curEnv == nil or hub.stops ~= nil then
 		return
 	end
+	const function onEnded(ended: InputObject)
+		forEachLive(hub.active, releaseHeld, ended, nil)
+	end
 	if hub.isDefault then
 		const stopEnded = Flux.withOwner(nil, function()
-			return Input.onInputEnded(function(ended: InputObject)
-				if next(hub.active) == nil then
-					return
-				end
-				const list = copySet(hub.active)
-				for _, entry in list do
-					if hub.active[entry] and matchesHeld(entry.held, ended) then
-						entry.release()
-					end
-				end
-				returnScratch(list)
-			end)
+			return Input.onInputEnded(onEnded)
 		end)
 		const stopFocus = Flux.withOwner(nil, function()
 			return Input.onWindowFocusReleased(function(source: PluginGui?)
-				if next(hub.active) == nil then
-					return
+				if source == nil then
+					forEachLive(hub.active, releasePress, nil, nil)
+				else
+					forEachLive(hub.active, releaseUnder, source, nil)
 				end
-				const list = copySet(hub.active)
-				for _, entry in list do
-					if hub.active[entry] and (source == nil or source == entry.pluginRoot) then
-						entry.release()
-					end
-				end
-				returnScratch(list)
 			end)
 		end)
 		hub.stops = { stopEnded, stopFocus }
 		return
 	end
-	const stops: { CleanFn } = {}
 	const uis = curEnv.UserInputService
-	const endedConn: CleanFn = uis.InputEnded:Connect(function(ended: InputObject)
-		if next(hub.active) == nil then
-			return
-		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] and matchesHeld(entry.held, ended) then
-				entry.release()
-			end
-		end
-		returnScratch(list)
-	end)
-	stops[1] = endedConn
+	const stops: { CleanFn } = { uis.InputEnded:Connect(onEnded) }
 	const focusConn: CleanFn? = tryConnect(uis, "WindowFocusReleased", function()
-		if next(hub.active) == nil then
-			return
-		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] then
-				entry.release()
-			end
-		end
-		returnScratch(list)
+		forEachLive(hub.active, releasePress, nil, nil)
 	end)
 	if focusConn ~= nil then
-		stops[#stops + 1] = focusConn
+		table.insert(stops, focusConn)
 	end
 	hub.stops = stops
 end
@@ -828,16 +790,9 @@ const function openPressMenu(hub: PressHub)
 	end
 	hub.menuStop = sig:Connect(function()
 		const activeEnv = hub.envRef.env
-		if activeEnv == nil or not menuOpen(activeEnv) or next(hub.active) == nil then
-			return
+		if activeEnv ~= nil and menuOpen(activeEnv) then
+			forEachLive(hub.active, releaseUnder, nil, nil)
 		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] and entry.pluginRoot == nil then
-				entry.release()
-			end
-		end
-		returnScratch(list)
 	end)
 end
 

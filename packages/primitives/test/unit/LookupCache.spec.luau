@@ -117,6 +117,17 @@ test("lookup cache · LRU eviction, watch/keep pinning, clear and error non-cach
 	stopWarm()
 end)
 
+test("lookup cache · a finder keeps the caller's context", function()
+	const Region = Flux.context("none")
+	const cache = LookupCache.new()
+	const found = Region:provide("eu", function()
+		return cache.once("slot", function()
+			return Region:get()
+		end)
+	end)
+	expect.eq(found, "eu")
+end)
+
 ctest("lookup cache · canceling a waiting thread in flight does not deadlock remaining or future callers", function()
 	const cache = LookupCache.new(4)
 	const gate = Instance.new("BindableEvent")

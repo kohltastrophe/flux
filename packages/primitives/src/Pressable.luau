@@ -146,7 +146,7 @@ export type Pressable = {
 	]]
 	read hover: Flux.Node<boolean>,
 	--[[
-	Read-only boolean node that is `true` while the button or its hit area is held down.
+	Read-only boolean node that is `true` while the button or its hit area is held down and not disabled.
 
 	[Open Documentation](https://flux.kohl.gg/api/Pressable#pressable-1)
 	]]
@@ -432,6 +432,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 	local holdEffect: Flux.Node<nil>? = nil
 	local hoverSoundEffect: Flux.Node<nil>? = nil
 	local syncInteractableEffect: Flux.Node<nil>? = nil
+	local shownPress: Flux.Node<boolean>? = nil
 	local stopDestroy: (() -> ())? = nil
 	local stopAliasDestroy: (() -> ())? = nil
 	const alias = opts.as
@@ -511,6 +512,10 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		end
 		if activationListeners ~= nil then
 			table.clear(activationListeners)
+		end
+		if shownPress ~= nil then
+			shownPress:Destroy()
+			shownPress = nil
 		end
 		const eScope = extraScope
 		if eScope ~= nil then
@@ -935,9 +940,24 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 			end)
 		end
 
+		-- Holds and repeats follow the raw press, so enabling a button that is already held doesn't press it.
+		if hasReactiveDisabled or rawDisabled == true then
+			const heldNow = press
+			shownPress = Flux.withOwner(
+				nil,
+				if hasReactiveDisabled
+					then function(): Flux.Node<boolean>
+						return Flux.computed(function(): boolean
+							return not disabled:get() and heldNow:get()
+						end)
+					end
+					else makeFalseSignal
+			)
+		end
+
 		const fields: Pressable = {
 			hover = hover,
-			press = press,
+			press = shownPress or press,
 			selected = selected,
 			disabled = disabled,
 			activate = function()

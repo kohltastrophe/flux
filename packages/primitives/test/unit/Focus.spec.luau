@@ -183,6 +183,37 @@ ptest("focus · scope picks and gives back only what can take selection", functi
 	gui:Destroy()
 end)
 
+ptest("focus · scope starts at the first item as laid out, whatever the orders inside other parents", function()
+	const GuiService = game:GetService("GuiService")
+	const gui = Helpers.screen("FluxPrimitives.FocusOrderSpec")
+	const function button(name: string, order: number): TextButton
+		return Flux.new "TextButton" {
+			Name = name,
+			LayoutOrder = order,
+			Size = UDim2.fromOffset(80, 30),
+		} :: TextButton
+	end
+	const save, cancel, body = button("Save", 1), button("Cancel", 2), button("Body", 5)
+	const panel = Flux.new "Frame" {
+		Size = UDim2.fromOffset(200, 200),
+		Parent = gui,
+		Flux.new "UIListLayout" { SortOrder = Enum.SortOrder.LayoutOrder },
+		Flux.new "Frame" { Name = "Footer", LayoutOrder = 3, Size = UDim2.fromOffset(200, 40), cancel, save },
+		Flux.new "Frame" { Name = "Content", LayoutOrder = 2, Size = UDim2.fromOffset(200, 40), body },
+	} :: Frame
+	settle()
+	Flux.Responsive.input:set("gamepad")
+	GuiService.SelectedObject = nil
+	local scope = Focus.scope(panel)
+	expect.eq(GuiService.SelectedObject, body, "the content comes before the footer")
+	scope:Destroy()
+	body:Destroy()
+	scope = Focus.scope(panel)
+	expect.eq(GuiService.SelectedObject, save, "siblings follow LayoutOrder, not creation order")
+	scope:Destroy()
+	gui:Destroy()
+end)
+
 ptest(
 	"focus · scope rejects clipped/collapsed/zero-size targets and defers until sliding or expanding panels enter view",
 	function()
@@ -726,6 +757,45 @@ ptest("focus · roving Space activation with followSelection and gamepad D-pad m
 	expect.eq(GuiService.SelectedObject, nil)
 
 	dpadRoving:Destroy()
+end)
+
+ptest("focus · typeahead leaves shortcuts alone", function()
+	const gui = Helpers.screen("FluxPrimitives.TypeaheadSpec")
+	const function button(name: string): TextButton
+		return Flux.new "TextButton" { Name = name, Size = UDim2.fromOffset(80, 30), Parent = gui } :: TextButton
+	end
+	const items = { button("Apple"), button("Kiwi") }
+	const roving = Focus.roving(nil, {
+		items = function()
+			return items
+		end,
+		typeahead = function(item)
+			return item.Name
+		end,
+	})
+	const InputSeam = Testing.seam("Input")
+	roving.setActive(items[1])
+	Flux.flush()
+	const function press(modifier: Enum.ModifierKey?)
+		InputSeam.dispatchBegan(
+			{
+				UserInputType = Enum.UserInputType.Keyboard,
+				KeyCode = Enum.KeyCode.K,
+				IsModifierKeyDown = function(_, key)
+					return key == modifier
+				end,
+			} :: any,
+			false
+		)
+	end
+	for _, modifier in { Enum.ModifierKey.Ctrl, Enum.ModifierKey.Alt, Enum.ModifierKey.Meta } do
+		press(modifier)
+		expect.eq(roving.active:get(), items[1], `{modifier.Name}+K belongs to a shortcut`)
+	end
+	press(Enum.ModifierKey.Shift)
+	expect.eq(roving.active:get(), items[2], "a capital letter still searches")
+	roving:Destroy()
+	gui:Destroy()
 end)
 
 ctest("focus · roving with unparented container ignores main-viewport keys until mounted", function()

@@ -51,11 +51,12 @@ export type Options = {
 	onSwipe: (direction: Direction) -> (),
 	-- Live pointer drag offset (`newPos - startPos`) emitted while tracking before a swipe commits.
 	onDrag: ((delta: Vector2) -> ())?,
-	-- Called on release with `(velocity, delta)`, or two zero vectors when canceled; return `true` to suppress threshold-based `onSwipe`.
+	-- Called on release with `(velocity, delta)`, or two zero vectors when canceled or disabled. Return `true` to suppress
+	-- threshold-based `onSwipe`. Also runs after Roblox's own swipe event has already called `onSwipe`.
 	onRelease: ((velocity: Vector2, delta: Vector2) -> boolean?)?,
 	-- Axis constraint (`"x"` by default).
 	axis: Axis?,
-	-- Reactive disabled gate suppressing drag and swipe callbacks while `true`.
+	-- Blocks new gestures, `onDrag`, and `onSwipe` while `true`. A gesture held at release then counts as canceled.
 	disabled: Flux.Reactive<boolean>?,
 	-- Minimum pointer travel in pixels required to commit a swipe (`30` by default).
 	minDistance: number?,
@@ -286,6 +287,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		conns: { RBXScriptConnection },
 		stop: (() -> ())?,
 	}
+	local judged: InputObject? = nil
 	const trackingInputs: { [InputObject]: InputTracker } = {}
 
 	const function canTrigger(dir: Direction): boolean
@@ -381,6 +383,14 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		if not isTouch and not isMouse then
 			return
 		end
+		-- Roblox reports one press through both the target and the shared listener, so a rejected one would be judged twice.
+		if input == judged then
+			return
+		end
+		judged = input
+		Flux.Clock.defer(function()
+			judged = nil
+		end)
 		const startPos = Vector2.new(input.Position.X, input.Position.Y)
 		if IS_ROBLOX and typeof(target) == "Instance" then
 			if
@@ -427,14 +437,14 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 				end
 			end
 			table.clear(tracker.conns)
-			if destroyed or Flux.read(options.disabled) == true then
+			if destroyed then
 				return
 			end
 			const currentPos = Vector2.new(input.Position.X, input.Position.Y)
 			const endPos = if tracker.lastPos ~= tracker.startPos then tracker.lastPos else currentPos
 			const delta = endPos - startPos
 
-			if canceled then
+			if canceled or Flux.read(options.disabled) == true then
 				if onRelease then
 					onRelease(Vector2.zero, Vector2.zero)
 				end

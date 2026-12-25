@@ -60,8 +60,8 @@ const function noop() end
 const getService = Internal.getService
 
 const HAS_ENUM = Enum ~= nil and Enum.UserInputType ~= nil
-const SINK_NONE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.None else nil
 const KEYBOARD_INPUT: any = if HAS_ENUM then Enum.UserInputType.Keyboard else nil
+const hasActiveInputSink = Internal.hasActiveInputSink
 const readProp = Internal.readProp
 const isGamepadInput = Internal.isGamepadInput
 
@@ -269,17 +269,6 @@ const function isGuiObject(descendant: Instance): boolean
 	return okGui and isGui == true
 end
 
-const function hasActiveInputSink(d: any): boolean
-	const okSink, sink = readProp(d, "InputSink")
-	if okSink and sink ~= nil and sink ~= SINK_NONE then
-		const okVal, val = readProp(sink, "Value")
-		if not okVal or val ~= 0 then
-			return true
-		end
-	end
-	return false
-end
-
 const function shouldBindPluginDescendant(descendant: Instance, pluginGui: PluginGui): boolean
 	const d: any = descendant
 	if type(d) == "table" and getmetatable(d) == nil then
@@ -290,12 +279,8 @@ const function shouldBindPluginDescendant(descendant: Instance, pluginGui: Plugi
 		if d.Parent == pluginGui or isA(d, "GuiButton") or isA(d, "TextBox") or d.Active == true then
 			return true
 		end
-		const sink = d.InputSink
-		if sink ~= nil and sink ~= SINK_NONE then
-			const val = if type(sink) == "table" then sink.Value else nil
-			if val == nil or val ~= 0 then
-				return true
-			end
+		if hasActiveInputSink(d) then
+			return true
 		end
 		if isA(d, "Frame") or isA(d, "TextLabel") or isA(d, "ImageLabel") then
 			return false
@@ -315,7 +300,7 @@ const function shouldBindPluginDescendant(descendant: Instance, pluginGui: Plugi
 		then
 			return true
 		end
-		if SINK_NONE ~= nil and hasActiveInputSink(d) then
+		if hasActiveInputSink(d) then
 			return true
 		end
 		if descendant:IsA("Frame") or descendant:IsA("TextLabel") or descendant:IsA("ImageLabel") then
@@ -465,11 +450,8 @@ const function watchPluginInstance(root: Instance): () -> ()
 					downKeys[pluginGui] = map
 				end
 				map[input.KeyCode] = true
-				dispatchBegan(input, processed, pluginGui)
-			elseif #beganListeners.items > 0 then
-				-- Forward non-key inputs only if not already handled by UIS; keeps mouse clicks in PluginGui deduped.
-				dispatchBegan(input, processed, pluginGui)
 			end
+			dispatchBegan(input, processed, pluginGui)
 		end
 		const function onEnded(input: InputObject, gameProcessed: any)
 			if isKeyOrButtonInput(input) then
@@ -575,7 +557,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 				end
 			end
 			const function watchInputSink(descendant: Instance)
-				if SINK_NONE == nil or childSinkConn[descendant] ~= nil or not isGuiObject(descendant) then
+				if not Internal.HAS_INPUT_SINK or childSinkConn[descendant] ~= nil or not isGuiObject(descendant) then
 					return
 				end
 				const d: any = descendant

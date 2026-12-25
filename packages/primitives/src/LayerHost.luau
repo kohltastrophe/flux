@@ -70,11 +70,11 @@ export type Options = {
 }
 
 --[[
-Edge inset distances in pixels (`left`, `top`, `right`, `bottom`).
+Edge distances in pixels, the same shape as `Reserve`.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#edges)
 ]]
-export type Edges = { left: number, top: number, right: number, bottom: number }
+export type Edges = Reserve
 
 --[[
 Scoped options passed to `LayerHost.provide`.
@@ -261,18 +261,22 @@ type RootViewportEntry = {
 }
 const rootViewports: { [Instance]: RootViewportEntry } = {}
 
-const function rootViewportNode(root: Instance): Flux.Node<Vector2>?
+const function viewportForRoot(root: Instance): Flux.Node<Vector2>
+	const isA = (root :: any).IsA
+	if type(isA) == "function" and root:IsA("GuiBase2d") then
+		return Geometry.measure(root)
+	end
+	return Geometry.viewport(root)
+end
+
+const function rootViewportNode(root: Instance): Flux.Node<Vector2>
 	const existing = rootViewports[root]
 	if existing ~= nil then
 		return existing.node
 	end
-	const isA = (root :: any).IsA
-	if type(isA) ~= "function" then
-		return nil
-	end
 	const node: Flux.Node<Vector2> = Flux.untrack(function(): Flux.Node<Vector2>
 		return Flux.withOwner(nil, function(): Flux.Node<Vector2>
-			return if root:IsA("GuiBase2d") then Geometry.measure(root) else Geometry.viewport(root)
+			return viewportForRoot(root)
 		end)
 	end)
 	local entry: RootViewportEntry
@@ -294,17 +298,8 @@ const function rootViewportNode(root: Instance): Flux.Node<Vector2>?
 	return node
 end
 
-const function fullscreenViewport(root: Instance?): Vector2
-	if root ~= nil then
-		const node = rootViewportNode(root)
-		if node ~= nil then
-			const size = node:get()
-			if size ~= nil then
-				return size
-			end
-		end
-	end
-	return Flux.Responsive.viewport:get() or Vector2.zero
+const function viewportOf(root: Instance?): Vector2
+	return if root ~= nil then rootViewportNode(root):get() else Flux.Responsive.viewport:get()
 end
 
 --[[
@@ -317,7 +312,7 @@ clearance (`topbarLeft`, `topbarRight`) and effective `topbarHeight` (clamped to
 ]]
 function LayerHost.fullscreenBounds(minTopbarHeight: number?): FullscreenBounds
 	const root = LayerHost.currentRoot()
-	const vp = fullscreenViewport(root)
+	const vp = viewportOf(root)
 	const free, origin = LayerHost.topbar()
 	const minH = minTopbarHeight or 44
 	const fullW = math.max(1, vp.X)
@@ -405,14 +400,6 @@ end) :: Flux.Node<number>
 
 Geometry.bindScale(LayerHost.scale)
 
-const function viewportForRoot(root: Instance): Flux.Node<Vector2>
-	const isA = (root :: any).IsA
-	if type(isA) == "function" and root:IsA("GuiBase2d") then
-		return Geometry.measure(root)
-	end
-	return Geometry.viewport(root)
-end
-
 --[[
 Returns a caller-owned node tracking the unscaled viewport size of `target` (defaulting to `LayerHost.currentRoot()` or
 `Flux.Responsive.viewport`).
@@ -427,38 +414,9 @@ function LayerHost.viewport(target: Instance?): Flux.Node<Vector2>
 	if scoped ~= nil then
 		return viewportForRoot(scoped)
 	end
-	local trackedRoot: Instance? = nil
-	local inner: Flux.Node<Vector2>? = nil
-	const node = Flux.computed(function(): Vector2
-		const root = LayerHost.root:get()
-		if root ~= trackedRoot then
-			const prev = inner
-			trackedRoot = root
-			inner = if root ~= nil
-				then Flux.untrack(function(): Flux.Node<Vector2>
-					return Flux.withOwner(nil, function(): Flux.Node<Vector2>
-						return viewportForRoot(root)
-					end)
-				end)
-				else nil
-			if prev ~= nil then
-				prev:Destroy()
-			end
-		end
-		if inner ~= nil then
-			return inner:get()
-		end
-		return Flux.Responsive.viewport:get()
+	return Flux.computed(function(): Vector2
+		return viewportOf(LayerHost.root:get())
 	end)
-	node:onDestroy(function()
-		trackedRoot = nil
-		const prev = inner
-		inner = nil
-		if prev ~= nil then
-			prev:Destroy()
-		end
-	end)
-	return node
 end
 
 -- root → baseNum → layerKey → host
@@ -726,7 +684,7 @@ const function place(entry: Canvas)
 			return Flux.read(entry.display :: Flux.Reactive<Testing.DisplayOverride?>)
 		end)
 		else nil
-	const safe: Edges = if display ~= nil and display.safe ~= nil then display.safe else NO_RESERVE
+	const safe: Reserve = if display ~= nil and display.safe ~= nil then display.safe else NO_RESERVE
 	local top = safe.top
 	if display ~= nil and display.topbarHeight ~= nil and insets == Enum.ScreenInsets.CoreUISafeInsets then
 		top = math.max(top, display.topbarHeight)
@@ -796,10 +754,7 @@ const function placeAll()
 			place(entry)
 			table.insert(live, entry)
 		else
-			if entry.displayWatch ~= nil then
-				entry.displayWatch:Destroy()
-				entry.displayWatch = nil
-			end
+			clearDisplayWatch(entry)
 		end
 	end
 	placingAll = false

@@ -52,7 +52,7 @@ export type Options = {
 	margin: Flux.Reactive<number>?,
 	-- When `true`, drops `margin` during drags and parks snapped edges flush against the host boundary.
 	flush: boolean?,
-	-- Reactive flag that blocks drags and `setPosition` updates while `true`.
+	-- Blocks drags and `setPosition` while `true`. Turning it on during a drag ends that drag on the next move.
 	disabled: Flux.Reactive<boolean>?,
 	-- Called when a pointer drag begins.
 	onDragStart: (() -> ())?,
@@ -284,7 +284,7 @@ function Drag.new(options: Options): Drag
 	const function attach(target: GuiObject): () -> ()
 		local detached = false
 		local began: RBXScriptConnection? = nil
-		local targetDestroying: any = nil
+		local stopDestroying: (() -> ())? = nil
 		local activeTargetFollow: (() -> ())? = nil
 		const function detach()
 			if detached then
@@ -311,9 +311,9 @@ function Drag.new(options: Options): Drag
 				end
 				began = nil
 			end
-			if targetDestroying ~= nil then
-				targetDestroying:Disconnect()
-				targetDestroying = nil
+			if stopDestroying ~= nil then
+				stopDestroying()
+				stopDestroying = nil
 			end
 		end
 		if destroyed then
@@ -335,7 +335,7 @@ function Drag.new(options: Options): Drag
 					return
 				end
 				local stop: (() -> ())? = nil
-				stop = Pointer.follow(input, moveTo, function()
+				const function release()
 					if stopFollow == stop then
 						stopFollow = nil
 					end
@@ -343,14 +343,23 @@ function Drag.new(options: Options): Drag
 						activeTargetFollow = nil
 					end
 					finish()
-				end, { target = target })
+				end
+				stop = Pointer.follow(input, function(pointer: Vector2)
+					if Flux.read(options.disabled) ~= true then
+						moveTo(pointer)
+						return
+					end
+					if stop ~= nil then
+						stop()
+					end
+					release()
+				end, release, { target = target })
 				stopFollow = stop
 				activeTargetFollow = stop
 			end
 		end)
 		table.insert(connections, began :: RBXScriptConnection)
-		const stopDestroy = Handles.onDestroying(target, detach)
-		targetDestroying = { Disconnect = stopDestroy } :: any
+		stopDestroying = Handles.onDestroying(target, detach)
 		detaches[detach] = true
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(detach)
@@ -407,13 +416,14 @@ function Drag.new(options: Options): Drag
 	end
 
 	resizeWatch = Flux.effect(function()
+		-- Reads every source before returning, so a run skipped mid-drag still wakes for the next change.
 		const area = options.area()
-		if dragging:peek() or area.X <= 0 or area.Y <= 0 then
-			return
-		end
 		const size = options.size()
 		const parkedEdge = edge:get()
 		Flux.read(options.margin)
+		if dragging:peek() or area.X <= 0 or area.Y <= 0 then
+			return
+		end
 		Flux.untrack(function()
 			local at = current()
 			const held = edge:peek()

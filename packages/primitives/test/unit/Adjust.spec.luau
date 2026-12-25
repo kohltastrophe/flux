@@ -154,6 +154,63 @@ ctest("adjust · drag re-entrant destroy in onStart suppresses onMove and onEnd"
 	Testing.reset()
 end)
 
+ctest("adjust · disabling or canceling a held drag ends it as canceled", function()
+	Testing.reset()
+	const move = Testing.seam("Pointer").dispatchMove
+	const gui = Helpers.screen("FluxPrimitives.AdjustDisabledSpec")
+	Helpers.sert.defer(function()
+		gui:Destroy()
+	end)
+	const area = Flux.new "Frame" { Size = Compat.UDim2.fromOffset(120, 120), Parent = gui } :: Frame
+	const target: any = { InputBegan = Helpers.fakeSignal() }
+	const disabled = Flux.signal(false)
+	const log = {}
+	const drag = Adjust.drag({
+		targets = { target },
+		area = area,
+		disabled = disabled,
+		sound = false,
+		haptics = false,
+		onStart = function()
+			table.insert(log, "start")
+		end,
+		onMove = function(position)
+			table.insert(log, position.X)
+		end,
+		onEnd = function(canceled)
+			table.insert(log, if canceled then "canceled" else "end")
+		end,
+	})
+	const function pointer(kind: any, x: number): any
+		return { UserInputType = kind, Position = Compat.Vector3.new(x, 10, 0) }
+	end
+	const Kind = Compat.Enum.UserInputType
+
+	target.InputBegan:Fire(pointer(Kind.MouseButton1, 10))
+	move(pointer(Kind.MouseMovement, 20))
+	expect.eq(log, { "start", 10, 20 })
+	disabled:set(true)
+	move(pointer(Kind.MouseMovement, 30))
+	move(pointer(Kind.MouseMovement, 40))
+	expect.eq(log, { "start", 10, 20, "canceled" }, "the first move after disabling cancels the drag")
+	expect.eq(drag.dragging:peek(), false)
+
+	table.clear(log)
+	disabled:set(false)
+	const touch = pointer(Kind.Touch, 10)
+	target.InputBegan:Fire(touch)
+	disabled:set(true)
+	touch.Position = Compat.Vector3.new(60, 10, 0)
+	move(touch)
+	expect.eq(log, {}, "a touch disabled before it starts a drag stays silent")
+
+	disabled:set(false)
+	target.InputBegan:Fire(pointer(Kind.MouseButton1, 10))
+	Testing.seam("Input").dispatchFocusReleased(nil)
+	expect.eq(log, { "start", 10, "canceled" }, "a lost window focus reaches onEnd as canceled")
+	drag:Destroy()
+end)
+
 test("adjust · keys Thumbstick1 respects Input.isTyping and MenuIsOpen on tilt and repeat", function()
 	Testing.reset()
 	const InputSeam = Testing.seam("Input")

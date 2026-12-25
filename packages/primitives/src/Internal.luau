@@ -42,6 +42,16 @@ function Internal.tryWriteProp(obj: any, prop: string, value: any): boolean
 	return ok
 end
 
+Internal.HAS_INPUT_SINK = Enum ~= nil and (Enum :: any).InputSink ~= nil
+
+function Internal.hasActiveInputSink(gui: any): boolean
+	if not Internal.HAS_INPUT_SINK then
+		return false
+	end
+	const ok, sink = Internal.readProp(gui, "InputSink")
+	return ok and sink ~= nil and sink.Value ~= 0
+end
+
 function Internal.safeDestroy(obj: any): boolean
 	if obj == nil then
 		return false
