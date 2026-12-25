@@ -21,6 +21,7 @@ DOC_LINK = "[Open Documentation](https://flux.kohl.gg/"
 # Generous for shared CI runners: 40 `Flux.new` calls take under a second locally, and took 20 s when the class-name check
 # passed `keyof` the whole class map to a type function.
 KEYSTROKE_LIMIT_MS = 6000
+KEYSTROKE_RATIO_LIMIT = 5
 # `Flux.Compat` re-exports these from the engine, which documents them itself.
 ENGINE_DATATYPES = frozenset(
 	f"Compat.{name}"
@@ -396,6 +397,47 @@ def slow_call_shapes() -> list[str]:
 	finally:
 		client.close()
 	return slow
+
+
+def slow_keystrokes() -> list[str]:
+	"""Time typing in `Flux.new` and in a call to `Flux.show` against listing the members of `Flux`.
+
+	The ratio shows the fixed cost of Flux's types on any machine. Each probe keeps its fastest sample, so a busy machine
+	takes more tries instead of failing.
+	"""
+	probes = {
+		"member": ("const _x{} = Flux.s", 0, "signal"),
+		"Flux.new class name": ('const _x{} = Flux.new "T"', 1, "TextButton"),
+		"Flux.show argument": ("const _x{} = Flux.show(true, Flux.s", 0, "signal"),
+	}
+	best = dict.fromkeys(probes, float("inf"))
+	client = start_client()
+
+	def slow() -> list[str]:
+		return [name for name in probes if best[name] > KEYSTROKE_RATIO_LIMIT * best["member"]]
+
+	try:
+		uri = open_virtual(client, ROOT / "test/types/_lsp_keystroke_virtual.luau", ["--!strict"])
+		version = 1
+		for attempt in range(12):
+			for name, (source, back, expected) in probes.items():
+				version += 1
+				line = source.format(version)
+				text = f'--!strict\nconst Flux = require("../../src")\n{line}'
+				change = {"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}
+				client.send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": change})
+				items, ms = complete_timed(client, uri, 2, len(line) - back)
+				if not any(item["label"].strip('"') == expected for item in items):
+					return [f"{expected} is missing from completions after `{line}`"]
+				if attempt > 0:
+					best[name] = min(best[name], ms)
+			if attempt >= 3 and not slow():
+				break
+	finally:
+		client.close()
+	ratios = {name: best[name] / best["member"] for name in probes if name != "member"}
+	print("keystroke against a Flux member:", ", ".join(f"{name} {ratio:.1f}x" for name, ratio in ratios.items()))
+	return [f"Typing a {name} took {ratios[name]:.1f}x a Flux member (limit {KEYSTROKE_RATIO_LIMIT}x)" for name in slow()]
 
 
 def undocumented_failures(package: str, source: str) -> list[str]:
@@ -787,6 +829,7 @@ const _badRead: string = memo()
 		client.close()
 
 	failures += slow_call_shapes()
+	failures += slow_keystrokes()
 	# Nothing below is timed, so these can share the CPU.
 	with ThreadPoolExecutor(max_workers=4) as pool:
 		checks = [

@@ -431,7 +431,12 @@ type function SwitchReturn(map: type, keyType: type): type
 			end
 			return false
 		elseif p:is("function") then
-			const rh = p:returns().head
+			const returns = p:returns()
+			const rh = returns.head
+			-- An unannotated `value` that only gets called leaves its result open.
+			if not (rh and rh[1]) and returns.tail then
+				return true
+			end
 			const ret = if rh and rh[1] then rh[1] else types.singleton(nil)
 			return ret:is("generic") or isSubtype(expectedVal, ret)
 		end
@@ -469,8 +474,9 @@ type function SwitchReturn(map: type, keyType: type): type
 			if ph and ph[1] and not isGetterParamCompatible(ph[1], expectedVal) then
 				error("Flux.switch branch parameter must accept () -> source value")
 			end
-			const h = fn:returns().head
-			const r = if h and h[1] then h[1] else types.singleton(nil)
+			const returns = fn:returns()
+			const h = returns.head
+			const r = if h and h[1] then h[1] elseif returns.tail then types.unknown else types.singleton(nil)
 			if not table.find(parts, r) then
 				table.insert(parts, r)
 			end
@@ -550,6 +556,14 @@ Mounts the branch factory matching `source`'s current value in its own child
 unmatched values. Only `Flux.new` and scope-owned instances are destroyed automatically when branches switch, so
 borrowed instances stay intact; register raw `Instance.new` returns with `Flux.cleanup` or create them with `Flux.new`.
 
+```luau
+const page = Flux.switch(tab)({
+	shop = Shop,
+	inventory = Inventory,
+	[Flux.otherwise] = Home,
+})
+```
+
 [Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#switching-between-many-branches)
 ]]
 const function switch<S>(source: S)
@@ -564,6 +578,14 @@ until `done()` runs. `value()` returns the latest truthy value of `condition` an
 exiting. If `condition` turns truthy again before `done()` runs, `exiting` flips back to `false` without remounting.
 Only `Flux.new` and scope-owned instances are destroyed automatically on unmount; register raw `Instance.new` returns
 with `Flux.cleanup` or create them with `Flux.new`.
+
+```luau
+Flux.presence(open, function(exiting, done)
+	const fade = Flux.tween(function() return if exiting() then 1 else 0 end)
+	Flux.effect(function() if exiting() and fade() == 1 then done() end end)
+	return Flux.new "Frame" { BackgroundTransparency = fade }
+end)
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#animating-exits-with-presence)
 ]]
@@ -1241,6 +1263,12 @@ moves. Values must be unique (use `Flux.forIndex` for duplicate values or sparse
 child scope and any directly returned `Instance` (including raw `Instance.new` values). When `fallback` is provided,
 mounts `fallback()` in a child [scope](https://flux.kohl.gg/guide/concepts/scopes) while `list` is empty.
 
+```luau
+Flux.forValue(names, function(index, name: string)
+	return Flux.new "TextLabel" { Text = name, LayoutOrder = index }
+end)
+```
+
 [Open Documentation](https://flux.kohl.gg/guide/concepts/mapping#flux-forvalue-keyed-by-value)
 ]]
 const function forValue(list: any, mapFn: any, fallbackFn: any?): Node<any>
@@ -1254,6 +1282,12 @@ keys must be unique. Skips `nil` items (use `Flux.forIndex` for sparse lists). D
 scope and any directly returned `Instance` (including raw `Instance.new` values). If `mapFn` throws mid-rebuild,
 already-created rows stay cached until the next successful update. When `fallback` is provided,
 mounts `fallback()` in a child [scope](https://flux.kohl.gg/guide/concepts/scopes) while `list` is empty.
+
+```luau
+Flux.forKey(items, function(item: Item) return item.id end, function(index, item: () -> Item)
+	return Flux.new "TextLabel" { Text = function() return item().name end, LayoutOrder = index }
+end)
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/mapping#flux-forkey-keyed-by-function)
 ]]
@@ -1539,6 +1573,10 @@ return table.freeze({
 	[`Flux.showKeyed`](https://flux.kohl.gg/guide/concepts/conditionals#keyed-show) to rebuild on every identity change).
 	Only `Flux.new` and scope-owned instances are destroyed automatically when branches switch, so borrowed instances
 	stay intact; register raw `Instance.new` returns with `Flux.cleanup` or create them with `Flux.new`.
+
+	```luau
+	Flux.show(loggedIn, Menu, LoginButton)
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#showing-one-of-two-branches)
 	]]

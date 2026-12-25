@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -56,17 +57,15 @@ class GenerateInstancesTests(unittest.TestCase):
             self.assertIn("\tCustomService: CustomService,\n", editable_section)
             self.assertIn("\tAbstractBase: AbstractBase,\n", editable_section)
 
-    def test_member_map_does_not_duplicate_single_long_entry(self):
-        long_prop = "VeryLongPropertyName" + "X" * 60
-        long_cls = "VeryLongClassName" + "Y" * 60
-        out = gen.member_map({long_prop: {long_cls}}, {long_prop: {"OtherClass"}})
-        self.assertEqual(out, f'\t{long_prop}: "{long_cls}",\n')
+    def test_name_list_writes_one_sorted_line_per_class(self):
+        out = gen.name_list(gen.by_class({"Size": {"Frame", "Part"}, "Active": {"Frame"}}))
+        self.assertEqual(out, "'\\\nFrame=Active,Size\\\nPart=Size\\\n'")
 
-        multi = gen.member_map({long_prop: {long_cls, "AnotherVeryLongClassName"}}, {long_prop: {"OtherClass"}})
-        self.assertEqual(
-            multi,
-            f'\t{long_prop}: "AnotherVeryLongClassName"\n\t\t| "{long_cls}",\n',
-        )
+    def _names(self, content, alias):
+        """Reads a generated `Class=Member,...` list back into `{class: {members}}`."""
+        body = re.search(rf"export type {alias} = '\\\n(.*?)'\n", content, re.S)[1]
+        entries = (line.split("=") for line in body.split("\\\n") if line)
+        return {key: set(names.split(",")) for key, names in entries}
 
     def _run_dump(self, dump):
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,17 +127,11 @@ class GenerateInstancesTests(unittest.TestCase):
             ]
         }
         content = self._run_dump(dump)
-        non_writable_section = content.split("export type NonWritable = ", 1)[1].split("export type Unreadable = ", 1)[0]
-        unreadable_section = content.split("export type Unreadable = ", 1)[1]
+        non_writable, unreadable = self._names(content, "NonWritable"), self._names(content, "Unreadable")
 
-        self.assertIn("\tColorMapContent: true,\n", non_writable_section)
-        self.assertNotIn("ColorMapContent", unreadable_section)
-        self.assertIn("\tPluginOnlyProp: true,\n", non_writable_section)
-        self.assertIn("\tPluginOnlyProp: true,\n", unreadable_section)
-        self.assertIn("\tPluginEvent: true,\n", non_writable_section)
-        self.assertNotIn("AlphaMode", non_writable_section)
-        self.assertNotIn("AlphaMode", unreadable_section)
-        self.assertNotIn("GameplayEvent", non_writable_section)
+        self.assertEqual(non_writable, {"SurfaceAppearance": {"ColorMapContent", "PluginOnlyProp", "PluginEvent"}})
+        self.assertEqual(unreadable["SurfaceAppearance"] & {"ColorMapContent", "PluginOnlyProp", "AlphaMode"}, {"PluginOnlyProp"})
+        self.assertIn("PluginOnlyProp", self._names(content, "NonProperty"))
 
     def test_rejects_restricted_capabilities_for_read_write_and_events(self):
         dump = {
@@ -203,20 +196,14 @@ class GenerateInstancesTests(unittest.TestCase):
             ]
         }
         content = self._run_dump(dump)
-        non_writable_section = content.split("export type NonWritable = ", 1)[1].split("export type Unreadable = ", 1)[0]
-        unreadable_section = content.split("export type Unreadable = ", 1)[1]
+        non_writable, unreadable = self._names(content, "NonWritable"), self._names(content, "Unreadable")
 
-        self.assertIn("\tStreamingEnabled: true,\n", non_writable_section)
-        self.assertNotIn("StreamingEnabled", unreadable_section)
-        self.assertIn("\tSource: true,\n", non_writable_section)
-        self.assertIn("\tSource: true,\n", unreadable_section)
-        self.assertIn("\tInternalStrCap: true,\n", non_writable_section)
-        self.assertIn("\tInternalStrCap: true,\n", unreadable_section)
-        self.assertNotIn("InternalReadOnlyCap", non_writable_section)
-        self.assertIn("\tInternalReadOnlyCap: true,\n", unreadable_section)
-        self.assertIn("\tTestSignal: true,\n", non_writable_section)
-        self.assertNotIn("Gravity", non_writable_section)
-        self.assertNotIn("Gravity", unreadable_section)
+        self.assertEqual(
+            non_writable,
+            {"Workspace": {"StreamingEnabled"}, "Script": {"Source", "InternalStrCap", "TestSignal"}},
+        )
+        self.assertNotIn("Workspace", unreadable)
+        self.assertLessEqual({"Source", "InternalStrCap", "InternalReadOnlyCap"}, unreadable["Script"])
 
 
 if __name__ == "__main__":

@@ -121,6 +121,7 @@ const _badMemoWrongPrev = Flux.computed(badMemoWrongPrev) -- expect-error: prev 
 const _badEffectArg = Flux.effect(badEffectArg) -- expect-error: effect callback cannot require a non-nil argument
 const _badEffectRet: Flux.Node<number> = Flux.effect(function() end) -- expect-error: effect returns Node<nil>
 
+const _badOnMaybe: (prev: number?) -> number = Flux.on(count, okOne, count:peek() > 1) -- expect-error: a defer flag that may be true makes the result optional
 const _badOnDict = Flux.on({ a = count }, okOne) -- expect-error: Flux.on rejects dictionary dependencies
 const _badSwitchNoOtherwise: Flux.Node<Frame> = Flux.switch(name)({ a = frame }) -- expect-error: missing Flux.otherwise keeps return nullable
 

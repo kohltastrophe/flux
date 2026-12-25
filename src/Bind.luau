@@ -1325,6 +1325,15 @@ const Bind = {
 	getInstRef = getInstRef,
 }
 
+-- Takes the result of `Type.OnInput` once. Writing the type function out twice would run it twice per call.
+--- @ignore
+type OnFn<I, R> = (input: I, prevInput: I?, prevResult: R?) -> ...R
+-- Optional when `defer` may be true, because the first run then returns the previous result.
+--- @ignore
+type function OnResult(result: type, defer: type): type
+	const runsAtOnce = defer:is("nil") or (defer:is("singleton") and defer:value() == false)
+	return if runsAtOnce then result else types.optional(result)
+end
 --- @ignore
 type ModelFn =
 	(<T>(
@@ -1343,6 +1352,11 @@ Wraps a writable reactive [node](https://flux.kohl.gg/guide/concepts/signals) or
 two-way binding on an [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property,
 `Flux.attr` attribute, or `Flux.tag` entry. Updates the instance from the signal and writes changes back when the
 instance fires its changed signal.
+
+```luau
+const name = Flux.signal("")
+Flux.new "TextBox" { Text = Flux.model(name) }
+```
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 ]]
@@ -1990,13 +2004,9 @@ Bind.call = (
 	end
 ) :: (<A>(self: unknown, obj: A & Type.FluxPlainValue<A>) -> Graph.State<A>) & (<A>(self: unknown, obj: A & Type.FluxNonPlainValue<A>) -> Graph.Node<Type.FluxCall1<A>>) & (<A, B>(
 	self: unknown,
-	obj: A & Instance,
-	second: B & (Type.PropKeys<A> | "Name")
-) -> Graph.Node<Type.PropertyType<A, B>>) & (<A, B>(
-	self: unknown,
-	obj: A & (RBXScriptSignal<...any> | { read Connect: unknown } | { read connect: unknown }),
-	second: B
-) -> Graph.Node<Type.SignalPayload<A> | B>)
+	obj: A & (Instance | RBXScriptSignal<...any> | { read Connect: unknown } | { read connect: unknown }),
+	second: B & (Type.CallKey<A> | "Name")
+) -> Graph.Node<Type.CallValue<A, B>>)
 
 const function on<D, R>(
 	deps: D,
@@ -2049,18 +2059,12 @@ untracked. An effect always passes `nil` as `prevResult`. Pass `defer = true` to
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/tracking#flux-on)
 ]]
-Bind.on = on :: (<D, R>(
-	deps: D & Type.CheckOnDeps<D>,
-	fn: (input: Type.OnInput<D>, prevInput: Type.OnInput<D>?, prevResult: R?) -> ...R
-) -> (prevResult: R?) -> R) & (<D, R>(
-	deps: D & Type.CheckOnDeps<D>,
-	fn: (input: Type.OnInput<D>, prevInput: Type.OnInput<D>?, prevResult: R?) -> ...R,
-	defer: false
-) -> (prevResult: R?) -> R) & (<D, R>(
-	deps: D & Type.CheckOnDeps<D>,
-	fn: (input: Type.OnInput<D>, prevInput: Type.OnInput<D>?, prevResult: R?) -> ...R,
-	defer: boolean
-) -> (prevResult: R?) -> R?)
+Bind.on =
+	on :: (<D, R>(deps: D & Type.CheckOnDeps<D>, fn: OnFn<Type.OnInput<D>, R>) -> (prevResult: R?) -> R) & (<D, R, F>(
+		deps: D & Type.CheckOnDeps<D>,
+		fn: OnFn<Type.OnInput<D>, R>,
+		defer: F & (true | false | nil)
+	) -> (prevResult: R?) -> OnResult<R, F>)
 
 const function reserveClaim(inst: Instance, key: string, pending: number, skipRelease: boolean?): { [string]: Claim }?
 	if not skipRelease then

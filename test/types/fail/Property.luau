@@ -91,4 +91,7 @@ const _badUnionListener: Flux.Listeners<TextButton | Frame> = {
 	Text = function(_v: string) end, -- expect-error: Text does not exist on Frame arm of TextButton | Frame
 }
 
+Flux.Responsive.config.mode = "widest" -- expect-error: not a scale mode
+Flux.Responsive.config.breakpoints = { phone = "wide" } -- expect-error: a threshold is a number
+
 return nil

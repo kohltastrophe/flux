@@ -271,6 +271,12 @@ const _flexNum: UIFlexItem = Flux.flex(1)
 const _flexCustom: UIFlexItem = Flux.flex("custom")
 const _flexCfg: UIFlexItem = Flux.flex({ mode = "custom", grow = 2, shrink = 1, lineAlign = "center" })
 const _flexSig: UIFlexItem = Flux.flex(count)
+const _flexMaybe: UIFlexItem = Flux.flex(function()
+	return if count() > 0 then "grow" else nil
+end)
+const _cornerMaybe: UICorner = Flux.corner(function()
+	return if count() > 0 then 12 else nil
+end)
 const _scaleDefault: UIScale = Flux.scale()
 const _scaleSig: UIScale = Flux.scale(count)
 
@@ -319,6 +325,10 @@ const _optNumForce: number? = optNum:set(nil, true)
 const _countForce: number = count:set(5, true)
 const _springForce: number = spring:set(10, true)
 const _tweenForce: number = tweenObj:set(10, true)
+-- A type function over the target rejects every generic one, so `spring` and `tween` don't check for animatable types.
+const function _springTo<T>(goal: Flux.Reactive<T>): Flux.Spring<T>
+	return Flux.spring(goal, 6)
+end
 const optSpring: Flux.Spring<number?> = Flux.spring(0 :: number?)
 const _optSpringRead: number? = optSpring()
 const _optSpringWrite: number? = optSpring:set(1)
@@ -462,6 +472,23 @@ const _switchClosedUnion: Node<Frame | TextLabel> = Flux.switch(modeSig)({
 		return Flux.new("TextLabel")({})
 	end,
 })
+const _switchInferredParam: Node<string> = Flux.switch(modeSig)({
+	a = function(v)
+		print(v())
+		return "a"
+	end,
+	b = function()
+		return "b"
+	end,
+})
+const _switchReturnsParam: Node<unknown> = Flux.switch(modeSig)({
+	a = function(v)
+		return v()
+	end,
+	b = function(v)
+		return v()
+	end,
+})
 const _syncAsState: Flux.State<number> = Flux.Sync("TypeSyncState", 0)
 const enumItemSig = Flux.signal(Enum.KeyCode.A :: EnumItem)
 const _switchExternSub: Node<number?> = Flux.switch(enumItemSig)({
@@ -505,6 +532,13 @@ const _boolSwitchExhaustive: Node<string> = Flux.switch(_boolSwitchSig)({
 		return "no"
 	end,
 })
+const maybeDefer: boolean = count:peek() > 1
+const addRun = function(v: number, _prev: number?, last: number?): number
+	return v + (last or 0)
+end
+const _onDeferNil: (prev: number?) -> number = Flux.on(count, addRun, nil)
+const _onDeferTrue: (prev: number?) -> number? = Flux.on(count, addRun, true)
+const _onDeferUnknown: (prev: number?) -> number? = Flux.on(count, addRun, maybeDefer)
 const _onDeferFalse: (prev: number?) -> number = Flux.on(count, function(v: number): number
 	return v + 1
 end, false)
@@ -651,6 +685,7 @@ return {
 	_onDeferFalse,
 	_frozenTweenCfg,
 	_frozenRespCfg,
+	_springTo,
 	_nestedShow,
 	_nestedFallback,
 	_nestedSwitch,

@@ -604,7 +604,7 @@ test("responsive · config.mode restores the default on nil", function()
 	Responsive.config.mode = "width"
 	const wide = scale:get()
 	const warnings = env.warnings(function()
-		Responsive.config.mode = nil :: any
+		Responsive.config.mode = nil
 		Flux.flush()
 		expect.eq(scale:get(), 0.5, "the default mode follows the smaller axis")
 	end)
@@ -619,11 +619,11 @@ test(
 	"responsive · config.breakpoints merges partial tables, restores on nil, and rejects non-finite values",
 	function()
 		const savedRef = Responsive.config.reference
-		Responsive.config.breakpoints = nil :: any
+		Responsive.config.breakpoints = nil
 		expect.eq(Responsive.config.breakpoints.phone, 600, "nil breakpoints restores default phone")
 		expect.eq(Responsive.config.breakpoints.tablet, 1024, "nil breakpoints restores default tablet")
 
-		Responsive.config.breakpoints = { phone = 480 } :: any
+		Responsive.config.breakpoints = { phone = 480 }
 		expect.eq(Responsive.config.breakpoints.phone, 480, "partial breakpoints updates phone")
 		expect.eq(Responsive.config.breakpoints.tablet, 1024, "partial breakpoints preserves default tablet")
 
@@ -658,7 +658,7 @@ test(
 			Responsive.config.reference = Vector2.new(0 / 0, 1080)
 		end), "rejects non-finite config.reference")
 
-		Responsive.config.breakpoints = nil :: any
+		Responsive.config.breakpoints = nil
 		Responsive.config.reference = savedRef
 		Responsive.config.min = nil
 		Responsive.config.max = nil

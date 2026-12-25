@@ -104,14 +104,14 @@ Property table accepted by `Flux.new` / `Flux.edit` for a Roblox class name (`"F
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components)
 ]]
-export type Props<ClassName, Extra = {}> = Type.MergeProps<Type.Properties<Type.ResolvePropsTarget<ClassName>>, Extra>
+export type Props<ClassName, Extra = {}> = Type.Properties<ClassName, Type.ResolveClass<ClassName>, Instance, Extra>
 --[[
 Property listeners for `Flux.changed`. Use `Flux.Listeners<"Frame">` to check property names and infer callback values,
 including read-only properties such as `AbsoluteSize`.
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
 ]]
-export type Listeners<ClassName> = Type.ListenerTable<Type.ResolvePropsTarget<ClassName>>
+export type Listeners<ClassName> = Type.ListenerTable<ClassName, Type.ResolveClass<ClassName>>
 --[[
 Merges component prop table types `Base` and `Extra` (`Extra` overrides matching keys in `Base`).
 
@@ -802,6 +802,11 @@ const Flux = table.freeze(setmetatable({
 	`Flux.attr` attribute, or `Flux.tag` entry. Updates the instance from the signal and writes changes back when the
 	instance fires its changed signal.
 
+	```luau
+	const name = Flux.signal("")
+	Flux.new "TextBox" { Text = Flux.model(name) }
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#flux-model-two-way-binding-in-one-key)
 	]]
 	model = Bind.model,
@@ -871,6 +876,10 @@ const Flux = table.freeze(setmetatable({
 	Only `Flux.new` and scope-owned instances are destroyed automatically when branches switch, so borrowed instances
 	stay intact; register raw `Instance.new` returns with `Flux.cleanup` or create them with `Flux.new`.
 
+	```luau
+	Flux.show(loggedIn, Menu, LoginButton)
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/conditionals#showing-one-of-two-branches)
 	]]
 	show = Conditional.show,
@@ -900,6 +909,12 @@ const Flux = table.freeze(setmetatable({
 	child scope and any directly returned `Instance` (including raw `Instance.new` values). When `fallback` is provided,
 	mounts `fallback()` in a child [scope](https://flux.kohl.gg/guide/concepts/scopes) while `list` is empty.
 
+	```luau
+	Flux.forValue(names, function(index, name: string)
+		return Flux.new "TextLabel" { Text = name, LayoutOrder = index }
+	end)
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/mapping#flux-forvalue-keyed-by-value)
 	]]
 	forValue = Conditional.forValue,
@@ -919,6 +934,12 @@ const Flux = table.freeze(setmetatable({
 	scope and any directly returned `Instance` (including raw `Instance.new` values). If `mapFn` throws mid-rebuild,
 	already-created rows stay cached until the next successful update. When `fallback` is provided,
 	mounts `fallback()` in a child [scope](https://flux.kohl.gg/guide/concepts/scopes) while `list` is empty.
+
+	```luau
+	Flux.forKey(items, function(item: Item) return item.id end, function(index, item: () -> Item)
+		return Flux.new "TextLabel" { Text = function() return item().name end, LayoutOrder = index }
+	end)
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/mapping#flux-forkey-keyed-by-function)
 	]]

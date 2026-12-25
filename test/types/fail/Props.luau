@@ -129,6 +129,9 @@ _BadRow({ title = 5 }) -- expect-error: a row checks its props
 const _badHandlerParam = Flux.new "TextButton" { Activated = function(_input: string) end } -- expect-error: Activated passes an InputObject
 const _badTagName = Flux.tag({ Flux.signal(5) }) -- expect-error: listed tags are names
 const _badTagValue = Flux.tag("Active", "yes") -- expect-error: a tag's value is a boolean
+const function _writesProps(props: Flux.Props<"Frame">)
+	props.Name = "Card" -- expect-error: props are read-only; copy them with Flux.split first
+end
 const _badEasing: Flux.TweenConfig = { EasingStyle = "Quadratic" } -- expect-error: unknown easing style
 const _badPropsClass: Flux.Props<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Props
 const _badListenersClass: Flux.Listeners<"NotAClass"> = {} -- expect-error: unknown class name rejected in Flux.Listeners

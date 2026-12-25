@@ -70,20 +70,24 @@ export type Breakpoints = { phone: number, tablet: number }
 
 --[[
 Global responsive defaults shared by `Flux.Responsive` derived nodes (`reference`, `mode`, `min`, `max`, `breakpoints`).
+Writing `nil` to a field restores its default.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
 ]]
 export type Config = {
 	-- Viewport size where the scale is 1. Defaults to 1920x1080.
-	reference: Vector2,
+	read reference: Vector2,
+	write reference: Vector2?,
 	-- Axis the scale follows. Defaults to "min".
-	mode: ScaleMode,
+	read mode: ScaleMode,
+	write mode: ScaleMode?,
 	-- Lowest scale. No limit by default.
 	min: number?,
 	-- Highest scale. No limit by default.
 	max: number?,
 	-- Width where the next bracket starts. Defaults to 600 (tablet) and 1024 (desktop).
-	breakpoints: Breakpoints,
+	read breakpoints: Breakpoints,
+	write breakpoints: { read phone: number?, read tablet: number? }?,
 }
 
 --[[

@@ -351,6 +351,12 @@ const function _HandlerButton(props: _HandlerProps): TextButton
 		end,
 	}
 end
+const function _renamed(props: _HandlerProps): TextButton
+	const copy = Flux.split(props)
+	copy.Name = "Renamed"
+	copy.onSelect = function() end
+	return Flux.new "TextButton" { Name = copy.Name, MouseEnter = copy.onSelect }
+end
 const _handlerEdit: TextButton = Flux.edit(_rowMin) { Activated = (function() end) :: () -> () }
 const _handlerFind = Flux.Find.ChildClass "TextButton" { Activated = (function() end) :: () -> () }
 const _tagSource = Flux.signal("Idle")
@@ -410,6 +416,7 @@ return {
 	_rowInst,
 	_rowMin,
 	_HandlerButton,
+	_renamed,
 	_handlerEdit,
 	_handlerFind,
 	_tagNames,

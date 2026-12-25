@@ -9,8 +9,8 @@ Type-level machinery for property tables and component props (`Props`, `Listener
 const Graph = require("./Graph")
 const Instances = require("@self/Instances")
 
---- @ignore
-type RobloxInstance = Instance
+-- Every file that uses one of these type functions pays to convert the aliases below again on each editor keystroke, so
+-- they must stay strings. An alias of `Instance` alone costs several times more than everything else here.
 --- @ignore
 type NonWritable = Instances.NonWritable
 --- @ignore
@@ -67,6 +67,13 @@ type function hasComponent(t: type, pred: (type) -> boolean): boolean
 	end
 	return pred(t)
 end
+-- The names listed under `key` in one of the lists from `Instances`.
+--- @ignore
+type function listedNames(list: type, key: string): { string }
+	const text = list:value() :: string
+	const _, finish = string.find(text, `\n{key}=`, 1, true)
+	return if finish then string.split(string.match(text, "^[^\n]*", finish + 1) :: string, ",") else {}
+end
 --- @ignore
 type function classPotential(x: type): type?
 	if x:is("nil") or x:is("never") then
@@ -93,11 +100,14 @@ type function classPotential(x: type): type?
 		end
 		return nil
 	elseif x:is("extern") then
-		if x == RobloxInstance then
+		if tostring(x) == "Instance" then
 			return types.string
 		end
-		const found = ClassScopes:readproperty(types.singleton(tostring(x)))
-		return found or types.never
+		const parts: { type } = {}
+		for _, name in listedNames(ClassScopes, tostring(x)) do
+			table.insert(parts, types.singleton(name))
+		end
+		return combineList(parts, false)
 	end
 	return nil
 end
@@ -129,17 +139,10 @@ type function directiveToken(t: type): type
 			if name == nil then
 				continue
 			end
-			if readProp(RobloxInstance, k, name) ~= nil then
-				continue
-			end
-			const entry = ScopedMembers:readproperty(k)
-			if entry ~= nil then
-				for _, part in flattenUnion(entry) do
-					const v = singletonString(part)
-					if v ~= nil and not seen[v] then
-						seen[v] = true
-						table.insert(negs, types.negationof(part))
-					end
+			for _, class in listedNames(ScopedMembers, name) do
+				if not seen[class] then
+					seen[class] = true
+					table.insert(negs, types.negationof(types.singleton(class)))
 				end
 			end
 		end
@@ -442,7 +445,7 @@ type function applyDefaultType(propType: type, def: type, wasOpt: boolean): type
 		elseif canBeNil(def) then (if wasOpt then types.optional(nonNil) else propType)
 		else nonNil
 end
--- Shared table-type merger for Merge (MODE_MERGE), MergeOwn (MODE_OWN), MergeTables (MODE_TABLES), and MergeProps (MODE_PROPS).
+-- Shared table-type merger for Merge (MODE_MERGE), MergeOwn (MODE_OWN), MergeTables (MODE_TABLES), and Properties (MODE_PROPS).
 --- @ignore
 type function setMergedProp(t: type, key: type, val: type, isOpt: boolean, mode: number)
 	const MODE_MERGE, MODE_OWN, MODE_PROPS = 0, 1, 3
@@ -552,94 +555,60 @@ type function mergeIntoTarget(target: type, source: type, opt: boolean, mode: nu
 end
 
 --- @ignore
-type function isRestricted(map: type?, key: type, className: string): boolean
-	if map == nil or not map:is("table") then
-		return false
-	end
-	const entry = map:readproperty(key)
-	if entry == nil then
-		return false
-	elseif entry:is("singleton") then
-		const v = entry:value()
-		return v == true or v == className
-	elseif entry:is("union") then
-		for _, part in flattenUnion(entry) do
-			if part:is("singleton") and part:value() == className then
-				return true
-			end
-		end
-		return false
-	end
-	return false
-end
-
---- @ignore
-type function buildProperties(instance: type?, noArgHandler: type?)
+type function buildProperties(instance: type?, root: type, noArgHandler: type?)
 	const connectKey = types.singleton("Connect")
 	const propKey = types.singleton("__fluxProp")
 	const emptyMt = types.newtable()
-	const refType = if instance then instance else RobloxInstance
+	const refType = instance or root
 	const dirFn = types.newfunction({ head = { refType, classDirectiveToken(refType) } }, {})
 	const childTable = types.intersectionof(types.newtable(), types.negationof(types.string))
 	const childLeaf =
-		types.optional(types.unionof(RobloxInstance, dirFn, types.newfunction({ head = { refType } }, {}), childTable))
+		types.optional(types.unionof(root, dirFn, types.newfunction({ head = { refType } }, {}), childTable))
 	const result = types.newtable(nil, { index = types.number, readresult = childLeaf, writeresult = childLeaf })
-	const derivedCache: { [type]: boolean } = {}
-	const function isExternDerived(sub: type?, base: type): boolean
-		if sub == nil or not sub:is("extern") then
+	const instanceCache: { [string]: boolean } = {}
+	const function isInstanceClass(t: type): boolean
+		if not t:is("extern") then
 			return false
 		end
-		const cached = derivedCache[sub]
+		const name = tostring(t)
+		const cached = instanceCache[name]
 		if cached ~= nil then
 			return cached
 		end
-		local cur: type? = sub
-		while cur and cur:is("extern") do
-			if cur == base then
-				derivedCache[sub] = true
-				return true
-			end
-			cur = cur:readparent()
-		end
-		derivedCache[sub] = false
-		return false
+		const found = isInstance(t)
+		instanceCache[name] = found
+		return found
 	end
 	const function isMethod(readType: type?): boolean
 		return readType ~= nil and isFunctionType(readType)
 	end
-	const sigFlagCache: { [type]: boolean } = {}
-	const sigFnCache: { [type]: type } = {}
+	const externSignals: { [string]: { isSignal: boolean, listener: type? } } = {}
 	const function probeSignal(readType: type?): (boolean, type?)
 		if readType == nil then
 			return false, nil
-		elseif readType:is("table") then
-			const conn = readType:readproperty(connectKey)
-			if conn == nil then
-				return false, nil
-			end
-			const p = if conn:is("function") then conn:parameters().head else nil
-			const sigFn = if p and p[2] then p[2] else nil
-			return sigFn ~= nil, sigFn
-		elseif readType:is("extern") then
-			const cachedFlag = sigFlagCache[readType]
-			if cachedFlag ~= nil then
-				return cachedFlag, sigFnCache[readType]
-			end
-			const conn = readProp(readType, connectKey, "Connect")
-			const p = if conn and conn:is("function") then conn:parameters().head else nil
-			const sigFn = if p and p[2] then p[2] else nil
-			const isSig = sigFn ~= nil or conn ~= nil
-			sigFlagCache[readType] = isSig
-			if sigFn ~= nil then
-				sigFnCache[readType] = sigFn
-			end
-			return isSig, sigFn
 		end
-		return false, nil
+		const name = if readType:is("extern") then tostring(readType) else nil
+		const cached = if name ~= nil then externSignals[name] else nil
+		if cached ~= nil then
+			return cached.isSignal, cached.listener
+		end
+		const conn = readProp(readType, connectKey, "Connect")
+		const p = if conn and conn:is("function") then conn:parameters().head else nil
+		const listener = if p and p[2] then p[2] else nil
+		if name ~= nil then
+			const isSignal = conn ~= nil
+			externSignals[name] = { isSignal = isSignal, listener = listener }
+			return isSignal, listener
+		end
+		return listener ~= nil, listener
 	end
-	const propValCache: { [type]: type } = {}
+	const propValCache: { [string]: type } = {}
 	const function propValOf(wt: type): type
-		const cached = propValCache[wt]
+		const name = if wt:is("extern")
+			then tostring(wt)
+			elseif wt:is("string") or wt:is("number") or wt:is("boolean") then wt.tag
+			else nil
+		const cached = if name ~= nil then propValCache[name] else nil
 		if cached ~= nil then
 			return cached
 		end
@@ -649,7 +618,9 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 		p:setreadproperty(types.singleton("__fluxWrite"), types.optional(types.newfunction({ head = { wt } }, {})))
 		p:setmetatable(emptyMt)
 		const out = types.optional(types.unionof(wt, types.newfunction({}, { head = { wt } }), p))
-		propValCache[wt] = out
+		if name ~= nil then
+			propValCache[name] = out
+		end
 		return out
 	end
 	const function eventOf(sigFn: type): type
@@ -660,13 +631,14 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 		local class: type? = instance
 		while class and class:is("extern") do
 			const className = tostring(class)
+			const callbacks, nonWritable = listedNames(Callbacks, className), listedNames(NonWritable, className)
 			for i, v in class:properties() do
 				const name = singletonString(i)
 				if name == nil or seen[name] then
 					continue
 				end
 				if isMethod(v.read) then
-					if isRestricted(Callbacks, i, className) then
+					if table.find(callbacks, name) then
 						seen[name] = true
 						if v.write ~= nil then
 							result:setreadproperty(i, types.optional(v.write))
@@ -675,7 +647,7 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 					continue
 				end
 				seen[name] = true
-				if isRestricted(NonWritable, i, className) then
+				if table.find(nonWritable, name) then
 					continue
 				end
 				const isSig, sigFn = probeSignal(v.read)
@@ -686,7 +658,7 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 					continue
 				end
 				if v.write ~= nil then
-					const wt = if isExternDerived(v.write, RobloxInstance) then types.optional(v.write) else v.write
+					const wt = if isInstanceClass(v.write) then types.optional(v.write) else v.write
 					result:setreadproperty(i, propValOf(wt))
 				end
 			end
@@ -708,6 +680,8 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 				while class and (class:is("extern") or class:is("table")) do
 					const isExt = class:is("extern")
 					const className = if isExt then tostring(class) else ""
+					const callbacks, nonWritable =
+						listedNames(Callbacks, className), listedNames(NonWritable, className)
 					for i, v in class:properties() do
 						const name = singletonString(i)
 						const prev = if name ~= nil then merged[name] else nil
@@ -715,7 +689,7 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 							continue
 						end
 						if isExt and isMethod(v.read) then
-							if isRestricted(Callbacks, i, className) then
+							if table.find(callbacks, name) then
 								seen[name] = true
 								if v.write ~= nil then
 									const info: MemberInfo = { key = i, callback = v.write }
@@ -733,7 +707,7 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 							continue
 						end
 						seen[name] = true
-						if isExt and isRestricted(NonWritable, i, className) then
+						if table.find(nonWritable, name) then
 							continue
 						end
 						const isSig, sigFn = probeSignal(v.read)
@@ -766,9 +740,7 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 				return
 			end
 			if info.write then
-				const wt = if isExternDerived(info.write, RobloxInstance)
-					then types.optional(info.write)
-					else info.write
+				const wt = if isInstanceClass(info.write) then types.optional(info.write) else info.write
 				result:setreadproperty(info.key, propValOf(wt))
 			end
 		end
@@ -807,7 +779,7 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 						table.insert(reads, m.read)
 					end
 					if m.write then
-						const wt = if isExternDerived(m.write, RobloxInstance) then types.optional(m.write) else m.write
+						const wt = if isInstanceClass(m.write) then types.optional(m.write) else m.write
 						table.insert(writes, wt)
 					end
 				end
@@ -829,8 +801,11 @@ type function buildProperties(instance: type?, noArgHandler: type?)
 end
 --- @within Flux
 --- @private
-export type function Properties(instance: type?)
-	return buildProperties(instance, nil)
+export type function Properties(target: type, resolved: type, root: type, extra: type)
+	const MODE_PROPS = 3
+	const result = buildProperties(pickTarget(target, resolved), root, nil)
+	mergeIntoTarget(result, extra, false, MODE_PROPS)
+	return result
 end
 --[[
 `Properties` for a constructor call, which also takes event handlers typed `() -> ()`. `Flux.Props` keeps the exact
@@ -838,8 +813,8 @@ handler type, because a component that calls `props.Activated(input, count)` can
 ]]
 --- @within Flux
 --- @private
-export type function ConstructorProperties(instance: type?)
-	return buildProperties(instance, types.newfunction({}, {}))
+export type function ConstructorProperties(instance: type?, root: type)
+	return buildProperties(instance, root, types.newfunction({}, {}))
 end
 
 --- @ignore
@@ -919,18 +894,6 @@ export type Creatable = Instances.Creatable
 --- @within Flux
 --- @private
 export type Editable = Instances.Editable
--- A `string` that isn't a literal resolves to plain `Instance`. Any other name reaches `index` unchanged, so an unknown
--- class fails there. Never pass `keyof` a class map to a type function: it re-serializes on every editor keystroke.
---- @ignore
-type function classNameKey(name: type): type
-	return if name:is("string") then types.singleton("Instance") else name
-end
---- @within Flux
---- @private
-export type Resolve<Name> = index<Creatable & { Instance: Instance }, classNameKey<Name>>
---- @within Flux
---- @private
-export type ResolveEditable<Name> = index<Editable, classNameKey<Name>>
 --- @ignore
 type function isStringClassKey(t: type): boolean
 	if t:is("singleton") then
@@ -958,16 +921,11 @@ type function asClassKey(target: type): type
 end
 --- @ignore
 type function pickTarget(target: type, resolved: type): type
-	if isStringClassKey(target) then
-		return resolved
-	elseif target:is("string") then
-		return RobloxInstance
-	end
-	return target
+	return if target:is("string") or isStringClassKey(target) then resolved else target
 end
 --- @within Flux
 --- @private
-export type ResolvePropsTarget<T> = pickTarget<T, index<Editable, asClassKey<T>>>
+export type ResolveClass<T> = index<Editable, asClassKey<T>>
 --- @ignore
 type function filterUnion(t: type, dropFalse: boolean): type
 	const function drop(p: type): boolean
@@ -1002,12 +960,6 @@ export type function MergeType(base: type, extra: type)
 end
 --- @within Flux
 --- @private
-export type function MergeProps(base: type, extra: type)
-	const MODE_PROPS = 3
-	return mergeAll({ base, extra }, MODE_PROPS)
-end
---- @within Flux
---- @private
 export type function MergeOwn(a: type, b: type, c: type, d: type): type
 	const MODE_OWN = 1
 	return mergeAll({ a, b, c, d }, MODE_OWN)
@@ -1031,18 +983,19 @@ end
 --- @within Flux
 --- @private
 export type function CloneProps(t: type): type
-	return if t:is("nil") then types.newtable() elseif canBeNil(t) then Partial(t) else t
+	return if t:is("nil") then types.newtable() else copyFields(t, canBeNil(t))
 end
 
+-- The type of a fresh copy of `t`, whose fields can be written even where the original's are read-only.
 --- @ignore
-type function Partial(t: type): type
+type function copyFields(t: type, isOptional: boolean): type
 	if t:is("nil") then
 		return t
 	elseif t:is("union") then
 		const parts: { type } = {}
 		for _, part in t:components() do
 			if not part:is("nil") then
-				table.insert(parts, Partial(part))
+				table.insert(parts, copyFields(part, isOptional))
 			end
 		end
 		return unionOrSingle(parts, types.newtable())
@@ -1055,7 +1008,7 @@ type function Partial(t: type): type
 	for key, prop in flat:properties() do
 		const v = propOf(prop)
 		if v then
-			result:setproperty(key, types.optional(v))
+			result:setproperty(key, if isOptional then types.optional(v) else v)
 		end
 	end
 	const idx = flat:indexer()
@@ -1126,7 +1079,7 @@ type function pickWhere(t: type, group: type, prior: type, inGroup: type): type
 			for _, part in flattenUnion(t) do
 				if not part:is("nil") then
 					const sub = pickWhere(part, group, prior, inGroup)
-					const entry = if wasOpt then Partial(sub) else sub
+					const entry = if wasOpt then copyFields(sub, true) else sub
 					if sKeys and not sKeys:is("string") and entry:is("table") then
 						fillSchema(entry, sKeys, nil, false, true)
 					end
@@ -1150,11 +1103,11 @@ type function pickWhere(t: type, group: type, prior: type, inGroup: type): type
 		end
 		return t
 	elseif not wantAll and group:is("nil") then
-		return Partial(flat)
+		return copyFields(flat, true)
 	end
 	const wanted, excluded = groupKeys(group), groupKeys(prior)
 	if wanted:is("string") or excluded:is("string") then
-		return Partial(flat)
+		return copyFields(flat, true)
 	end
 	const result = types.newtable()
 	for key, prop in flat:properties() do
@@ -1191,6 +1144,9 @@ end
 --- @within Flux
 --- @private
 export type function SignalPayload(sig: type): type
+	if isInstance(sig) then
+		return types.unknown
+	end
 	const cKey, lKey = types.singleton("Connect"), types.singleton("connect")
 	return resolveWalk(sig, function(cur)
 		const conn = readProp(cur, cKey, "Connect") or readProp(cur, lKey, "connect")
@@ -1278,133 +1234,98 @@ export type function SplitRest(t: type, g1: type, g2: type, g3: type): type
 		then types.singleton(nil)
 		else pickWhere(t, types.singleton(nil), types.unionof(g1, g2, g3), types.singleton(false))
 end
+-- Every readable property of `src` that isn't a method or signal, with its value type. The second result is true when
+-- `src` accepts any string key. A type object never equals the next one for the same class, so the cache uses names.
+--- @ignore
+type function readableProps(src: type): ({ [string]: { key: type, value: type } }, boolean)
+	const connectKey = types.singleton("Connect")
+	const externSignals: { [string]: boolean } = {}
+	const function isSignal(t: type): boolean
+		if not t:is("extern") then
+			return readProp(t, connectKey, "Connect") ~= nil
+		end
+		const name = tostring(t)
+		if externSignals[name] == nil then
+			externSignals[name] = readProp(t, connectKey, "Connect") ~= nil
+		end
+		return externSignals[name]
+	end
+	type Props = { [string]: { key: type, value: type } }
+	local isOpen = false
+	const function collect(t: type): Props
+		local props: Props = {}
+		if t:is("any") or t:is("unknown") then
+			isOpen = true
+		elseif t:is("intersection") then
+			for _, part in t:components() do
+				const partProps: Props = collect(part)
+				for name, prop in partProps do
+					props[name] = props[name] or prop
+				end
+			end
+		elseif t:is("union") then
+			local first = true
+			for _, part in flattenUnion(t) do
+				if part:is("nil") then
+					continue
+				end
+				const partProps: Props = collect(part)
+				if first then
+					first, props = false, partProps
+					continue
+				end
+				for name, prop in props do
+					const other = partProps[name]
+					props[name] = if other
+						then { key = prop.key, value = combineList({ prop.value, other.value }, false) }
+						else nil
+				end
+			end
+		end
+		local class: type? = t
+		const seen: { [string]: boolean } = {}
+		while class and (class:is("extern") or class:is("table")) do
+			const isExtern = class:is("extern")
+			const unreadable = if isExtern then listedNames(Unreadable, tostring(class)) else {}
+			const idx = if isExtern then nil else class:indexer()
+			isOpen = isOpen or (idx ~= nil and idx.index:issubtypeof(types.string))
+			for k, v in class:properties() do
+				const name = singletonString(k)
+				if name == nil or seen[name] or v.read == nil then
+					continue
+				elseif (isExtern and isFunctionType(v.read)) or isSignal(v.read) then
+					continue
+				end
+				seen[name] = true
+				if not table.find(unreadable, name) then
+					props[name] = { key = k, value = v.read }
+				end
+			end
+			class = if isExtern then class:readparent() else nil
+		end
+		return props
+	end
+	return collect(src), isOpen
+end
 --- @within Flux
 --- @private
 export type function PropKeys(instance: type): type
-	const connectKey = types.singleton("Connect")
-	const sigCache: { [type]: boolean } = {}
-	local hasOpen = false
-	const function hasConnectProp(readType: type): boolean
-		if readType:is("table") then
-			return readType:readproperty(connectKey) ~= nil
-		elseif readType:is("extern") then
-			const cached = sigCache[readType]
-			if cached ~= nil then
-				return cached
-			end
-			const found = readProp(readType, connectKey, "Connect") ~= nil
-			sigCache[readType] = found
-			return found
-		end
-		return false
-	end
-	local collectUnion: (type) -> { [string]: type }
-	const function collectBranch(src: type): { [string]: type }
-		const map: { [string]: type } = {}
-		const function walk(t: type)
-			if t:is("any") or t:is("unknown") then
-				hasOpen = true
-				return
-			elseif t:is("intersection") then
-				for _, part in t:components() do
-					walk(part)
-				end
-				return
-			elseif t:is("union") then
-				for name, k in collectUnion(t) do
-					if map[name] == nil then
-						map[name] = k
-					end
-				end
-				return
-			end
-			local cur: type? = t
-			const seen: { [string]: boolean } = {}
-			while cur and (cur:is("extern") or cur:is("table")) do
-				const isExt = cur:is("extern")
-				const className = if isExt then tostring(cur) else ""
-				if not isExt then
-					const idx = cur:indexer()
-					if idx and idx.index:issubtypeof(types.string) then
-						hasOpen = true
-					end
-				end
-				for k, v in cur:properties() do
-					const name = singletonString(k)
-					if name == nil or seen[name] or v.read == nil then
-						continue
-					end
-					if isExt and isFunctionType(v.read) then
-						continue
-					end
-					if hasConnectProp(v.read) then
-						continue
-					end
-					seen[name] = true
-					if isExt and isRestricted(Unreadable, k, className) then
-						continue
-					end
-					if map[name] == nil then
-						map[name] = k
-					end
-				end
-				cur = if isExt then cur:readparent() else nil
-			end
-		end
-		walk(src)
-		return map
-	end
-	collectUnion = function(u: type): { [string]: type }
-		const branchMaps: { { [string]: type } } = {}
-		for _, part in flattenUnion(u) do
-			if not part:is("nil") then
-				const branch: { [string]: type } = collectBranch(part)
-				table.insert(branchMaps, branch)
-			end
-		end
-		if #branchMaps == 0 then
-			return {}
-		elseif #branchMaps == 1 then
-			return branchMaps[1]
-		end
-		const common: { [string]: type } = {}
-		for name, k in branchMaps[1] do
-			local allHave = true
-			for i = 2, #branchMaps do
-				if branchMaps[i][name] == nil then
-					allHave = false
-					break
-				end
-			end
-			if allHave then
-				common[name] = k
-			end
-		end
-		return common
-	end
-	const found = if instance:is("union") then collectUnion(instance) else collectBranch(instance)
+	const props, isOpen = readableProps(instance)
 	const keys: { type } = {}
-	for _, k in found do
-		table.insert(keys, k)
+	for _, prop in props do
+		table.insert(keys, prop.key)
 	end
-	return unionOrSingle(keys, if hasOpen then types.string else types.never)
+	return unionOrSingle(keys, if isOpen then types.string else types.never)
 end
 --- @within Flux
 --- @private
-export type function ListenerMap(instance: type, keys: type)
+export type function ListenerTable(target: type, resolved: type)
 	const map = types.newtable(nil, { index = types.never, readresult = types.never, writeresult = types.never })
-	for _, key in flattenUnion(keys) do
-		if key:is("singleton") then
-			const value = PropertyType(instance, key)
-			const listener = types.newfunction({ head = { value } }, {})
-			map:setreadproperty(key, types.optional(listener))
-		end
+	for _, prop in readableProps(pickTarget(target, resolved)) do
+		map:setreadproperty(prop.key, types.optional(types.newfunction({ head = { prop.value } }, {})))
 	end
 	return map
 end
---- @within Flux
---- @private
-export type ListenerTable<T> = ListenerMap<T, PropKeys<T>>
 --- @within Flux
 --- @private
 export type function FluxCall1(obj: type): type
@@ -1436,6 +1357,9 @@ export type function FluxCall1(obj: type): type
 end
 --- @ignore
 type function hasConnect(t: type): boolean
+	if isInstance(t) then
+		return false
+	end
 	const cKey, lKey = types.singleton("Connect"), types.singleton("connect")
 	const hasSig = resolveWalk(t, function(cur)
 		const conn = readProp(cur, cKey, "Connect") or readProp(cur, lKey, "connect")
@@ -1448,7 +1372,7 @@ type function isInstance(t: type): boolean
 	if t:is("extern") then
 		local cur: type? = t
 		while cur and cur:is("extern") do
-			if cur == RobloxInstance then
+			if tostring(cur) == "Instance" then
 				return true
 			end
 			cur = cur:readparent()
@@ -1551,24 +1475,8 @@ type function firstParamOf(fn: type?): type
 	return if head and head[1] then head[1] else types.unknown
 end
 --- @ignore
-type function isInstanceNonProp(key: type, name: string): boolean
-	const un = Unreadable:readproperty(key)
-	const np = NonProperty:readproperty(key)
-	if
-		(un ~= nil and un:is("singleton") and un:value() == true)
-		or (np ~= nil and np:is("singleton") and np:value() == true)
-	then
-		return true
-	end
-	local cur: type? = RobloxInstance
-	while cur and cur:is("extern") do
-		const m = readProp(cur, key, name)
-		if m ~= nil then
-			return isFunctionType(m) or hasConnect(m)
-		end
-		cur = cur:readparent()
-	end
-	return false
+type function isInstanceNonProp(name: string): boolean
+	return listedNames(NonProperty, name)[1] ~= nil
 end
 --- @within Flux
 --- @private
@@ -1579,7 +1487,7 @@ export type function ChangedPropHost(key: type, listener: type)
 	const host = types.newtable()
 	if key:is("singleton") then
 		const name = singletonString(key)
-		if name == nil or isInstanceNonProp(key, name) then
+		if name == nil or isInstanceNonProp(name) then
 			return types.never
 		end
 		host:setreadproperty(key, firstParamOf(listener))
@@ -1593,7 +1501,7 @@ export type function ChangedMapHost(listeners: type)
 	if listeners:is("table") then
 		for k, prop in listeners:properties() do
 			const name = singletonString(k)
-			if name ~= nil and isInstanceNonProp(k, name) then
+			if name ~= nil and isInstanceNonProp(name) then
 				return types.never
 			end
 			host:setreadproperty(k, firstParamOf(prop.read))
@@ -1636,15 +1544,35 @@ export type function CheckProperty(instance: type, key: type): type
 		return types.never
 	end
 	for _, part in flattenUnion(key) do
+		const name = singletonString(part)
 		local class: type? = instance
-		while class and class:is("extern") do
-			if isRestricted(Unreadable, part, tostring(class)) then
+		while name ~= nil and class and class:is("extern") do
+			if table.find(listedNames(Unreadable, tostring(class)), name) then
 				return types.never
 			end
 			class = class:readparent()
 		end
 	end
 	return types.unknown
+end
+-- What the second argument of `Flux(...)` may be: a property name for an instance, or any value for a signal.
+--- @within Flux
+--- @private
+export type function CallKey(target: type): type
+	return if isInstance(target) then PropKeys(target) else types.unknown
+end
+-- What the node of `Flux(...)` holds. A signal gives its payload, or the initial value before it first fires.
+--- @within Flux
+--- @private
+export type function CallValue(target: type, second: type): type
+	if not hasConnect(target) then
+		return PropertyType(target, second)
+	end
+	const initial = if second:issubtypeof(types.string)
+		then types.string
+		elseif second:issubtypeof(types.boolean) then types.boolean
+		else second
+	return combineList({ SignalPayload(target), initial }, false)
 end
 
 return nil

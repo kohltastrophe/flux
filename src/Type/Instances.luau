@@ -985,6896 +985,5573 @@ export type Editable = Creatable & {
 	WrapContentProvider: WrapContentProvider,
 }
 
-export type NonWritable = {
-	['"TODO" Color']: true,
-	['"function" Color']: true,
-	['"local" Color']: true,
-	['"nil" Color']: true,
-	['"self" Color']: true,
-	A: true,
-	AbsoluteCanvasSize: true,
-	AbsoluteCellCount: true,
-	AbsoluteCellSize: true,
-	AbsoluteContentSize: true,
-	AbsolutePosition: true,
-	AbsolutePositionWrite: true,
-	AbsoluteRotation: true,
-	AbsoluteSize: true,
-	AbsoluteSizeWrite: true,
-	AbsoluteWindowSize: true,
-	AccelerometerEnabled: true,
-	AccessRevoked: true,
-	AccountAge: true,
-	ActionId: true,
-	ActionOnAutoResumeSync: true,
-	ActionOnStopSync: true,
-	Active: "AudioDeviceInput"
-		| "Constraint"
-		| "ControllerBase"
-		| "JointInstance"
-		| "PhysicsActivitySensor"
-		| "VideoCaptureService"
-		| "WeldConstraint",
-	["Active Color"]: true,
-	["Active Hover Over Color"]: true,
-	ActiveDocumentChanged: true,
-	ActiveInstance: true,
-	ActiveScript: true,
-	ActiveScriptDocumentChanged: true,
-	ActiveUserSignedOut: true,
-	AdPlayingChanged: true,
-	AdTeleportEnded: true,
-	AdTeleportInitiated: true,
-	AdditionalLuaState: true,
-	Adornee: "WorkspaceAnnotation",
-	AdorneeOffset: true,
-	AgeChecked: true,
-	AgentHeight: true,
-	AgentMaxSlopeAngle: true,
-	AgentMaxStepHeight: true,
-	AgentRadius: true,
-	AirDensity: "AtmosphereSensor",
-	AlignDraggedObjects: "StudioService",
-	AllNotificationsReadFromRibbon: true,
-	AllThreadsPaused: true,
-	AllTutorialsDisabled: true,
-	["Allow Local Plugins To Create Assets"]: true,
-	AllowBinding: true,
-	AllowCustomAnimations: true,
-	AllowInsertFreeAssets: true,
-	AllowSleep: true,
-	["Always Save Script Changes"]: true,
-	AnchorCostScale: true,
-	AnchorIgnoresTagFilters: true,
-	AnchorPoint: "StudioCallout",
-	AnchorRow: true,
-	AngleAttenuation: true,
-	["Animate Hover Over"]: true,
-	AnimatedImageLabelSelectionEnabled: true,
-	Animation: true,
-	["Animation Skeleton Scale"]: true,
-	["Animation Skeleton Transparency"]: true,
-	AnimationClipsMode: true,
-	AnimationPlayedCoreScript: true,
-	AnimationStreamTrackPlayed: true,
-	AnnotationAdded: true,
-	AnnotationDeleted: true,
-	AnnotationEdited: true,
-	AnnotationResolved: true,
-	AnnotationsLoadingStatus: true,
-	AnnotationsVisible: true,
-	ApiKey: true,
-	AppearanceDidLoad: true,
-	AppearanceMode: true,
-	AreAnchorsShown: true,
-	AreAssembliesShown: true,
-	AreAssemblyCentersOfMassShown: true,
-	AreAwakePartsHighlighted: true,
-	AreBodyTypesShown: true,
-	AreCollisionCostsShown: true,
-	AreConstraintForcesShownForSelectedOrHoveredInstances: true,
-	AreConstraintTorquesShownForSelectedOrHoveredInstances: true,
-	AreContactForcesShownForSelectedOrHoveredAssemblies: true,
-	AreContactIslandsShown: true,
-	AreContactPointsShown: true,
-	AreGravityForcesShownForSelectedOrHoveredAssemblies: true,
-	AreHingesDetected: true,
-	AreJointCoordinatesShown: true,
-	AreMagnitudesShownForDrawnForcesAndTorques: true,
-	AreMechanismsShown: true,
-	AreModelCoordsShown: true,
-	AreNonAnchorsShown: true,
-	AreOwnersShown: true,
-	ArePartCoordsShown: true,
-	AreRegionsShown: true,
-	AreSolverIslandsShown: true,
-	AreTerrainReplicationRegionsShown: true,
-	AreTimestepsShown: true,
-	AreUnalignedPartsShown: true,
-	AreWorldCoordsShown: true,
-	AssemblyCenterOfMass: true,
-	AssemblyMass: true,
-	AssemblyRootPart: true,
-	AssetImportedSignal: true,
-	AssetRepresentation: true,
-	AudioAnimationEnabled: true,
-	AudioApiByDefault: true,
-	AudioDeviceInputAdded: true,
-	AudioInputActive: true,
-	AudioInputRequested: true,
-	AudioInstanceAdded: true,
-	AudioMetadataFailedResponse: true,
-	AudioMetadataRequest: true,
-	AudioMetadataResponse: true,
-	AuthCookieCopiedToEngine: true,
-	AuthorColor3: true,
-	AuthorId: true,
-	AuthoredHipHeight: true,
-	AuthorityMode: true,
-	["Auto Clean Empty Line"]: true,
-	["Auto Closing Brackets"]: true,
-	["Auto Closing Quotes"]: true,
-	["Auto Delete Closing Brackets and Quotes"]: true,
-	["Auto Indent Rule"]: true,
-	["Auto-Recovery Enabled"]: true,
-	["Auto-Recovery Interval (Minutes)"]: true,
-	AutoFRMLevel: true,
-	AutoGenerateNavigation: true,
-	AutoPlayAnimatedImages: true,
-	AutoResumeSyncOnPlaceOpen: true,
-	AutoSimulate: true,
-	AutoTranslateWillRun: true,
-	AutoUpdate: true,
-	AutoUpdateEnabled: true,
-	AutocompleteAcceptanceBehavior: true,
-	AutomaticRetry: true,
-	["Automatically trigger AI Code Completion"]: true,
-	AvatarJointUpgrade: true,
-	AvatarType: "AvatarRules",
-	Axis: "FollowTwistBoneBehavior",
-	AxisMode: true,
-	B: true,
-	["Background Color"]: true,
-	BadgeAwarded: true,
-	BadgeVisible: true,
-	BanningEnabled: true,
-	BaseMaterial: true,
-	BaseUrl: true,
-	["Basic Objects Display Mode"]: true,
-	BatchCreated: true,
-	BatchExhausted: true,
-	BatchResponseReceived: true,
-	BatchRetrying: true,
-	BatchSent: true,
-	BehaviorWeak: true,
-	BenefitStatusReceived: true,
-	Bidirectional: true,
-	BindOffset: true,
-	BiometricDataConsent: true,
-	BlockListChanged: true,
-	["Bool Color"]: true,
-	BottomBarSize: true,
-	BoundActionAdded: true,
-	BoundActionChanged: true,
-	BoundActionRemoved: true,
-	BoundInstanceWeak: true,
-	["Bracket Color"]: true,
-	Breakpoint: true,
-	BreakpointAdded: "DebuggerConnection",
-	BreakpointChanged: true,
-	BreakpointRemoved: "DebuggerConnection",
-	BrowserWindowClosed: true,
-	BrowserWindowWillNavigate: true,
-	BubbleChat: true,
-	BubbleChatSettingsChanged: true,
-	BufferFormat: true,
-	BufferStatus: true,
-	BugReportRequested: true,
-	["Built-in Function Color"]: true,
-	BuoyancyForce: true,
-	BuoyancyTorque: true,
-	C: true,
-	C0: "AnimationConstraint",
-	C1: "AnimationConstraint",
-	CFrame: "NavigationGenerator",
-	CacheHit: true,
-	CacheItemAdded: true,
-	CageManifold: true,
-	CageMeshContent: true,
-	CageMeshId: true,
-	CageMeshNotIntersected: true,
-	CageNoOverlappingVertices: true,
-	CageOrigin: true,
-	CageOriginWorld: true,
-	CageUVMatched: true,
-	CallId: true,
-	["Camera Mouse Wheel Speed"]: true,
-	["Camera Orbit Speed"]: true,
-	["Camera Pan Speed"]: true,
-	["Camera Shift Speed"]: true,
-	["Camera Speed"]: true,
-	["Camera Speed Adjust Binding"]: true,
-	["Camera Zoom to Mouse Position"]: true,
-	CameraAltLeftMouseToRotate: true,
-	CameraFocusFillPercent: true,
-	CameraID: true,
-	CameraKeyMoveSmoothing: true,
-	CameraLogarithmicZoom: true,
-	CameraMode: "Studio" | "UserGameSettings",
-	CameraMouseMultiplier: true,
-	CameraNavigationModel: true,
-	CameraNavigationModelLocked: true,
-	CameraRotateCursorLock: true,
-	CameraRotateShiftFactor: true,
-	CameraShiftFactor: true,
-	CameraTweenFocus: true,
-	CameraYInverted: true,
-	CameraZoomStep: true,
-	CameraZoomToMousePosition: true,
-	Cancelled: true,
-	CaptureObjectSavedInternal: true,
-	CaptureSavedInternal: true,
-	CaptureTime: true,
-	CaptureType: true,
-	CenterOfMass: true,
-	CenterOfPressure: true,
-	ChallengeAbandonedEvent: true,
-	ChallengeCompletedEvent: true,
-	ChallengeInvalidatedEvent: true,
-	ChallengeLoadedEvent: true,
-	ChallengeRequiredEvent: true,
-	ChannelCount: true,
-	ChannelId: true,
-	CharacterControllerMode: true,
-	CharacterSoundsUseNewApi: true,
-	ChatActionReceived: true,
-	ChatActionType: true,
-	ChatAvailabilityStatus: true,
-	ChatMode: true,
-	ChatTranslationEnabled: true,
-	ChatTranslationFTUXShown: true,
-	ChatTranslationLocale: true,
-	ChatTranslationToggleEnabled: true,
-	ChatVersion: true,
-	ChatVisible: true,
-	Checked: true,
-	ChildOrder: true,
-	ClassName: true,
-	ClassicChat: true,
-	["Clear Output On Start"]: true,
-	ClearanceScale: true,
-	Click: true,
-	ClientFeatures: true,
-	ClientFeaturesInitialized: true,
-	ClientGitHash: true,
-	ClientLuaDialogRequested: true,
-	ClientPurchaseSuccess: true,
-	ClippedRect: true,
-	CloseButtonEnabled: true,
-	CloseInspectMenuRequest: true,
-	CloseLate: true,
-	CloudEditSelectionChanged: true,
-	ClusterCompositionFinished: true,
-	CollaboratorIdleUpdate: true,
-	CollaboratorInstanceCreatedSignal: true,
-	CollaboratorInstanceDestroyedSignal: true,
-	CollaboratorStatusUpdatedSignal: true,
-	CollisionEnabled: true,
-	CollisionFidelity: true,
-	CollisionGeomColorByMemory: true,
-	CollisionGeomDrawOriginalParts: true,
-	CollisionGeomMatchPartTransparency: true,
-	CollisionGeomOverlayTransparency: true,
-	CollisionGeomShowCollidableParts: true,
-	CollisionGeomShowCollisionGroup: true,
-	CollisionGeomShowQueryableParts: true,
-	CollisionGeomShowTouchableParts: true,
-	CollisionPrecision: true,
-	CollisionType: true,
-	ColorMap: "MaterialVariant" | "SurfaceAppearance" | "TerrainDetail",
-	ColorMapContent: "MaterialVariant" | "SurfaceAppearance" | "TerrainDetail",
-	ColormapHasUnknownPixels: true,
-	CommandBarEnterExec: true,
-	CommandBarFont: true,
-	CommandBarHistoryLen: true,
-	CommandBarLocalState: true,
-	["Comment Color"]: true,
-	CommitStatusChanged: true,
-	ComputeFunctionAdded: true,
-	ComputeFunctionChanged: true,
-	ComputeFunctionRemoved: true,
-	ComputerCameraMovementModeRegistered: true,
-	ComputerMovementModeRegistered: true,
-	Condition: "Breakpoint" | "MetaBreakpoint",
-	ConfigurationChanged: true,
-	Connected: true,
-	ConnectionEnded: true,
-	ConnectionStarted: true,
-	ConnectionState: true,
-	ContactsCount: true,
-	ContentImageSize: true,
-	ContentText: true,
-	Contents: true,
-	ContextLabel: true,
-	ContinueExecution: "Breakpoint" | "MetaBreakpoint",
-	ControlPointChanged: "Path3D",
-	Controller: true,
-	ControllingHumanoid: true,
-	ConversationId: true,
-	CoreEffectFolder: true,
-	CoreGuiChangedSignal: true,
-	CoreGuiFolder: true,
-	CoreGuiRenderOverflowed: true,
-	CoreMessageReceived: true,
-	CounterRotate: true,
-	CreateDefaultCommands: true,
-	CreateDefaultPlayerModule: true,
-	CreateDefaultTextChannels: true,
-	CreatedTime: true,
-	CreationTimeUnix: true,
-	CreatorId: true,
-	CreatorType: true,
-	["Current Line Highlight Color"]: true,
-	CurrentAngle: "CylindricalConstraint" | "HingeConstraint" | "TorsionSpringConstraint",
-	CurrentDataModelType: true,
-	CurrentDataModelTypeAboutToChange: true,
-	CurrentDataModelTypeChanged: true,
-	CurrentDeviceIdChanged: true,
-	CurrentDistance: true,
-	CurrentFrame: true,
-	CurrentLength: true,
-	CurrentLine: true,
-	CurrentPage: true,
-	CurrentPhysicalProperties: true,
-	CurrentPosition: true,
-	CurrentScreenOrientation: true,
-	Cursor: true,
-	CustomAccessoryMode: true,
-	CustomBackAccessoryEnabled: true,
-	CustomBackAccessoryId: true,
-	CustomBodyBundleId: true,
-	CustomBodyType: true,
-	CustomBodyTypeScale: true,
-	CustomClassicPantsAccessoryEnabled: true,
-	CustomClassicPantsAccessoryId: true,
-	CustomClassicShirtsAccessoryEnabled: true,
-	CustomClassicShirtsAccessoryId: true,
-	CustomClassicTShirtsAccessoryEnabled: true,
-	CustomClassicTShirtsAccessoryId: true,
-	CustomClimbAnimationEnabled: true,
-	CustomClimbAnimationId: true,
-	CustomClothingMode: true,
-	CustomControlNames: true,
-	CustomDressSkirtAccessoryEnabled: true,
-	CustomDressSkirtAccessoryId: true,
-	CustomEyebrowEnabled: true,
-	CustomEyebrowId: true,
-	CustomEyelashEnabled: true,
-	CustomEyelashId: true,
-	CustomFaceAccessoryEnabled: true,
-	CustomFaceAccessoryId: true,
-	CustomFaceEnabled: true,
-	CustomFaceId: true,
-	CustomFallAnimationEnabled: true,
-	CustomFallAnimationId: true,
-	CustomFrontAccessoryEnabled: true,
-	CustomFrontAccessoryId: true,
-	CustomHairAccessoryEnabled: true,
-	CustomHairAccessoryId: true,
-	CustomHeadAccessoryEnabled: true,
-	CustomHeadAccessoryId: true,
-	CustomHeadEnabled: true,
-	CustomHeadId: true,
-	CustomHeadScale: true,
-	CustomHeight: true,
-	CustomHeightScale: true,
-	CustomIdleAlt1AnimationEnabled: true,
-	CustomIdleAlt1AnimationId: true,
-	CustomIdleAlt2AnimationEnabled: true,
-	CustomIdleAlt2AnimationId: true,
-	CustomIdleAnimationEnabled: true,
-	CustomIdleAnimationId: true,
-	CustomJacketAccessoryEnabled: true,
-	CustomJacketAccessoryId: true,
-	CustomJumpAnimationEnabled: true,
-	CustomJumpAnimationId: true,
-	CustomLeftArmEnabled: true,
-	CustomLeftArmId: true,
-	CustomLeftLegEnabled: true,
-	CustomLeftLegId: true,
-	CustomLeftShoesAccessoryEnabled: true,
-	CustomLeftShoesAccessoryId: true,
-	CustomMoodEnabled: true,
-	CustomMoodId: true,
-	CustomNeckAccessoryEnabled: true,
-	CustomNeckAccessoryId: true,
-	CustomPantsAccessoryEnabled: true,
-	CustomPantsAccessoryId: true,
-	CustomPoliciesEnabled: true,
-	CustomProportionsScale: true,
-	CustomRightArmEnabled: true,
-	CustomRightArmId: true,
-	CustomRightLegEnabled: true,
-	CustomRightLegId: true,
-	CustomRightShoesAccessoryEnabled: true,
-	CustomRightShoesAccessoryId: true,
-	CustomRunAnimationEnabled: true,
-	CustomRunAnimationId: true,
-	CustomShirtAccessoryEnabled: true,
-	CustomShirtAccessoryId: true,
-	CustomShortsAccessoryEnabled: true,
-	CustomShortsAccessoryId: true,
-	CustomShoulderAccessoryEnabled: true,
-	CustomShoulderAccessoryId: true,
-	CustomSweaterAccessoryEnabled: true,
-	CustomSweaterAccessoryId: true,
-	CustomSwimAnimationEnabled: true,
-	CustomSwimAnimationId: true,
-	CustomSwimIdleAnimationEnabled: true,
-	CustomSwimIdleAnimationId: true,
-	CustomTShirtAccessoryEnabled: true,
-	CustomTShirtAccessoryId: true,
-	CustomTorsoEnabled: true,
-	CustomTorsoId: true,
-	CustomWaistAccessoryEnabled: true,
-	CustomWaistAccessoryId: true,
-	CustomWalkAnimationEnabled: true,
-	CustomWalkAnimationId: true,
-	CustomWidthScale: true,
-	Data: true,
-	DataComplexity: true,
-	DataComplexityLimit: true,
-	DataCost: true,
-	DataModel: true,
-	DataModelSessionEnded: true,
-	DataModelSessionStarted: true,
-	DataReady: true,
-	DataReceiveKbps: true,
-	DataSendKbps: true,
-	DataStoreName: true,
-	Deactivation: true,
-	["Debugger Current Line Color"]: true,
-	["Debugger Error Line Color"]: true,
-	DebuggingEnabled: true,
-	Decoration: true,
-	DefaultCameraID: true,
-	DefaultDistanceAttenuation: true,
-	DefaultInstancesDir: true,
-	DefaultListenerLocation: true,
-	DefaultLoadingGuiRemoved: true,
-	DefaultName: true,
-	DefaultScriptSyncFileType: true,
-	DefaultShortcut: true,
-	DeprecatedObjectsShown: true,
-	DeviceListChanged: true,
-	DeviceTrustLevel: true,
-	DevicesChanged: true,
-	DiagnosticsChanged: true,
-	DictationEnabled: true,
-	DidPointerHit: true,
-	Dimensions: true,
-	DirectChatRequester: true,
-	DisableCSGv2: true,
-	DisableCSGv3ForPlugins: true,
-	DisableUIDragDetectorDrags: true,
-	DisableVoiceDetection: true,
-	Disconnected: true,
-	DisplayLanguage: true,
-	DisplayName: "StatsItem" | "TextSource",
-	DisplayScalingMode: true,
-	DistanceAttenuation: true,
-	["Doc View Code Background Color"]: true,
-	DownloadCompleted: true,
-	DownloadProgressChanged: true,
-	DraftAdded: true,
-	DraftRemoved: true,
-	DraftStatusChanged: true,
-	DragEnter: true,
-	DraggerActiveColor: true,
-	DraggerLengthFactor: true,
-	DraggerMajorGridIncrement: true,
-	DraggerMaxSoftSnaps: true,
-	DraggerPassiveColor: true,
-	DraggerScaleFactor: true,
-	DraggerShowAxisTicks: true,
-	DraggerShowDraggedPoint: true,
-	DraggerShowHoverRuler: true,
-	DraggerShowMeasurement: true,
-	DraggerShowNegativeAxes: true,
-	DraggerShowPlanes: true,
-	DraggerShowTargetSnap: true,
-	DraggerShowTrackball: true,
-	DraggerShowWhileDragging: true,
-	DraggerSoftSnapMarginFactor: true,
-	DraggerSolveConstraints: true,
-	DraggerSummonMarginFactor: true,
-	DraggerTiltRotateDuration: true,
-	DraggingScrollBar: true,
-	DrawConstraintsNetForce: true,
-	DrawConstraintsOnTop: true,
-	DrawContactsNetForce: true,
-	DrawShapecast: true,
-	DrawTotalNetForce: true,
-	Driver: true,
-	DropdownClick: true,
-	Duration: "TestResult" | "TestRunResult",
-	EagerBulkExecution: true,
-	EchoCancellation: true,
-	EditModeActive: true,
-	EditQualityLevel: true,
-	Editor: true,
-	EditorsListChanged: true,
-	EffectivePathsChanged: true,
-	EmissiveMaskContent: true,
-	EmoteTriggered: true,
-	EmotesMenuOpenChanged: true,
-	EmulatedCountryCode: true,
-	EmulatedGameLocale: true,
-	EmulatedTotalMemoryInMB: true,
-	["Enable Autocomplete"]: true,
-	["Enable Autocomplete Doc View"]: true,
-	["Enable Client/Server MDI"]: true,
-	["Enable CoreScript Debugger"]: true,
-	["Enable Flag Editor"]: true,
-	["Enable Http Sandboxing"]: true,
-	["Enable Internal Beta Features"]: true,
-	["Enable Internal Features"]: true,
-	["Enable Script Analysis"]: true,
-	["Enable Scrollbar Markers"]: true,
-	["Enable Signature Help"]: true,
-	["Enable Signature Help Doc View"]: true,
-	["Enable Temporary Tabs"]: true,
-	["Enable Temporary Tabs In Explorer"]: true,
-	["Enable Type Hover"]: true,
-	["Enable VR Mode"]: true,
-	EnableClimbing: true,
-	EnableCodeAssist: true,
-	EnableCrouching: true,
-	EnableDefaultVoice: true,
-	EnableFRM: true,
-	EnableFallingDown: true,
-	EnableFindOnType: true,
-	EnableForceVisualizationSmoothing: true,
-	EnableGettingUp: true,
-	EnableHolding: true,
-	EnableIndentationRulers: true,
-	EnableJumping: true,
-	EnableOnTypeAutocomplete: true,
-	EnableOvertypeMode: true,
-	EnableReaching: true,
-	EnableRunning: true,
-	EnableScriptCollabByDefaultOnLoad: true,
-	EnableSelectionTooltips: true,
-	EnableSitting: true,
-	EnableSkinning: true,
-	EnableSprinting: true,
-	EnableStudioStreaming: true,
-	EnableSwimming: true,
-	EnableTurning: true,
-	EnableVoiceVolumeControls: true,
-	EnableVolumeCheck: true,
-	Enabled: "Breakpoint"
-		| "MetaBreakpoint"
-		| "NavigationGenerator"
-		| "PluginAction"
-		| "StudioActionOverride"
-		| "TestService"
-		| "VisualizationMode"
-		| "VisualizationModeCategory",
-	EndAttachment: true,
-	EndBone: true,
-	EndReason: true,
-	Environment: true,
-	Error: "ConfigSnapshot" | "FriendsCallingParticipant" | "VideoCaptureService",
-	["Error Color"]: true,
-	ErrorCount: true,
-	ErrorDetailed: true,
-	ErrorMessage: true,
-	ErrorMessageChanged: true,
-	EvaluationThrottled: true,
-	ExceptionText: true,
-	ExpChatFeatureValueChanged: true,
-	ExpandedTerrainResolved: true,
-	ExpandedTerrainRestartAnnounced: true,
-	ExpandedTerrainRestartCancelled: true,
-	ExportMergeByMaterial: true,
-	ExpressionAdded: true,
-	ExpressionsCleared: true,
-	ExtentsCFrame: true,
-	ExtentsSize: true,
-	ExternalEditorMode: true,
-	ExternalEditorSelection: true,
-	FACSDataLod: true,
-	FaceTrackingStatusEnum: true,
-	Failed: true,
-	FailedChecks: true,
-	FallHeightEnabled: true,
-	FallenPartsDestroyHeight: true,
-	FeatureTimeoutAttempt: true,
-	FeatureTimeoutRestored: true,
-	FetchReceipt: true,
-	FileDimensions: true,
-	FileMoved: true,
-	FilePath: true,
-	FilePathString: true,
-	FileRemoved: true,
-	FilteringEnabled: true,
-	["Find Selection Background Color"]: true,
-	FinishedReplicating: true,
-	FirstPersonTransition: true,
-	FixedSize: true,
-	FlipHeadOrientation: true,
-	FloorMaterial: true,
-	FluidFidelity: true,
-	FluidForceDrawScale: true,
-	FocusChanged: true,
-	FocusDistance: "StudioCameraService",
-	FocusStateChanged: true,
-	FocusedDataModelSession: true,
-	FollowUserId: true,
-	Font: "Studio",
-	ForModeration: true,
-	Force: "FluidForceSensor",
-	ForceCSGv2: true,
-	ForceDrawScale: true,
-	ForcePlayModeGameLocaleId: true,
-	ForcePlayModeRobloxLocaleId: true,
-	ForceVisualizationSmoothingSteps: true,
-	["Format On Paste"]: true,
-	["Format On Type"]: true,
-	ForwardInput: true,
-	FrameCount: true,
-	FrameId: "StackFrame",
-	FrameName: true,
-	FrameNumber: true,
-	FrameRateManager: true,
-	FrameTime: true,
-	FrameType: true,
-	FramerateCap: true,
-	FreeMemoryMBytes: true,
-	FriendCommunicationRestrictionStatus: true,
-	FriendRequestEvent: true,
-	FriendStatusChanged: true,
-	FriendsUpdated: true,
-	FullPath: true,
-	Fullscreen: true,
-	["Function Name Color"]: true,
-	GainControl: true,
-	GameId: true,
-	GameNameUpdated: true,
-	GamePassFreeTrialRedeemed: true,
-	GamePublishCancelled: true,
-	GamePublishFinished: true,
-	GameSettingsAvatar: true,
-	GameSettingsR15Collision: true,
-	GameStreamingResolutionReady: true,
-	GamepadCursorEnabled: true,
-	GamepadEnabled: true,
-	GamepadThumbstick1Changed: true,
-	GameplayPaused: true,
-	GearGenreSetting: true,
-	GenerationError: true,
-	GenerationNotificationSignal: true,
-	GenerationScope: true,
-	Genre: true,
-	GetActionButtonEvent: true,
-	GizmoReference: true,
-	Globals: true,
-	GraphicsMode: true,
-	GraphicsOptimizationMode: true,
-	GraphicsQualityLevel: true,
-	GraspDistance: true,
-	GrassLength: true,
-	GravityDirection: true,
-	GridBackendReloadRequired: true,
-	GridSize: true,
-	Guest: true,
-	GuiState: true,
-	GuiVisibilityChangedSignal: true,
-	Guid: true,
-	GuidLineContentsChanged: true,
-	GuidNameChanged: true,
-	GyroscopeEnabled: true,
-	HSRAssetId: true,
-	HSRContent: true,
-	HapticStrength: true,
-	HasActiveUser: true,
-	HasError: true,
-	HasEverUsedVR: true,
-	HasJointOffset: true,
-	HasNewVersion: true,
-	HasRobloxSubscription: true,
-	HasSeenDeprecationDialog: true,
-	HasSkinnedMesh: true,
-	HasSyncedInstances: true,
-	HeartbeatTime: true,
-	HeartbeatTimeMs: true,
-	HiddenSelectionEnabled: true,
-	HiddenServices: true,
-	HighFidelityMotionEnabled: true,
-	["Highlight Current Line"]: true,
-	["Highlight Occurances"]: true,
-	HintColor: true,
-	Hit: "Mouse",
-	HitAndTouchDetectionMode: true,
-	HorizontalBarRect: true,
-	HorizontalCurvature: true,
-	HostDataModelType: true,
-	HostDataModelTypeIsCurrent: true,
-	HostWidgetWasRestored: true,
-	["Hover Animate Speed"]: true,
-	["Hover Box Thickness"]: true,
-	["Hover Line Thickness"]: true,
-	["Hover Over Color"]: true,
-	HoverInstance: true,
-	HoverLineThickness: true,
-	Hovered: true,
-	HttpEnabled: true,
-	HttpProxyEnabled: true,
-	HttpProxyURL: true,
-	HttpResultOut: true,
-	IconContent: "PluginToolbarButton",
-	IconOverrideDir: true,
-	Id: true,
-	IgnoresTitleBarReservation: true,
-	ImageImportedSignal: true,
-	ImportOrigin: true,
-	ImportOriginWorld: true,
-	ImportSessionFinished: true,
-	ImportSessionStarted: true,
-	InExperienceBrowserRequested: true,
-	InboundNetworkJitterMs: true,
-	InboundNetworkLossPercent: true,
-	InboundNetworkMinDelayMs: true,
-	["Indent Using Spaces"]: true,
-	IndentationRulerColor: true,
-	InformationColor: true,
-	InitiatorUserId: true,
-	InputActionsChanged: true,
-	InputBegan: "PluginGui",
-	InputBindingsChanged: true,
-	InputChanged: "PluginGui",
-	InputContextsChanged: true,
-	InputEnded: "PluginGui",
-	InputLatency: true,
-	InputSinkEnabled: true,
-	InspectMenuEnabledChangedSignal: true,
-	InspectPlayerFromHumanoidDescriptionRequest: true,
-	InspectPlayerFromUserIdWithCtxRequest: true,
-	InstalledPluginData: true,
-	Instance: "Tween",
-	InstanceCount: true,
-	InstancePinned: true,
-	InstanceUnpinned: true,
-	InteractionMode: true,
-	InternalDisplayName: true,
-	InternalFacsOverrideChanged: true,
-	InternalVideoUsage: true,
-	InternalVideoUsageLabel: true,
-	InterpolationThrottling: true,
-	IsActive: true,
-	IsArrowVisible: "StudioCallout",
-	IsAutoMigrated: true,
-	IsCaptureModeForReport: true,
-	IsCloudClient: true,
-	IsConnected: true,
-	IsConnectionWeak: true,
-	IsDeafened: true,
-	IsDebuggable: true,
-	IsDebugging: true,
-	IsDefaultTextChannel: true,
-	IsDehydrated: true,
-	IsDeleted: true,
-	IsError: true,
-	IsFinalDelivery: true,
-	IsFinished: true,
-	IsFocused: true,
-	IsFocusedWrite: true,
-	IsHiddenMessage: true,
-	IsHistorical: true,
-	IsInBackground: true,
-	IsInCaptureMode: true,
-	IsInterpolationThrottleShown: true,
-	IsLegacyChatDisabled: true,
-	IsLoaded: true,
-	IsLocalMuted: true,
-	IsLoggedIn: true,
-	IsLogpoint: true,
-	IsLuaChatEnabled: true,
-	IsLuaGameDetailsEnabled: true,
-	IsLuobuServer: true,
-	IsMirrored: true,
-	IsModalDialog: true,
-	IsNewExpForAudioApiByDefault: true,
-	IsNextVisible: true,
-	IsNotOccluded: true,
-	IsPaused: true,
-	IsPbr: true,
-	IsPioneerBuild: true,
-	IsPlaying: true,
-	IsReady: true,
-	IsReceiveAgeShown: true,
-	IsRecording: true,
-	IsRendering: true,
-	IsRobloxRealityEnvironment: true,
-	IsSFFlagsLoaded: true,
-	IsScriptStackTracingEnabled: true,
-	IsSmooth: true,
-	IsSpatial: true,
-	IsSpeaking: true,
-	IsSuccess: true,
-	IsTextScraperRunning: true,
-	IsTreeShown: true,
-	IsUsingCameraYInverted: true,
-	IsUsingGamepadCameraSensitivity: true,
-	IsWindows: true,
-	ItemSelectedInCaptureMode: true,
-	ItemWasSet: true,
-	JavaScriptCallback: true,
-	JitterStarted: true,
-	JobCount: true,
-	JobId: true,
-	JoiningPlaceId: true,
-	JoiningUniverseId: true,
-	JointOffset: true,
-	KeepPlayerHead: true,
-	Key: true,
-	KeyName: true,
-	KeyPressed: true,
-	KeyboardEnabled: true,
-	["Keyword Color"]: true,
-	Label: "NavigationLink" | "NavigationModifier",
-	LargeFileLineCountThreshold: true,
-	LargeFileThreshold: true,
-	LaserDistance: true,
-	LaserPointerTriggered: true,
-	LastModifiedTimeUnix: true,
-	LastUsedModificationMethod: true,
-	LeaveReason: true,
-	LegacyCollisionMode: true,
-	LegacyInputEventsEnabled: true,
-	LegacyNamingScheme: true,
-	Length: "AnimationClip" | "AnimationTrack" | "FloatCurve" | "MarkerCurve" | "RotationCurve" | "ValueCurve",
-	LevelOfDetail: true,
-	LightAttenuationMode: true,
-	LightingStyle: true,
-	Line: true,
-	["Line Thickness"]: true,
-	LineThickness: "Highlight",
-	LoadAllBuiltinPluginsInRunModes: true,
-	LoadDefaultChat: true,
-	LoadInternalPlugins: true,
-	LoadUserPluginsInRunModes: true,
-	Loaded: "AvatarSettings" | "StarterGear",
-	LoadingReplies: true,
-	LocalAssetsFolder: true,
-	LocalGamesFromRegistryUpdatedSignal: true,
-	LocalId: true,
-	LocalPlayer: true,
-	LocalPlayerModerated: true,
-	Locale: true,
-	LocaleId: true,
-	LocalizationMatchIdentifier: true,
-	LocalizationMatchedSourceText: true,
-	LocalizedImageContent: true,
-	LocalizedText: true,
-	LocalizedTextureContent: true,
-	Locals: true,
-	LockCameraSpeed: true,
-	LogMessage: true,
-	LoggingEnabled: true,
-	LoginFailed: true,
-	LoginSucceeded: true,
-	LuaDebuggerEnabled: true,
-	LuaDebuggerEnabledAtStartup: true,
-	["Luau Keyword Color"]: true,
-	LuauTypeCheckMode: true,
-	LuobuWhitelisted: true,
-	MagicLoginEvent: true,
-	["Main Volume"]: true,
-	Manifest: true,
-	ManualFocusRelease: true,
-	Mass: true,
-	MasterVolume: true,
-	MasterVolumeStudio: true,
-	Matcher: true,
-	["Matching Word Background Color"]: true,
-	MatchmakingType: true,
-	MaterialFillToolEnabledChanged: true,
-	MaxCanvasPosition: true,
-	MaxDistance: "FeatureSearchParams",
-	MaxExtents: true,
-	MaxFindReplaceAllResults: true,
-	MaxPlayers: true,
-	MaxPlayersInternal: true,
-	MaxQualityEnabled: true,
-	MaxResults: true,
-	MaxSize: "WrapLayer",
-	["Maximum Output Lines"]: true,
-	MaximumResolution: true,
-	MaximumSimulationRadius: true,
-	MembershipType: true,
-	MemoryTrackingEnabled: true,
-	["Menu Item Background Color"]: true,
-	MenuIsOpen: true,
-	MenuTeleportAttempt: true,
-	MergeProtocolVersion: true,
-	MergeStateChanged: true,
-	MergeStateCleared: true,
-	MergeStatusChanged: true,
-	MeshCacheSize: true,
-	MeshContent: "MeshPart",
-	MeshId: "MeshPart",
-	MeshNoHoleDetected: true,
-	MeshPartDetailLevel: true,
-	MeshSize: true,
-	Message: true,
-	MetaBreakpointAdded: true,
-	MetaBreakpointChanged: true,
-	MetaBreakpointId: true,
-	MetaBreakpointRemoved: true,
-	MetaBreakpointSetChanged: true,
-	MetalnessMap: true,
-	MetalnessMapContent: true,
-	["Method Color"]: true,
-	MicroProfilerWebServerEnabled: true,
-	MicroProfilerWebServerIP: true,
-	MicroProfilerWebServerPort: true,
-	MimeType: true,
-	Misprediction: true,
-	Mode: "AnnotationsService" | "NavigationModifier",
-	ModerationMode: true,
-	ModifiedState: true,
-	MouseEnabled: true,
-	MouseEnter: "PluginGui",
-	MouseEnterStudioViewport: true,
-	MouseLeave: "PluginGui",
-	MouseLeaveStudioViewport: true,
-	MouseSensitivityFirstPerson: true,
-	MouseSensitivityThirdPerson: true,
-	MoveDirection: true,
-	MovingPrimitivesCount: true,
-	MultiGetCanCollaborateRetrieved: true,
-	MultipleDocumentInterfaceInstance: true,
-	MutationFailed: true,
-	MutedByLocalUser: true,
-	Name: "DebuggerVariable" | "Logger",
-	NativeClose: true,
-	NativePurchaseFinished: true,
-	NativePurchaseFinishedV2: true,
-	NativePurchaseFinishedWithLocalPlayer: true,
-	NativePurchaseFinishedWithLocalPlayerV2: true,
-	NavBarSize: true,
-	NearPlaneZ: true,
-	NetworkPausedEnabledChanged: true,
-	NetworkStatus: true,
-	NewNotificationFromRibbon: true,
-	NextGenerationPhysicsSolver: true,
-	NoIrrelevantCageModified: true,
-	NoOuterCageFarExtendedFromMesh: true,
-	NodeId: "StateMachineDefinition",
-	NoiseSuppression: true,
-	NoiseType: true,
-	NormalMap: true,
-	NormalMapContent: true,
-	NormalizationKey: true,
-	NotificationReadFromRibbon: true,
-	NumPlayers: true,
-	["Number Color"]: true,
-	NumberEmotesLoaded: true,
-	Occupant: true,
-	Offset: "WrapLayer",
-	OnBadgeAwarded: true,
-	OnBecomeActive: true,
-	OnBrowserTrackerLayerLoadingStatusChanged: true,
-	OnCallingRemoved: true,
-	OnCallingStateChange: true,
-	OnContextRegistered: true,
-	OnContextUnregistered: true,
-	OnConvertToPackageResult: true,
-	OnCreatorLayerLoadingStatusChanged: true,
-	OnCrossExperienceStarted: true,
-	OnCrossExperienceStopped: true,
-	OnDeafenVoiceAudio: true,
-	OnDetach: true,
-	OnFullscreenChanged: true,
-	OnGameLeft: true,
-	OnHide: true,
-	OnHttpResultApproved: true,
-	OnImportFromRoblox: true,
-	OnIncomingMessageEvent: true,
-	OnJavaScriptCall: true,
-	OnLuaThemeUpdated: true,
-	OnLuaUrl: true,
-	OnMessage: true,
-	OnMouseCaptureBegin: true,
-	OnMouseCaptureEnd: true,
-	OnNewData: true,
-	OnNewJoinAttempt: true,
-	OnOpenConvertToPackagePlugin: true,
-	OnOpenGameSettings: true,
-	OnOpenManagePackagePlugin: true,
-	OnPinExperienceCompleted: true,
-	OnPluginInstalledFromToolbox: true,
-	OnPluginInstalledFromWeb: true,
-	OnPolo: true,
-	OnPromptSaveInstanceToRobloxAsync: true,
-	OnPublishAsPlugin: true,
-	OnPublishAttempt: true,
-	OnPublishPackageResult: true,
-	OnRecordingFinished: true,
-	OnRecordingStarted: true,
-	OnRedo: true,
-	OnResignActive: true,
-	OnSaveOrPublishPlaceToRoblox: true,
-	OnSaveToRoblox: true,
-	OnScreenKeyboardAnimationDuration: true,
-	OnScreenKeyboardPosition: true,
-	OnScreenKeyboardSize: true,
-	OnScreenKeyboardVisible: true,
-	OnScreenProfilerEnabled: true,
-	OnStart: true,
-	OnTopOfCoreBlur: true,
-	OnUGCSubmitCompleted: true,
-	OnUndeafenVoiceAudio: true,
-	OnUndo: true,
-	OnUnhide: true,
-	OnUserLayerLoadingStatusChanged: true,
-	OnWindowClosed: true,
-	OnWindowStateChanged: true,
-	OnboardingsCompleted: true,
-	["Only Play Audio from Window in Focus"]: true,
-	Open9SliceEditor: true,
-	OpenAllowInventoryReadAccess: true,
-	OpenAttenuationCurveEditorSignal: true,
-	OpenAudioCompressorEditorSignal: true,
-	OpenAudioEqualizerEditorSignal: true,
-	OpenAuthPrompt: true,
-	OpenCapturePermissionsPrompt: true,
-	OpenDirectionalCurveEditorSignal: true,
-	OpenExperienceDetailsPrompt: true,
-	OpenInputActionManagerSignal: true,
-	OpenPromptCreateOufit: true,
-	OpenPromptDeleteOutfit: true,
-	OpenPromptRenameOutfit: true,
-	OpenPromptSaveAvatar: true,
-	OpenPromptSetFavorite: true,
-	OpenPromptUpdateOutfit: true,
-	OpenPublishResultModal: true,
-	OpenSaveCapturesPrompt: true,
-	OpenSelfieConsent: true,
-	OpenSelfieQRCode: true,
-	OpenShareCapturePrompt: true,
-	OpenShareSheetWithLink: true,
-	OpenShopRequested: true,
-	OpenStyleEditor: true,
-	OpenTypeFeaturesError: true,
-	OperationCoalesced: true,
-	OperationEnqueued: true,
-	["Operator Color"]: true,
-	OrientationChanged: true,
-	Origin: true,
-	OriginOffset: true,
-	OriginalSize: true,
-	OriginalText: true,
-	OsPlatform: true,
-	OutboundNetworkJitterMs: true,
-	OutboundNetworkLossPercent: true,
-	OutboundNetworkMinDelayMs: true,
-	Outdated: true,
-	["Output Font"]: true,
-	["Output Layout Mode"]: true,
-	OverlayNativeInput: true,
-	OverrideMouseIconBehavior: true,
-	OverrideStateChanged: true,
-	OverrideStatusChanged: true,
-	OverridesCleared: true,
-	OverridesRecalculated: true,
-	PackageContent: true,
-	PackageId: true,
-	ParameterChanged: true,
-	Part0: "AnimationConstraint",
-	Part1: "AnimationConstraint",
-	PartSnapEnabled: true,
-	ParticipantsStateChanged: true,
-	PartyId: true,
-	PartyVoiceVolume: true,
-	Passed: true,
-	PassedChecks: true,
-	PathAdded: true,
-	PathChanged: true,
-	PathMoved: true,
-	PathRemoved: true,
-	Paused: "DebuggerConnection",
-	PeakLevel: true,
-	PeoplePageLayout: true,
-	PerformanceStatsVisible: true,
-	PerformanceStatsVisibleChanged: true,
-	PermissionLevelShown: true,
-	PermissionsChanged: true,
-	Phase: true,
-	["Physical Draggers Select Scope By Default"]: true,
-	PhysicsEnvironmentalThrottle: true,
-	PhysicsReceiveKbps: true,
-	PhysicsSendKbps: true,
-	PhysicsStepTime: true,
-	PhysicsStepTimeMs: true,
-	PioneerSource: true,
-	["Pivot Snap To Geometry Color"]: true,
-	PivotSnapToGeometry: true,
-	PlaceId: true,
-	PlaceJoinStateChanged: true,
-	PlaceSessionClosed: true,
-	PlaceSessionOpened: true,
-	PlaceVersion: true,
-	PlatformIntegratedChat: true,
-	PlatformName: true,
-	PlaybackCompleted: true,
-	PlaybackLoudness: true,
-	PlaybackState: true,
-	PlaybackStatusUpdated: true,
-	PlayerChatAvailabilityStatusChanged: true,
-	PlayerChatted: true,
-	PlayerClientFeaturesResolved: true,
-	PlayerConnecting: true,
-	PlayerCount: true,
-	PlayerDisconnecting: true,
-	PlayerEmulationEnabled: true,
-	PlayerHeight: true,
-	PlayerListVisible: true,
-	PlayerMicActivitySignalChange: true,
-	PlayerModuleStatus: true,
-	PlayerNamesEnabled: true,
-	PlayerPartyDataChanged: true,
-	PlayerRejoining: true,
-	PlayerScriptsUseInputActionSystem: true,
-	Plugin: true,
-	PluginDebuggingEnabled: true,
-	PluginDragDropped: true,
-	PluginDragEntered: true,
-	PluginDragLeft: true,
-	PluginDragMoved: true,
-	PluginsDir: true,
-	PointFocused: true,
-	PointerAction: "PluginGui",
-	PointerHitCFrame: true,
-	PolygonCount: true,
-	Populated: true,
-	PortalVersion: true,
-	Position: "NavigationGenerator" | "PluginDragEvent" | "StudioScreenshotCapture",
-	PredictiveStreamingMode: true,
-	PreferredBinding: true,
-	PreferredInput: true,
-	PreferredPlayers: true,
-	PreferredPlayersInternal: true,
-	PreferredTextSize: true,
-	PreferredTransparency: true,
-	PrefetchDownloadStatusChanged: true,
-	PrefixTextInternal: true,
-	PregameLoadingScreenOnly: true,
-	PrepareCollectiblesPurchaseRequested: true,
-	PrerollAdEnabled: true,
-	Presence: true,
-	PresentationMode: true,
-	PresetChatVersion: true,
-	PresetId: true,
-	PreviewNotificationSignal: true,
-	["Primary Text Color"]: true,
-	PrimitivesCount: true,
-	PrioritizeLightingQuality: true,
-	PrivateServerId: true,
-	PrivateServerOwnerId: true,
-	ProcessUserInput: true,
-	ProgressUpdate: true,
-	PromptAgeCheckRequested: true,
-	PromptApplyProfileConfigurationCompleted: true,
-	PromptBulkPurchaseRefreshed: true,
-	PromptBulkPurchaseRequested: true,
-	PromptBulkPurchaseRequestedV2: true,
-	PromptBulkPurchaseRequestedV3: true,
-	PromptBundlePurchaseRequested: true,
-	PromptCancelSubscriptionRequested: true,
-	PromptCollectibleBundlePurchaseRequested: true,
-	PromptCollectiblesPurchaseRequested: true,
-	PromptCommerceProductPurchaseRequested: true,
-	PromptGamePassPurchaseRequested: true,
-	PromptInviteRequested: true,
-	PromptIrisInviteRequested: true,
-	PromptOptInRequested: true,
-	PromptPremiumPurchaseRequested: true,
-	PromptProductPurchaseRequested: true,
-	PromptPurchaseRequested: true,
-	PromptPurchaseRequestedV2: true,
-	PromptRobloxPurchaseRequested: true,
-	PromptRobloxSubscriptionPurchaseRequested: true,
-	PromptRobuxTransferRequested: true,
-	PromptRobuxTransferSubscriptionUpsellRequested: true,
-	PromptRobuxTransferSubscriptionUpsellRequestedV2: true,
-	PromptSaveAvatarThumbnailCustomizationCompleted: true,
-	PromptSubscriptionPurchaseRequested: true,
-	PromptTransformPluginCheckEnable: true,
-	PromptVIPServerPurchaseRequested: true,
-	["Property Color"]: true,
-	PseudolocalizationEnabled: true,
-	PublishLocked: true,
-	PublishedAt: true,
-	PurchaseBrowserClosed: true,
-	PurchasePromptShown: true,
-	QualityLevel: "RenderSettings",
-	QualityResetLevel: true,
-	QuestASWState: true,
-	QuestDisplayRefreshRate: true,
-	QueuePositionChanged: true,
-	RCCProfilerDataComplete: true,
-	Radius: "NavigationGenerator",
-	Range: "ParabolaAdornment",
-	RawRect2D: true,
-	RccConnectionChanged: true,
-	RccEventReceived: true,
-	ReadAloud: true,
-	Ready: "Plugin",
-	Reason: true,
-	ReceiveAge: true,
-	RecentApiGamesFromRegistryUpdatedSignal: true,
-	ReconcileCommunicationAccessCompleted: true,
-	ReconnectTeleportInitFailed: true,
-	RecordingCompleted: true,
-	ReducedMotion: true,
-	ReducedMotionEnabled: true,
-	ReferenceMeshContent: true,
-	ReferenceMeshId: true,
-	ReferenceOrigin: true,
-	ReferenceOriginWorld: true,
-	RefreshBulkPurchaseRequested: true,
-	RefreshPluginState: true,
-	RelativeWindVelocity: true,
-	Released: "StudioActionOverride",
-	ReloadAssets: true,
-	ReloadBuiltinPluginsOnChange: true,
-	ReloadLocalPluginsOnChange: true,
-	RemoveDefaultLoadingGuiSignal: true,
-	RemoveOnHit: true,
-	RenderCPUFrameTime: true,
-	RenderCSGTrianglesDebug: true,
-	RenderFidelity: true,
-	RenderGPUFrameTime: true,
-	RenderMode: true,
-	ReplaceRange: true,
-	ReplicationFrequency: true,
-	ReplicationThroughput: true,
-	ReplyCount: true,
-	ReportSoundWarnings: true,
-	RequestCompleted: true,
-	RequestId: true,
-	RequestInitiated: true,
-	RequestQueueSize: true,
-	RequiresOutsideContext: true,
-	ReservationExpired: true,
-	ReservedId: true,
-	ReservedServerAccessCode: "TeleportAsyncResult",
-	ResetIncludesBodyParts: true,
-	ResizeIncrement: true,
-	ResizeableFaces: true,
-	Resolution: true,
-	ResolutionScale: true,
-	Resolved: true,
-	ResolvedImageContent: true,
-	ResolvedLoadingStatus: true,
-	ResolvedText: true,
-	["Respect Studio shortcuts when game has focus"]: true,
-	Resumed: "DebuggerConnection" | "ScriptDebuggerService",
-	ReturnChannelCosts: true,
-	ReturnKeyType: true,
-	ReviewableChangeAddedTextColor: true,
-	ReviewableChangeRemovedTextColor: true,
-	RewardId: true,
-	RewardImageContent: true,
-	RewardName: true,
-	RewardedVideoAdEnded: true,
-	RewardedVideoAdStarted: true,
-	RewrittenText: true,
-	RewrittenTranslation: true,
-	RightBarSize: true,
-	RmsLevel: true,
-	RobloxConnectionChanged: true,
-	RobloxEventReceived: true,
-	RobloxForcePlayModeGameLocaleId: true,
-	RobloxForcePlayModeRobloxLocaleId: true,
-	RobloxGuiFocusedChanged: true,
-	RobloxLocaleId: true,
-	RobloxLocked: true,
-	RobloxRealityFilterEnabled: true,
-	RobloxVersion: true,
-	RobuxTransferCompleted: true,
-	RollOffGain: true,
-	RootMotion: true,
-	RootMotionWeight: true,
-	RootPart: "Humanoid",
-	RotateIncrement: true,
-	RoughnessMap: true,
-	RoughnessMapContent: true,
-	RowName: true,
-	["Ruler Color"]: true,
-	Rulers: true,
-	RulesSchemaVersion: true,
-	RunContext: true,
-	RunService: true,
-	RunState: true,
-	RuntimeUndoBehavior: true,
-	SafeZoneOffsetsChanged: true,
-	SampleFormat: true,
-	SampleRate: true,
-	SaveLocallyAsComplete: true,
-	SceneDrawcallCount: true,
-	SceneTriangleCount: true,
-	SchedulerDutyCycle: true,
-	SchedulerRate: true,
-	SchemaName: true,
-	ScreenContextReplaying: true,
-	ScreenshotContentReady: true,
-	ScreenshotReady: true,
-	ScreenshotSavedToAlbum: true,
-	ScreenshotUploaded: true,
-	Script: true,
-	["Script Editor Color Preset"]: true,
-	["Script Editor Scrollbar Background Color"]: true,
-	["Script Editor Scrollbar Handle Color"]: true,
-	ScriptAdded: true,
-	ScriptBeingRemoved: true,
-	ScriptChanged: true,
-	ScriptCollabEnabled: true,
-	ScriptEditorMenuBorderColor: true,
-	ScriptEditorShouldShowPluginMethods: true,
-	ScriptFullNameChanged: true,
-	ScriptSourceChanged: true,
-	ScriptTimeoutLength: true,
-	ScriptsDisabled: true,
-	["Scroll Past Last Line"]: true,
-	ScrollRate: true,
-	ScrollStateChanged: true,
-	ScrollVelocity: true,
-	SeatPart: true,
-	["Secondary Text Color"]: true,
-	Secrets: true,
-	Seed: "Noise",
-	["Select Color"]: true,
-	["Select/Hover Color"]: true,
-	Selected: "AnnotationsService",
-	["Selected Menu Item Background Color"]: true,
-	["Selected Text Color"]: true,
-	SelectedControlPoint: true,
-	SelectedControlPointData: true,
-	SelectedCoreObject: true,
-	SelectedTheme: true,
-	["Selection Background Color"]: true,
-	["Selection Box Thickness"]: true,
-	["Selection Color"]: true,
-	["Selection Line Thickness"]: true,
-	SelectionBoxThickness: true,
-	SelectionChanged: "ScriptDocument",
-	SelectionChangedThisFrame: true,
-	SelectionImageObject: "CoreGui",
-	SelectionLineThickness: true,
-	SelectionMode: true,
-	SelectionRect2D: true,
-	SelectionSeed: true,
-	SelectionTemperature: true,
-	SelectionThickness: true,
-	SelectorError: true,
-	SelfViewHidden: true,
-	SelfViewVisible: true,
-	SendCreateInstanceFromStudio: true,
-	SendDeleteInstanceFromStudio: true,
-	SendReparentInstanceFromStudio: true,
-	SendTerrainChangeFromStudio: true,
-	Sender: true,
-	SendingUniverseChatMessage: true,
-	SerializedDefaultAttributes: true,
-	SerializedEmulatedPolicyInfo: true,
-	ServerContextOut: true,
-	ServerExpandedTerrainRestartAnnouncementRequested: true,
-	ServerExpandedTerrainRestartCancellationRequested: true,
-	ServerFeatures: true,
-	ServerHttpResultOut: true,
-	ServerLoadAnnotationReplies: true,
-	ServerLoadAnnotations: true,
-	ServerLoadResolvedAnnotations: true,
-	ServerMessageOut: true,
-	ServerMultiGetCanCollaborateRequested: true,
-	ServerPurchaseVerification: true,
-	ServerRegion: true,
-	ServiceState: true,
-	ServiceVisibility: true,
-	ServiceVisibilityChanged: true,
-	SessionChanged: true,
-	SessionId: true,
-	SessionTimeLimit: true,
-	["Set Pivot of Imported Parts"]: true,
-	ShadowsDrawcallCount: true,
-	ShadowsTriangleCount: true,
-	Shape: "SurfaceGui",
-	ShellPackagesCount: true,
-	ShouldEmitReturnEvents: true,
-	ShouldEmitTabEvents: true,
-	ShouldEmitUpAndDownArrowEvents: true,
-	["Show Animation Skeleton"]: true,
-	["Show Animation Skeleton Attachments"]: true,
-	["Show Animation Skeleton Axes"]: true,
-	["Show Animation Skeleton Rotations"]: true,
-	["Show Animation Skeleton Text"]: true,
-	["Show Core GUI in Explorer while Playing"]: true,
-	["Show Diagnostics Bar"]: true,
-	["Show FileSyncService"]: true,
-	["Show Hidden Objects in Explorer"]: true,
-	["Show Hover Over"]: true,
-	["Show Light Guides"]: true,
-	["Show Navigation Labels"]: true,
-	["Show Navigation Mesh"]: true,
-	["Show Pathfinding Links"]: true,
-	["Show Plugin GUI Service in Explorer"]: true,
-	["Show Singly Selected Attachment Parent Frame"]: true,
-	["Show Whitespace"]: true,
-	["Show plus button on hover in Explorer"]: true,
-	ShowActiveInstanceHighlight: true,
-	ShowBoundingBoxes: true,
-	ShowCameraSpeed: true,
-	ShowConstraintDetails: true,
-	ShowCorePackagesInExplorer: true,
-	ShowDecompositionGeometry: true,
-	ShowDynamicEudsaDisclosure: true,
-	ShowFeatureInterventionDetails: true,
-	ShowFeatureInterventionDetailsV2: true,
-	ShowFluidForcesForSelectedOrHoveredMechanisms: true,
-	ShowInstanceNamesForDrawnForcesAndTorques: true,
-	ShowJoinPrompt: true,
-	ShowLeaveConfirmation: true,
-	ShowPromptFeedbackSubmission: true,
-	ShowPromptFeedbackUnavailable: true,
-	ShowPromptRsvpToEvent: true,
-	ShowRateExperiencePrompt: true,
-	ShowReportAdPopup: true,
-	ShowWeldDetails: true,
-	ShrinkFactor: true,
-	SimulationRadius: true,
-	SimulationRadiusChanged: true,
-	SimulationRate: true,
-	SingleFileChanged: true,
-	Size: "EditableImage" | "File",
-	SizeInCells: true,
-	["Skip Closing Brackets and Quotes"]: true,
-	SkipReason: true,
-	Skipped: true,
-	SkippedInstancesCount: true,
-	SlotName: true,
-	SmoothScroll: true,
-	SmoothVoxelsUpgraded: true,
-	SmoothingAngle: true,
-	SolverConvergenceMetricType: true,
-	SolverConvergenceVisualizationMode: true,
-	Source: "ModuleScript" | "Script",
-	SourceAssetId: true,
-	SourceLanguage: true,
-	SourcePlaceId: true,
-	SourceText: true,
-	SourceUniverseId: true,
-	SpecialKeyPressed: true,
-	SpecificGravity: true,
-	Speed: "AnimationTrack",
-	StackTrace: true,
-	StartAttachment: true,
-	StartBone: true,
-	StartSingleMeshImport: true,
-	Started: true,
-	StatsReceived: true,
-	Status: "AdGui"
-		| "AdPortal"
-		| "DebuggerLuaResponse"
-		| "FriendsCallingParticipant"
-		| "NavigationPathFollower"
-		| "PackageLink"
-		| "Path"
-		| "SmoothVoxelsUpgraderService"
-		| "TestResult"
-		| "TestRunResult",
-	StatusBarSize: true,
-	StatusBarTapped: true,
-	StatusChanged: true,
-	StatusTip: true,
-	Steer: "SkateboardController",
-	Stiffness: "WrapTarget",
-	Stopped: "AnimationStreamTrack" | "VideoCaptureService",
-	StoreWasCleared: true,
-	StreamOutBehavior: true,
-	Streaming: true,
-	StreamingAdaptiveRadius: true,
-	StreamingEnabled: true,
-	StreamingIntegrityMode: true,
-	StreamingMinRadius: true,
-	StreamingPinComplete: true,
-	StreamingTargetRadius: true,
-	["String Color"]: true,
-	StudioAction: true,
-	StudioDefaultStyleSheet: true,
-	StudioInsertWidgetLayerCollectorAutoLinkStyleSheet: true,
-	StudioLocaleId: true,
-	StudioPreferredTextSize: true,
-	StudioSelectionBox: true,
-	StyleRulePropertyChanged: true,
-	SuiteName: true,
-	Summary: true,
-	SupportedMaterials: true,
-	SyncingCollaboratorsChanged: true,
-	SystemLocaleId: true,
-	["Tab Width"]: true,
-	TabKeyboardNavigation: true,
-	TaggedUsers: true,
-	Target: "AnimationBinding" | "Mouse",
-	TargetId: true,
-	TargetSurface: "Mouse",
-	TeamCreateErrorStatus: true,
-	Technology: true,
-	Teleported: true,
-	TeleportedIn: true,
-	TempSetMicMutedToggleMic: true,
-	Terrain: true,
-	TestCount: true,
-	TestId: true,
-	TestName: true,
-	Text: "PlayerRole" | "PluginAction" | "StudioCallout",
-	["Text Color"]: true,
-	["Text Wrapping"]: true,
-	TextBounds: true,
-	TextChannelDisplayMode: true,
-	TextChannelWindowAdded: true,
-	TextChannelWindowRemoved: true,
-	TextContent: true,
-	TextDocumentDidChange: true,
-	TextDocumentDidClose: true,
-	TextDocumentDidOpen: true,
-	TextElongationFactor: true,
-	TextFits: true,
-	TextInputType: true,
-	TextInternal: true,
-	TexturePack: true,
-	TexturePackContent: true,
-	Theme: true,
-	ThemeChanged: true,
-	Thickness: "ParabolaAdornment",
-	ThirdPartyPurchaseFinished: true,
-	ThirdPartyTextChatRestrictionStatus: true,
-	ThirdPersonFollowCamEnabled: true,
-	ThreadId: true,
-	ThreadName: true,
-	ThreadPoolSize: true,
-	Throttle: "SkateboardController",
-	ThrottleAdjustTime: true,
-	TickCountPreciseOverride: true,
-	TimeLength: true,
-	TimedOut: true,
-	Timeout: "DebuggerConnectionManager",
-	TimeoutChatAttempt: true,
-	TimeoutSec: true,
-	Title: "StudioCallout" | "VisualizationMode" | "VisualizationModeCategory",
-	ToggleNotificationTray: true,
-	ToggleSelectionHighlightsSignal: true,
-	ToolTip: "VisualizationMode",
-	TopbarInset: true,
-	TopicNotificationReceived: true,
-	TopicSubscriptionError: true,
-	TopicTokenExpiry: true,
-	Torque: "FluidForceSensor",
-	TorqueDrawScale: true,
-	Total: true,
-	TotalGroupScale: true,
-	TouchCameraMovementModeRegistered: true,
-	TouchEnabled: true,
-	TouchMovementModeRegistered: true,
-	TouchScreenEnabled: true,
-	Track: true,
-	TrackerError: "FaceAnimatorService",
-	TrackerMode: true,
-	TrackerPrompt: "FaceAnimatorService",
-	TranscriptionFinished: true,
-	TransformedCFrame: true,
-	TransformedWorldCFrame: true,
-	TranslationInternal: true,
-	Transparency: "Path2D",
-	TraversalType: true,
-	TriangleCount: true,
-	Triggered: "PluginAction" | "StudioActionOverride",
-	TweenInfo: true,
-	Type: "DebuggerVariable" | "PluginConnection",
-	TypeColor: true,
-	["UI Theme"]: true,
-	UI2DDrawcallCount: true,
-	UI2DTriangleCount: true,
-	UI3DDrawcallCount: true,
-	UI3DTriangleCount: true,
-	UICaptureMode: true,
-	UIScaleMultiplierHundredths: true,
-	UgcValidationFailure: true,
-	UgcValidationSuccess: true,
-	UiMessageChanged: true,
-	UiNavigationKeyBindEnabled: true,
-	UncaughtError: true,
-	UnfilteredChat: true,
-	UniqueId: true,
-	UnitRay: true,
-	UniverseChatChannelAllocated: true,
-	UniverseChatMessageReceived: true,
-	UniverseMetadataLoaded: true,
-	Unloading: true,
-	UnscaledCofm: true,
-	UnscaledVolInertiaDiags: true,
-	UnscaledVolInertiaOffDiags: true,
-	UnscaledVolume: true,
-	Unsupported: true,
-	UpdateState: true,
-	UpdateStatusChanged: true,
-	UpdateUI: true,
-	UpdatedTime: true,
-	UploadSource: true,
-	Upvalues: true,
-	UsageContextPermission: true,
-	UsageType: true,
-	["Use Bounding Box Move Handles"]: true,
-	Use2022Materials: true,
-	UseAudioApi: true,
-	UseBoundingBoxes: true,
-	UseCSGv2: true,
-	UseDefaultExternalEditor: true,
-	UseNewAudioApi: true,
-	UseNewControlPaths: true,
-	UseNewJoinFlow: true,
-	UseStrafingAnimations: true,
-	UseStreamSwitching: true,
-	UsedCoreGuiIsVisibleToggle: true,
-	UsedCustomGuiIsVisibleToggle: true,
-	UsedHideHudShortcut: true,
-	User: true,
-	UserGuiRenderingChanged: true,
-	UserHeadCFrame: true,
-	UserId: "FriendsCallingParticipant" | "TextSource",
-	UserMessageIntentSent: true,
-	UserSubscriptionStatusChanged: "MarketplaceService",
-	UserVideoCaptureFailed: true,
-	UserVideoCaptureStartFailed: true,
-	Username: "TextSource",
-	UsesAssetInsertionDrag: true,
-	UsesAvatarCollider: true,
-	VAxisColor: true,
-	VIPServerId: true,
-	VIPServerOwnerId: true,
-	VRComfortSetting: true,
-	VRDevice: true,
-	VRDeviceAvailable: true,
-	VRDeviceName: true,
-	VREnabled: true,
-	VRRotationIntensity: true,
-	VRSafetyBubbleMode: true,
-	VRSessionActive: true,
-	VRSessionState: true,
-	VRSmoothRotationEnabled: true,
-	VRSmoothRotationEnabledCustomOption: true,
-	VRThirdPersonFollowCamEnabled: true,
-	VRThirdPersonFollowCamEnabledCustomOption: true,
-	Valid: true,
-	Value: "DebuggerVariable",
-	ValueType: true,
-	VariableId: true,
-	VariablesCount: true,
-	Verified: true,
-	Version: true,
-	VersionNumber: true,
-	VerticalBarRect: true,
-	VerticesModified: true,
-	VideoAnimationEnabled: true,
-	VideoCaptureEnabled: true,
-	VideoCaptureInProgress: true,
-	VideoContent: "VideoSampler",
-	VideoRecordingChangeRequest: true,
-	ViewMode: true,
-	ViewSizeX: true,
-	ViewSizeY: true,
-	ViewportChanged: true,
-	ViewportDisplaySize: true,
-	ViewportDragDropped: true,
-	ViewportDragEntered: true,
-	ViewportDragLeft: true,
-	ViewportSize: true,
-	ViewportSizeInMM: true,
-	VignetteEnabled: true,
-	VignetteEnabledCustomOption: true,
-	VirtualCursorMode: true,
-	Visible: "AdPlacement" | "PluginAction" | "PluginMenu",
-	VisibleServices: true,
-	VoiceChatEnabledForPlaceOnRcc: true,
-	VoiceChatEnabledForUniverseOnRcc: true,
-	VoiceChatRestrictionStatus: true,
-	VoiceChatState: true,
-	VoiceChatStatsCollected: true,
-	VoiceChatVolume: true,
-	VoiceDetected: true,
-	VoiceDetectedOverride: true,
-	Volume: "FriendsCallingInstance" | "FriendsCallingParticipant",
-	WarnCount: true,
-	["Warning Color"]: true,
-	WasRewritten: true,
-	Weight: "FollowRotationBoneBehavior" | "FollowTwistBoneBehavior",
-	WeightCurrent: true,
-	WeightTarget: true,
-	["Whitespace Color"]: true,
-	Wind: true,
-	WindDirection: true,
-	WindowFocusReleased: "PluginGui",
-	WindowFocused: "PluginGui",
-	WiringChanged: "RealtimeMedia",
-	Workspace: true,
-	WorldCFrame: "NavigationGenerator",
-	WorldPosition: "NavigationGenerator",
-	WorldRotation: true,
-	WorldRotationAxis: true,
-	WriteActivityHistoryEventFromStudio: true,
-	X: true,
-	XAxisColor: true,
-	Y: true,
-	YAxisColor: true,
-	ZAxisColor: true,
-	adGuiRegisterUI: true,
-	adGuiStateChanged: true,
-	className: true,
-	hit: true,
-	isPlaying: true,
-	lighting: true,
-	localPlayer: true,
-	numPlayers: true,
-	target: true,
-	workspace: true,
-}
+-- stylua: ignore start
+export type NonWritable = '\
+AccountService=MagicLoginEvent\
+ActivityHistoryEventService=WriteActivityHistoryEventFromStudio\
+AdGui=Status,adGuiStateChanged\
+AdPlacement=RewardId,RewardImageContent,RewardName,Visible\
+AdPortal=PortalVersion,Status\
+AdService=AdTeleportEnded,AdTeleportInitiated,RewardedVideoAdEnded,RewardedVideoAdStarted,ShowDynamicEudsaDisclosure,ShowReportAdPopup,adGuiRegisterUI\
+AnalyticsService=ApiKey\
+AnimationBinding=SlotName,Target\
+AnimationClip=Guid,Length\
+AnimationConstraint=C0,C1,EnableSkinning,Part0,Part1\
+AnimationPlayer=CurrentFrame,IsActive,IsPlaying,Track\
+AnimationStreamTrack=Animation,FACSDataLod,IsPlaying,Stopped,WeightCurrent,WeightTarget\
+AnimationTrack=Animation,IsPlaying,Length,ParameterChanged,Speed,WeightCurrent,WeightTarget\
+Animator=AnimationPlayedCoreScript,AnimationStreamTrackPlayed,EvaluationThrottled,RootMotion,RootMotionWeight\
+Annotation=AuthorColor3,AuthorId,ChannelId,Contents,CreationTimeUnix,LastModifiedTimeUnix,LoadingReplies,ReplyCount,RequestCompleted,RequestInitiated,Resolved,TaggedUsers\
+AnnotationsService=AnnotationAdded,AnnotationDeleted,AnnotationEdited,AnnotationResolved,AnnotationsLoadingStatus,AnnotationsVisible,Hovered,Mode,ResolvedLoadingStatus,Selected,ServerLoadAnnotationReplies,ServerLoadAnnotations,ServerLoadResolvedAnnotations\
+AppLifecycleObserverService=OnBecomeActive,OnDetach,OnHide,OnResignActive,OnStart,OnUnhide\
+AppRatingPromptService=OnGameLeft\
+AssetImportService=SingleFileChanged,StartSingleMeshImport\
+AssetManagerService=AssetImportedSignal,ImportSessionFinished,ImportSessionStarted\
+AssetService=AllowInsertFreeAssets,AudioMetadataFailedResponse,AudioMetadataRequest,AudioMetadataResponse,OpenPublishResultModal\
+AtmosphereSensor=AirDensity,RelativeWindVelocity\
+Attachment=WorldRotation\
+AudioAnalyzer=PeakLevel,RmsLevel\
+AudioCompressor=Editor\
+AudioDeviceInput=Active,DictationEnabled,EchoCancellation,GainControl,IsReady,MutedByLocalUser,NoiseSuppression,Streaming\
+AudioEmitter=AngleAttenuation,DistanceAttenuation\
+AudioEqualizer=Editor\
+AudioFilter=Editor\
+AudioFocusService=OnContextRegistered,OnContextUnregistered,OnDeafenVoiceAudio,OnUndeafenVoiceAudio\
+AudioLimiter=Editor\
+AudioListener=AngleAttenuation,DistanceAttenuation\
+AudioPlayer=AssetRepresentation,IsPlaying,IsReady,TimeLength\
+AudioRecorder=IsRecording,TimeLength\
+AudioSpeechToText=DictationEnabled,DisableVoiceDetection,EnableVolumeCheck,Locale,Streaming,TranscriptionFinished,UsageType,VoiceDetected,VoiceDetectedOverride\
+AudioStreamReader=SampleFormat,SampleRate\
+AudioStreamWriter=SampleFormat,SampleRate\
+AudioTextToSpeech=IsLoaded,IsPlaying,TimeLength\
+AuroraScriptObject=BehaviorWeak,BoundInstanceWeak\
+AvatarAbilityRules=CharacterControllerMode,EnableClimbing,EnableCrouching,EnableFallingDown,EnableGettingUp,EnableHolding,EnableJumping,EnableReaching,EnableRunning,EnableSitting,EnableSprinting,EnableSwimming,EnableTurning,HighFidelityMotionEnabled\
+AvatarAccessoryRules=CustomAccessoryMode,CustomBackAccessoryEnabled,CustomBackAccessoryId,CustomFaceAccessoryEnabled,CustomFaceAccessoryId,CustomFrontAccessoryEnabled,CustomFrontAccessoryId,CustomHairAccessoryEnabled,CustomHairAccessoryId,CustomHeadAccessoryEnabled,CustomHeadAccessoryId,CustomNeckAccessoryEnabled,CustomNeckAccessoryId,CustomShoulderAccessoryEnabled,CustomShoulderAccessoryId,CustomWaistAccessoryEnabled,CustomWaistAccessoryId\
+AvatarAnimationRules=AnimationClipsMode,CustomClimbAnimationEnabled,CustomClimbAnimationId,CustomFallAnimationEnabled,CustomFallAnimationId,CustomIdleAlt1AnimationEnabled,CustomIdleAlt1AnimationId,CustomIdleAlt2AnimationEnabled,CustomIdleAlt2AnimationId,CustomIdleAnimationEnabled,CustomIdleAnimationId,CustomJumpAnimationEnabled,CustomJumpAnimationId,CustomRunAnimationEnabled,CustomRunAnimationId,CustomSwimAnimationEnabled,CustomSwimAnimationId,CustomSwimIdleAnimationEnabled,CustomSwimIdleAnimationId,CustomWalkAnimationEnabled,CustomWalkAnimationId\
+AvatarBodyRules=AppearanceMode,CustomBodyBundleId,CustomBodyType,CustomBodyTypeScale,CustomEyebrowEnabled,CustomEyebrowId,CustomEyelashEnabled,CustomEyelashId,CustomFaceEnabled,CustomFaceId,CustomHeadEnabled,CustomHeadId,CustomHeadScale,CustomHeight,CustomHeightScale,CustomLeftArmEnabled,CustomLeftArmId,CustomLeftLegEnabled,CustomLeftLegId,CustomMoodEnabled,CustomMoodId,CustomProportionsScale,CustomRightArmEnabled,CustomRightArmId,CustomRightLegEnabled,CustomRightLegId,CustomTorsoEnabled,CustomTorsoId,CustomWidthScale,KeepPlayerHead\
+AvatarChatService=ClientFeatures,ClientFeaturesInitialized,PlayerClientFeaturesResolved,ServerFeatures\
+AvatarClothingRules=CustomClassicPantsAccessoryEnabled,CustomClassicPantsAccessoryId,CustomClassicShirtsAccessoryEnabled,CustomClassicShirtsAccessoryId,CustomClassicTShirtsAccessoryEnabled,CustomClassicTShirtsAccessoryId,CustomClothingMode,CustomDressSkirtAccessoryEnabled,CustomDressSkirtAccessoryId,CustomJacketAccessoryEnabled,CustomJacketAccessoryId,CustomLeftShoesAccessoryEnabled,CustomLeftShoesAccessoryId,CustomPantsAccessoryEnabled,CustomPantsAccessoryId,CustomRightShoesAccessoryEnabled,CustomRightShoesAccessoryId,CustomShirtAccessoryEnabled,CustomShirtAccessoryId,CustomShortsAccessoryEnabled,CustomShortsAccessoryId,CustomSweaterAccessoryEnabled,CustomSweaterAccessoryId,CustomTShirtAccessoryEnabled,CustomTShirtAccessoryId\
+AvatarCollisionRules=HitAndTouchDetectionMode,LegacyCollisionMode\
+AvatarCreationService=OpenSelfieConsent,OpenSelfieQRCode,UgcValidationFailure,UgcValidationSuccess\
+AvatarEditorService=OpenAllowInventoryReadAccess,OpenPromptCreateOufit,OpenPromptDeleteOutfit,OpenPromptRenameOutfit,OpenPromptSaveAvatar,OpenPromptSetFavorite,OpenPromptUpdateOutfit,PromptApplyProfileConfigurationCompleted,PromptSaveAvatarThumbnailCustomizationCompleted\
+AvatarRules=AvatarType\
+AvatarSettings=Loaded,RefreshPluginState,RulesSchemaVersion\
+BadgeService=BadgeAwarded,OnBadgeAwarded\
+BallSocketConstraint=EnableSkinning\
+BaseImportData=Id\
+BasePart=AssemblyCenterOfMass,AssemblyMass,AssemblyRootPart,CenterOfMass,CurrentPhysicalProperties,ExtentsCFrame,ExtentsSize,Mass,ReceiveAge,ResizeIncrement,ResizeableFaces,SpecificGravity\
+BaseScript=RunContext\
+BaseWrap=CageMeshContent,CageMeshId,CageOrigin,CageOriginWorld,HSRAssetId,HSRContent,ImportOrigin,ImportOriginWorld,VerticesModified\
+BillboardGui=CurrentDistance\
+Bone=TransformedCFrame,TransformedWorldCFrame\
+BranchService=MergeProtocolVersion,MergeStateChanged,MergeStateCleared,MergeStatusChanged\
+Breakpoint=Condition,ContinueExecution,Enabled,Id,Line,LogMessage,MetaBreakpointId,RemoveOnHit,Script,Valid,Verified\
+BrowserService=AuthCookieCopiedToEngine,BrowserWindowClosed,BrowserWindowWillNavigate,JavaScriptCallback\
+BugReporterService=BugReportRequested\
+CallingService=OnCallingRemoved,OnCallingStateChange\
+Camera=FirstPersonTransition,NearPlaneZ,ViewportSize\
+CanvasGroup=ResolutionScale\
+Capture=CaptureTime,CaptureType,FilePathString,LocalId,SourcePlaceId,SourceUniverseId\
+CaptureService=CaptureObjectSavedInternal,CaptureSavedInternal,OpenCapturePermissionsPrompt,OpenSaveCapturesPrompt,OpenShareCapturePrompt,UserVideoCaptureFailed,UserVideoCaptureStartFailed,VideoCaptureInProgress\
+ChangeHistoryService=OnRecordingFinished,OnRecordingStarted,OnRedo,OnUndo\
+ChangeHistoryStreamingService=SendCreateInstanceFromStudio,SendDeleteInstanceFromStudio,SendReparentInstanceFromStudio,SendTerrainChangeFromStudio\
+ChannelTabsConfiguration=AbsolutePosition,AbsoluteSize\
+Chat=BubbleChatSettingsChanged,IsAutoMigrated,LoadDefaultChat,ModerationMode,PlayerChatAvailabilityStatusChanged,ReconcileCommunicationAccessCompleted,TimeoutChatAttempt\
+ChatInputBarConfiguration=AbsolutePosition,AbsolutePositionWrite,AbsoluteSize,AbsoluteSizeWrite,IsFocused,IsFocusedWrite\
+ChatWindowConfiguration=AbsolutePosition,AbsolutePositionWrite,AbsoluteSize,AbsoluteSizeWrite,TextChannelDisplayMode\
+ClientReplicator=RCCProfilerDataComplete,StatsReceived\
+CloudClientService=IsCloudClient,IsRobloxRealityEnvironment,ReservationExpired,RobloxRealityFilterEnabled,SessionTimeLimit\
+CollaboratorsService=CollaboratorIdleUpdate,CollaboratorInstanceCreatedSignal,CollaboratorInstanceDestroyedSignal,CollaboratorStatusUpdatedSignal,MultiGetCanCollaborateRetrieved,ServerMultiGetCanCollaborateRequested,ToggleSelectionHighlightsSignal\
+CommerceService=BenefitStatusReceived,FetchReceipt,InExperienceBrowserRequested,PromptCommerceProductPurchaseRequested,PurchaseBrowserClosed\
+ComputeFunctionService=ComputeFunctionAdded,ComputeFunctionChanged,ComputeFunctionRemoved,FileMoved,FileRemoved\
+ConfigSnapshot=Error,Outdated\
+ConnectivityService=NetworkStatus\
+Constraint=Active\
+ContentProvider=BaseUrl,RequestQueueSize\
+ContextActionService=BoundActionAdded,BoundActionChanged,BoundActionRemoved,GetActionButtonEvent,InputContextsChanged,OpenInputActionManagerSignal\
+ControllerBase=Active\
+CoreGui=SelectionImageObject,UserGuiRenderingChanged,Version\
+CrossDMCommandService=PlaceSessionClosed,PlaceSessionOpened\
+CrossDMScriptChangeListener=GuidLineContentsChanged,GuidNameChanged\
+CustomFaceControls=CustomControlNames\
+CylindricalConstraint=CurrentAngle,WorldRotationAxis\
+DataModel=CreatorId,CreatorType,Environment,GameId,GearGenreSetting,Genre,IsPioneerBuild,IsSFFlagsLoaded,JobId,MatchmakingType,PioneerSource,PlaceId,PlaceVersion,PrivateServerId,PrivateServerOwnerId,RunService,ScreenshotReady,ScreenshotSavedToAlbum,ServerRegion,UniverseMetadataLoaded,VIPServerId,VIPServerOwnerId,Workspace,lighting,workspace\
+DataModelSession=CurrentDataModelType,CurrentDataModelTypeAboutToChange,CurrentDataModelTypeChanged,SessionId\
+DataStoreInfo=CreatedTime,DataStoreName,UpdatedTime\
+DataStoreKey=KeyName\
+DataStoreKeyInfo=CreatedTime,UpdatedTime,Version\
+DataStoreKeyPages=Cursor\
+DataStoreListingPages=Cursor\
+DataStoreObjectVersionInfo=CreatedTime,IsDeleted,Version\
+DataStoreService=AutomaticRetry,LegacyNamingScheme\
+DebugSettings=DataModel,InstanceCount,IsScriptStackTracingEnabled,JobCount,PlayerCount,ReportSoundWarnings,RobloxVersion,TickCountPreciseOverride\
+DebuggerBreakpoint=Line\
+DebuggerConnection=BreakpointAdded,BreakpointChanged,BreakpointRemoved,ErrorMessage,HasError,Id,IsPaused,Paused,Resumed\
+DebuggerConnectionManager=ConnectionEnded,ConnectionStarted,FocusChanged,Timeout\
+DebuggerLuaResponse=IsError,IsSuccess,Message,RequestId,Status\
+DebuggerManager=DebuggingEnabled\
+DebuggerUIService=ExpressionAdded,ExpressionsCleared\
+DebuggerVariable=Name,Populated,Type,Value,VariableId,VariablesCount\
+Decal=EmissiveMaskContent,LocalizedTextureContent,MetalnessMap,MetalnessMapContent,NormalMap,NormalMapContent,RoughnessMap,RoughnessMapContent,TexturePack,TexturePackContent\
+DeferredAssetManagerService=JoiningPlaceId,JoiningUniverseId,PrefetchDownloadStatusChanged,PregameLoadingScreenOnly\
+DockWidgetPluginGui=HostWidgetWasRestored\
+DraftsService=CommitStatusChanged,DraftAdded,DraftRemoved,DraftStatusChanged,EditorsListChanged,UpdateStatusChanged\
+DraggerService=HoverLineThickness,PartSnapEnabled,PivotSnapToGeometry,UseBoundingBoxes\
+EditableImage=Size\
+EditableMesh=FixedSize\
+ExampleV2Service=OnPolo\
+ExperienceAuthService=OpenAuthPrompt\
+ExperienceNotificationService=PromptOptInRequested\
+ExperienceService=OnCrossExperienceStarted,OnCrossExperienceStopped,OnNewJoinAttempt,PlaceJoinStateChanged,QueuePositionChanged\
+ExperienceStateCaptureService=AnimatedImageLabelSelectionEnabled,HiddenSelectionEnabled,IsInBackground,IsInCaptureMode,ItemSelectedInCaptureMode,SelectionMode\
+ExperienceStateRecordingService=PlaybackStatusUpdated,ScreenContextReplaying\
+ExplorerFilterAutocompleter=ReplaceRange,RequiresOutsideContext\
+FaceAnimatorService=AudioAnimationEnabled,FaceTrackingStatusEnum,FlipHeadOrientation,TrackerError,TrackerPrompt,VideoAnimationEnabled\
+FaceControls=InternalFacsOverrideChanged\
+FacialAnimationRecordingService=BiometricDataConsent\
+FacialAnimationStreamingServiceV2=ServiceState\
+FeatureMatchingTable=SchemaName\
+FeatureRestrictionManager=FeatureTimeoutAttempt,FeatureTimeoutRestored,ShowFeatureInterventionDetails,ShowFeatureInterventionDetailsV2,TimeoutChatAttempt\
+FeatureSearchParams=AnchorCostScale,AnchorIgnoresTagFilters,AnchorRow,MaxDistance,MaxResults,NormalizationKey,ReturnChannelCosts,SelectionMode,SelectionSeed,SelectionTemperature\
+File=Size\
+FloatCurve=Length\
+FluidForceSensor=BuoyancyForce,BuoyancyTorque,CenterOfPressure,Force,Torque\
+FollowRotationBoneBehavior=CounterRotate,Driver,Weight\
+FollowTwistBoneBehavior=Axis,AxisMode,CounterRotate,Driver,EndBone,StartBone,Weight\
+FriendService=FriendsUpdated\
+FriendsCallingInstance=CallId,ConversationId,EndReason,InitiatorUserId,IsDeafened,Phase,Volume\
+FriendsCallingParticipant=Error,IsLocalMuted,IsSpeaking,LeaveReason,Status,UserId,Volume\
+GameDownloaderService=DownloadCompleted,DownloadProgressChanged\
+GameSettings=VideoCaptureEnabled,VideoRecordingChangeRequest\
+GamepadService=GamepadCursorEnabled,GamepadThumbstick1Changed\
+GenericChallengeService=ChallengeAbandonedEvent,ChallengeCompletedEvent,ChallengeInvalidatedEvent,ChallengeLoadedEvent,ChallengeRequiredEvent\
+GroupService=ShowJoinPrompt\
+GuiBase2d=AbsolutePosition,AbsoluteRotation,AbsoluteSize,ClippedRect,IsNotOccluded,RawRect2D,TotalGroupScale\
+GuiObject=GuiState,SelectionRect2D\
+GuiService=BrowserWindowClosed,CloseInspectMenuRequest,CoreEffectFolder,CoreGuiFolder,CoreGuiRenderOverflowed,DisplayScalingMode,EmotesMenuOpenChanged,ErrorMessageChanged,GuiVisibilityChangedSignal,InspectMenuEnabledChangedSignal,InspectPlayerFromHumanoidDescriptionRequest,InspectPlayerFromUserIdWithCtxRequest,IsModalDialog,IsWindows,KeyPressed,MenuIsOpen,NativeClose,NetworkPausedEnabledChanged,Open9SliceEditor,OpenStyleEditor,PreferredTextSize,PreferredTransparency,PurchasePromptShown,ReducedMotionEnabled,SafeZoneOffsetsChanged,ScrollStateChanged,SelectedCoreObject,ShowLeaveConfirmation,SpecialKeyPressed,TopbarInset,UiMessageChanged,ViewportDisplaySize,ViewportSizeInMM\
+HandleAdornment=GizmoReference\
+HeapProfilerService=OnNewData\
+HeightmapImporterService=ColormapHasUnknownPixels,ProgressUpdate\
+Highlight=LineThickness,ReservedId\
+HingeConstraint=CurrentAngle\
+HttpService=HttpEnabled\
+Humanoid=ClusterCompositionFinished,CollisionType,EmoteTriggered,FloorMaterial,InternalDisplayName,MoveDirection,RootPart,SeatPart,UsesAvatarCollider\
+HumanoidDescription=NumberEmotesLoaded,ResetIncludesBodyParts\
+HumanoidRigDescription=OriginOffset\
+IXPService=OnBrowserTrackerLayerLoadingStatusChanged,OnCreatorLayerLoadingStatusChanged,OnUserLayerLoadingStatusChanged\
+ImageButton=ContentImageSize,IsLoaded,LocalizedImageContent\
+ImageLabel=ContentImageSize,IsLoaded,LocalizedImageContent\
+ImportSession=UploadSource\
+InputAction=InputBindingsChanged,PreferredBinding\
+InputActionLabel=ResolvedImageContent,ResolvedText\
+InputContext=InputActionsChanged\
+Instance=DataCost,RobloxLocked,SourceAssetId,UniqueId\
+InstanceFileSyncService=StatusChanged,SyncingCollaboratorsChanged\
+JointInstance=Active\
+KeyframeSequence=AuthoredHipHeight\
+LayerCollector=InputSinkEnabled,TabKeyboardNavigation\
+Lighting=LightAttenuationMode,LightingStyle,PrioritizeLightingQuality,Technology\
+LinkedInstanceService=OverrideStateChanged,OverridesCleared\
+LinkingService=OnLuaUrl\
+LiveSyncService=HasSyncedInstances\
+LocalStorageService=ItemWasSet,StoreWasCleared\
+LocalizationService=AutoTranslateWillRun,ForcePlayModeGameLocaleId,ForcePlayModeRobloxLocaleId,IsTextScraperRunning,RobloxForcePlayModeGameLocaleId,RobloxForcePlayModeRobloxLocaleId,RobloxLocaleId,SystemLocaleId\
+LogService=HttpResultOut,OnHttpResultApproved,ServerContextOut,ServerHttpResultOut,ServerMessageOut\
+Logger=FullPath,Name\
+LoginService=LoginFailed,LoginSucceeded\
+MarkerCurve=Length\
+MarketplaceService=ClientLuaDialogRequested,ClientPurchaseSuccess,GamePassFreeTrialRedeemed,NativePurchaseFinished,NativePurchaseFinishedV2,NativePurchaseFinishedWithLocalPlayer,NativePurchaseFinishedWithLocalPlayerV2,OpenShopRequested,PrepareCollectiblesPurchaseRequested,PromptBulkPurchaseRefreshed,PromptBulkPurchaseRequested,PromptBulkPurchaseRequestedV2,PromptBulkPurchaseRequestedV3,PromptBundlePurchaseRequested,PromptCancelSubscriptionRequested,PromptCollectibleBundlePurchaseRequested,PromptCollectiblesPurchaseRequested,PromptGamePassPurchaseRequested,PromptPremiumPurchaseRequested,PromptProductPurchaseRequested,PromptPurchaseRequested,PromptPurchaseRequestedV2,PromptRobloxPurchaseRequested,PromptRobloxSubscriptionPurchaseRequested,PromptRobuxTransferRequested,PromptRobuxTransferSubscriptionUpsellRequested,PromptRobuxTransferSubscriptionUpsellRequestedV2,PromptSubscriptionPurchaseRequested,PromptVIPServerPurchaseRequested,RefreshBulkPurchaseRequested,RobuxTransferCompleted,ServerPurchaseVerification,ThirdPartyPurchaseFinished,UserSubscriptionStatusChanged\
+MaterialImportData=IsPbr\
+MaterialService=MaterialFillToolEnabledChanged,OverrideStatusChanged,Use2022Materials\
+MaterialVariant=BaseMaterial,ColorMap,ColorMapContent,EmissiveMaskContent,MetalnessMap,MetalnessMapContent,NormalMap,NormalMapContent,RoughnessMap,RoughnessMapContent\
+MeshImportData=CageManifold,CageMeshNotIntersected,CageNoOverlappingVertices,CageUVMatched,Dimensions,MeshNoHoleDetected,NoIrrelevantCageModified,NoOuterCageFarExtendedFromMesh,PolygonCount\
+MeshPart=HasJointOffset,HasSkinnedMesh,JointOffset,MeshContent,MeshId,RenderFidelity\
+MetaBreakpoint=Condition,ContinueExecution,Enabled,Id,IsLogpoint,Line,LogMessage,RemoveOnHit,Script,Valid\
+MetaBreakpointManager=MetaBreakpointAdded,MetaBreakpointChanged,MetaBreakpointRemoved,MetaBreakpointSetChanged\
+MicroProfilerService=ContextLabel\
+Model=LevelOfDetail\
+ModuleScript=Source\
+Motor6D=EnableSkinning\
+Mouse=Hit,Origin,Target,TargetSurface,UnitRay,ViewSizeX,ViewSizeY,X,Y,hit,target\
+MouseService=MouseEnterStudioViewport,MouseLeaveStudioViewport\
+MultipleDocumentInterfaceInstance=DataModelSessionEnded,DataModelSessionStarted,FocusedDataModelSession\
+NavigationGenerator=CFrame,Enabled,GenerationScope,Position,Radius,WorldCFrame,WorldPosition\
+NavigationLink=Bidirectional,EndAttachment,Label,StartAttachment,TraversalType\
+NavigationMeshConfiguration=AgentHeight,AgentMaxSlopeAngle,AgentMaxStepHeight,AgentRadius,SupportedMaterials\
+NavigationModifier=ClearanceScale,Label,Mode\
+NavigationPathFollower=AutoGenerateNavigation,Status\
+NetworkSettings=EmulatedTotalMemoryInMB,FreeMemoryMBytes,HttpProxyEnabled,HttpProxyURL,InboundNetworkJitterMs,InboundNetworkLossPercent,InboundNetworkMinDelayMs,OutboundNetworkJitterMs,OutboundNetworkLossPercent,OutboundNetworkMinDelayMs\
+Noise=NoiseType,Seed\
+NotificationService=IsConnected,IsLuaChatEnabled,IsLuaGameDetailsEnabled,RccConnectionChanged,RccEventReceived,RobloxConnectionChanged,RobloxEventReceived,SelectedTheme,TopicNotificationReceived,TopicSubscriptionError,TopicTokenExpiry\
+Object=ClassName,className\
+PackageLink=AutoUpdate,DefaultName,HasNewVersion,ModifiedState,PackageContent,PackageId,SerializedDefaultAttributes,Status,VersionNumber\
+PackageService=OverrideStateChanged,OverridesCleared\
+PackageUIService=OnConvertToPackageResult,OnOpenConvertToPackagePlugin\
+Packages=IsDehydrated,OverridesRecalculated,ShellPackagesCount,SkippedInstancesCount\
+Pages=IsFinished\
+ParabolaAdornment=A,B,C,Range,Thickness\
+PartOperation=RenderFidelity,SmoothingAngle,TriangleCount\
+PartyEmulatorService=ConfigurationChanged\
+Path=Status\
+Path2D=SelectedControlPoint,SelectedControlPointData,Transparency\
+Path3D=ControlPointChanged\
+PausedState=AllThreadsPaused,Reason,ThreadId\
+PausedStateBreakpoint=Breakpoint\
+PausedStateException=ExceptionText\
+PermissionsService=PermissionsChanged\
+PhysicsActivitySensor=Active\
+PhysicsSettings=AllowSleep,AreAnchorsShown,AreAssembliesShown,AreAssemblyCentersOfMassShown,AreAwakePartsHighlighted,AreBodyTypesShown,AreCollisionCostsShown,AreConstraintForcesShownForSelectedOrHoveredInstances,AreConstraintTorquesShownForSelectedOrHoveredInstances,AreContactForcesShownForSelectedOrHoveredAssemblies,AreContactIslandsShown,AreContactPointsShown,AreGravityForcesShownForSelectedOrHoveredAssemblies,AreJointCoordinatesShown,AreMagnitudesShownForDrawnForcesAndTorques,AreMechanismsShown,AreModelCoordsShown,AreNonAnchorsShown,AreOwnersShown,ArePartCoordsShown,AreRegionsShown,AreSolverIslandsShown,AreTerrainReplicationRegionsShown,AreTimestepsShown,AreUnalignedPartsShown,AreWorldCoordsShown,CollisionGeomColorByMemory,CollisionGeomDrawOriginalParts,CollisionGeomMatchPartTransparency,CollisionGeomOverlayTransparency,CollisionGeomShowCollidableParts,CollisionGeomShowCollisionGroup,CollisionGeomShowQueryableParts,CollisionGeomShowTouchableParts,DisableCSGv2,DisableCSGv3ForPlugins,DrawConstraintsNetForce,DrawContactsNetForce,DrawShapecast,DrawTotalNetForce,EnableForceVisualizationSmoothing,FluidForceDrawScale,ForceCSGv2,ForceDrawScale,ForceVisualizationSmoothingSteps,IsInterpolationThrottleShown,IsReceiveAgeShown,IsTreeShown,PhysicsEnvironmentalThrottle,ShowDecompositionGeometry,ShowFluidForcesForSelectedOrHoveredMechanisms,ShowInstanceNamesForDrawnForcesAndTorques,SolverConvergenceMetricType,SolverConvergenceVisualizationMode,ThrottleAdjustTime,TorqueDrawScale,UseCSGv2\
+PinShortcutService=OnPinExperienceCompleted\
+Player=AccountAge,AgeChecked,AppearanceDidLoad,BlockListChanged,ChatAvailabilityStatus,ChatMode,CloudEditSelectionChanged,DataComplexity,DataComplexityLimit,DataReady,DeviceTrustLevel,FollowUserId,FriendStatusChanged,GameplayPaused,Guest,HasRobloxSubscription,InputLatency,InstancePinned,InstanceUnpinned,LocaleId,MaximumSimulationRadius,MembershipType,OsPlatform,PartyId,PlatformName,Presence,SimulationRadius,SimulationRadiusChanged,StreamingPinComplete,Teleported,TeleportedIn,ThirdPartyTextChatRestrictionStatus,UnfilteredChat,User,VRDevice,VREnabled,VoiceChatVolume\
+PlayerEmulatorService=CustomPoliciesEnabled,EmulatedCountryCode,EmulatedGameLocale,PlayerEmulationEnabled,PrerollAdEnabled,PseudolocalizationEnabled,SerializedEmulatedPolicyInfo,TextElongationFactor\
+PlayerGui=CurrentScreenOrientation\
+PlayerRole=Text\
+PlayerScripts=ComputerCameraMovementModeRegistered,ComputerMovementModeRegistered,TouchCameraMovementModeRegistered,TouchMovementModeRegistered\
+Players=AdPlayingChanged,BanningEnabled,BubbleChat,ClassicChat,FriendRequestEvent,LocalPlayer,MaxPlayers,MaxPlayersInternal,NumPlayers,PlayerChatted,PlayerConnecting,PlayerDisconnecting,PlayerRejoining,PreferredPlayers,PreferredPlayersInternal,PromptAgeCheckRequested,UseStrafingAnimations,localPlayer,numPlayers\
+Plugin=CollisionEnabled,Deactivation,DisableUIDragDetectorDrags,GridSize,HostDataModelType,HostDataModelTypeIsCurrent,IsDebuggable,MultipleDocumentInterfaceInstance,Ready,Unloading,UsesAssetInsertionDrag,ViewportDragDropped,ViewportDragEntered,ViewportDragLeft\
+PluginAction=ActionId,AllowBinding,Checked,DefaultShortcut,Enabled,StatusTip,Text,Triggered,Visible\
+PluginCapabilities=Manifest\
+PluginConnection=Connected,TargetId,Type\
+PluginConnectionService=Connected\
+PluginDragEvent=Data,MimeType,Position,Sender\
+PluginGui=InputBegan,InputChanged,InputEnded,MouseEnter,MouseLeave,Plugin,PluginDragDropped,PluginDragEntered,PluginDragLeft,PluginDragMoved,PointerAction,WindowFocusReleased,WindowFocused\
+PluginMenu=Visible\
+PluginMouse=DragEnter\
+PluginToolbarButton=Click,DropdownClick,IconContent\
+PolicyService=IsLuobuServer,LuobuWhitelisted\
+ProceduralModel=GenerationError\
+ProjectService=EffectivePathsChanged,MutationFailed,PathAdded,PathChanged,PathMoved,PathRemoved\
+QWidgetPluginGui=CloseButtonEnabled\
+QueueMessage=Id,IsFinalDelivery,Key,PublishedAt\
+RTAnimationTracker=TrackerMode\
+RealtimeMedia=AudioInputActive,AudioInputRequested,Disconnected,ForwardInput,IsConnected,IsConnectionWeak,OnMessage,WiringChanged\
+ReflectionMetadataClass=ServiceVisibility\
+RenderSettings=AutoFRMLevel,EagerBulkExecution,EditQualityLevel,Enable VR Mode,EnableFRM,ExportMergeByMaterial,FrameRateManager,GraphicsMode,MeshCacheSize,MeshPartDetailLevel,QualityLevel,ReloadAssets,RenderCSGTrianglesDebug,ShowBoundingBoxes,ViewMode\
+ReplicatedFirst=DefaultLoadingGuiRemoved,FinishedReplicating,RemoveDefaultLoadingGuiSignal\
+RequestOrchestratorService=BatchCreated,BatchExhausted,BatchResponseReceived,BatchRetrying,BatchSent,CacheHit,CacheItemAdded,JitterStarted,OperationCoalesced,OperationEnqueued\
+RibbonNotificationService=AllNotificationsReadFromRibbon,NewNotificationFromRibbon,NotificationReadFromRibbon,ToggleNotificationTray\
+RigidConstraint=EnableSkinning\
+RobloxSerializableInstance=Data\
+RodConstraint=CurrentDistance\
+RootImportData=FileDimensions,PolygonCount\
+RopeConstraint=CurrentDistance\
+RotationCurve=Length\
+RunService=ClientGitHash,FrameNumber,Misprediction,RobloxGuiFocusedChanged,RunState\
+SafetyService=IsCaptureModeForReport,ScreenshotContentReady,ScreenshotUploaded\
+ScreenGui=IgnoresTitleBarReservation,OnTopOfCoreBlur\
+Script=Source\
+ScriptChangeService=ScriptAdded,ScriptBeingRemoved,ScriptChanged,ScriptFullNameChanged,ScriptSourceChanged\
+ScriptContext=ErrorDetailed,ScriptsDisabled\
+ScriptDebugger=CurrentLine,IsDebugging,IsPaused,Script\
+ScriptDebuggerService=Resumed\
+ScriptDiagnosticsService=ActiveDocumentChanged,DiagnosticsChanged\
+ScriptDocument=SelectionChanged,ViewportChanged\
+ScriptEditorService=ActiveScriptDocumentChanged,TextDocumentDidChange,TextDocumentDidClose,TextDocumentDidOpen\
+ScriptProfilerService=OnNewData\
+ScrollingFrame=AbsoluteCanvasSize,AbsoluteWindowSize,DraggingScrollBar,HorizontalBarRect,MaxCanvasPosition,ScrollRate,ScrollVelocity,SmoothScroll,VerticalBarRect\
+Seat=Occupant\
+Selection=ActiveInstance,RenderMode,SelectionBoxThickness,SelectionChangedThisFrame,SelectionLineThickness,SelectionThickness,ShowActiveInstanceHighlight\
+SelectionBox=StudioSelectionBox\
+ServiceProvider=CloseLate\
+ServiceVisibilityService=HiddenServices,ServiceVisibilityChanged,VisibleServices\
+SessionService=SessionChanged\
+SkateboardController=Steer,Throttle\
+SkateboardPlatform=Controller,ControllingHumanoid\
+SlidingBallConstraint=CurrentPosition\
+SmoothVoxelsUpgraderService=Status\
+SocialService=OpenShareSheetWithLink,PlayerPartyDataChanged,PromptInviteRequested,PromptIrisInviteRequested,SelfViewHidden,SelfViewVisible,ShowPromptFeedbackSubmission,ShowPromptFeedbackUnavailable,ShowPromptRsvpToEvent,ShowRateExperiencePrompt\
+Sound=AssetRepresentation,ChannelCount,IsLoaded,IsPaused,IsPlaying,IsSpatial,PlaybackLoudness,RollOffGain,TimeLength,UsageContextPermission,isPlaying\
+SoundService=AudioApiByDefault,AudioDeviceInputAdded,AudioInstanceAdded,CharacterSoundsUseNewApi,DefaultListenerLocation,DeviceListChanged,IsNewExpForAudioApiByDefault,OpenAttenuationCurveEditorSignal,OpenAudioCompressorEditorSignal,OpenAudioEqualizerEditorSignal,OpenDirectionalCurveEditorSignal\
+SpringConstraint=CurrentLength\
+StackFrame=FrameId,FrameName,FrameType,Globals,Line,Locals,Populated,Script,Upvalues\
+StartPageService=ImageImportedSignal,LocalGamesFromRegistryUpdatedSignal,RecentApiGamesFromRegistryUpdatedSignal\
+StarterGear=Loaded\
+StarterGui=CoreGuiChangedSignal,InteractionMode,ProcessUserInput,StudioDefaultStyleSheet,StudioInsertWidgetLayerCollectorAutoLinkStyleSheet,VirtualCursorMode\
+StarterPlayer=AllowCustomAnimations,AvatarJointUpgrade,CreateDefaultPlayerModule,GameSettingsAvatar,GameSettingsR15Collision,PlayerModuleStatus\
+StateMachineDefinition=NodeId\
+Stats=ContactsCount,DataReceiveKbps,DataSendKbps,FrameTime,HeartbeatTime,HeartbeatTimeMs,InstanceCount,MemoryTrackingEnabled,MovingPrimitivesCount,PhysicsReceiveKbps,PhysicsSendKbps,PhysicsStepTime,PhysicsStepTimeMs,PrimitivesCount,RenderCPUFrameTime,RenderGPUFrameTime,SceneDrawcallCount,SceneTriangleCount,ShadowsDrawcallCount,ShadowsTriangleCount,UI2DDrawcallCount,UI2DTriangleCount,UI3DDrawcallCount,UI3DTriangleCount\
+StatsItem=DisplayName\
+Studio="TODO" Color,"function" Color,"local" Color,"nil" Color,"self" Color,ActionOnAutoResumeSync,ActionOnStopSync,Active Color,Active Hover Over Color,Allow Local Plugins To Create Assets,Always Save Script Changes,Animate Hover Over,Animation Skeleton Scale,Animation Skeleton Transparency,Auto Clean Empty Line,Auto Closing Brackets,Auto Closing Quotes,Auto Delete Closing Brackets and Quotes,Auto Indent Rule,Auto-Recovery Enabled,Auto-Recovery Interval (Minutes),AutoPlayAnimatedImages,AutoResumeSyncOnPlaceOpen,AutoUpdateEnabled,AutocompleteAcceptanceBehavior,Automatically trigger AI Code Completion,Background Color,Basic Objects Display Mode,Bool Color,Bracket Color,Built-in Function Color,Camera Mouse Wheel Speed,Camera Orbit Speed,Camera Pan Speed,Camera Shift Speed,Camera Speed,Camera Speed Adjust Binding,Camera Zoom to Mouse Position,CameraAltLeftMouseToRotate,CameraFocusFillPercent,CameraKeyMoveSmoothing,CameraLogarithmicZoom,CameraMode,CameraMouseMultiplier,CameraNavigationModel,CameraNavigationModelLocked,CameraRotateCursorLock,CameraRotateShiftFactor,CameraShiftFactor,CameraTweenFocus,CameraZoomStep,CameraZoomToMousePosition,Clear Output On Start,CommandBarEnterExec,CommandBarFont,CommandBarHistoryLen,CommandBarLocalState,Comment Color,Current Line Highlight Color,Debugger Current Line Color,Debugger Error Line Color,DefaultInstancesDir,DefaultScriptSyncFileType,DeprecatedObjectsShown,DisplayLanguage,Doc View Code Background Color,DraggerActiveColor,DraggerLengthFactor,DraggerMajorGridIncrement,DraggerMaxSoftSnaps,DraggerPassiveColor,DraggerScaleFactor,DraggerShowAxisTicks,DraggerShowDraggedPoint,DraggerShowHoverRuler,DraggerShowMeasurement,DraggerShowNegativeAxes,DraggerShowPlanes,DraggerShowTargetSnap,DraggerShowTrackball,DraggerShowWhileDragging,DraggerSoftSnapMarginFactor,DraggerSummonMarginFactor,DraggerTiltRotateDuration,Enable Autocomplete,Enable Autocomplete Doc View,Enable Client/Server MDI,Enable CoreScript Debugger,Enable Flag Editor,Enable Http Sandboxing,Enable Internal Beta Features,Enable Internal Features,Enable Script Analysis,Enable Scrollbar Markers,Enable Signature Help,Enable Signature Help Doc View,Enable Temporary Tabs,Enable Temporary Tabs In Explorer,Enable Type Hover,EnableCodeAssist,EnableFindOnType,EnableIndentationRulers,EnableOnTypeAutocomplete,EnableOvertypeMode,EnableSelectionTooltips,EnableStudioStreaming,Error Color,ExternalEditorMode,ExternalEditorSelection,Find Selection Background Color,Font,Format On Paste,Format On Type,Function Name Color,Highlight Current Line,Highlight Occurances,HintColor,Hover Animate Speed,Hover Box Thickness,Hover Line Thickness,Hover Over Color,IconOverrideDir,Indent Using Spaces,IndentationRulerColor,InformationColor,Keyword Color,LargeFileLineCountThreshold,LargeFileThreshold,Line Thickness,LoadAllBuiltinPluginsInRunModes,LoadInternalPlugins,LoadUserPluginsInRunModes,LocalAssetsFolder,LuaDebuggerEnabled,LuaDebuggerEnabledAtStartup,Luau Keyword Color,Main Volume,Matching Word Background Color,MaxFindReplaceAllResults,Maximum Output Lines,Menu Item Background Color,Method Color,Number Color,Only Play Audio from Window in Focus,Operator Color,Output Font,Output Layout Mode,PermissionLevelShown,Physical Draggers Select Scope By Default,Pivot Snap To Geometry Color,PluginDebuggingEnabled,PluginsDir,PreferredTextSize,Primary Text Color,Property Color,ReloadBuiltinPluginsOnChange,ReloadLocalPluginsOnChange,Respect Studio shortcuts when game has focus,ReviewableChangeAddedTextColor,ReviewableChangeRemovedTextColor,Ruler Color,Rulers,RuntimeUndoBehavior,Script Editor Color Preset,Script Editor Scrollbar Background Color,Script Editor Scrollbar Handle Color,ScriptEditorMenuBorderColor,ScriptEditorShouldShowPluginMethods,ScriptTimeoutLength,Scroll Past Last Line,Secondary Text Color,Select Color,Select/Hover Color,Selected Menu Item Background Color,Selected Text Color,Selection Background Color,Selection Box Thickness,Selection Color,Selection Line Thickness,Set Pivot of Imported Parts,Show Animation Skeleton,Show Animation Skeleton Attachments,Show Animation Skeleton Axes,Show Animation Skeleton Rotations,Show Animation Skeleton Text,Show Core GUI in Explorer while Playing,Show Diagnostics Bar,Show FileSyncService,Show Hidden Objects in Explorer,Show Hover Over,Show Light Guides,Show Navigation Labels,Show Navigation Mesh,Show Pathfinding Links,Show Plugin GUI Service in Explorer,Show Singly Selected Attachment Parent Frame,Show Whitespace,Show plus button on hover in Explorer,ShowCorePackagesInExplorer,Skip Closing Brackets and Quotes,String Color,Tab Width,Text Color,Text Wrapping,Theme,ThemeChanged,TypeColor,UI Theme,Use Bounding Box Move Handles,UseDefaultExternalEditor,VAxisColor,Warning Color,Whitespace Color,XAxisColor,YAxisColor,ZAxisColor\
+StudioActionOverride=Enabled,Released,StudioAction,Triggered\
+StudioAssetService=OnConvertToPackageResult,OnPromptSaveInstanceToRobloxAsync,OnPublishPackageResult,OnSaveToRoblox,OnUGCSubmitCompleted\
+StudioCallout=AnchorPoint,IsArrowVisible,IsNextVisible,RowName,Text,Title\
+StudioCameraService=FocusDistance,FocusStateChanged,GraspDistance,LockCameraSpeed,LoggingEnabled,OnMouseCaptureBegin,OnMouseCaptureEnd,PointFocused,ShowCameraSpeed,UpdateUI\
+StudioData=EnableScriptCollabByDefaultOnLoad\
+StudioDeviceEmulatorService=CurrentDeviceIdChanged,OrientationChanged\
+StudioDeviceSimulatorService=ConfigurationChanged\
+StudioPublishService=GameNameUpdated,GamePublishCancelled,GamePublishFinished,OnPublishAttempt,OnSaveOrPublishPlaceToRoblox,PublishLocked\
+StudioScreenshotCapture=BufferFormat,BufferStatus,OriginalSize,Position,Resolution,UICaptureMode\
+StudioService=AccessRevoked,ActiveScript,AlignDraggedObjects,DraggerSolveConstraints,DrawConstraintsOnTop,GridSize,HoverInstance,InstalledPluginData,OnImportFromRoblox,OnOpenGameSettings,OnOpenManagePackagePlugin,OnPluginInstalledFromToolbox,OnPluginInstalledFromWeb,OnPublishAsPlugin,OnSaveToRoblox,PivotSnapToGeometry,PromptTransformPluginCheckEnable,RotateIncrement,SaveLocallyAsComplete,Secrets,ShowConstraintDetails,ShowWeldDetails,StudioLocaleId\
+StudioTestService=EditModeActive\
+StudioUserService=IsLoggedIn\
+StyleQuery=IsActive\
+StyleRule=SelectorError,StyleRulePropertyChanged\
+SurfaceAppearance=ColorMap,ColorMapContent,EmissiveMaskContent,MetalnessMap,MetalnessMapContent,NormalMap,NormalMapContent,RoughnessMap,RoughnessMapContent,TexturePack,TexturePackContent\
+SurfaceGui=HorizontalCurvature,Shape\
+SystemThemeService=OnLuaThemeUpdated\
+TaskScheduler=SchedulerDutyCycle,SchedulerRate,ThreadPoolSize\
+Team=ChildOrder\
+TeamCreatePublishService=TeamCreateErrorStatus\
+TeleportAsyncResult=PrivateServerId,ReservedServerAccessCode\
+TeleportService=MenuTeleportAttempt,OpenExperienceDetailsPrompt,ReconnectTeleportInitFailed\
+Terrain=Decoration,ExpandedTerrainResolved,ExpandedTerrainRestartAnnounced,ExpandedTerrainRestartCancelled,GrassLength,GridBackendReloadRequired,IsSmooth,LastUsedModificationMethod,MaxExtents,ServerExpandedTerrainRestartAnnouncementRequested,ServerExpandedTerrainRestartCancellationRequested,SmoothVoxelsUpgraded\
+TerrainDetail=ColorMap,ColorMapContent,EmissiveMaskContent,MetalnessMap,MetalnessMapContent,NormalMap,NormalMapContent,RoughnessMap,RoughnessMapContent\
+TerrainRegion=IsSmooth,SizeInCells\
+TestCase=SuiteName,TestId,TestName,TimeoutSec\
+TestFailure=Line,Matcher,Message,StackTrace\
+TestResult=Duration,FailedChecks,PassedChecks,SkipReason,Status,SuiteName,TestId,TestName,UncaughtError\
+TestRunResult=Cancelled,Duration,Failed,Passed,Skipped,Status,Summary,TimedOut,Total,Unsupported\
+TestService=Enabled,ErrorCount,TestCount,WarnCount\
+TestSuite=SuiteName,TimeoutSec\
+TextBox=ContentText,LocalizationMatchIdentifier,LocalizationMatchedSourceText,ManualFocusRelease,OpenTypeFeaturesError,OverlayNativeInput,ReturnKeyType,ShouldEmitReturnEvents,ShouldEmitTabEvents,ShouldEmitUpAndDownArrowEvents,TextBounds,TextFits,TextInputType\
+TextButton=ContentText,LocalizationMatchIdentifier,LocalizationMatchedSourceText,LocalizedText,OpenTypeFeaturesError,TextBounds,TextFits\
+TextChannel=DirectChatRequester,IsDefaultTextChannel\
+TextChannelWindow=IsRendering\
+TextChatMessage=ChatActionType,ForModeration,IsHiddenMessage,IsHistorical,OriginalText,PrefixTextInternal,PresetChatVersion,PresetId,RewrittenText,RewrittenTranslation,TextInternal,TranslationInternal,WasRewritten\
+TextChatService=ChatActionReceived,ChatTranslationEnabled,ChatTranslationFTUXShown,ChatTranslationToggleEnabled,ChatVersion,CoreMessageReceived,CreateDefaultCommands,CreateDefaultTextChannels,ExpChatFeatureValueChanged,HasSeenDeprecationDialog,IsLegacyChatDisabled,OnIncomingMessageEvent,PlatformIntegratedChat,SendingUniverseChatMessage,TextChannelWindowAdded,TextChannelWindowRemoved,UniverseChatChannelAllocated,UniverseChatMessageReceived,UserMessageIntentSent\
+TextDocument=TextContent\
+TextFilterTranslatedResult=SourceLanguage,SourceText\
+TextLabel=ContentText,LocalizationMatchIdentifier,LocalizationMatchedSourceText,LocalizedText,OpenTypeFeaturesError,TextBounds,TextFits\
+TextSource=DisplayName,UserId,Username\
+TextureGenerationService=GenerationNotificationSignal,PreviewNotificationSignal\
+ThirdPartyUserService=ActiveUserSignedOut,FriendCommunicationRestrictionStatus,HasActiveUser,VoiceChatRestrictionStatus\
+ThreadState=FrameCount,Populated,ThreadId,ThreadName\
+TorsionSpringConstraint=CurrentAngle\
+TrackerLodController=UpdateState\
+Translator=LocaleId\
+TriangleMeshPart=CollisionFidelity,CollisionPrecision,FluidFidelity,MeshSize,UnscaledCofm,UnscaledVolInertiaDiags,UnscaledVolInertiaOffDiags,UnscaledVolume\
+Tween=Instance,TweenInfo\
+TweenBase=PlaybackState\
+UIGridLayout=AbsoluteCellCount,AbsoluteCellSize\
+UIGridStyleLayout=AbsoluteContentSize\
+UIPageLayout=CurrentPage\
+UserGameSettings=AllTutorialsDisabled,BadgeVisible,CameraMode,CameraYInverted,ChatTranslationEnabled,ChatTranslationFTUXShown,ChatTranslationLocale,ChatTranslationToggleEnabled,ChatVisible,DefaultCameraID,FramerateCap,Fullscreen,GraphicsOptimizationMode,GraphicsQualityLevel,HapticStrength,HasEverUsedVR,IsUsingCameraYInverted,IsUsingGamepadCameraSensitivity,MasterVolume,MasterVolumeStudio,MaxQualityEnabled,MicroProfilerWebServerEnabled,MicroProfilerWebServerIP,MicroProfilerWebServerPort,MouseSensitivityFirstPerson,MouseSensitivityThirdPerson,OnScreenProfilerEnabled,OnboardingsCompleted,PartyVoiceVolume,PeoplePageLayout,PerformanceStatsVisible,PerformanceStatsVisibleChanged,PlayerHeight,PlayerListVisible,PlayerNamesEnabled,PreferredTextSize,PreferredTransparency,QualityResetLevel,ReadAloud,ReducedMotion,StudioPreferredTextSize,UIScaleMultiplierHundredths,UiNavigationKeyBindEnabled,UsedCoreGuiIsVisibleToggle,UsedCustomGuiIsVisibleToggle,UsedHideHudShortcut,VRComfortSetting,VREnabled,VRRotationIntensity,VRSafetyBubbleMode,VRSmoothRotationEnabled,VRSmoothRotationEnabledCustomOption,VRThirdPersonFollowCamEnabled,VRThirdPersonFollowCamEnabledCustomOption,VignetteEnabled,VignetteEnabledCustomOption,VoiceChatVolume\
+UserInputService=AccelerometerEnabled,BottomBarSize,GamepadEnabled,GyroscopeEnabled,KeyboardEnabled,LegacyInputEventsEnabled,MouseEnabled,NavBarSize,OnScreenKeyboardAnimationDuration,OnScreenKeyboardPosition,OnScreenKeyboardSize,OnScreenKeyboardVisible,OverrideMouseIconBehavior,PreferredInput,RightBarSize,StatusBarSize,StatusBarTapped,TouchEnabled,TouchScreenEnabled,UserHeadCFrame,VREnabled\
+VRService=DidPointerHit,LaserDistance,LaserPointerTriggered,PointerHitCFrame,PresentationMode,QuestASWState,QuestDisplayRefreshRate,ThirdPersonFollowCamEnabled,VRDeviceAvailable,VRDeviceName,VREnabled,VRSessionActive,VRSessionState\
+ValueCurve=Length,ValueType\
+VehicleSeat=AreHingesDetected,Occupant\
+VersionControlService=ScriptCollabEnabled\
+VideoCapture=FilePath,TimeLength\
+VideoCaptureService=Active,CameraID,DevicesChanged,Error,Started,Stopped\
+VideoDeviceInput=IsReady\
+VideoFrame=InternalVideoUsage,InternalVideoUsageLabel,IsLoaded,MaximumResolution,Resolution,TimeLength\
+VideoPlayer=InternalVideoUsage,InternalVideoUsageLabel,IsLoaded,IsPlaying,MaximumResolution,Resolution,TimeLength\
+VideoSampler=TimeLength,VideoContent\
+VideoService=GameStreamingResolutionReady\
+ViewportFrame=IsMirrored\
+VirtualInputManager=AdditionalLuaState,PlaybackCompleted,RecordingCompleted\
+VisualizationMode=Enabled,Title,ToolTip\
+VisualizationModeCategory=Enabled,Title\
+VoiceChatInternal=LocalPlayerModerated,ParticipantsStateChanged,PlayerMicActivitySignalChange,TempSetMicMutedToggleMic,VoiceChatState\
+VoiceChatService=DefaultDistanceAttenuation,EnableDefaultVoice,EnableVoiceVolumeControls,UseAudioApi,UseNewAudioApi,UseNewControlPaths,UseNewJoinFlow,UseStreamSwitching,VoiceChatEnabledForPlaceOnRcc,VoiceChatEnabledForUniverseOnRcc,VoiceChatStatsCollected\
+WebSocketClient=ConnectionState\
+WebStreamClient=ConnectionState\
+WebViewService=OnJavaScriptCall,OnWindowClosed\
+Weld=EnableSkinning\
+WeldConstraint=Active\
+WindowProtocolService=OnFullscreenChanged,OnWindowStateChanged\
+Wire=Connected\
+Workspace=AuthorityMode,FallHeightEnabled,FallenPartsDestroyHeight,FilteringEnabled,InputSinkEnabled,InterpolationThrottling,LuauTypeCheckMode,NextGenerationPhysicsSolver,PlayerScriptsUseInputActionSystem,PredictiveStreamingMode,ReplicationFrequency,ReplicationThroughput,StreamOutBehavior,StreamingAdaptiveRadius,StreamingEnabled,StreamingIntegrityMode,StreamingMinRadius,StreamingTargetRadius,Terrain\
+WorkspaceAnnotation=Adornee,AdorneeOffset\
+WorldRoot=AutoSimulate,GravityDirection,PhysicsStepTime,SimulationRate,Wind,WindDirection\
+WrapLayer=BindOffset,MaxSize,Offset,ReferenceMeshContent,ReferenceMeshId,ReferenceOrigin,ReferenceOriginWorld,ShrinkFactor\
+WrapTarget=Stiffness\
+'
 
-export type Unreadable = {
-	['"TODO" Color']: true,
-	['"function" Color']: true,
-	['"local" Color']: true,
-	['"nil" Color']: true,
-	['"self" Color']: true,
-	A: true,
-	AbsolutePositionWrite: true,
-	AbsoluteSizeWrite: true,
-	ActionOnAutoResumeSync: true,
-	ActionOnStopSync: true,
-	Active: "VideoCaptureService",
-	["Active Color"]: true,
-	["Active Hover Over Color"]: true,
-	ActiveInstance: true,
-	AdditionalLuaState: true,
-	Adornee: "WorkspaceAnnotation",
-	AdorneeOffset: true,
-	AgentHeight: true,
-	AgentMaxSlopeAngle: true,
-	AgentMaxStepHeight: true,
-	AgentRadius: true,
-	AlignDraggedObjects: "StudioService",
-	AllThreadsPaused: true,
-	AllTutorialsDisabled: true,
-	["Allow Local Plugins To Create Assets"]: true,
-	AllowInsertFreeAssets: true,
-	AllowSleep: true,
-	["Always Save Script Changes"]: true,
-	AnchorCostScale: true,
-	AnchorIgnoresTagFilters: true,
-	AnchorPoint: "StudioCallout",
-	AnchorRow: true,
-	AngleAttenuation: true,
-	["Animate Hover Over"]: true,
-	AnimatedImageLabelSelectionEnabled: true,
-	["Animation Skeleton Scale"]: true,
-	["Animation Skeleton Transparency"]: true,
-	AnimationClipsMode: true,
-	AnnotationsLoadingStatus: true,
-	AnnotationsVisible: true,
-	ApiKey: true,
-	AppearanceDidLoad: true,
-	AppearanceMode: true,
-	AreAnchorsShown: true,
-	AreAssembliesShown: true,
-	AreAssemblyCentersOfMassShown: true,
-	AreAwakePartsHighlighted: true,
-	AreBodyTypesShown: true,
-	AreCollisionCostsShown: true,
-	AreConstraintForcesShownForSelectedOrHoveredInstances: true,
-	AreConstraintTorquesShownForSelectedOrHoveredInstances: true,
-	AreContactForcesShownForSelectedOrHoveredAssemblies: true,
-	AreContactIslandsShown: true,
-	AreContactPointsShown: true,
-	AreGravityForcesShownForSelectedOrHoveredAssemblies: true,
-	AreJointCoordinatesShown: true,
-	AreMagnitudesShownForDrawnForcesAndTorques: true,
-	AreMechanismsShown: true,
-	AreModelCoordsShown: true,
-	AreNonAnchorsShown: true,
-	AreOwnersShown: true,
-	ArePartCoordsShown: true,
-	AreRegionsShown: true,
-	AreSolverIslandsShown: true,
-	AreTerrainReplicationRegionsShown: true,
-	AreTimestepsShown: true,
-	AreUnalignedPartsShown: true,
-	AreWorldCoordsShown: true,
-	AssetRepresentation: true,
-	AudioAnimationEnabled: true,
-	AudioApiByDefault: true,
-	AudioInputActive: true,
-	AuthorColor3: true,
-	AuthorId: true,
-	AuthoredHipHeight: true,
-	["Auto Clean Empty Line"]: true,
-	["Auto Closing Brackets"]: true,
-	["Auto Closing Quotes"]: true,
-	["Auto Delete Closing Brackets and Quotes"]: true,
-	["Auto Indent Rule"]: true,
-	["Auto-Recovery Enabled"]: true,
-	["Auto-Recovery Interval (Minutes)"]: true,
-	AutoFRMLevel: true,
-	AutoGenerateNavigation: true,
-	AutoPlayAnimatedImages: true,
-	AutoResumeSyncOnPlaceOpen: true,
-	AutoSimulate: true,
-	AutoUpdate: true,
-	AutoUpdateEnabled: true,
-	AutocompleteAcceptanceBehavior: true,
-	AutomaticRetry: true,
-	["Automatically trigger AI Code Completion"]: true,
-	AvatarJointUpgrade: true,
-	AvatarType: "AvatarRules",
-	Axis: "FollowTwistBoneBehavior",
-	AxisMode: true,
-	B: true,
-	["Background Color"]: true,
-	BadgeVisible: true,
-	BanningEnabled: true,
-	["Basic Objects Display Mode"]: true,
-	BehaviorWeak: true,
-	Bidirectional: true,
-	BiometricDataConsent: true,
-	["Bool Color"]: true,
-	BottomBarSize: true,
-	BoundInstanceWeak: true,
-	["Bracket Color"]: true,
-	Breakpoint: true,
-	BufferFormat: true,
-	BufferStatus: true,
-	["Built-in Function Color"]: true,
-	C: true,
-	CFrame: "NavigationGenerator",
-	CallId: true,
-	["Camera Mouse Wheel Speed"]: true,
-	["Camera Orbit Speed"]: true,
-	["Camera Pan Speed"]: true,
-	["Camera Shift Speed"]: true,
-	["Camera Speed"]: true,
-	["Camera Speed Adjust Binding"]: true,
-	["Camera Zoom to Mouse Position"]: true,
-	CameraAltLeftMouseToRotate: true,
-	CameraFocusFillPercent: true,
-	CameraID: true,
-	CameraKeyMoveSmoothing: true,
-	CameraLogarithmicZoom: true,
-	CameraMode: "Studio" | "UserGameSettings",
-	CameraMouseMultiplier: true,
-	CameraNavigationModel: true,
-	CameraNavigationModelLocked: true,
-	CameraRotateCursorLock: true,
-	CameraRotateShiftFactor: true,
-	CameraShiftFactor: true,
-	CameraTweenFocus: true,
-	CameraYInverted: true,
-	CameraZoomStep: true,
-	CameraZoomToMousePosition: true,
-	Cancelled: true,
-	ChannelCount: true,
-	ChannelId: true,
-	CharacterControllerMode: true,
-	ChatActionType: true,
-	ChatAvailabilityStatus: true,
-	ChatMode: true,
-	ChatTranslationEnabled: "UserGameSettings",
-	ChatTranslationFTUXShown: true,
-	ChatTranslationLocale: true,
-	ChatTranslationToggleEnabled: true,
-	ChatVisible: true,
-	Checked: true,
-	ChildOrder: true,
-	["Clear Output On Start"]: true,
-	ClearanceScale: true,
-	ClientFeatures: true,
-	ClientFeaturesInitialized: true,
-	ClientGitHash: true,
-	ClippedRect: true,
-	CloseButtonEnabled: true,
-	CollisionGeomColorByMemory: true,
-	CollisionGeomDrawOriginalParts: true,
-	CollisionGeomMatchPartTransparency: true,
-	CollisionGeomOverlayTransparency: true,
-	CollisionGeomShowCollidableParts: true,
-	CollisionGeomShowCollisionGroup: true,
-	CollisionGeomShowQueryableParts: true,
-	CollisionGeomShowTouchableParts: true,
-	ColorMap: "MaterialVariant" | "SurfaceAppearance" | "TerrainDetail",
-	ColorMapContent: "MaterialVariant" | "TerrainDetail",
-	CommandBarEnterExec: true,
-	CommandBarFont: true,
-	CommandBarHistoryLen: true,
-	CommandBarLocalState: true,
-	["Comment Color"]: true,
-	Condition: "Breakpoint" | "MetaBreakpoint",
-	Connected: "PluginConnection",
-	ContentImageSize: true,
-	Contents: true,
-	ContextLabel: true,
-	ContinueExecution: "Breakpoint" | "MetaBreakpoint",
-	ConversationId: true,
-	CoreEffectFolder: true,
-	CoreGuiFolder: true,
-	CounterRotate: true,
-	CreateDefaultPlayerModule: true,
-	CreationTimeUnix: true,
-	["Current Line Highlight Color"]: true,
-	CurrentDataModelType: true,
-	CurrentFrame: true,
-	CustomAccessoryMode: true,
-	CustomBackAccessoryEnabled: true,
-	CustomBackAccessoryId: true,
-	CustomBodyBundleId: true,
-	CustomBodyType: true,
-	CustomBodyTypeScale: true,
-	CustomClassicPantsAccessoryEnabled: true,
-	CustomClassicPantsAccessoryId: true,
-	CustomClassicShirtsAccessoryEnabled: true,
-	CustomClassicShirtsAccessoryId: true,
-	CustomClassicTShirtsAccessoryEnabled: true,
-	CustomClassicTShirtsAccessoryId: true,
-	CustomClimbAnimationEnabled: true,
-	CustomClimbAnimationId: true,
-	CustomClothingMode: true,
-	CustomControlNames: true,
-	CustomDressSkirtAccessoryEnabled: true,
-	CustomDressSkirtAccessoryId: true,
-	CustomEyebrowEnabled: true,
-	CustomEyebrowId: true,
-	CustomEyelashEnabled: true,
-	CustomEyelashId: true,
-	CustomFaceAccessoryEnabled: true,
-	CustomFaceAccessoryId: true,
-	CustomFaceEnabled: true,
-	CustomFaceId: true,
-	CustomFallAnimationEnabled: true,
-	CustomFallAnimationId: true,
-	CustomFrontAccessoryEnabled: true,
-	CustomFrontAccessoryId: true,
-	CustomHairAccessoryEnabled: true,
-	CustomHairAccessoryId: true,
-	CustomHeadAccessoryEnabled: true,
-	CustomHeadAccessoryId: true,
-	CustomHeadEnabled: true,
-	CustomHeadId: true,
-	CustomHeadScale: true,
-	CustomHeight: true,
-	CustomHeightScale: true,
-	CustomIdleAlt1AnimationEnabled: true,
-	CustomIdleAlt1AnimationId: true,
-	CustomIdleAlt2AnimationEnabled: true,
-	CustomIdleAlt2AnimationId: true,
-	CustomIdleAnimationEnabled: true,
-	CustomIdleAnimationId: true,
-	CustomJacketAccessoryEnabled: true,
-	CustomJacketAccessoryId: true,
-	CustomJumpAnimationEnabled: true,
-	CustomJumpAnimationId: true,
-	CustomLeftArmEnabled: true,
-	CustomLeftArmId: true,
-	CustomLeftLegEnabled: true,
-	CustomLeftLegId: true,
-	CustomLeftShoesAccessoryEnabled: true,
-	CustomLeftShoesAccessoryId: true,
-	CustomMoodEnabled: true,
-	CustomMoodId: true,
-	CustomNeckAccessoryEnabled: true,
-	CustomNeckAccessoryId: true,
-	CustomPantsAccessoryEnabled: true,
-	CustomPantsAccessoryId: true,
-	CustomPoliciesEnabled: true,
-	CustomProportionsScale: true,
-	CustomRightArmEnabled: true,
-	CustomRightArmId: true,
-	CustomRightLegEnabled: true,
-	CustomRightLegId: true,
-	CustomRightShoesAccessoryEnabled: true,
-	CustomRightShoesAccessoryId: true,
-	CustomRunAnimationEnabled: true,
-	CustomRunAnimationId: true,
-	CustomShirtAccessoryEnabled: true,
-	CustomShirtAccessoryId: true,
-	CustomShortsAccessoryEnabled: true,
-	CustomShortsAccessoryId: true,
-	CustomShoulderAccessoryEnabled: true,
-	CustomShoulderAccessoryId: true,
-	CustomSweaterAccessoryEnabled: true,
-	CustomSweaterAccessoryId: true,
-	CustomSwimAnimationEnabled: true,
-	CustomSwimAnimationId: true,
-	CustomSwimIdleAnimationEnabled: true,
-	CustomSwimIdleAnimationId: true,
-	CustomTShirtAccessoryEnabled: true,
-	CustomTShirtAccessoryId: true,
-	CustomTorsoEnabled: true,
-	CustomTorsoId: true,
-	CustomWaistAccessoryEnabled: true,
-	CustomWaistAccessoryId: true,
-	CustomWalkAnimationEnabled: true,
-	CustomWalkAnimationId: true,
-	CustomWidthScale: true,
-	Data: "RobloxSerializableInstance",
-	DataComplexityLimit: true,
-	DataCost: true,
-	DataModel: true,
-	["Debugger Current Line Color"]: true,
-	["Debugger Error Line Color"]: true,
-	DefaultCameraID: true,
-	DefaultDistanceAttenuation: true,
-	DefaultInstancesDir: true,
-	DefaultListenerLocation: true,
-	DefaultScriptSyncFileType: true,
-	DefaultShortcut: true,
-	DeprecatedObjectsShown: true,
-	DictationEnabled: true,
-	DidPointerHit: true,
-	DisableCSGv2: true,
-	DisableCSGv3ForPlugins: true,
-	DisableUIDragDetectorDrags: true,
-	DisableVoiceDetection: true,
-	DisplayLanguage: true,
-	DisplayName: "StatsItem" | "TextSource",
-	DisplayScalingMode: true,
-	DistanceAttenuation: true,
-	["Doc View Code Background Color"]: true,
-	DraggerActiveColor: true,
-	DraggerLengthFactor: true,
-	DraggerMajorGridIncrement: true,
-	DraggerMaxSoftSnaps: true,
-	DraggerPassiveColor: true,
-	DraggerScaleFactor: true,
-	DraggerShowAxisTicks: true,
-	DraggerShowDraggedPoint: true,
-	DraggerShowHoverRuler: true,
-	DraggerShowMeasurement: true,
-	DraggerShowNegativeAxes: true,
-	DraggerShowPlanes: true,
-	DraggerShowTargetSnap: true,
-	DraggerShowTrackball: true,
-	DraggerShowWhileDragging: true,
-	DraggerSoftSnapMarginFactor: true,
-	DraggerSummonMarginFactor: true,
-	DraggerTiltRotateDuration: true,
-	DraggingScrollBar: true,
-	DrawConstraintsNetForce: true,
-	DrawContactsNetForce: true,
-	DrawShapecast: true,
-	DrawTotalNetForce: true,
-	Driver: true,
-	EagerBulkExecution: true,
-	EchoCancellation: true,
-	EditModeActive: true,
-	EditQualityLevel: true,
-	Editor: true,
-	EmissiveMaskContent: "MaterialVariant" | "TerrainDetail",
-	EmulatedCountryCode: true,
-	EmulatedGameLocale: true,
-	EmulatedTotalMemoryInMB: true,
-	["Enable Autocomplete"]: true,
-	["Enable Autocomplete Doc View"]: true,
-	["Enable Client/Server MDI"]: true,
-	["Enable CoreScript Debugger"]: true,
-	["Enable Flag Editor"]: true,
-	["Enable Http Sandboxing"]: true,
-	["Enable Internal Beta Features"]: true,
-	["Enable Internal Features"]: true,
-	["Enable Script Analysis"]: true,
-	["Enable Scrollbar Markers"]: true,
-	["Enable Signature Help"]: true,
-	["Enable Signature Help Doc View"]: true,
-	["Enable Temporary Tabs"]: true,
-	["Enable Temporary Tabs In Explorer"]: true,
-	["Enable Type Hover"]: true,
-	["Enable VR Mode"]: true,
-	EnableClimbing: true,
-	EnableCodeAssist: true,
-	EnableCrouching: true,
-	EnableDefaultVoice: true,
-	EnableFRM: true,
-	EnableFallingDown: true,
-	EnableFindOnType: true,
-	EnableForceVisualizationSmoothing: true,
-	EnableGettingUp: true,
-	EnableHolding: true,
-	EnableIndentationRulers: true,
-	EnableJumping: true,
-	EnableOnTypeAutocomplete: true,
-	EnableOvertypeMode: true,
-	EnableReaching: true,
-	EnableRunning: true,
-	EnableScriptCollabByDefaultOnLoad: true,
-	EnableSelectionTooltips: true,
-	EnableSitting: true,
-	EnableSkinning: true,
-	EnableSprinting: true,
-	EnableStudioStreaming: true,
-	EnableSwimming: true,
-	EnableTurning: true,
-	EnableVoiceVolumeControls: true,
-	EnableVolumeCheck: true,
-	Enabled: "Breakpoint"
-		| "MetaBreakpoint"
-		| "NavigationGenerator"
-		| "PluginAction"
-		| "StudioActionOverride"
-		| "VisualizationMode"
-		| "VisualizationModeCategory",
-	EndAttachment: true,
-	EndBone: true,
-	EndReason: true,
-	Environment: true,
-	Error: "FriendsCallingParticipant",
-	["Error Color"]: true,
-	ErrorMessage: true,
-	ExceptionText: true,
-	ExpandedTerrainResolved: true,
-	ExportMergeByMaterial: true,
-	ExternalEditorMode: true,
-	ExternalEditorSelection: true,
-	FaceTrackingStatusEnum: true,
-	FilePath: true,
-	FilePathString: true,
-	["Find Selection Background Color"]: true,
-	FlipHeadOrientation: true,
-	FluidForceDrawScale: true,
-	FocusDistance: "StudioCameraService",
-	FocusedDataModelSession: true,
-	Font: "Studio",
-	ForModeration: true,
-	ForceCSGv2: true,
-	ForceDrawScale: true,
-	ForcePlayModeGameLocaleId: true,
-	ForcePlayModeRobloxLocaleId: true,
-	ForceVisualizationSmoothingSteps: true,
-	["Format On Paste"]: true,
-	["Format On Type"]: true,
-	ForwardInput: true,
-	FrameCount: true,
-	FrameId: "StackFrame",
-	FrameName: true,
-	FrameNumber: true,
-	FrameRateManager: true,
-	FrameType: true,
-	FramerateCap: true,
-	FreeMemoryMBytes: true,
-	FriendCommunicationRestrictionStatus: true,
-	Fullscreen: true,
-	["Function Name Color"]: true,
-	GainControl: true,
-	GameSettingsAvatar: true,
-	GameSettingsR15Collision: true,
-	GenerationScope: true,
-	GizmoReference: true,
-	Globals: true,
-	GraphicsMode: true,
-	GraphicsOptimizationMode: true,
-	GraphicsQualityLevel: true,
-	GraspDistance: true,
-	GravityDirection: true,
-	Guest: true,
-	Guid: true,
-	HSRAssetId: true,
-	HSRContent: true,
-	HapticStrength: true,
-	HasActiveUser: true,
-	HasError: true,
-	HasEverUsedVR: true,
-	HasNewVersion: true,
-	HasSeenDeprecationDialog: true,
-	HiddenSelectionEnabled: true,
-	HiddenServices: true,
-	HighFidelityMotionEnabled: true,
-	["Highlight Current Line"]: true,
-	["Highlight Occurances"]: true,
-	HintColor: true,
-	HitAndTouchDetectionMode: true,
-	HorizontalBarRect: true,
-	HorizontalCurvature: true,
-	HostDataModelType: true,
-	HostDataModelTypeIsCurrent: true,
-	["Hover Animate Speed"]: true,
-	["Hover Box Thickness"]: true,
-	["Hover Line Thickness"]: true,
-	["Hover Over Color"]: true,
-	HoverInstance: true,
-	HoverLineThickness: true,
-	Hovered: true,
-	IconContent: "PluginToolbarButton",
-	IconOverrideDir: true,
-	Id: "Breakpoint" | "DebuggerConnection" | "MetaBreakpoint",
-	IgnoresTitleBarReservation: true,
-	InboundNetworkJitterMs: true,
-	InboundNetworkLossPercent: true,
-	InboundNetworkMinDelayMs: true,
-	["Indent Using Spaces"]: true,
-	IndentationRulerColor: true,
-	InformationColor: true,
-	InitiatorUserId: true,
-	InputLatency: true,
-	InputSinkEnabled: true,
-	InstalledPluginData: true,
-	InstanceCount: "DebugSettings",
-	InteractionMode: true,
-	InternalDisplayName: true,
-	InternalVideoUsage: true,
-	InternalVideoUsageLabel: true,
-	IsActive: "AnimationPlayer",
-	IsArrowVisible: "StudioCallout",
-	IsAutoMigrated: true,
-	IsCaptureModeForReport: true,
-	IsCloudClient: true,
-	IsConnected: true,
-	IsConnectionWeak: true,
-	IsDeafened: true,
-	IsDebuggable: true,
-	IsDefaultTextChannel: true,
-	IsDehydrated: true,
-	IsError: true,
-	IsFocusedWrite: true,
-	IsHiddenMessage: true,
-	IsHistorical: true,
-	IsInBackground: true,
-	IsInCaptureMode: true,
-	IsInterpolationThrottleShown: true,
-	IsLegacyChatDisabled: true,
-	IsLocalMuted: true,
-	IsLoggedIn: true,
-	IsLogpoint: true,
-	IsLuaChatEnabled: true,
-	IsLuaGameDetailsEnabled: true,
-	IsLuobuServer: true,
-	IsMirrored: true,
-	IsNewExpForAudioApiByDefault: true,
-	IsNextVisible: true,
-	IsNotOccluded: true,
-	IsPaused: "DebuggerConnection",
-	IsPioneerBuild: true,
-	IsReady: "AudioDeviceInput",
-	IsReceiveAgeShown: true,
-	IsRendering: true,
-	IsRobloxRealityEnvironment: true,
-	IsSFFlagsLoaded: true,
-	IsScriptStackTracingEnabled: true,
-	IsSpatial: true,
-	IsSpeaking: true,
-	IsSuccess: true,
-	IsTextScraperRunning: true,
-	IsTreeShown: true,
-	IsUsingCameraYInverted: true,
-	IsUsingGamepadCameraSensitivity: true,
-	JobCount: true,
-	JoiningPlaceId: true,
-	JoiningUniverseId: true,
-	KeepPlayerHead: true,
-	["Keyword Color"]: true,
-	Label: "NavigationLink" | "NavigationModifier",
-	LargeFileLineCountThreshold: true,
-	LargeFileThreshold: true,
-	LaserDistance: true,
-	LastModifiedTimeUnix: true,
-	LastUsedModificationMethod: true,
-	LeaveReason: true,
-	LegacyCollisionMode: true,
-	LegacyInputEventsEnabled: true,
-	LegacyNamingScheme: true,
-	LevelOfDetail: true,
-	Line: "Breakpoint" | "MetaBreakpoint" | "StackFrame",
-	["Line Thickness"]: true,
-	LineThickness: "Highlight",
-	LoadAllBuiltinPluginsInRunModes: true,
-	LoadInternalPlugins: true,
-	LoadUserPluginsInRunModes: true,
-	Loaded: "AvatarSettings",
-	LoadingReplies: true,
-	Locale: true,
-	LocalizationMatchIdentifier: true,
-	LocalizationMatchedSourceText: true,
-	LocalizedImageContent: true,
-	LocalizedTextureContent: true,
-	Locals: true,
-	LockCameraSpeed: true,
-	LogMessage: true,
-	LoggingEnabled: true,
-	LuaDebuggerEnabled: true,
-	LuaDebuggerEnabledAtStartup: true,
-	["Luau Keyword Color"]: true,
-	LuauTypeCheckMode: true,
-	LuobuWhitelisted: true,
-	["Main Volume"]: true,
-	Manifest: true,
-	ManualFocusRelease: true,
-	MasterVolume: true,
-	MasterVolumeStudio: true,
-	["Matching Word Background Color"]: true,
-	MaxCanvasPosition: true,
-	MaxDistance: "FeatureSearchParams",
-	MaxFindReplaceAllResults: true,
-	MaxPlayersInternal: true,
-	MaxQualityEnabled: true,
-	MaxResults: true,
-	MaxSize: "WrapLayer",
-	["Maximum Output Lines"]: true,
-	MaximumResolution: true,
-	MaximumSimulationRadius: true,
-	["Menu Item Background Color"]: true,
-	MergeProtocolVersion: true,
-	MeshCacheSize: true,
-	MeshPartDetailLevel: true,
-	Message: "DebuggerLuaResponse",
-	MetaBreakpointId: true,
-	MetalnessMap: true,
-	MetalnessMapContent: "MaterialVariant" | "TerrainDetail",
-	["Method Color"]: true,
-	MicroProfilerWebServerEnabled: true,
-	MicroProfilerWebServerIP: true,
-	MicroProfilerWebServerPort: true,
-	Mode: "AnnotationsService" | "NavigationModifier",
-	ModerationMode: true,
-	ModifiedState: true,
-	MouseSensitivityFirstPerson: true,
-	MouseSensitivityThirdPerson: true,
-	MultipleDocumentInterfaceInstance: true,
-	MutedByLocalUser: true,
-	Name: "DebuggerVariable",
-	NavBarSize: true,
-	NetworkStatus: true,
-	NextGenerationPhysicsSolver: true,
-	NodeId: "StateMachineDefinition",
-	NoiseSuppression: true,
-	NoiseType: true,
-	NormalMap: true,
-	NormalMapContent: "MaterialVariant" | "TerrainDetail",
-	NormalizationKey: true,
-	["Number Color"]: true,
-	NumberEmotesLoaded: true,
-	Offset: "WrapLayer",
-	OnScreenKeyboardAnimationDuration: true,
-	OnScreenProfilerEnabled: true,
-	OnTopOfCoreBlur: true,
-	OnboardingsCompleted: true,
-	["Only Play Audio from Window in Focus"]: true,
-	["Operator Color"]: true,
-	OriginOffset: true,
-	OriginalSize: true,
-	OriginalText: true,
-	OsPlatform: true,
-	OutboundNetworkJitterMs: true,
-	OutboundNetworkLossPercent: true,
-	OutboundNetworkMinDelayMs: true,
-	["Output Font"]: true,
-	["Output Layout Mode"]: true,
-	OverlayNativeInput: true,
-	OverrideMouseIconBehavior: true,
-	OverridesRecalculated: true,
-	PartSnapEnabled: true,
-	PartyVoiceVolume: true,
-	PeoplePageLayout: true,
-	PerformanceStatsVisible: true,
-	PermissionLevelShown: true,
-	Phase: true,
-	["Physical Draggers Select Scope By Default"]: true,
-	PhysicsEnvironmentalThrottle: true,
-	PhysicsStepTime: "WorldRoot",
-	PioneerSource: true,
-	["Pivot Snap To Geometry Color"]: true,
-	PivotSnapToGeometry: true,
-	PlatformIntegratedChat: true,
-	PlatformName: true,
-	PlayerCount: true,
-	PlayerEmulationEnabled: true,
-	PlayerHeight: true,
-	PlayerListVisible: true,
-	PlayerModuleStatus: true,
-	PlayerNamesEnabled: true,
-	PlayerScriptsUseInputActionSystem: true,
-	Plugin: true,
-	PluginDebuggingEnabled: true,
-	PluginsDir: true,
-	PointerHitCFrame: true,
-	Populated: true,
-	PortalVersion: true,
-	Position: "NavigationGenerator" | "StudioScreenshotCapture",
-	PredictiveStreamingMode: true,
-	PreferredPlayersInternal: true,
-	PreferredTextSize: "Studio" | "UserGameSettings",
-	PreferredTransparency: "UserGameSettings",
-	PrefixTextInternal: true,
-	PregameLoadingScreenOnly: true,
-	PrerollAdEnabled: true,
-	PresentationMode: true,
-	PresetChatVersion: true,
-	PresetId: true,
-	["Primary Text Color"]: true,
-	ProcessUserInput: true,
-	["Property Color"]: true,
-	PseudolocalizationEnabled: true,
-	PublishLocked: true,
-	QualityLevel: "RenderSettings",
-	QualityResetLevel: true,
-	QuestASWState: true,
-	QuestDisplayRefreshRate: true,
-	Radius: "NavigationGenerator",
-	Range: "ParabolaAdornment",
-	RawRect2D: true,
-	ReadAloud: true,
-	Reason: true,
-	ReducedMotion: true,
-	Released: true,
-	ReloadAssets: true,
-	ReloadBuiltinPluginsOnChange: true,
-	ReloadLocalPluginsOnChange: true,
-	RemoveOnHit: true,
-	RenderCSGTrianglesDebug: true,
-	RenderMode: true,
-	ReplaceRange: true,
-	ReplicationFrequency: true,
-	ReplicationThroughput: true,
-	ReplyCount: true,
-	ReportSoundWarnings: true,
-	RequestId: true,
-	RequiresOutsideContext: true,
-	ReservedId: true,
-	ResetIncludesBodyParts: true,
-	Resolution: "StudioScreenshotCapture",
-	ResolutionScale: true,
-	Resolved: true,
-	ResolvedLoadingStatus: true,
-	["Respect Studio shortcuts when game has focus"]: true,
-	ReturnChannelCosts: true,
-	ReturnKeyType: true,
-	ReviewableChangeAddedTextColor: true,
-	ReviewableChangeRemovedTextColor: true,
-	RewrittenText: true,
-	RewrittenTranslation: true,
-	RightBarSize: true,
-	RobloxForcePlayModeGameLocaleId: true,
-	RobloxForcePlayModeRobloxLocaleId: true,
-	RobloxLocked: true,
-	RobloxRealityFilterEnabled: true,
-	RobloxVersion: true,
-	RollOffGain: true,
-	RoughnessMap: true,
-	RoughnessMapContent: "MaterialVariant" | "TerrainDetail",
-	RowName: true,
-	["Ruler Color"]: true,
-	Rulers: true,
-	RulesSchemaVersion: true,
-	RunState: true,
-	RuntimeUndoBehavior: true,
-	Script: "Breakpoint" | "MetaBreakpoint" | "StackFrame",
-	["Script Editor Color Preset"]: true,
-	["Script Editor Scrollbar Background Color"]: true,
-	["Script Editor Scrollbar Handle Color"]: true,
-	ScriptCollabEnabled: true,
-	ScriptEditorMenuBorderColor: true,
-	ScriptEditorShouldShowPluginMethods: true,
-	ScriptTimeoutLength: true,
-	ScriptsDisabled: true,
-	["Scroll Past Last Line"]: true,
-	ScrollRate: true,
-	ScrollVelocity: true,
-	["Secondary Text Color"]: true,
-	Secrets: true,
-	Seed: "Noise",
-	["Select Color"]: true,
-	["Select/Hover Color"]: true,
-	Selected: "AnnotationsService",
-	["Selected Menu Item Background Color"]: true,
-	["Selected Text Color"]: true,
-	SelectedControlPoint: true,
-	SelectedControlPointData: true,
-	SelectedCoreObject: true,
-	SelectedTheme: true,
-	["Selection Background Color"]: true,
-	["Selection Box Thickness"]: true,
-	["Selection Color"]: true,
-	["Selection Line Thickness"]: true,
-	SelectionBoxThickness: true,
-	SelectionImageObject: "CoreGui",
-	SelectionLineThickness: true,
-	SelectionMode: true,
-	SelectionRect2D: true,
-	SelectionSeed: true,
-	SelectionTemperature: true,
-	SerializedEmulatedPolicyInfo: true,
-	ServerFeatures: true,
-	ServiceState: true,
-	ServiceVisibility: true,
-	SessionId: true,
-	SessionTimeLimit: true,
-	["Set Pivot of Imported Parts"]: true,
-	Shape: "SurfaceGui",
-	ShellPackagesCount: true,
-	ShouldEmitReturnEvents: true,
-	ShouldEmitTabEvents: true,
-	ShouldEmitUpAndDownArrowEvents: true,
-	["Show Animation Skeleton"]: true,
-	["Show Animation Skeleton Attachments"]: true,
-	["Show Animation Skeleton Axes"]: true,
-	["Show Animation Skeleton Rotations"]: true,
-	["Show Animation Skeleton Text"]: true,
-	["Show Core GUI in Explorer while Playing"]: true,
-	["Show Diagnostics Bar"]: true,
-	["Show FileSyncService"]: true,
-	["Show Hidden Objects in Explorer"]: true,
-	["Show Hover Over"]: true,
-	["Show Light Guides"]: true,
-	["Show Navigation Labels"]: true,
-	["Show Navigation Mesh"]: true,
-	["Show Pathfinding Links"]: true,
-	["Show Plugin GUI Service in Explorer"]: true,
-	["Show Singly Selected Attachment Parent Frame"]: true,
-	["Show Whitespace"]: true,
-	["Show plus button on hover in Explorer"]: true,
-	ShowActiveInstanceHighlight: true,
-	ShowBoundingBoxes: true,
-	ShowCorePackagesInExplorer: true,
-	ShowDecompositionGeometry: true,
-	ShowFluidForcesForSelectedOrHoveredMechanisms: true,
-	ShowInstanceNamesForDrawnForcesAndTorques: true,
-	ShowWeldDetails: true,
-	SimulationRadius: true,
-	SimulationRate: true,
-	Size: "File",
-	["Skip Closing Brackets and Quotes"]: true,
-	SkippedInstancesCount: true,
-	SlotName: true,
-	SmoothScroll: true,
-	SmoothVoxelsUpgraded: true,
-	SolverConvergenceMetricType: true,
-	SolverConvergenceVisualizationMode: true,
-	Source: "ModuleScript" | "Script",
-	SourceAssetId: true,
-	StartAttachment: true,
-	StartBone: true,
-	Status: "DebuggerLuaResponse" | "FriendsCallingParticipant" | "NavigationPathFollower" | "PackageLink",
-	StatusBarSize: true,
-	StreamOutBehavior: true,
-	Streaming: true,
-	StreamingAdaptiveRadius: true,
-	StreamingIntegrityMode: true,
-	StreamingMinRadius: true,
-	StreamingTargetRadius: true,
-	["String Color"]: true,
-	StudioAction: true,
-	StudioDefaultStyleSheet: true,
-	StudioInsertWidgetLayerCollectorAutoLinkStyleSheet: true,
-	StudioPreferredTextSize: true,
-	StudioSelectionBox: true,
-	SupportedMaterials: true,
-	["Tab Width"]: true,
-	TabKeyboardNavigation: true,
-	TaggedUsers: true,
-	Target: "AnimationBinding",
-	TargetId: true,
-	Technology: true,
-	Teleported: true,
-	TeleportedIn: true,
-	Text: "StudioCallout",
-	["Text Color"]: true,
-	["Text Wrapping"]: true,
-	TextContent: true,
-	TextElongationFactor: true,
-	TextInputType: true,
-	TextInternal: true,
-	TexturePack: true,
-	TexturePackContent: true,
-	Theme: true,
-	Thickness: "ParabolaAdornment",
-	ThirdPartyTextChatRestrictionStatus: true,
-	ThreadId: true,
-	ThreadName: true,
-	ThrottleAdjustTime: true,
-	TickCountPreciseOverride: true,
-	TimedOut: true,
-	Timeout: "DebuggerConnectionManager",
-	Title: "StudioCallout" | "VisualizationMode" | "VisualizationModeCategory",
-	ToolTip: "VisualizationMode",
-	TorqueDrawScale: true,
-	TotalGroupScale: true,
-	TouchScreenEnabled: true,
-	Track: true,
-	TranslationInternal: true,
-	Transparency: "Path2D",
-	TraversalType: true,
-	Type: "DebuggerVariable" | "PluginConnection",
-	TypeColor: true,
-	["UI Theme"]: true,
-	UICaptureMode: true,
-	UIScaleMultiplierHundredths: true,
-	UiNavigationKeyBindEnabled: true,
-	UnfilteredChat: true,
-	UniqueId: true,
-	UnscaledCofm: true,
-	UnscaledVolInertiaDiags: true,
-	UnscaledVolInertiaOffDiags: true,
-	UnscaledVolume: true,
-	Unsupported: true,
-	UploadSource: true,
-	Upvalues: true,
-	UsageContextPermission: true,
-	UsageType: true,
-	["Use Bounding Box Move Handles"]: true,
-	Use2022Materials: true,
-	UseAudioApi: true,
-	UseBoundingBoxes: true,
-	UseCSGv2: true,
-	UseDefaultExternalEditor: true,
-	UseNewAudioApi: true,
-	UseNewControlPaths: true,
-	UseNewJoinFlow: true,
-	UseStrafingAnimations: true,
-	UseStreamSwitching: true,
-	UsedCoreGuiIsVisibleToggle: true,
-	UsedCustomGuiIsVisibleToggle: true,
-	UsedHideHudShortcut: true,
-	UserId: "FriendsCallingParticipant",
-	Username: "TextSource",
-	UsesAssetInsertionDrag: true,
-	VAxisColor: true,
-	VRComfortSetting: true,
-	VRDevice: true,
-	VRDeviceAvailable: true,
-	VRDeviceName: true,
-	VREnabled: "Player" | "UserGameSettings",
-	VRRotationIntensity: true,
-	VRSafetyBubbleMode: true,
-	VRSessionActive: true,
-	VRSessionState: true,
-	VRSmoothRotationEnabledCustomOption: true,
-	VRThirdPersonFollowCamEnabled: true,
-	VRThirdPersonFollowCamEnabledCustomOption: true,
-	Valid: true,
-	Value: "DebuggerVariable",
-	VariableId: true,
-	VariablesCount: true,
-	Verified: true,
-	VerticalBarRect: true,
-	VideoAnimationEnabled: true,
-	VideoCaptureEnabled: true,
-	ViewMode: true,
-	ViewportSizeInMM: true,
-	VignetteEnabledCustomOption: true,
-	VirtualCursorMode: true,
-	Visible: "PluginAction" | "PluginMenu",
-	VisibleServices: true,
-	VoiceChatEnabledForPlaceOnRcc: true,
-	VoiceChatEnabledForUniverseOnRcc: true,
-	VoiceChatRestrictionStatus: true,
-	VoiceChatVolume: true,
-	VoiceDetectedOverride: true,
-	Volume: "FriendsCallingInstance" | "FriendsCallingParticipant",
-	["Warning Color"]: true,
-	WasRewritten: true,
-	Weight: "FollowRotationBoneBehavior" | "FollowTwistBoneBehavior",
-	["Whitespace Color"]: true,
-	Wind: true,
-	WindDirection: true,
-	WorldCFrame: "NavigationGenerator",
-	WorldPosition: "NavigationGenerator",
-	XAxisColor: true,
-	YAxisColor: true,
-	ZAxisColor: true,
-}
+export type Unreadable = '\
+AdPortal=PortalVersion\
+AnalyticsService=ApiKey\
+AnimationBinding=SlotName,Target\
+AnimationClip=Guid\
+AnimationConstraint=EnableSkinning\
+AnimationPlayer=CurrentFrame,IsActive,Track\
+Annotation=AuthorColor3,AuthorId,ChannelId,Contents,CreationTimeUnix,LastModifiedTimeUnix,LoadingReplies,ReplyCount,Resolved,TaggedUsers\
+AnnotationsService=AnnotationsLoadingStatus,AnnotationsVisible,Hovered,Mode,ResolvedLoadingStatus,Selected\
+AssetService=AllowInsertFreeAssets\
+AudioCompressor=Editor\
+AudioDeviceInput=DictationEnabled,EchoCancellation,GainControl,IsReady,MutedByLocalUser,NoiseSuppression,Streaming\
+AudioEmitter=AngleAttenuation,DistanceAttenuation\
+AudioEqualizer=Editor\
+AudioFilter=Editor\
+AudioLimiter=Editor\
+AudioListener=AngleAttenuation,DistanceAttenuation\
+AudioPlayer=AssetRepresentation\
+AudioSpeechToText=DictationEnabled,DisableVoiceDetection,EnableVolumeCheck,Locale,Streaming,UsageType,VoiceDetectedOverride\
+AuroraScriptObject=BehaviorWeak,BoundInstanceWeak\
+AvatarAbilityRules=CharacterControllerMode,EnableClimbing,EnableCrouching,EnableFallingDown,EnableGettingUp,EnableHolding,EnableJumping,EnableReaching,EnableRunning,EnableSitting,EnableSprinting,EnableSwimming,EnableTurning,HighFidelityMotionEnabled\
+AvatarAccessoryRules=CustomAccessoryMode,CustomBackAccessoryEnabled,CustomBackAccessoryId,CustomFaceAccessoryEnabled,CustomFaceAccessoryId,CustomFrontAccessoryEnabled,CustomFrontAccessoryId,CustomHairAccessoryEnabled,CustomHairAccessoryId,CustomHeadAccessoryEnabled,CustomHeadAccessoryId,CustomNeckAccessoryEnabled,CustomNeckAccessoryId,CustomShoulderAccessoryEnabled,CustomShoulderAccessoryId,CustomWaistAccessoryEnabled,CustomWaistAccessoryId\
+AvatarAnimationRules=AnimationClipsMode,CustomClimbAnimationEnabled,CustomClimbAnimationId,CustomFallAnimationEnabled,CustomFallAnimationId,CustomIdleAlt1AnimationEnabled,CustomIdleAlt1AnimationId,CustomIdleAlt2AnimationEnabled,CustomIdleAlt2AnimationId,CustomIdleAnimationEnabled,CustomIdleAnimationId,CustomJumpAnimationEnabled,CustomJumpAnimationId,CustomRunAnimationEnabled,CustomRunAnimationId,CustomSwimAnimationEnabled,CustomSwimAnimationId,CustomSwimIdleAnimationEnabled,CustomSwimIdleAnimationId,CustomWalkAnimationEnabled,CustomWalkAnimationId\
+AvatarBodyRules=AppearanceMode,CustomBodyBundleId,CustomBodyType,CustomBodyTypeScale,CustomEyebrowEnabled,CustomEyebrowId,CustomEyelashEnabled,CustomEyelashId,CustomFaceEnabled,CustomFaceId,CustomHeadEnabled,CustomHeadId,CustomHeadScale,CustomHeight,CustomHeightScale,CustomLeftArmEnabled,CustomLeftArmId,CustomLeftLegEnabled,CustomLeftLegId,CustomMoodEnabled,CustomMoodId,CustomProportionsScale,CustomRightArmEnabled,CustomRightArmId,CustomRightLegEnabled,CustomRightLegId,CustomTorsoEnabled,CustomTorsoId,CustomWidthScale,KeepPlayerHead\
+AvatarChatService=ClientFeatures,ClientFeaturesInitialized,ServerFeatures\
+AvatarClothingRules=CustomClassicPantsAccessoryEnabled,CustomClassicPantsAccessoryId,CustomClassicShirtsAccessoryEnabled,CustomClassicShirtsAccessoryId,CustomClassicTShirtsAccessoryEnabled,CustomClassicTShirtsAccessoryId,CustomClothingMode,CustomDressSkirtAccessoryEnabled,CustomDressSkirtAccessoryId,CustomJacketAccessoryEnabled,CustomJacketAccessoryId,CustomLeftShoesAccessoryEnabled,CustomLeftShoesAccessoryId,CustomPantsAccessoryEnabled,CustomPantsAccessoryId,CustomRightShoesAccessoryEnabled,CustomRightShoesAccessoryId,CustomShirtAccessoryEnabled,CustomShirtAccessoryId,CustomShortsAccessoryEnabled,CustomShortsAccessoryId,CustomSweaterAccessoryEnabled,CustomSweaterAccessoryId,CustomTShirtAccessoryEnabled,CustomTShirtAccessoryId\
+AvatarCollisionRules=HitAndTouchDetectionMode,LegacyCollisionMode\
+AvatarRules=AvatarType\
+AvatarSettings=Loaded,RulesSchemaVersion\
+BallSocketConstraint=EnableSkinning\
+BaseWrap=HSRAssetId,HSRContent\
+BranchService=MergeProtocolVersion\
+Breakpoint=Condition,ContinueExecution,Enabled,Id,Line,LogMessage,MetaBreakpointId,RemoveOnHit,Script,Valid,Verified\
+CanvasGroup=ResolutionScale\
+Capture=FilePathString\
+Chat=IsAutoMigrated,ModerationMode\
+ChatInputBarConfiguration=AbsolutePositionWrite,AbsoluteSizeWrite,IsFocusedWrite\
+ChatWindowConfiguration=AbsolutePositionWrite,AbsoluteSizeWrite\
+CloudClientService=IsCloudClient,IsRobloxRealityEnvironment,RobloxRealityFilterEnabled,SessionTimeLimit\
+ConnectivityService=NetworkStatus\
+CoreGui=SelectionImageObject\
+CustomFaceControls=CustomControlNames\
+DataModel=Environment,IsPioneerBuild,IsSFFlagsLoaded,PioneerSource\
+DataModelSession=CurrentDataModelType,SessionId\
+DataStoreService=AutomaticRetry,LegacyNamingScheme\
+DebugSettings=DataModel,InstanceCount,IsScriptStackTracingEnabled,JobCount,PlayerCount,ReportSoundWarnings,RobloxVersion,TickCountPreciseOverride\
+DebuggerConnection=ErrorMessage,HasError,Id,IsPaused\
+DebuggerConnectionManager=Timeout\
+DebuggerLuaResponse=IsError,IsSuccess,Message,RequestId,Status\
+DebuggerVariable=Name,Populated,Type,Value,VariableId,VariablesCount\
+Decal=LocalizedTextureContent,MetalnessMap,NormalMap,RoughnessMap,TexturePack,TexturePackContent\
+DeferredAssetManagerService=JoiningPlaceId,JoiningUniverseId,PregameLoadingScreenOnly\
+DraggerService=HoverLineThickness,PartSnapEnabled,PivotSnapToGeometry,UseBoundingBoxes\
+ExperienceStateCaptureService=AnimatedImageLabelSelectionEnabled,HiddenSelectionEnabled,IsInBackground,IsInCaptureMode,SelectionMode\
+ExplorerFilterAutocompleter=ReplaceRange,RequiresOutsideContext\
+FaceAnimatorService=AudioAnimationEnabled,FaceTrackingStatusEnum,FlipHeadOrientation,VideoAnimationEnabled\
+FacialAnimationRecordingService=BiometricDataConsent\
+FacialAnimationStreamingServiceV2=ServiceState\
+FeatureSearchParams=AnchorCostScale,AnchorIgnoresTagFilters,AnchorRow,MaxDistance,MaxResults,NormalizationKey,ReturnChannelCosts,SelectionMode,SelectionSeed,SelectionTemperature\
+File=Size\
+FollowRotationBoneBehavior=CounterRotate,Driver,Weight\
+FollowTwistBoneBehavior=Axis,AxisMode,CounterRotate,Driver,EndBone,StartBone,Weight\
+FriendsCallingInstance=CallId,ConversationId,EndReason,InitiatorUserId,IsDeafened,Phase,Volume\
+FriendsCallingParticipant=Error,IsLocalMuted,IsSpeaking,LeaveReason,Status,UserId,Volume\
+GameSettings=VideoCaptureEnabled\
+GuiBase2d=ClippedRect,IsNotOccluded,RawRect2D,TotalGroupScale\
+GuiObject=SelectionRect2D\
+GuiService=CoreEffectFolder,CoreGuiFolder,DisplayScalingMode,SelectedCoreObject,ViewportSizeInMM\
+HandleAdornment=GizmoReference\
+Highlight=LineThickness,ReservedId\
+Humanoid=InternalDisplayName\
+HumanoidDescription=NumberEmotesLoaded,ResetIncludesBodyParts\
+HumanoidRigDescription=OriginOffset\
+ImageButton=ContentImageSize,LocalizedImageContent\
+ImageLabel=ContentImageSize,LocalizedImageContent\
+ImportSession=UploadSource\
+Instance=DataCost,RobloxLocked,SourceAssetId,UniqueId\
+KeyframeSequence=AuthoredHipHeight\
+LayerCollector=InputSinkEnabled,TabKeyboardNavigation\
+Lighting=Technology\
+LocalizationService=ForcePlayModeGameLocaleId,ForcePlayModeRobloxLocaleId,IsTextScraperRunning,RobloxForcePlayModeGameLocaleId,RobloxForcePlayModeRobloxLocaleId\
+MaterialService=Use2022Materials\
+MaterialVariant=ColorMap,ColorMapContent,EmissiveMaskContent,MetalnessMap,MetalnessMapContent,NormalMap,NormalMapContent,RoughnessMap,RoughnessMapContent\
+MetaBreakpoint=Condition,ContinueExecution,Enabled,Id,IsLogpoint,Line,LogMessage,RemoveOnHit,Script,Valid\
+MicroProfilerService=ContextLabel\
+Model=LevelOfDetail\
+ModuleScript=Source\
+Motor6D=EnableSkinning\
+MultipleDocumentInterfaceInstance=FocusedDataModelSession\
+NavigationGenerator=CFrame,Enabled,GenerationScope,Position,Radius,WorldCFrame,WorldPosition\
+NavigationLink=Bidirectional,EndAttachment,Label,StartAttachment,TraversalType\
+NavigationMeshConfiguration=AgentHeight,AgentMaxSlopeAngle,AgentMaxStepHeight,AgentRadius,SupportedMaterials\
+NavigationModifier=ClearanceScale,Label,Mode\
+NavigationPathFollower=AutoGenerateNavigation,Status\
+NetworkSettings=EmulatedTotalMemoryInMB,FreeMemoryMBytes,InboundNetworkJitterMs,InboundNetworkLossPercent,InboundNetworkMinDelayMs,OutboundNetworkJitterMs,OutboundNetworkLossPercent,OutboundNetworkMinDelayMs\
+Noise=NoiseType,Seed\
+NotificationService=IsConnected,IsLuaChatEnabled,IsLuaGameDetailsEnabled,SelectedTheme\
+PackageLink=AutoUpdate,HasNewVersion,ModifiedState,Status\
+Packages=IsDehydrated,OverridesRecalculated,ShellPackagesCount,SkippedInstancesCount\
+ParabolaAdornment=A,B,C,Range,Thickness\
+Path2D=SelectedControlPoint,SelectedControlPointData,Transparency\
+PausedState=AllThreadsPaused,Reason,ThreadId\
+PausedStateBreakpoint=Breakpoint\
+PausedStateException=ExceptionText\
+PhysicsSettings=AllowSleep,AreAnchorsShown,AreAssembliesShown,AreAssemblyCentersOfMassShown,AreAwakePartsHighlighted,AreBodyTypesShown,AreCollisionCostsShown,AreConstraintForcesShownForSelectedOrHoveredInstances,AreConstraintTorquesShownForSelectedOrHoveredInstances,AreContactForcesShownForSelectedOrHoveredAssemblies,AreContactIslandsShown,AreContactPointsShown,AreGravityForcesShownForSelectedOrHoveredAssemblies,AreJointCoordinatesShown,AreMagnitudesShownForDrawnForcesAndTorques,AreMechanismsShown,AreModelCoordsShown,AreNonAnchorsShown,AreOwnersShown,ArePartCoordsShown,AreRegionsShown,AreSolverIslandsShown,AreTerrainReplicationRegionsShown,AreTimestepsShown,AreUnalignedPartsShown,AreWorldCoordsShown,CollisionGeomColorByMemory,CollisionGeomDrawOriginalParts,CollisionGeomMatchPartTransparency,CollisionGeomOverlayTransparency,CollisionGeomShowCollidableParts,CollisionGeomShowCollisionGroup,CollisionGeomShowQueryableParts,CollisionGeomShowTouchableParts,DisableCSGv2,DisableCSGv3ForPlugins,DrawConstraintsNetForce,DrawContactsNetForce,DrawShapecast,DrawTotalNetForce,EnableForceVisualizationSmoothing,FluidForceDrawScale,ForceCSGv2,ForceDrawScale,ForceVisualizationSmoothingSteps,IsInterpolationThrottleShown,IsReceiveAgeShown,IsTreeShown,PhysicsEnvironmentalThrottle,ShowDecompositionGeometry,ShowFluidForcesForSelectedOrHoveredMechanisms,ShowInstanceNamesForDrawnForcesAndTorques,SolverConvergenceMetricType,SolverConvergenceVisualizationMode,ThrottleAdjustTime,TorqueDrawScale,UseCSGv2\
+Player=AppearanceDidLoad,ChatAvailabilityStatus,ChatMode,DataComplexityLimit,Guest,InputLatency,MaximumSimulationRadius,OsPlatform,PlatformName,SimulationRadius,Teleported,TeleportedIn,ThirdPartyTextChatRestrictionStatus,UnfilteredChat,VRDevice,VREnabled,VoiceChatVolume\
+PlayerEmulatorService=CustomPoliciesEnabled,EmulatedCountryCode,EmulatedGameLocale,PlayerEmulationEnabled,PrerollAdEnabled,PseudolocalizationEnabled,SerializedEmulatedPolicyInfo,TextElongationFactor\
+Players=BanningEnabled,MaxPlayersInternal,PreferredPlayersInternal,UseStrafingAnimations\
+Plugin=DisableUIDragDetectorDrags,HostDataModelType,HostDataModelTypeIsCurrent,IsDebuggable,MultipleDocumentInterfaceInstance,UsesAssetInsertionDrag\
+PluginAction=Checked,DefaultShortcut,Enabled,Visible\
+PluginCapabilities=Manifest\
+PluginConnection=Connected,TargetId,Type\
+PluginGui=Plugin\
+PluginMenu=Visible\
+PluginToolbarButton=IconContent\
+PolicyService=IsLuobuServer,LuobuWhitelisted\
+QWidgetPluginGui=CloseButtonEnabled\
+RealtimeMedia=AudioInputActive,ForwardInput,IsConnected,IsConnectionWeak\
+ReflectionMetadataClass=ServiceVisibility\
+RenderSettings=AutoFRMLevel,EagerBulkExecution,EditQualityLevel,Enable VR Mode,EnableFRM,ExportMergeByMaterial,FrameRateManager,GraphicsMode,MeshCacheSize,MeshPartDetailLevel,QualityLevel,ReloadAssets,RenderCSGTrianglesDebug,ShowBoundingBoxes,ViewMode\
+RigidConstraint=EnableSkinning\
+RobloxSerializableInstance=Data\
+RunService=ClientGitHash,FrameNumber,RunState\
+SafetyService=IsCaptureModeForReport\
+ScreenGui=IgnoresTitleBarReservation,OnTopOfCoreBlur\
+Script=Source\
+ScriptContext=ScriptsDisabled\
+ScrollingFrame=DraggingScrollBar,HorizontalBarRect,MaxCanvasPosition,ScrollRate,ScrollVelocity,SmoothScroll,VerticalBarRect\
+Selection=ActiveInstance,RenderMode,SelectionBoxThickness,SelectionLineThickness,ShowActiveInstanceHighlight\
+SelectionBox=StudioSelectionBox\
+ServiceVisibilityService=HiddenServices,VisibleServices\
+Sound=AssetRepresentation,ChannelCount,IsSpatial,RollOffGain,UsageContextPermission\
+SoundService=AudioApiByDefault,DefaultListenerLocation,IsNewExpForAudioApiByDefault\
+StackFrame=FrameId,FrameName,FrameType,Globals,Line,Locals,Populated,Script,Upvalues\
+StarterGui=InteractionMode,ProcessUserInput,StudioDefaultStyleSheet,StudioInsertWidgetLayerCollectorAutoLinkStyleSheet,VirtualCursorMode\
+StarterPlayer=AvatarJointUpgrade,CreateDefaultPlayerModule,GameSettingsAvatar,GameSettingsR15Collision,PlayerModuleStatus\
+StateMachineDefinition=NodeId\
+StatsItem=DisplayName\
+Studio="TODO" Color,"function" Color,"local" Color,"nil" Color,"self" Color,ActionOnAutoResumeSync,ActionOnStopSync,Active Color,Active Hover Over Color,Allow Local Plugins To Create Assets,Always Save Script Changes,Animate Hover Over,Animation Skeleton Scale,Animation Skeleton Transparency,Auto Clean Empty Line,Auto Closing Brackets,Auto Closing Quotes,Auto Delete Closing Brackets and Quotes,Auto Indent Rule,Auto-Recovery Enabled,Auto-Recovery Interval (Minutes),AutoPlayAnimatedImages,AutoResumeSyncOnPlaceOpen,AutoUpdateEnabled,AutocompleteAcceptanceBehavior,Automatically trigger AI Code Completion,Background Color,Basic Objects Display Mode,Bool Color,Bracket Color,Built-in Function Color,Camera Mouse Wheel Speed,Camera Orbit Speed,Camera Pan Speed,Camera Shift Speed,Camera Speed,Camera Speed Adjust Binding,Camera Zoom to Mouse Position,CameraAltLeftMouseToRotate,CameraFocusFillPercent,CameraKeyMoveSmoothing,CameraLogarithmicZoom,CameraMode,CameraMouseMultiplier,CameraNavigationModel,CameraNavigationModelLocked,CameraRotateCursorLock,CameraRotateShiftFactor,CameraShiftFactor,CameraTweenFocus,CameraZoomStep,CameraZoomToMousePosition,Clear Output On Start,CommandBarEnterExec,CommandBarFont,CommandBarHistoryLen,CommandBarLocalState,Comment Color,Current Line Highlight Color,Debugger Current Line Color,Debugger Error Line Color,DefaultInstancesDir,DefaultScriptSyncFileType,DeprecatedObjectsShown,DisplayLanguage,Doc View Code Background Color,DraggerActiveColor,DraggerLengthFactor,DraggerMajorGridIncrement,DraggerMaxSoftSnaps,DraggerPassiveColor,DraggerScaleFactor,DraggerShowAxisTicks,DraggerShowDraggedPoint,DraggerShowHoverRuler,DraggerShowMeasurement,DraggerShowNegativeAxes,DraggerShowPlanes,DraggerShowTargetSnap,DraggerShowTrackball,DraggerShowWhileDragging,DraggerSoftSnapMarginFactor,DraggerSummonMarginFactor,DraggerTiltRotateDuration,Enable Autocomplete,Enable Autocomplete Doc View,Enable Client/Server MDI,Enable CoreScript Debugger,Enable Flag Editor,Enable Http Sandboxing,Enable Internal Beta Features,Enable Internal Features,Enable Script Analysis,Enable Scrollbar Markers,Enable Signature Help,Enable Signature Help Doc View,Enable Temporary Tabs,Enable Temporary Tabs In Explorer,Enable Type Hover,EnableCodeAssist,EnableFindOnType,EnableIndentationRulers,EnableOnTypeAutocomplete,EnableOvertypeMode,EnableSelectionTooltips,EnableStudioStreaming,Error Color,ExternalEditorMode,ExternalEditorSelection,Find Selection Background Color,Font,Format On Paste,Format On Type,Function Name Color,Highlight Current Line,Highlight Occurances,HintColor,Hover Animate Speed,Hover Box Thickness,Hover Line Thickness,Hover Over Color,IconOverrideDir,Indent Using Spaces,IndentationRulerColor,InformationColor,Keyword Color,LargeFileLineCountThreshold,LargeFileThreshold,Line Thickness,LoadAllBuiltinPluginsInRunModes,LoadInternalPlugins,LoadUserPluginsInRunModes,LuaDebuggerEnabled,LuaDebuggerEnabledAtStartup,Luau Keyword Color,Main Volume,Matching Word Background Color,MaxFindReplaceAllResults,Maximum Output Lines,Menu Item Background Color,Method Color,Number Color,Only Play Audio from Window in Focus,Operator Color,Output Font,Output Layout Mode,PermissionLevelShown,Physical Draggers Select Scope By Default,Pivot Snap To Geometry Color,PluginDebuggingEnabled,PluginsDir,PreferredTextSize,Primary Text Color,Property Color,ReloadBuiltinPluginsOnChange,ReloadLocalPluginsOnChange,Respect Studio shortcuts when game has focus,ReviewableChangeAddedTextColor,ReviewableChangeRemovedTextColor,Ruler Color,Rulers,RuntimeUndoBehavior,Script Editor Color Preset,Script Editor Scrollbar Background Color,Script Editor Scrollbar Handle Color,ScriptEditorMenuBorderColor,ScriptEditorShouldShowPluginMethods,ScriptTimeoutLength,Scroll Past Last Line,Secondary Text Color,Select Color,Select/Hover Color,Selected Menu Item Background Color,Selected Text Color,Selection Background Color,Selection Box Thickness,Selection Color,Selection Line Thickness,Set Pivot of Imported Parts,Show Animation Skeleton,Show Animation Skeleton Attachments,Show Animation Skeleton Axes,Show Animation Skeleton Rotations,Show Animation Skeleton Text,Show Core GUI in Explorer while Playing,Show Diagnostics Bar,Show FileSyncService,Show Hidden Objects in Explorer,Show Hover Over,Show Light Guides,Show Navigation Labels,Show Navigation Mesh,Show Pathfinding Links,Show Plugin GUI Service in Explorer,Show Singly Selected Attachment Parent Frame,Show Whitespace,Show plus button on hover in Explorer,ShowCorePackagesInExplorer,Skip Closing Brackets and Quotes,String Color,Tab Width,Text Color,Text Wrapping,Theme,TypeColor,UI Theme,Use Bounding Box Move Handles,UseDefaultExternalEditor,VAxisColor,Warning Color,Whitespace Color,XAxisColor,YAxisColor,ZAxisColor\
+StudioActionOverride=Enabled,Released,StudioAction\
+StudioCallout=AnchorPoint,IsArrowVisible,IsNextVisible,RowName,Text,Title\
+StudioCameraService=FocusDistance,GraspDistance,LockCameraSpeed,LoggingEnabled\
+StudioData=EnableScriptCollabByDefaultOnLoad\
+StudioPublishService=PublishLocked\
+StudioScreenshotCapture=BufferFormat,BufferStatus,OriginalSize,Position,Resolution,UICaptureMode\
+StudioService=AlignDraggedObjects,HoverInstance,InstalledPluginData,PivotSnapToGeometry,Secrets,ShowWeldDetails\
+StudioTestService=EditModeActive\
+StudioUserService=IsLoggedIn\
+SurfaceAppearance=ColorMap,MetalnessMap,NormalMap,RoughnessMap,TexturePack,TexturePackContent\
+SurfaceGui=HorizontalCurvature,Shape\
+Team=ChildOrder\
+Terrain=ExpandedTerrainResolved,LastUsedModificationMethod,SmoothVoxelsUpgraded\
+TerrainDetail=ColorMap,ColorMapContent,EmissiveMaskContent,MetalnessMap,MetalnessMapContent,NormalMap,NormalMapContent,RoughnessMap,RoughnessMapContent\
+TestRunResult=Cancelled,TimedOut,Unsupported\
+TextBox=LocalizationMatchIdentifier,LocalizationMatchedSourceText,ManualFocusRelease,OverlayNativeInput,ReturnKeyType,ShouldEmitReturnEvents,ShouldEmitTabEvents,ShouldEmitUpAndDownArrowEvents,TextInputType\
+TextButton=LocalizationMatchIdentifier,LocalizationMatchedSourceText\
+TextChannel=IsDefaultTextChannel\
+TextChannelWindow=IsRendering\
+TextChatMessage=ChatActionType,ForModeration,IsHiddenMessage,IsHistorical,OriginalText,PrefixTextInternal,PresetChatVersion,PresetId,RewrittenText,RewrittenTranslation,TextInternal,TranslationInternal,WasRewritten\
+TextChatService=ChatTranslationFTUXShown,ChatTranslationToggleEnabled,HasSeenDeprecationDialog,IsLegacyChatDisabled,PlatformIntegratedChat\
+TextDocument=TextContent\
+TextLabel=LocalizationMatchIdentifier,LocalizationMatchedSourceText\
+TextSource=DisplayName,Username\
+ThirdPartyUserService=FriendCommunicationRestrictionStatus,HasActiveUser,VoiceChatRestrictionStatus\
+ThreadState=FrameCount,Populated,ThreadId,ThreadName\
+TriangleMeshPart=UnscaledCofm,UnscaledVolInertiaDiags,UnscaledVolInertiaOffDiags,UnscaledVolume\
+UserGameSettings=AllTutorialsDisabled,BadgeVisible,CameraMode,CameraYInverted,ChatTranslationEnabled,ChatTranslationFTUXShown,ChatTranslationLocale,ChatTranslationToggleEnabled,ChatVisible,DefaultCameraID,FramerateCap,Fullscreen,GraphicsOptimizationMode,GraphicsQualityLevel,HapticStrength,HasEverUsedVR,IsUsingCameraYInverted,IsUsingGamepadCameraSensitivity,MasterVolume,MasterVolumeStudio,MaxQualityEnabled,MicroProfilerWebServerEnabled,MicroProfilerWebServerIP,MicroProfilerWebServerPort,MouseSensitivityFirstPerson,MouseSensitivityThirdPerson,OnScreenProfilerEnabled,OnboardingsCompleted,PartyVoiceVolume,PeoplePageLayout,PerformanceStatsVisible,PlayerHeight,PlayerListVisible,PlayerNamesEnabled,PreferredTextSize,PreferredTransparency,QualityResetLevel,ReadAloud,ReducedMotion,StudioPreferredTextSize,UIScaleMultiplierHundredths,UiNavigationKeyBindEnabled,UsedCoreGuiIsVisibleToggle,UsedCustomGuiIsVisibleToggle,UsedHideHudShortcut,VRComfortSetting,VREnabled,VRRotationIntensity,VRSafetyBubbleMode,VRSmoothRotationEnabledCustomOption,VRThirdPersonFollowCamEnabled,VRThirdPersonFollowCamEnabledCustomOption,VignetteEnabledCustomOption,VoiceChatVolume\
+UserInputService=BottomBarSize,LegacyInputEventsEnabled,NavBarSize,OnScreenKeyboardAnimationDuration,OverrideMouseIconBehavior,RightBarSize,StatusBarSize,TouchScreenEnabled\
+VRService=DidPointerHit,LaserDistance,PointerHitCFrame,PresentationMode,QuestASWState,QuestDisplayRefreshRate,VRDeviceAvailable,VRDeviceName,VRSessionActive,VRSessionState\
+VersionControlService=ScriptCollabEnabled\
+VideoCapture=FilePath\
+VideoCaptureService=Active,CameraID\
+VideoFrame=InternalVideoUsage,InternalVideoUsageLabel,MaximumResolution\
+VideoPlayer=InternalVideoUsage,InternalVideoUsageLabel,MaximumResolution\
+ViewportFrame=IsMirrored\
+VirtualInputManager=AdditionalLuaState\
+VisualizationMode=Enabled,Title,ToolTip\
+VisualizationModeCategory=Enabled,Title\
+VoiceChatService=DefaultDistanceAttenuation,EnableDefaultVoice,EnableVoiceVolumeControls,UseAudioApi,UseNewAudioApi,UseNewControlPaths,UseNewJoinFlow,UseStreamSwitching,VoiceChatEnabledForPlaceOnRcc,VoiceChatEnabledForUniverseOnRcc\
+Weld=EnableSkinning\
+Workspace=InputSinkEnabled,LuauTypeCheckMode,NextGenerationPhysicsSolver,PlayerScriptsUseInputActionSystem,PredictiveStreamingMode,ReplicationFrequency,ReplicationThroughput,StreamOutBehavior,StreamingAdaptiveRadius,StreamingIntegrityMode,StreamingMinRadius,StreamingTargetRadius\
+WorkspaceAnnotation=Adornee,AdorneeOffset\
+WorldRoot=AutoSimulate,GravityDirection,PhysicsStepTime,SimulationRate,Wind,WindDirection\
+WrapLayer=MaxSize,Offset\
+'
 
-export type NonProperty = {
-	Abort: true,
-	AccessRevoked: true,
-	AcquireContextFocus: true,
-	AcquireFocus: true,
-	AcquireProofAsync: true,
-	AcquireWakeLock: true,
-	ActionEnabled: true,
-	ActionTaken: true,
-	Activate: true,
-	Activated: true,
-	ActiveDocumentChanged: true,
-	ActiveScriptDocumentChanged: true,
-	ActiveUserSignedOut: true,
-	AdPlayingChanged: true,
-	AdTeleportEnded: true,
-	AdTeleportInitiated: true,
-	Add: true,
-	AddAccessory: true,
-	AddAction: true,
-	AddAnimatedImageClipAsync: true,
-	AddAsync: true,
-	AddBone: true,
-	AddBoolField: true,
-	AddBreakpoint: true,
-	AddCFrameField: true,
-	AddCenterDialog: true,
-	AddColor: true,
-	AddConstraintFunction: true,
-	AddCoreScriptLocal: true,
-	AddCustomStatus: true,
-	AddDebugger: true,
-	AddEmote: true,
-	AddFace: true,
-	AddFocusCallback: true,
-	AddGlobalPointsField: true,
-	AddGlobalPointsTag: true,
-	AddInputPin: true,
-	AddInstanceField: true,
-	AddIntField: true,
-	AddItem: true,
-	AddKey: true,
-	AddKeyframe: true,
-	AddLine: true,
-	AddLines: true,
-	AddMarker: true,
-	AddMenu: true,
-	AddNavigationMeshConfiguration: true,
-	AddNewAction: true,
-	AddNewPlace: true,
-	AddNormal: true,
-	AddNumberField: true,
-	AddPath: true,
-	AddPersistentPlayer: true,
-	AddPlayers: true,
-	AddPose: true,
-	AddReadOnlyReasonsAsync: true,
-	AddReplicationFocus: true,
-	AddReplicationFocusPosition: true,
-	AddSelectionParent: true,
-	AddSelectionTuple: true,
-	AddSeparator: true,
-	AddSpecialKey: true,
-	AddStatus: true,
-	AddSubPose: true,
-	AddTag: true,
-	AddText: true,
-	AddToBlockList: true,
-	AddTriangle: true,
-	AddUV: true,
-	AddUnitVector3Field: true,
-	AddUserAsync: true,
-	AddVector2Field: true,
-	AddVector3Field: true,
-	AddVertex: true,
-	AddWatch: true,
-	AdjustSpeed: true,
-	AdjustWeight: true,
-	AdvanceToNextPageAsync: true,
-	AllNotificationsReadFromRibbon: true,
-	AllowAllTraversalTypes: true,
-	AllowedGearTypeChanged: true,
-	AncestryChanged: true,
-	AngularAccelerationToTorque: true,
-	AnimationIdSelected: true,
-	AnimationPlayed: true,
-	AnimationPlayedCoreScript: true,
-	AnimationStreamTrackPlayed: true,
-	AnnotationAdded: true,
-	AnnotationDeleted: true,
-	AnnotationEdited: true,
-	AnnotationResolved: true,
-	AnnounceExpandedTerrainRestart: true,
-	AnswerCall: true,
-	AnswerIncomingCall: true,
-	AppendTempAssetId: true,
-	AppendVantagePoint: true,
-	ApplyAngularImpulse: true,
-	ApplyAvatarRules: true,
-	ApplyAvatarRulesAsync: true,
-	ApplyDescription: true,
-	ApplyDescriptionAsync: true,
-	ApplyDescriptionFinished: true,
-	ApplyDescriptionReset: true,
-	ApplyDescriptionResetAsync: true,
-	ApplyFillInBox: true,
-	ApplyHighlight: true,
-	ApplyImpulse: true,
-	ApplyImpulseAtPosition: true,
-	ApplyJointVelocities: true,
-	ApplyLayout: true,
-	ApplyMesh: true,
-	ApplyPreset: true,
-	ApplyRecommendedStreamingSettings: true,
-	ApplyShadows: true,
-	ApplySnapshotEnvironment: true,
-	ApplySpecificImpulse: true,
-	ApplySpotlight: true,
-	ApplyToDataModel: true,
-	ApplyTransform: true,
-	ApplyTransformSubregion: true,
-	ApproveAssetId: true,
-	ApproveAssetVersionId: true,
-	ArchiveBranchAsync: true,
-	AreInstanceTreesEquivalent: true,
-	ArePartsTouchingOthers: true,
-	Assert: true,
-	AssertLegacy: true,
-	AssetFetchFailed: true,
-	AssetImportedSignal: true,
-	AttachCallout: true,
-	AttachSnapshotAsync: true,
-	AttributeChanged: true,
-	AudioDeviceInputAdded: true,
-	AudioInputRequested: true,
-	AudioInstanceAdded: true,
-	AudioMetadataFailedResponse: true,
-	AudioMetadataRequest: true,
-	AudioMetadataResponse: true,
-	AuthCookieCopiedToEngine: true,
-	AutoRig: true,
-	AutoSelectGui: true,
-	AutoSetupAvatarAsync: true,
-	AutoSetupSerializedAvatarAsync: true,
-	AutoTranslateWillRun: true,
-	AutowedgeCell: true,
-	AutowedgeCells: true,
-	AvatarAssetModerationCompleted: true,
-	AvatarModerationCompleted: true,
-	AvatarOutfitModerationCompleted: true,
-	AwaitAllAsync: true,
-	AwaitAnyAsync: true,
-	AwaitSignalAsync: true,
-	AwardBadge: true,
-	AwardBadgeAsync: true,
-	AwardPoints: true,
-	AxisChanged: true,
-	AxisRotate: true,
-	BadgeAwarded: true,
-	BakeToMeshAsync: true,
-	BanAsync: true,
-	BarrierAsync: true,
-	Base64Decode: true,
-	Base64Encode: true,
-	BatchAdd: true,
-	BatchCommitAsync: true,
-	BatchCreated: true,
-	BatchExhausted: true,
-	BatchGetAsync: true,
-	BatchGetFaceAttributes: true,
-	BatchGetValues: true,
-	BatchGetVertexAttributes: true,
-	BatchGetVertexFaceAttributes: true,
-	BatchRemove: true,
-	BatchResponseReceived: true,
-	BatchRetrying: true,
-	BatchSent: true,
-	BatchSetFaceAttributes: true,
-	BatchSetValues: true,
-	BatchSetVertexFaceAttributes: true,
-	BeginDrag: true,
-	BeginRecording: true,
-	BeginReferenceFaceBindingPreview: true,
-	BeginSearch: true,
-	BenefitStatusReceived: true,
-	Bind: true,
-	BindAction: true,
-	BindActionAtPriority: true,
-	BindActionToInputTypes: true,
-	BindActivate: true,
-	BindAndFire: true,
-	BindButton: true,
-	BindCoreAction: true,
-	BindCoreActionAtPriority: true,
-	BindCoreActivate: true,
-	BindReceiptHandler: true,
-	BindReviewableContentEventProcessor: true,
-	BindToAnimation: true,
-	BindToAnimationParallel: true,
-	BindToClose: true,
-	BindToCollisionSummaries: true,
-	BindToMessage: true,
-	BindToMessageParallel: true,
-	BindToRenderStep: true,
-	BindToSimulation: true,
-	BindToSimulationParallel: true,
-	BindViolationProcessor: true,
-	Block: true,
-	BlockListChanged: true,
-	Blockcast: true,
-	Blocked: true,
-	BoundActionAdded: true,
-	BoundActionChanged: true,
-	BoundActionRemoved: true,
-	BreakJoints: true,
-	BreakpointAdded: true,
-	BreakpointChanged: true,
-	BreakpointRemoved: true,
-	BroadcastNotification: true,
-	BrowserWindowClosed: true,
-	BrowserWindowWillNavigate: true,
-	BubbleChatSettingsChanged: true,
-	BubbleDisplayed: true,
-	BugReportRequested: true,
-	BuildRigFromAttachments: true,
-	BulkMoveTo: true,
-	BustAvatarFetchCache: true,
-	Button1Down: true,
-	Button1Up: true,
-	Button2Down: true,
-	Button2Up: true,
-	ButtonChanged: true,
-	CacheCurrentTerrain: true,
-	CacheDefaults: true,
-	CacheHit: true,
-	CacheItemAdded: true,
-	CachePartOperationsAsync: true,
-	CalculateAverageEditableCageMeshDistance: true,
-	CalculateBodyMaxCageDistance: true,
-	CalculateConstraintsToPreserve: true,
-	CalculateEditableMeshInsideMeshPercentage: true,
-	CalculateEditableMeshModifiedCageBoundingBox: true,
-	CalculateEditableMeshNumModifiedCageUVsInSet: true,
-	CalculateEditableMeshTotalSurfaceArea: true,
-	CalculateEditableMeshUniqueUVCount: true,
-	CalculateJumpDistance: true,
-	CalculateJumpHeight: true,
-	CalculateJumpPower: true,
-	Call: true,
-	CallFunction: true,
-	CallInviteStateChanged: true,
-	CanCaptureScreenshot: true,
-	CanCaptureVideo: true,
-	CanCollideWith: true,
-	CanEditAssetAsync: true,
-	CanEnterCaptureMode: true,
-	CanHaveConnectionType: true,
-	CanLeaveTest: true,
-	CanLoadAsset: true,
-	CanPerformBinaryUpdate: true,
-	CanPromptAccountLinkAsync: true,
-	CanPromptOptInAsync: true,
-	CanRecordAsync: true,
-	CanSendCallInviteAsync: true,
-	CanSendGameInviteAsync: true,
-	CanSetNetworkOwnership: true,
-	CanSmoothVoxelsBeUpgraded: true,
-	CanUserChatAsync: true,
-	CanUsersChatAsync: true,
-	CanUsersDirectChatAsync: true,
-	CanUsersTransferRobuxAsync: true,
-	CanUsersWhisperAsync: true,
-	CanViewBrandProjectAsync: true,
-	Cancel: true,
-	CancelActiveOperation: true,
-	CancelAllNotification: true,
-	CancelAutoSetupAvatarAsync: true,
-	CancelExpandedTerrainRestart: true,
-	CancelGameDownload: true,
-	CancelGenerationRequest: true,
-	CancelImportHeightmap: true,
-	CancelMerge: true,
-	CancelNotification: true,
-	CancelPrefetch: true,
-	CancelReferenceFaceBindingPreview: true,
-	CaptureBegan: true,
-	CaptureController: true,
-	CaptureEnded: true,
-	CaptureFocus: true,
-	CaptureObjectSavedInternal: true,
-	CapturePluginGui: true,
-	CapturePluginGuiByPluginGuiIdAsync: true,
-	CaptureSaved: true,
-	CaptureSavedInternal: true,
-	CaptureScreenshot: true,
-	CaptureScreenshotAsync: true,
-	CaptureSnapshotAsync: true,
-	CellCenterToWorld: true,
-	CellCornerToWorld: true,
-	ChallengeAbandonedEvent: true,
-	ChallengeCompletedEvent: true,
-	ChallengeInvalidatedEvent: true,
-	ChallengeLoadedEvent: true,
-	ChallengeRequiredEvent: true,
-	ChangeState: true,
-	Changed: true,
-	CharacterAdded: true,
-	CharacterAppearanceLoaded: true,
-	CharacterRemoving: true,
-	Chat: true,
-	ChatActionReceived: true,
-	ChatIsLoaded: true,
-	ChatLocal: true,
-	Chatted: true,
-	Check: true,
-	CheckApplyDefaultClothing: true,
-	CheckApplyDefaultClothingAsync: true,
-	CheckEditableMeshInCameraFrustum: true,
-	CheckEligibilityAsync: true,
-	CheckForUpdate: true,
-	CheckMomentTextStatusAsync: true,
-	CheckOcclusionAsync: true,
-	CheckOfferEligibility: true,
-	CheckOfferEligibilityAsync: true,
-	CheckOrRequestCameraPermission: true,
-	CheckUploadCaptureStatusAsync: true,
-	CheckUploadCaptureStatusForSupportTicketAsync: true,
-	CheckUserBadgesAsync: true,
-	Checkpoint: true,
-	ChildAdded: true,
-	ChildRemoved: true,
-	Clear: true,
-	ClearAllChildren: true,
-	ClearAsync: true,
-	ClearBreakpoints: true,
-	ClearCache: true,
-	ClearCachedAvatarAppearance: true,
-	ClearCachedTerrain: true,
-	ClearCharacterAppearance: true,
-	ClearComputerCameraMovementModes: true,
-	ClearComputerMovementModes: true,
-	ClearCreatorLayers: true,
-	ClearDefaults: true,
-	ClearError: true,
-	ClearInertialScrolling: true,
-	ClearJoinAfterMoveJoints: true,
-	ClearMockInput: true,
-	ClearMockSelfieInput: true,
-	ClearOutput: true,
-	ClearProductInfoCaches: true,
-	ClearSessionId: true,
-	ClearTerrainSelectionHack: true,
-	ClearTestingValue: true,
-	ClearTokens: true,
-	ClearTouchCameraMovementModes: true,
-	ClearTouchMovementModes: true,
-	ClearUploadNames: true,
-	ClearUriScript: true,
-	ClearUserLayers: true,
-	ClearVoxelsAsync_beta: true,
-	Click: true,
-	ClickButton1: true,
-	ClickButton2: true,
-	ClientLuaDialogRequested: true,
-	ClientMemoryPressureChanged: true,
-	ClientPurchaseSuccess: true,
-	ClientRequestData: true,
-	ClientRequestDataAsync: true,
-	ClientStart: true,
-	ClientStop: true,
-	Climbing: true,
-	Clone: true,
-	CloneAndFixUpForUpload: true,
-	CloneForSnapshot: true,
-	Close: true,
-	CloseAfterPublish: true,
-	CloseAsync: true,
-	CloseBrowserWindow: true,
-	CloseGameIfUserDoesntHavePerms: true,
-	CloseInspectMenu: true,
-	CloseInspectMenuRequest: true,
-	CloseLate: true,
-	CloseStatsBasedOnInputString: true,
-	CloseWindow: true,
-	Closed: "WebSocketClient" | "WebStreamClient",
-	CloudEditSelectionChanged: true,
-	ClusterCompositionFinished: true,
-	CollaboratorIdleUpdate: true,
-	CollaboratorInstanceCreatedSignal: true,
-	CollaboratorInstanceDestroyedSignal: true,
-	CollaboratorStatusUpdatedSignal: true,
-	CollisionGroupContainsPart: true,
-	CollisionGroupSetCollidable: true,
-	CollisionGroupsAreCollidable: true,
-	ColormapHasUnknownPixels: true,
-	CommitBlock: true,
-	CommitEdits: true,
-	CommitStatusChanged: true,
-	CompleteMerge: true,
-	CompleteRewardedVideoGrant: true,
-	Completed: true,
-	ComposeDecalAsync: true,
-	CompressBuffer: true,
-	CompressImageAsync: true,
-	CompressLuaApp: true,
-	ComputeAsync: true,
-	ComputeBufferHash: true,
-	ComputeDiffAsync: true,
-	ComputeFunctionAdded: true,
-	ComputeFunctionChanged: true,
-	ComputeFunctionRemoved: true,
-	ComputeOriginalSizeForPart: true,
-	ComputeR15BodyBoundingBox: true,
-	ComputeRawPathAsync: true,
-	ComputeSmoothPathAsync: true,
-	ComputeStringHash: true,
-	ComputerCameraMovementModeRegistered: true,
-	ComputerMovementModeRegistered: true,
-	ConfigurationChanged: true,
-	ConformToAvatarRules: true,
-	ConformToAvatarRulesAsync: true,
-	ConnectAsync: true,
-	ConnectLocal: true,
-	Connected: "PluginConnectionService",
-	ConnectionAccepted: true,
-	ConnectionEnded: true,
-	ConnectionFailed: true,
-	ConnectionStarted: true,
-	ConsumePendingExperienceLeaveWithReason: true,
-	ControlPointChanged: true,
-	ConvertSlimAcrToObj: true,
-	ConvertToMockPackage: true,
-	ConvertToPackageAsync: true,
-	ConvertToPackageClosedCallback: true,
-	ConvertToPackageUpload: true,
-	ConvertToSmooth: true,
-	CopyAuthCookieFromBrowserToEngine: true,
-	CopyRegion: true,
-	CopyToClipboard: true,
-	CoreGuiChangedSignal: true,
-	CoreGuiRenderOverflowed: true,
-	CoreMessageReceived: true,
-	CountCells: true,
-	CountChildren: true,
-	Create: true,
-	CreateAdRewardFromDevProductId: true,
-	CreateAlias: true,
-	CreateAndSavePropertySet: true,
-	CreateAnimationByUploadingVideo: true,
-	CreateAnnotation: true,
-	CreateAssetAndWaitForAssetId: true,
-	CreateAssetAsync: true,
-	CreateAssetOrAssetVersionAndPollAssetWithTelemetryAsync: true,
-	CreateAssetOrAssetVersionAndPollAssetWithTelemetryAsyncWithAddParam: true,
-	CreateAssetOrAssetVersionAndPollAssetWithTelemetryAsyncWithAddParamErrorJson: true,
-	CreateAssetVersionAsync: true,
-	CreateBasicMeshPart: true,
-	CreateBranchAsync: true,
-	CreateButton: true,
-	CreateCageMeshPartsWithScaleForExportAsync: true,
-	CreateCallAsync: true,
-	CreateClient: true,
-	CreateCollection: true,
-	CreateCollisionGroup: true,
-	CreateComputeFunctionAsync: true,
-	CreateDataModelContentAsync: true,
-	CreateDecalAsync: true,
-	CreateDeviceAsync: true,
-	CreateDirectoryAsync: true,
-	CreateDockWidgetPluginGui: true,
-	CreateDockWidgetPluginGuiAsync: true,
-	CreateEditableImage: true,
-	CreateEditableImageAsync: true,
-	CreateEditableImageFromBinaryStringRobloxOnly: true,
-	CreateEditableImageFromDownloadAsync: true,
-	CreateEditableImageOriginalSizeAsync: true,
-	CreateEditableMesh: true,
-	CreateEditableMeshAsync: true,
-	CreateEditableMeshFromBinaryStringRobloxOnly: true,
-	CreateExpression: true,
-	CreateExtraAssetsFileFromPropertySet: true,
-	CreateFolder: true,
-	CreateHumanoidModelFromDescription: true,
-	CreateHumanoidModelFromDescriptionAsync: true,
-	CreateHumanoidModelFromUserId: true,
-	CreateHumanoidModelFromUserIdAsync: true,
-	CreateInternalDlic: true,
-	CreateJob: true,
-	CreateJoinAfterMoveJoints: true,
-	CreateLocalPlayer: true,
-	CreateMeshPartAsync: true,
-	CreateModel: true,
-	CreateNewParty: true,
-	CreateOrUpdateChannelPreferenceAsync: true,
-	CreateOrUpdatePlacePreference: true,
-	CreateOrUpdatePlacePreferenceAsync: true,
-	CreatePartGroup: true,
-	CreatePath: true,
-	CreatePathFollower: true,
-	CreatePlaceAsync: true,
-	CreatePlaceInPlayerInventoryAsync: true,
-	CreatePlatformContentAsync: true,
-	CreatePlugin: true,
-	CreatePluginAction: true,
-	CreatePluginAsync: true,
-	CreatePluginMenu: true,
-	CreatePopupButton: true,
-	CreatePostAsync: true,
-	CreatePresetFromData: true,
-	CreateQWidgetPluginGui: true,
-	CreateReviewableContentAsync: true,
-	CreateReviewableContentKey: true,
-	CreateSearchParams: true,
-	CreateSessionAsync: true,
-	CreateSurfaceAppearanceAsync: true,
-	CreateTable: true,
-	CreateTextContentAsync: true,
-	CreateTextureAsync: true,
-	CreateTextureInCageSpaceAsync: true,
-	CreateTextureInTargetSpaceAsync: true,
-	CreateThumbnailPlayer: true,
-	CreateToolbar: true,
-	CreateUserNotificationAsync: true,
-	CreateVideoSamplerAsync: true,
-	CreateVirtualInput: true,
-	CreateVirtualInputForPluginGuiId: true,
-	CreateVoxelBuffer_beta: true,
-	CreateWebStreamClient: true,
-	CreateWebStreamClientInternal: true,
-	CurrentDataModelTypeAboutToChange: true,
-	CurrentDataModelTypeChanged: true,
-	CurrentDeviceIdChanged: true,
-	CustomStatusAdded: true,
-	CustomStatusRemoved: true,
-	DEPRECATED_SerializeInstances: true,
-	DEPRECATED_TrackEvent: true,
-	DEPRECATED_TrackEventWithArgs: true,
-	DataChanged: true,
-	DataModelSessionEnded: true,
-	DataModelSessionStarted: true,
-	Deactivate: true,
-	Deactivated: true,
-	Deactivation: true,
-	DebugClearDetachedPlaybacks: true,
-	DebugCounterGet: true,
-	DebugPluginAsync: true,
-	DebuggerAdded: true,
-	DebuggerRemoved: true,
-	DeclareTest: true,
-	DecodeAvatarMovementProto: true,
-	DecompressBuffer: true,
-	DefaultLoadingGuiRemoved: true,
-	DefineCallout: true,
-	DefineFastFlag: true,
-	DefineFastInt: true,
-	DefineFastString: true,
-	DeleteAlias: true,
-	DeleteAnnotation: true,
-	DeleteCapture: true,
-	DeleteCapturesAsync: true,
-	DeleteLocalPluginAsync: true,
-	DeleteParty: true,
-	DeleteVideoCapture: true,
-	DeleteVideoCaptureAsync: true,
-	DeregisterAutocompleteCallback: true,
-	DeregisterScriptAnalysisCallback: true,
-	DeriveNewMessageProperties: true,
-	DescendantAdded: true,
-	DescendantRemoving: true,
-	Deselected: true,
-	DeserializeAvatarModel: true,
-	DeserializeInstance: true,
-	DeserializeInstancesAsync: true,
-	DeserializeJSON: true,
-	DeserializeValue: true,
-	Destroy: true,
-	Destroying: true,
-	DetachCalloutsByDefinitionId: true,
-	DetectDlic: true,
-	DetectUrl: true,
-	DeviceAccelerationChanged: true,
-	DeviceAccessTokenAvailable: true,
-	DeviceGravityChanged: true,
-	DeviceIntegrityAvailable: true,
-	DeviceListChanged: true,
-	DeviceRotationChanged: true,
-	DevicesChanged: true,
-	DiagnosticsChanged: true,
-	DialogChoiceSelected: true,
-	DidEnd: true,
-	DidLoop: true,
-	Died: true,
-	Disable: true,
-	DisableGamepadCursor: true,
-	Discard: true,
-	DiscardEdits: true,
-	DiscardPluginAsync: true,
-	Disconnect: true,
-	DisconnectAsync: true,
-	Disconnected: true,
-	DismissNotification: true,
-	DisplayBubble: true,
-	DisplaySystemMessage: true,
-	DistanceFromCharacter: true,
-	DoesMeshHaveSkinningData: true,
-	DoesSurfaceAppearanceMatchTexturePackAsync: true,
-	Done: true,
-	DownloadCompleted: true,
-	DownloadGame: true,
-	DownloadJobResult: true,
-	DownloadProgressChanged: true,
-	DraftAdded: true,
-	DraftRemoved: true,
-	DraftStatusChanged: true,
-	DragBegin: true,
-	DragContinue: true,
-	DragEnd: true,
-	DragEnter: true,
-	DragStart: true,
-	DragStopped: true,
-	DrawBufferAsync: true,
-	DrawCircle: true,
-	DrawImage: true,
-	DrawImageProjected: true,
-	DrawImageTransformed: true,
-	DrawLine: true,
-	DrawRectangle: true,
-	DrawTriangle: true,
-	DropdownClick: true,
-	Dump: true,
-	DumpToFileAsync: true,
-	EditAnnotation: true,
-	EditBreakpoint: true,
-	EditSourceAsyncWithRanges: true,
-	EditTextAsync: true,
-	EditWatch: true,
-	EditorsListChanged: true,
-	EffectivePathsChanged: true,
-	Emit: true,
-	EmitHybridEvent: true,
-	EmoteTriggered: true,
-	EmotesChanged: true,
-	EmotesLoaded: true,
-	EmotesMenuOpenChanged: true,
-	EmulatePCDeviceWithResolution: true,
-	EnableCoverage: true,
-	EnableDebugging: true,
-	EnableDetachedPlaybackMetadata: true,
-	EnableGamepadCursor: true,
-	EnableVoice: true,
-	EncounteredBreak: true,
-	EncryptStringForPlayerId: true,
-	EndCall: true,
-	EndDrag: true,
-	EndRecording: true,
-	EndRemoteRomarkTest: true,
-	EndTest: true,
-	Ended: true,
-	EnterLink: true,
-	EquipTool: true,
-	Equipped: true,
-	EquippedEmotesChanged: true,
-	Error: "FunctionalTest"
-		| "LogService"
-		| "Logger"
-		| "ScriptContext"
-		| "TestService"
-		| "VideoCaptureService"
-		| "WebStreamClient",
-	ErrorDetailed: true,
-	ErrorMessageChanged: true,
-	Evaluate: true,
-	EvaluateAsync: true,
-	EvaluatePlayerDeviceTrust: true,
-	EvaluateWatch: true,
-	Event: true,
-	EventConnected: true,
-	EventDisconnected: true,
-	ExecuteActionButton: true,
-	ExecuteCommand: true,
-	ExecuteCommandAsync: true,
-	ExecuteCrossExperienceCall: true,
-	ExecuteJavaScript: true,
-	ExecuteLuau: true,
-	ExecuteMultiplayerTestAsync: true,
-	ExecutePlayModeAsync: true,
-	ExecuteRunModeAsync: true,
-	ExecuteScript: true,
-	Exists: true,
-	ExistsAsync: true,
-	ExitLink: true,
-	ExitPlayback: true,
-	ExpChatFeatureValueChanged: true,
-	ExpandedTerrainRestartAnnounced: true,
-	ExpandedTerrainRestartCancelled: true,
-	ExperimentalSolverIsEnabled: true,
-	ExportContentToBufferAsync: true,
-	ExportInstanceToGlbAsync: true,
-	ExportMeshToGlbAsync: true,
-	ExportPlace: true,
-	ExportSelection: true,
-	ExpressionAdded: true,
-	ExpressionsCleared: true,
-	Fail: true,
-	Failed: "FunctionalTest",
-	FallingDown: true,
-	FastForward: true,
-	FeatureTimeoutAttempt: true,
-	FeatureTimeoutRestored: true,
-	FetchAssetQualitySummaryFromGltfAsync: true,
-	FetchAssetQualitySummaryFromJobIdAsync: true,
-	FetchAssetQualitySummaryFromJobIdV2Async: true,
-	FetchAssetQualitySummaryFromUrlAsync: true,
-	FetchAssetQualityValidationEntriesFromModelsAsync: true,
-	FetchAssetQualityValidationRawFromModelsAsync: true,
-	FetchAssetQualityVisualizationDataFromUrlAsync: true,
-	FetchAssetWithFormat: true,
-	FetchExtraAssets: true,
-	FetchPostAsync: true,
-	FetchReceipt: true,
-	FetchTestControlsAsync: true,
-	FileMoved: true,
-	FileRemoved: true,
-	FillBall: true,
-	FillBallSlot: true,
-	FillBlock: true,
-	FillBlockSlot: true,
-	FillCylinder: true,
-	FillCylinderSlot: true,
-	FillRegion: true,
-	FillRegionSlot: true,
-	FillWedge: true,
-	FillWedgeSlot: true,
-	FilterAndTranslateStringAsync: true,
-	FilterStringAsync: true,
-	FilterStringForBroadcast: true,
-	FilterStringForPlayerAsync: true,
-	FindClosestPointOnSurface: true,
-	FindClosestVertex: true,
-	FindFirstAncestor: true,
-	FindFirstAncestorOfClass: true,
-	FindFirstAncestorWhichIsA: true,
-	FindFirstChild: true,
-	FindFirstChildOfClass: true,
-	FindFirstChildWhichIsA: true,
-	FindFirstDescendant: true,
-	FindInstanceByIdentity: true,
-	FindPartOnParabola: true,
-	FindPartOnRay: true,
-	FindPartOnRayWithIgnoreList: true,
-	FindPartOnRayWithWhitelist: true,
-	FindPartsInRegion3: true,
-	FindPartsInRegion3WithIgnoreList: true,
-	FindPartsInRegion3WithWhiteList: true,
-	FindPathAsync: true,
-	FindScriptDocument: true,
-	FindService: true,
-	FindVerticesWithinSphere: true,
-	FinishFullLoading: true,
-	FinishRecording: true,
-	FinishSpan: true,
-	FinishTask: true,
-	FinishedReplicating: true,
-	Fire: true,
-	FireActionButtonFoundSignal: true,
-	FireAllClients: true,
-	FireClient: true,
-	FireCustomEvent: true,
-	FireEvent: true,
-	FireInGameEconomyEvent: true,
-	FireLogEvent: true,
-	FireOnUGCSubmitCompleted: true,
-	FirePlayerProgressionEvent: true,
-	FireServer: true,
-	FirstPersonTransition: true,
-	FlagCaptured: true,
-	Flush: true,
-	FocusChanged: true,
-	FocusConnection: true,
-	FocusLost: true,
-	FocusStateChanged: true,
-	Focused: true,
-	ForceGeneration: true,
-	ForceReloadSource: true,
-	ForceSetSelectionAsync: true,
-	ForceTenFootInterface: true,
-	FormatByKey: true,
-	ForwardAsync: true,
-	FragmentAsync: true,
-	FreeFalling: true,
-	FriendRequestEvent: true,
-	FriendStatusChanged: true,
-	FriendsUpdated: true,
-	FromHeightmapAsync: true,
-	FullProcess: true,
-	FullscreenChanged: true,
-	GameInvitePromptClosed: true,
-	GameNameUpdated: true,
-	GamePassFreeTrialRedeemed: true,
-	GamePublishCancelled: true,
-	GamePublishFinished: true,
-	GameStreamingEnabled: true,
-	GameStreamingResolutionReady: true,
-	GamepadConnected: true,
-	GamepadDisconnected: true,
-	GamepadSupports: true,
-	GamepadThumbstick1Changed: true,
-	GenerateAnimationAsync: true,
-	GenerateAssetQualityGltfFromInstanceAsync: true,
-	GenerateAvatar2DPreviewAsync: true,
-	GenerateAvatarAsync: true,
-	GenerateFragmentSites: true,
-	GenerateGUID: true,
-	GenerateItemListAsync: true,
-	GenerateMaterialVariantsAsync: true,
-	GenerateMeshAsync: true,
-	GenerateModelAsync: true,
-	GenerateMomentTextAsync: true,
-	GenerateSessionInfoString: true,
-	GenerateTextAsync: true,
-	GenerateTexture: true,
-	GenerateWaterFlowMap: true,
-	GenerationNotificationSignal: true,
-	Get: true,
-	GetAbsolutePosition: true,
-	GetAccessories: true,
-	GetAccessoryHandleScale: true,
-	GetAccessoryType: true,
-	GetActionButtonEvent: true,
-	GetActive: true,
-	GetActiveDocumentUri: true,
-	GetActivePlaceSession: true,
-	GetActiveRollouts: true,
-	GetActiveScriptDocument: true,
-	GetActor: true,
-	GetActual: true,
-	GetAdAvailabilityNowAsync: true,
-	GetAdAvailabilityNowForUniverseAsync: true,
-	GetAdTeleportInfo: true,
-	GetAdjacentFaces: true,
-	GetAdjacentVertices: true,
-	GetAgentFileAccessGrantsAsync: true,
-	GetAllBoundActionInfo: true,
-	GetAllBoundCoreActionInfo: true,
-	GetAllCollections: true,
-	GetAllInstances: true,
-	GetAllPresets: true,
-	GetAllTags: true,
-	GetAlliesAsync: true,
-	GetAndClearCallFailureMessage: true,
-	GetAndClearLastPendingUrl: true,
-	GetAngleAttenuation: true,
-	GetAnglesAtTime: true,
-	GetAnimatedImageClipFramesAsync: true,
-	GetAnimatedImageClipsAsync: true,
-	GetAnimatedImageClipsChangedSignal: true,
-	GetAnimatedImageFrameIndexAtTimeAsync: true,
-	GetAnimationClip: true,
-	GetAnimationClipAsync: true,
-	GetAnimationClipById: true,
-	GetAnimationMemoryAsync: true,
-	GetAnimationNodeDefinition: true,
-	GetAnimationNodeTypes: true,
-	GetAnimationValueNodeDefinition: true,
-	GetAnimationValueNodeTypes: true,
-	GetAnimations: true,
-	GetAnimationsAsync: true,
-	GetAnnotationThreads: true,
-	GetApiV1: true,
-	GetAppAgeSignalsAsync: true,
-	GetAppliedDescription: true,
-	GetAppliedInstance: true,
-	GetAppliedStyles: true,
-	GetArg: true,
-	GetArrivingTeleportGui: true,
-	GetAssetFetchStatus: true,
-	GetAssetFetchStatusChangedSignal: true,
-	GetAssetIdsForPackage: true,
-	GetAssetIdsForPackageAsync: true,
-	GetAssetInfoAsync: true,
-	GetAsync: true,
-	GetAsyncFullUrl: true,
-	GetAttachedReceivers: true,
-	GetAttribute: true,
-	GetAttributeChangedSignal: true,
-	GetAttributeNames: true,
-	GetAttributes: true,
-	GetAudibilityFor: true,
-	GetAudioApiByDefault: true,
-	GetAudioInstances: true,
-	GetAudioMemoryAsync: true,
-	GetAudioMetadataAsync: true,
-	GetAudioProcessingSettings: true,
-	GetAutoUIScaleHundredths: true,
-	GetAutocompleter: true,
-	GetAvailableConnection: true,
-	GetAvailableSubscriptionProductsAsync: true,
-	GetAvailableThemes: true,
-	GetAvailableTintModes: true,
-	GetAvatarRules: true,
-	GetAvatarRulesAsync: true,
-	GetAwakeContactNormals: true,
-	GetAwakeContactParts: true,
-	GetAwakeContactPositions: true,
-	GetAwakeRootParts: true,
-	GetAwardablePoints: true,
-	GetAxis: true,
-	GetBadgeConfigureUrl: true,
-	GetBadgeInfoAsync: true,
-	GetBadgeUploadUrl: true,
-	GetBanHistoryAsync: true,
-	GetBaseCategories: true,
-	GetBaseMaterialOverride: true,
-	GetBaseSets: true,
-	GetBatchItemDetails: true,
-	GetBatchItemDetailsAsync: true,
-	GetBatchTokenDetailsAsync: true,
-	GetBatchWindowDelayMax: true,
-	GetBatchWindowDelayMin: true,
-	GetBinaryContents: true,
-	GetBlock: true,
-	GetBlockListInitialized: true,
-	GetBodyPartR15: true,
-	GetBoneByName: true,
-	GetBoneCFrame: true,
-	GetBoneIsVirtual: true,
-	GetBoneName: true,
-	GetBoneParent: true,
-	GetBones: true,
-	GetBoundActionInfo: true,
-	GetBoundCoreActionInfo: true,
-	GetBoundingBox: true,
-	GetBoundingBoxManipulationData: true,
-	GetBoundingRect: true,
-	GetBranchesAsync: true,
-	GetBreadcrumbs: true,
-	GetBreakpointById: true,
-	GetBreakpoints: true,
-	GetBrickCount: true,
-	GetBrowserTrackerId: true,
-	GetBrowserTrackerLayerLoadingStatus: true,
-	GetBrowserTrackerLayerVariables: true,
-	GetBrowserTrackerStatusForLayer: true,
-	GetBuffer: true,
-	GetBundleDetailsAsync: true,
-	GetBundleUploadParts: true,
-	GetBundlesByAssetIdAsync: true,
-	GetButton: true,
-	GetCageOffset: true,
-	GetCallingState: true,
-	GetCameraDevices: true,
-	GetCameraState: true,
-	GetCameraYInvertValue: true,
-	GetCampaignEligibilityAsync: true,
-	GetCanCollideOnDeath: true,
-	GetCanManageAsync: true,
-	GetCanRedo: true,
-	GetCanUndo: true,
-	GetCapabilitiesAsync: true,
-	GetCapabilitiesUsedInPackageAsync: true,
-	GetCaptureFilePathAsync: true,
-	GetCaptureSizeAsync: true,
-	GetCaptureStorageSizeAsync: true,
-	GetCaptureUploadDataAsync: true,
-	GetCell: true,
-	GetCenter: true,
-	GetChainCount: true,
-	GetChainLength: true,
-	GetChangeType: true,
-	GetChangedState: true,
-	GetChannelId: true,
-	GetChannelPreferenceAsync: true,
-	GetChannelWeights: true,
-	GetChannels: true,
-	GetCharacterAppearanceAsync: true,
-	GetCharacterAppearanceInfoAsync: true,
-	GetChatForUserAsync: true,
-	GetChatGroupsAsync: true,
-	GetChatableUserCountAsync: true,
-	GetChildren: true,
-	GetClass: true,
-	GetClassIcon: true,
-	GetClasses: true,
-	GetClientFeaturesAsync: true,
-	GetClientId: true,
-	GetClipEvaluatorAsync: true,
-	GetClosestDialogToPosition: true,
-	GetClosestPointOnSurface: true,
-	GetClosestVisibleDialogToPosition: true,
-	GetCollaboratorsList: true,
-	GetCollection: true,
-	GetCollections: true,
-	GetCollisionGeometryMemoryAsync: true,
-	GetCollisionGroupId: true,
-	GetCollisionGroupName: true,
-	GetCollisionGroups: true,
-	GetColor: true,
-	GetColorAlpha: true,
-	GetColors: true,
-	GetCommerceProductInfoAsync: true,
-	GetComponentCurves: true,
-	GetComposedDecalLayers: true,
-	GetComputeFunctions: true,
-	GetCondition: true,
-	GetConditions: true,
-	GetConfigAsync: true,
-	GetConfigForPlayerAsync: true,
-	GetConnectedGamepads: true,
-	GetConnectedParts: true,
-	GetConnectedServerInfo: true,
-	GetConnectedServerProbeSnapshot: true,
-	GetConnectedWires: true,
-	GetConnectionById: true,
-	GetConstraints: true,
-	GetContainedJointLabels: true,
-	GetContentMapMemoryBytes: true,
-	GetContentMemoryData: true,
-	GetContents: true,
-	GetContextBreakpoints: true,
-	GetControl: true,
-	GetControlAndVariantRolloutFlags: true,
-	GetControlNames: true,
-	GetControlPoint: true,
-	GetControlPoints: true,
-	GetCore: true,
-	GetCoreGuiEnabled: true,
-	GetCoreScriptVersion: true,
-	GetCorescriptLocalizations: true,
-	GetCostBiases: true,
-	GetCountryRegionForPlayerAsync: true,
-	GetCoverageStats: true,
-	GetCreatedTimestampUtcMs: true,
-	GetCreatorAssetID: true,
-	GetCreatorLayerLoadingStatus: true,
-	GetCreatorLayerVariables: true,
-	GetCreatorStatusForLayer: true,
-	GetCreatorStoreProductInfoAsync: true,
-	GetCredentialsHeaders: true,
-	GetCurrentDeviceId: true,
-	GetCurrentLocalToolIcon: true,
-	GetCurrentOrientation: true,
-	GetCurrentPage: true,
-	GetCurrentPlaybackRestartFrames: true,
-	GetCurrentPlayers: true,
-	GetCurrentState: true,
-	GetCurrentValue: true,
-	GetCurveAnimationRenderedFrames: true,
-	GetCustomBodyTypeScale: true,
-	GetCustomHeadScale: true,
-	GetCustomHeight: true,
-	GetCustomHeightScale: true,
-	GetCustomProportionsScale: true,
-	GetCustomWidthScale: true,
-	GetDataInRange: true,
-	GetDataSize: true,
-	GetDataStore: true,
-	GetDebugAppliedForce: true,
-	GetDebugAppliedTorque: true,
-	GetDebugData: true,
-	GetDebugId: true,
-	GetDebuggers: true,
-	GetDecompressedBufferSize: true,
-	GetDefaultFramerateCap: true,
-	GetDefaultPropertyTransition: true,
-	GetDeformedCFrameAsync: true,
-	GetDependencyContentIds: true,
-	GetDerives: true,
-	GetDescendants: true,
-	GetDetachedPlaybackData: true,
-	GetDetailedFailedRequests: true,
-	GetDeveloperProductsAsync: true,
-	GetDeviceAcceleration: true,
-	GetDeviceAccessToken: true,
-	GetDeviceAsync: true,
-	GetDeviceCameraCFrame: true,
-	GetDeviceCameraCFrameForSelfView: true,
-	GetDeviceGravity: true,
-	GetDeviceId: true,
-	GetDeviceInfo: true,
-	GetDeviceInfoAsync: true,
-	GetDeviceIntegrityToken: true,
-	GetDeviceIntegrityTokenYield: true,
-	GetDeviceLevel: true,
-	GetDeviceListAsync: true,
-	GetDeviceRotation: true,
-	GetDeviceStates: true,
-	GetDeviceType: true,
-	GetDevices: true,
-	GetDiagnostics: true,
-	GetDiffAsync: true,
-	GetDimensionCount: true,
-	GetDistanceAttenuation: true,
-	GetDistributedCounter: true,
-	GetDraftStatus: true,
-	GetDrafts: true,
-	GetDurationLoggerTimestamp: true,
-	GetDynamicHeadEditableMeshInactiveControls: true,
-	GetEditableCagingRelevancyMetrics: true,
-	GetEditableImageSize: true,
-	GetEditableMeshMaxNearbyVerticesCollisions: true,
-	GetEditableMeshSkinningTransferJointsInfo: true,
-	GetEditableMeshTriCount: true,
-	GetEditableMeshVertColors: true,
-	GetEditableMeshVerticesSimilarityRate: true,
-	GetEditableMeshVerts: true,
-	GetEditorSource: true,
-	GetEditors: true,
-	GetEffectiveUIScaleHundredths: true,
-	GetEmotes: true,
-	GetEmotesMenuOpen: true,
-	GetEmulatedPartyAsync: true,
-	GetEmulatedPartyConfiguration: true,
-	GetEmulatedPolicyInfo: true,
-	GetEnableClimbing: true,
-	GetEnableCrouching: true,
-	GetEnableFallingDown: true,
-	GetEnableGettingUp: true,
-	GetEnableJumping: true,
-	GetEnableRunning: true,
-	GetEnableSitting: true,
-	GetEnableSprinting: true,
-	GetEnableSwimming: true,
-	GetEnableTurning: true,
-	GetEnemiesAsync: true,
-	GetEngineFeature: true,
-	GetEntries: true,
-	GetEnvironment: true,
-	GetEquippedEmotes: true,
-	GetErrorCode: true,
-	GetErrorDetails: true,
-	GetErrorMessage: true,
-	GetErrorType: true,
-	GetErrors: true,
-	GetEventRsvpStatusAsync: true,
-	GetEventsOfClass: true,
-	GetExecutingPlayer: true,
-	GetExpected: true,
-	GetExpectedTposeRotation: true,
-	GetExperienceEventAsync: true,
-	GetExtension: true,
-	GetExtents: true,
-	GetExtentsSize: true,
-	GetFFlag: true,
-	GetFFlagOverrides: true,
-	GetFFlags: true,
-	GetFVariable: true,
-	GetFaceColors: true,
-	GetFaceNormals: true,
-	GetFaceUVs: true,
-	GetFaceVertices: true,
-	GetFaces: true,
-	GetFacesWithAttribute: true,
-	GetFacesWithColor: true,
-	GetFacesWithNormal: true,
-	GetFacesWithUV: true,
-	GetFacsCorrectivePose: true,
-	GetFacsCorrectivePoses: true,
-	GetFacsDrivenJointNamesFromEditableMesh: true,
-	GetFacsPose: true,
-	GetFacsPoses: true,
-	GetFailedRequests: true,
-	GetFailures: true,
-	GetFamilyInfoAsync: true,
-	GetFastFlag: true,
-	GetFastInt: true,
-	GetFastString: true,
-	GetFavorite: true,
-	GetFavoriteAsync: true,
-	GetFeatureRow: true,
-	GetFeatureRows: true,
-	GetFileAccessGrantsAsync: true,
-	GetFilename: true,
-	GetFilesInDirAsync: true,
-	GetFilters: true,
-	GetFingerControl: true,
-	GetFingerTip: true,
-	GetFocusedContextId: true,
-	GetFocusedTextBox: true,
-	GetFollowUserId: true,
-	GetFontMemoryData: true,
-	GetForcedPop: true,
-	GetFrame: true,
-	GetFrameById: true,
-	GetFreeDecals: true,
-	GetFreeDecalsAsync: true,
-	GetFreeModels: true,
-	GetFreeModelsAsync: true,
-	GetFriendStatus: true,
-	GetFriendsAsync: true,
-	GetFriendsInServerAsync: true,
-	GetFriendsInUniverseAsync: true,
-	GetFriendsOnline: true,
-	GetFriendsOnlineAsync: true,
-	GetFriendsWhoPlayedAsync: true,
-	GetFullName: true,
-	GetGainAt: true,
-	GetGameDownloadStatus: true,
-	GetGamePlacesAsync: true,
-	GetGamePointBalance: true,
-	GetGameSessionID: true,
-	GetGamepadConnected: true,
-	GetGamepadCursorPosition: true,
-	GetGamepadState: true,
-	GetGameplayPausedNotificationEnabled: true,
-	GetGenerationBalanceAsync: true,
-	GetGenerationDetailsAsync: true,
-	GetGenerationModelSchemaAsync: true,
-	GetGlobalDataStore: true,
-	GetGlobalUserId: true,
-	GetGlobals: true,
-	GetGroupId: true,
-	GetGroupInfoAsync: true,
-	GetGroupsAsync: true,
-	GetGuiInset: true,
-	GetGuiIsVisible: true,
-	GetGuiObjectsAtPosition: true,
-	GetGuiObjectsInCircle: true,
-	GetHardwareSafeViewport: true,
-	GetHarmonyQualityLevel: true,
-	GetHash: true,
-	GetHashMap: true,
-	GetHeadShapesAsync: true,
-	GetHeightmapPreviewAsync: true,
-	GetHistory: true,
-	GetHitAndTouchDetectionMode: true,
-	GetHttpEnabled: true,
-	GetHttpResultHistory: true,
-	GetHumanoidDescriptionFromOutfitId: true,
-	GetHumanoidDescriptionFromOutfitIdAsync: true,
-	GetHumanoidDescriptionFromUserId: true,
-	GetHumanoidDescriptionFromUserIdAsync: true,
-	GetIdentities: true,
-	GetIdentity: true,
-	GetImageForKeyCode: true,
-	GetImportTree: true,
-	GetInfoAsync: true,
-	GetInputActions: true,
-	GetInputBindings: true,
-	GetInputContexts: true,
-	GetInputDevice: true,
-	GetInputDevices: true,
-	GetInputPins: true,
-	GetInputSchemaKeyCodeTree: true,
-	GetInsetArea: true,
-	GetInspectMenuEnabled: true,
-	GetInstanceAddedSignal: true,
-	GetInstanceByRfc4122String: true,
-	GetInstanceCompositionAsync: true,
-	GetInstanceConflicts: true,
-	GetInstanceRemovedSignal: true,
-	GetInstances: true,
-	GetInteractingEmitters: true,
-	GetInteractingListeners: true,
-	GetInternalDebugData: true,
-	GetInternalUri: true,
-	GetInterstitialAdStatus: true,
-	GetInventory: true,
-	GetInventoryAsync: true,
-	GetIsEmulationEnabled: true,
-	GetIsLoadingInternalTranslations: true,
-	GetIsMaterialActionAsToolEnabled: true,
-	GetIsThirdPartyAssetAllowed: true,
-	GetIsThirdPartyPurchaseAllowed: true,
-	GetIsThirdPartyTeleportAllowed: true,
-	GetItem: true,
-	GetItemDetails: true,
-	GetItemDetailsAsync: true,
-	GetJobStatus: true,
-	GetJobsInfo: true,
-	GetJoinData: true,
-	GetJoinMode: true,
-	GetJoint: true,
-	GetJointFromName: true,
-	GetJointLabels: true,
-	GetJointNames: true,
-	GetJointRangeMax: true,
-	GetJointRangeMin: true,
-	GetJointSize: true,
-	GetJoints: true,
-	GetKeyAtIndex: true,
-	GetKeyIndicesAtTime: true,
-	GetKeyframeSequence: true,
-	GetKeyframeSequenceAsync: true,
-	GetKeyframeSequenceById: true,
-	GetKeyframeSequences: true,
-	GetKeyframeSequencesForSelectedRestPose: true,
-	GetKeyframeSequencesForSelectedRestPoseWithClip: true,
-	GetKeyframes: true,
-	GetKeys: true,
-	GetKeysPressed: true,
-	GetLabels: true,
-	GetLargestCutoffDistance: true,
-	GetLast: true,
-	GetLastForce: true,
-	GetLastInputType: true,
-	GetLastLuaUrl: true,
-	GetLatestAssetVersionAsync: true,
-	GetLatestVersionUriAsync: true,
-	GetLayeredClothingPostDeformationSize: true,
-	GetLayeredClothingPostDeformationSizeAsync: true,
-	GetLayoutNodeTree: true,
-	GetLength: true,
-	GetLexemes: true,
-	GetLimb: true,
-	GetLine: true,
-	GetLineCount: true,
-	GetLinkedInstances: true,
-	GetListener: true,
-	GetListenerWorldCFrame: true,
-	GetLoadCharacterLayeredClothing: true,
-	GetLocalFileContents: true,
-	GetLocalPlayerTeleportData: true,
-	GetLocalPluginRevisionAsync: true,
-	GetLocals: true,
-	GetLogHistory: true,
-	GetLogHistoryAsync: true,
-	GetLogPath: true,
-	GetLogger: true,
-	GetLogicalCaptionButtonsBounds: true,
-	GetLuauHeapInstanceReferenceReport: true,
-	GetLuauHeapMemoryReport: true,
-	GetMainViewSessionId: true,
-	GetMarkerAtIndex: true,
-	GetMarkerReachedSignal: true,
-	GetMarkers: true,
-	GetMass: true,
-	GetMaterialColor: true,
-	GetMaterialOverrideChanged: true,
-	GetMaterialSlot: true,
-	GetMaterialVariant: true,
-	GetMaxCollisionGroups: true,
-	GetMaxControlPoints: true,
-	GetMaxQualityLevel: true,
-	GetMaximalJointDistancesWithinFacs: true,
-	GetMemStats: true,
-	GetMemoryCategoryNames: true,
-	GetMemoryUsageMbAllCategories: true,
-	GetMemoryUsageMbAllCategoriesFiltered: true,
-	GetMemoryUsageMbFiltered: true,
-	GetMemoryUsageMbForTag: true,
-	GetMergeChanges: true,
-	GetMergeDetailsAsync: true,
-	GetMergeResolution: true,
-	GetMergeSideCopyAsync: true,
-	GetMergeSideEffectChanges: true,
-	GetMergeStatus: true,
-	GetMeshDataBinaryString: true,
-	GetMeshIdFromAliasName: true,
-	GetMeshIdFromAssetId: true,
-	GetMeshIdsHash: true,
-	GetMeshVerts: true,
-	GetMessage: true,
-	GetMessageId: true,
-	GetMetaDataAsync: true,
-	GetMetadata: true,
-	GetMetadataRow: true,
-	GetMethodsOfClass: true,
-	GetMicDevices: true,
-	GetMimeType: true,
-	GetMinAndMaxMeshSizeAcrossAllFacs: true,
-	GetMinutesAfterMidnight: true,
-	GetMixerTime: true,
-	GetModelCFrame: true,
-	GetModelGenerationStatus: true,
-	GetModelSize: true,
-	GetModelTriangleCount: true,
-	GetMoonDirection: true,
-	GetMoonPhase: true,
-	GetMotor: true,
-	GetMountsAsync: true,
-	GetMouse: true,
-	GetMouseButtonsPressed: true,
-	GetMouseDelta: true,
-	GetMouseLocation: true,
-	GetMoveVelocity: true,
-	GetName: true,
-	GetNameFromUserIdAsync: true,
-	GetNames: true,
-	GetNativeTitleBarControlsPosition: true,
-	GetNavigationGamepads: true,
-	GetNetworkOwner: true,
-	GetNetworkOwnershipAuto: true,
-	GetNetworkPing: true,
-	GetNextPosition: true,
-	GetNextWaypoint: true,
-	GetNoCollisionConstraints: true,
-	GetNodeLocalCFrame: true,
-	GetNodeWorldCFrame: true,
-	GetNonChatStringForBroadcastAsync: true,
-	GetNonChatStringForUserAsync: true,
-	GetNormal: true,
-	GetNormals: true,
-	GetNotificationTypeList: true,
-	GetNumAwakeParts: true,
-	GetOTAPluginVersion: true,
-	GetObjects: true,
-	GetObjectsAllOrNone: true,
-	GetObjectsAsync: true,
-	GetObjectsList: true,
-	GetOnboardingCompleted: true,
-	GetOpaqueContentMetadataMap: true,
-	GetOrCreateUniqueId: true,
-	GetOrCreateUniqueIdRemoteCommand: true,
-	GetOrderedDataStore: true,
-	GetOrderedInputPinNames: true,
-	GetOrientationAsync: true,
-	GetOrphanPathSubscribers: true,
-	GetOutfitDetails: true,
-	GetOutfitDetailsAsync: true,
-	GetOutfits: true,
-	GetOutfitsAsync: true,
-	GetOutputDevice: true,
-	GetOutputDevices: true,
-	GetOutputPins: true,
-	GetOverrideStatus: true,
-	GetOverrides: true,
-	GetPackageInfo: true,
-	GetPaginatedMemoryByTexture: true,
-	GetPanSpeed: true,
-	GetParameter: true,
-	GetParameterDefaults: true,
-	GetParents: true,
-	GetPartBoundsInBox: true,
-	GetPartBoundsInRadius: true,
-	GetPartGroup: true,
-	GetParticipants: true,
-	GetPartsInPart: true,
-	GetPartsObscuringTarget: true,
-	GetPartyAsync: true,
-	GetPartyMembers: true,
-	GetPassOwnershipAsync: true,
-	GetPasteText: true,
-	GetPathSubscribers: true,
-	GetPaths: true,
-	GetPeakLevel: true,
-	GetPendingJoinAttempt: true,
-	GetPermissions: true,
-	GetPersistentPlayers: true,
-	GetPhysicsCost: true,
-	GetPhysicsStepId: true,
-	GetPhysicsThrottling: true,
-	GetPioneerRootPlaceId: true,
-	GetPioneerSource: true,
-	GetPivot: true,
-	GetPixelDensityAsync: true,
-	GetPlaceJoinState: true,
-	GetPlacePreference: true,
-	GetPlacePreferenceAsync: true,
-	GetPlaceholderInstanceTree: true,
-	GetPlatform: true,
-	GetPlatformFriends: true,
-	GetPlaySessionId: true,
-	GetPlaybackCurrentFrame: true,
-	GetPlaybackMode: true,
-	GetPlaybackState: true,
-	GetPlayer: true,
-	GetPlayerByUserId: true,
-	GetPlayerFromCharacter: true,
-	GetPlayerPlaceInstanceAsync: true,
-	GetPlayerSegmentsAsync: true,
-	GetPlayers: true,
-	GetPlayersByPartyId: true,
-	GetPlayingAnimationTracks: true,
-	GetPlayingAnimationTracksCoreScript: true,
-	GetPluginComponent: true,
-	GetPluginConnectionsOfType: true,
-	GetPluginPolicy: true,
-	GetPointBalance: true,
-	GetPointCoordinates: true,
-	GetPolicyInfoForPlayerAsync: true,
-	GetPolicyInfoForServerRobloxOnlyAsync: true,
-	GetPoses: true,
-	GetPosition: true,
-	GetPositionOnCurve: true,
-	GetPositionOnCurveArcLength: true,
-	GetPostTransforms: true,
-	GetPreTransforms: true,
-	GetPredictionStatus: true,
-	GetPreferredBindingList: true,
-	GetPrefetchDownloadStatus: true,
-	GetPreinitPayload: true,
-	GetPreset: true,
-	GetPresetsAsync: true,
-	GetPreview: true,
-	GetPreviousWaypoint: true,
-	GetPrimaryPartCFrame: true,
-	GetProductInfo: true,
-	GetProductInfoAsync: true,
-	GetProfileConfigurationFromUserIdAsync: true,
-	GetProperties: true,
-	GetPropertiesOfClass: true,
-	GetPropertiesResolved: true,
-	GetProperty: true,
-	GetPropertyChangedSignal: true,
-	GetPropertyNames: true,
-	GetPropertyResolved: true,
-	GetPropertyTransitions: true,
-	GetPropertyValue: true,
-	GetProtocolLaunchUpdateName: true,
-	GetProtocolLaunchUpdateType: true,
-	GetProtocolMethodRequestMessageId: true,
-	GetProtocolMethodResponseMessageId: true,
-	GetQueue: true,
-	GetQueuePosition: true,
-	GetQuotasAsync: true,
-	GetR15JointLabels: true,
-	GetR15JointNames: true,
-	GetR6JointLabels: true,
-	GetR6JointNames: true,
-	GetRangeAsync: true,
-	GetRankInGroup: true,
-	GetRankInGroupAsync: true,
-	GetRawFinalTarget: true,
-	GetRawScreenScale: true,
-	GetReadOnlyReasons: true,
-	GetRealPathAsync: true,
-	GetRealPhysicsFPS: true,
-	GetReceivedUpdateSignal: true,
-	GetRecommendationItemAsync: true,
-	GetRecommendedAssets: true,
-	GetRecommendedAssetsAsync: true,
-	GetRecommendedBundles: true,
-	GetRecommendedBundlesAsync: true,
-	GetRecordingDevices: true,
-	GetReferenceFrame: true,
-	GetReferencePosition: true,
-	GetReferenceRotation: true,
-	GetRegionWireframe: true,
-	GetRegisteredCollisionGroups: true,
-	GetRegisteredComputerCameraMovementModes: true,
-	GetRegisteredComputerMovementModes: true,
-	GetRegisteredContexts: true,
-	GetRegisteredCreatorLayersToStatus: true,
-	GetRegisteredOrchestrators: true,
-	GetRegisteredTouchCameraMovementModes: true,
-	GetRegisteredTouchMovementModes: true,
-	GetRegisteredUserLayersToStatus: true,
-	GetRelativeMousePosition: true,
-	GetRelativeVelocityAtFloor: true,
-	GetRemoteBuildMode: true,
-	GetRenderCFrame: true,
-	GetReplicationWeight: true,
-	GetReportAdInfo: true,
-	GetRequestBudgetForRequestType: true,
-	GetRequests: true,
-	GetResolutionAsync: true,
-	GetResolutionScale: true,
-	GetResourceByCategory: true,
-	GetResponseDelayMax: true,
-	GetResponseDelayMin: true,
-	GetReturnedFields: true,
-	GetRigVisualization: true,
-	GetRobloxArchitecture: true,
-	GetRobloxClientChannel: true,
-	GetRobloxClientIxpEnrolledExperiments: true,
-	GetRobloxGuiFocused: true,
-	GetRobloxSubscriptionDetailsAsync: true,
-	GetRobloxVersion: true,
-	GetRobuxBalance: true,
-	GetRoleInGroup: true,
-	GetRoleInGroupAsync: true,
-	GetRolesInGroupAsync: true,
-	GetRoll: true,
-	GetRolloutState: true,
-	GetRootPart: true,
-	GetRootSID: true,
-	GetRootVariables: true,
-	GetRoots: true,
-	GetRotationAtTime: true,
-	GetRowCount: true,
-	GetSafeZoneOffsets: true,
-	GetSampledInertialVelocity: true,
-	GetSamplesAtTimesAsync: true,
-	GetScale: true,
-	GetScalingModeAsync: true,
-	GetScheduledNotifications: true,
-	GetSchema: true,
-	GetSchemaName: true,
-	GetScreenResolution: true,
-	GetScreenSpaceBounds: true,
-	GetScreenshotCaptureObject: true,
-	GetScript: true,
-	GetScriptDocuments: true,
-	GetScriptFilePath: true,
-	GetScriptMemoryAsync: true,
-	GetScrollVelocity: true,
-	GetSdk: true,
-	GetSearchResults: true,
-	GetSeatRequested: true,
-	GetSecondaryAxis: true,
-	GetSecret: true,
-	GetSegmentCount: true,
-	GetSelectedRibbonTool: true,
-	GetSelectedText: true,
-	GetSelection: true,
-	GetSelectionEnd: true,
-	GetSelectionHighlightsEnabled: true,
-	GetSelectionStart: true,
-	GetSerializedSizeExcludingCollisionAsync: true,
-	GetServerAttribute: true,
-	GetServerFeaturesAsync: true,
-	GetServerTimeNow: true,
-	GetService: true,
-	GetServiceVisibility: true,
-	GetSessionElapsedTime: true,
-	GetSessionID: true,
-	GetSessionId: true,
-	GetSessionTag: true,
-	GetSetting: true,
-	GetSettingAsync: true,
-	GetSharedTable: true,
-	GetShouldUseLuaChat: true,
-	GetSimulatorStateAsync: true,
-	GetSingleReportAdInfo: true,
-	GetSize: true,
-	GetSizeAsync: true,
-	GetSizeBytes: true,
-	GetSizeInVoxels: true,
-	GetSkinnedJointNamesFromEditableMesh: true,
-	GetSlimEligibilityProblems: true,
-	GetSmoothedFinalTarget: true,
-	GetSnapshot: true,
-	GetSortedAsync: true,
-	GetSortedMap: true,
-	GetSoundMemoryData: true,
-	GetSource: true,
-	GetSourceContainerByScriptGuid: true,
-	GetSourceGuid: true,
-	GetSpectrum: true,
-	GetStack: true,
-	GetStackTrace: true,
-	GetStandardQueue: true,
-	GetStartupAssetId: true,
-	GetStartupMessage: true,
-	GetStartupPluginId: true,
-	GetState: true,
-	GetStateEnabled: true,
-	GetStaticFacialPose: true,
-	GetStats: true,
-	GetStatus: true,
-	GetStatuses: true,
-	GetStoppingSignal: true,
-	GetString: true,
-	GetStringForKeyCode: true,
-	GetStringUniqueId: true,
-	GetStudioUserId: true,
-	GetStyleInfo: true,
-	GetStyleRules: true,
-	GetStyleSheetDerivesChain: true,
-	GetStyleSheetInfo: true,
-	GetStyled: true,
-	GetStyledPropertyChangedSignal: true,
-	GetStyledPropertyNames: true,
-	GetSubPoses: true,
-	GetSubscriptionProductInfoAsync: true,
-	GetSubscriptionPurchaseInfoAsync: true,
-	GetSuggestions: true,
-	GetSunDirection: true,
-	GetSupportedGamepadKeyCodes: true,
-	GetSurfaceSlotsAsync: true,
-	GetSyncState: true,
-	GetSyncedInstance: true,
-	GetSyncingCollaborators: true,
-	GetTableEntries: true,
-	GetTagAddedSignal: true,
-	GetTagColumns: true,
-	GetTagRemovedSignal: true,
-	GetTagged: true,
-	GetTags: true,
-	GetTangentOnCurve: true,
-	GetTangentOnCurveArcLength: true,
-	GetTargetInstance: true,
-	GetTargetNames: true,
-	GetTeams: true,
-	GetTeleportData: true,
-	GetTeleportSetting: true,
-	GetTemporaryContent: true,
-	GetTemporaryId: true,
-	GetTermsOfUseUrl: true,
-	GetTerrainRegionExtents: true,
-	GetTerrainWireframe: true,
-	GetTestArgs: true,
-	GetTestControlSchema: true,
-	GetTestControls: true,
-	GetTestTags: true,
-	GetTests: true,
-	GetText: true,
-	GetTextBoundsAsync: true,
-	GetTextChannelWindows: true,
-	GetTextSize: true,
-	GetTextSizeOffsetAsync: true,
-	GetTextureIdFromAliasName: true,
-	GetTextureIdFromAssetId: true,
-	GetThirdPartyTeleportInfo: true,
-	GetThreadById: true,
-	GetThreads: true,
-	GetTiltSpeed: true,
-	GetTimeOfKeyframe: true,
-	GetTintMode: true,
-	GetTitleBarMode: true,
-	GetToolRequested: true,
-	GetTooltip: true,
-	GetTopbarTransparency: true,
-	GetTotalMemoryUsageMb: true,
-	GetTotalScriptPlusExecutionTime: true,
-	GetTouchingParts: true,
-	GetTouchpadMode: true,
-	GetTposeAdjustment: true,
-	GetTrackByAnimationId: true,
-	GetTrackerData: true,
-	GetTrackerLodController: true,
-	GetTransforms: true,
-	GetTranslationForLocale: true,
-	GetTranslations: true,
-	GetTranslator: true,
-	GetTranslatorForLocaleAsync: true,
-	GetTranslatorForPlayer: true,
-	GetTranslatorForPlayerAsync: true,
-	GetTriangleCompositionAsync: true,
-	GetTutorialState: true,
-	GetUIScaleOptions: true,
-	GetUV: true,
-	GetUVs: true,
-	GetUiMessage: true,
-	GetUnder13: true,
-	GetUnderlyingAudioPlayer: true,
-	GetUniversalAppAdsEligibility: true,
-	GetUnparentedInstancesAsync: true,
-	GetUnrecordableInstancesAsync: true,
-	GetUpcomingExperienceEventsAsync: true,
-	GetUploadStatus: true,
-	GetUpvalues: true,
-	GetUri: true,
-	GetUserAgent: true,
-	GetUserBadgesAsync: true,
-	GetUserCFrame: true,
-	GetUserCFrameEnabled: true,
-	GetUserCategories: true,
-	GetUserDataAsync: true,
-	GetUserFromGlobalUserIdAsync: true,
-	GetUserId: true,
-	GetUserIdAccessList: true,
-	GetUserIdFromNameAsync: true,
-	GetUserIds: true,
-	GetUserInfosByUserIdsAsync: true,
-	GetUserLayerLoadingStatus: true,
-	GetUserLayerVariables: true,
-	GetUserPlatformName: true,
-	GetUserSets: true,
-	GetUserStatusForLayer: true,
-	GetUserSubscriptionDetailsAsync: true,
-	GetUserSubscriptionDetailsInternalAsync: true,
-	GetUserSubscriptionPaymentHistoryAsync: true,
-	GetUserSubscriptionStatusAsync: true,
-	GetUserThumbnailAsync: true,
-	GetUsersPriceLevelsAsync: true,
-	GetValidationRules: true,
-	GetValue: true,
-	GetValueAtTime: true,
-	GetValueChangedSignal: true,
-	GetValueFromTweenInfo: true,
-	GetValueString: true,
-	GetVariableById: true,
-	GetVariableByIndex: true,
-	GetVariableByName: true,
-	GetVariables: true,
-	GetVelocityAtPosition: true,
-	GetVersionAsync: true,
-	GetVersionAtTimeAsync: true,
-	GetVertexBoneWeights: true,
-	GetVertexBones: true,
-	GetVertexColors: true,
-	GetVertexFaceColor: true,
-	GetVertexFaceNormal: true,
-	GetVertexFaceUV: true,
-	GetVertexFaces: true,
-	GetVertexNormals: true,
-	GetVertexUVs: true,
-	GetVertices: true,
-	GetVerticesWithAttribute: true,
-	GetVerticesWithColor: true,
-	GetVerticesWithNormal: true,
-	GetVerticesWithUV: true,
-	GetVideoGenSessionAsync: true,
-	GetVideoGenTriggersAsync: true,
-	GetViewport: true,
-	GetVipServerNumericId: true,
-	GetVoiceChatApiVersion: true,
-	GetVoiceChatAvailable: true,
-	GetVoiceChatRestrictionStatus: true,
-	GetVoiceExperienceId: true,
-	GetWatchValue: true,
-	GetWatches: true,
-	GetWaterCell: true,
-	GetWaveformAsync: true,
-	GetWaveformKeys: true,
-	GetWaypoints: true,
-	GetWidgetFromLabel: true,
-	GetWidgetFromPluginGui: true,
-	GetWindowState: true,
-	GetWithPlayerId: true,
-	GetWorldCFrame: true,
-	GettingUp: true,
-	GizmoRaycast: true,
-	GrantAchievement: true,
-	GraphicsQualityChangeRequest: true,
-	GridBackendReloadRequired: true,
-	GuiVisibilityChangedSignal: true,
-	GuidLineContentsChanged: true,
-	GuidNameChanged: true,
-	HandleGamepadAxisInput: true,
-	HandleGamepadButtonInput: true,
-	HandleGamepadConnect: true,
-	HandleGamepadDisconnect: true,
-	HandleLuaUIEvent: true,
-	HandleSelfieConsentResult: true,
-	HandleSelfieQRResult: true,
-	HandleWhyThisAdClicked: true,
-	HasAchieved: true,
-	HasAllocatedUniverseChatContext: true,
-	HasAnimation: true,
-	HasAppearanceLoaded: true,
-	HasBlockedPlayer: true,
-	HasCustomStatus: true,
-	HasDeviceWithId: true,
-	HasField: true,
-	HasInternalPermission: true,
-	HasItem: true,
-	HasMoreResults: true,
-	HasOverrideFACSData: true,
-	HasSelectedText: true,
-	HasSnapshot: true,
-	HasSpawnEffectPlayed: true,
-	HasStatus: true,
-	HasTag: true,
-	HasUserCompletedTutorial: true,
-	HashMeshAsync: true,
-	HaveActiveUser: true,
-	HealthChanged: true,
-	Heartbeat: true,
-	HideEudsaDisclosure: true,
-	HideNotification: true,
-	HideSelfView: true,
-	HideSpotlight: true,
-	HideWidgets: true,
-	Hit: "Explosion",
-	HttpGetAsync: true,
-	HttpPostAsync: true,
-	HttpRequestAsync: true,
-	HttpResultOut: true,
-	IKMoveTo: true,
-	IdDebugString: true,
-	Idle: true,
-	Idled: true,
-	IkSolve: true,
-	ImageImportedSignal: true,
-	ImportFBXAnimationFromFilePathUserMayChooseModel: true,
-	ImportFBXAnimationUserMayChooseModel: true,
-	ImportFbxAnimation: true,
-	ImportFbxAnimationAsync: true,
-	ImportFbxRig: true,
-	ImportFbxRigAsync: true,
-	ImportFbxRigWithoutSceneLoad: true,
-	ImportHeightmap: true,
-	ImportHeightmapWithMaterialSlotsAsync: true,
-	ImportLoadedFBXAnimation: true,
-	ImportSessionFinished: true,
-	ImportSessionStarted: true,
-	ImportVideoWithPrompt: true,
-	InExperienceBrowserRequested: true,
-	InFocusMode: true,
-	InFullScreen: true,
-	InStudioMode: true,
-	IncrementAsync: true,
-	IndicatorHidden: true,
-	IndicatorShown: true,
-	Info: true,
-	Init: true,
-	InitializeCreatorLayers: true,
-	InitializeRemoteAllowList: true,
-	InitializeServerAttributesForStudio: true,
-	InitializeUserLayers: true,
-	InputActionsChanged: true,
-	InputBegan: true,
-	InputBindingsChanged: true,
-	InputChanged: true,
-	InputContextsChanged: true,
-	InputEnded: true,
-	InputHoldBegin: true,
-	InputHoldEnd: true,
-	InputPinsChanged: true,
-	InputText: true,
-	InquiryAsync: true,
-	Insert: true,
-	InsertAsset: true,
-	InsertAudio: true,
-	InsertControlPoint: true,
-	InsertImage: true,
-	InsertImages: true,
-	InsertKey: true,
-	InsertKeyValue: true,
-	InsertMarkerAtTime: true,
-	InsertMesh: true,
-	InsertMeshesWithLocation: true,
-	InsertModel: true,
-	InsertObjectsAndJoinIfLegacyAsync: true,
-	InsertPackage: true,
-	InsertStyleRule: true,
-	InsertVideo: true,
-	Inspect: true,
-	InspectMenuEnabledChangedSignal: true,
-	InspectPlayerFromHumanoidDescription: true,
-	InspectPlayerFromHumanoidDescriptionRequest: true,
-	InspectPlayerFromUserId: true,
-	InspectPlayerFromUserIdWithCtx: true,
-	InspectPlayerFromUserIdWithCtxRequest: true,
-	InstallAsync: true,
-	InstallCloudPluginAsync: true,
-	InstancePassesFilter: true,
-	InstancePinned: true,
-	InstanceUnpinned: true,
-	InternalCheckPlayabilityAsync: true,
-	InternalFacsOverrideChanged: true,
-	InternalGenerateMeshAsync: true,
-	InternalGetStartPlaceIdAsync: true,
-	InternalRequestReviewableContentReviewAsync: true,
-	Interpolate: true,
-	InterpolateView: true,
-	InterpolationFinished: true,
-	Intersect: true,
-	IntersectAsync: true,
-	Invoke: true,
-	InvokeAsync: true,
-	InvokeChatCallback: true,
-	InvokeClient: true,
-	InvokeGameInvitePromptClosed: true,
-	InvokeIrisInvite: true,
-	InvokeIrisInvitePromptClosed: true,
-	InvokeOptInPromptClosed: true,
-	InvokePluginCommand: true,
-	InvokeServer: true,
-	InvokeShareSheetClosed: true,
-	IsA: true,
-	IsAccountSwitchingSupported: true,
-	IsAchievementAvailable: true,
-	IsActivated: true,
-	IsActivatedWithExclusiveMouse: true,
-	IsAdLoaded: true,
-	IsAdPlaying: true,
-	IsAgeRestricted: true,
-	IsAncestorOf: true,
-	IsAudioEnabled: true,
-	IsAutocompleteCallbackRegistered: true,
-	IsAvailable: true,
-	IsAvatar: true,
-	IsBestFriendsWith: true,
-	IsCapturingVideo: true,
-	IsChatRestrictionSupported: true,
-	IsClient: true,
-	IsCollisionGroupRegistered: true,
-	IsCommandBar: true,
-	IsConnectionForPlayDataModel: true,
-	IsContentLoaded: true,
-	IsContextFocused: true,
-	IsContextVoiceEnabled: true,
-	IsCrossExperienceLaunchFeasible: true,
-	IsDefaultLoadingGuiRemoved: true,
-	IsDeformedLayeredClothingOutOfRenderBounds: true,
-	IsDescendantOf: true,
-	IsDidDetachSupported: true,
-	IsDisabled: true,
-	IsEdit: true,
-	IsEditableMeshNumCoplanarIntersectionsOverLimit: true,
-	IsEnabled: "AvatarChatService" | "PopLatencyService",
-	IsFinishedReplicating: true,
-	IsFocused: "TextBox",
-	IsFriendsWith: true,
-	IsFriendsWithAsync: true,
-	IsFullscreen: true,
-	IsGamepadButtonDown: true,
-	IsGearTypeAllowed: true,
-	IsGltf: true,
-	IsGrounded: true,
-	IsHSRReady: true,
-	IsInExperience: true,
-	IsInGroup: true,
-	IsInGroupAsync: true,
-	IsInviteFriendsEnabled: true,
-	IsKeyDown: true,
-	IsLegal: true,
-	IsLinked: true,
-	IsLoaded: "DataModel",
-	IsLoadedFromProject: true,
-	IsLoadingInternalTranslationsSettingChanged: true,
-	IsMaquettes: true,
-	IsMaterialSlotInvalid: true,
-	IsMemoryTrackerEnabled: true,
-	IsModifierKeyDown: true,
-	IsMotorSupported: true,
-	IsMouseButtonPressed: true,
-	IsNavigationGamepad: true,
-	IsNetworkStateAvailable: true,
-	IsOpen: true,
-	IsPioneerApp: true,
-	IsPlaceEnabled: true,
-	IsPluginInstalled: true,
-	IsPluginUpToDate: true,
-	IsPostProcessReady: true,
-	IsProfileEnabled: true,
-	IsPropertyModified: true,
-	IsProtectedChatEnabled: true,
-	IsPublishPaused: true,
-	IsPurchaseSimulated: true,
-	IsR15: true,
-	IsReadOnly: true,
-	IsRecordingInProgress: true,
-	IsRegion3Empty: true,
-	IsRegion3EmptyWithIgnoreList: true,
-	IsResimulating: true,
-	IsRevealPinnedExperienceAvailable: true,
-	IsRunMode: true,
-	IsRunning: true,
-	IsScriptAnalysisCallbackRegistered: true,
-	IsServer: true,
-	IsServerEnabled: true,
-	IsSingleSignOnSupported: true,
-	IsStarted: true,
-	IsStreamedOut: true,
-	IsStudio: true,
-	IsSubscribePaused: true,
-	IsSupported: true,
-	IsTeamCreateViewer: true,
-	IsTeamTest: true,
-	IsTenFootInterface: true,
-	IsThreadParent: true,
-	IsUniverseEnabled: true,
-	IsUniverseMetadataLoaded: true,
-	IsUrlRegistered: true,
-	IsUserDataAvailable: true,
-	IsUserFeatureEnabled: true,
-	IsVRAppBuild: true,
-	IsValidColormap: true,
-	IsValidHeightmap: true,
-	IsValidR15: true,
-	IsValidR15Plus: true,
-	IsVerified: true,
-	IsVibrationSupported: true,
-	IsVideoEnabled: true,
-	IsVoiceEnabledForUserIdAsync: true,
-	IsWatchingScriptLine: true,
-	ItemAdded: true,
-	ItemChanged: true,
-	ItemRemoved: true,
-	ItemSelectedInCaptureMode: true,
-	ItemWasSet: true,
-	IterateVoxelsAsync_beta: true,
-	JSONDecode: true,
-	JSONDecodeAsync: true,
-	JSONEncode: true,
-	JSONEncodeAsync: true,
-	JavaScriptCallback: true,
-	JitterStarted: true,
-	JoinByGroupId: true,
-	JoinByGroupIdToken: true,
-	JoinToOutsiders: true,
-	JumpRequest: true,
-	JumpTo: true,
-	JumpToIndex: true,
-	Jumping: true,
-	KeyDown: true,
-	KeyPressed: true,
-	KeyUp: true,
-	KeyframeReached: true,
-	Kick: true,
-	LaserPointerTriggered: true,
-	LastInputTypeChanged: true,
-	Launch: true,
-	LaunchExperience: true,
-	LaunchExperienceFromSource: true,
-	LaunchExperienceFromSourceWithCallback: true,
-	Leave: true,
-	LeaveExperienceWithReason: true,
-	LeaveTest: true,
-	LightingChanged: true,
-	ListAsync: true,
-	ListBuiltInPluginsAsync: true,
-	ListCloudPluginsAsync: true,
-	ListDataStoresAsync: true,
-	ListEncryptedAssets: true,
-	ListFilesInFolderAsync: true,
-	ListGenerationModelsAsync: true,
-	ListInfoAsync: true,
-	ListItemsAsync: true,
-	ListKeysAsync: true,
-	ListLocalPluginsAsync: true,
-	ListPluginGuisAsync: true,
-	ListTests: true,
-	ListVersionsAsync: true,
-	Load: true,
-	LoadAnimation: true,
-	LoadAnimationCoreScript: true,
-	LoadAnnotationReplies: true,
-	LoadAnnotations: true,
-	LoadAsset: true,
-	LoadAssetAsync: true,
-	LoadAssetVersion: true,
-	LoadAssetWithBytecodeAsync: true,
-	LoadAssetWithFormat: true,
-	LoadAsync: true,
-	LoadAvatar2DPreviewAsync: true,
-	LoadBoolean: true,
-	LoadCharacter: true,
-	LoadCharacterAppearance: "Player",
-	LoadCharacterAsync: true,
-	LoadCharacterBlocking: true,
-	LoadCharacterWithAvatarRulesAsync: true,
-	LoadCharacterWithHumanoidDescription: true,
-	LoadCharacterWithHumanoidDescriptionAsync: true,
-	LoadData: true,
-	LoadFromModel: true,
-	LoadGeneratedAvatarAsync: true,
-	LoadGeneratedMeshAsync: true,
-	LoadInstance: true,
-	LoadLocalAsset: true,
-	LoadModelFromGlbAsync: true,
-	LoadModelFromUrlAsync: true,
-	LoadModelGenerationResultAsync: true,
-	LoadNumber: true,
-	LoadPackageAssetAsync: true,
-	LoadPlatformAsync: true,
-	LoadPlaybackAsync: true,
-	LoadPostProcessModelAsync: true,
-	LoadResolvedAnnotations: true,
-	LoadRigAndDetectType: true,
-	LoadSnapshotAsync: true,
-	LoadStreamAnimation: true,
-	LoadStreamAnimationForSelfieView_deprecated: true,
-	LoadStreamAnimationV2: true,
-	LoadString: true,
-	Loaded: "DataModel" | "Sound" | "VideoFrame",
-	LocalGamesFromRegistryUpdatedSignal: true,
-	LocalIkSolve: true,
-	LocalPlayerArrivedFromTeleport: true,
-	LocalPlayerModerated: true,
-	LocalSimulationTouched: true,
-	LocalToolEquipped: true,
-	LocalToolUnequipped: true,
-	Log: true,
-	LogActionEvent: true,
-	LogBrowserTrackerLayerExposure: true,
-	LogCounter: true,
-	LogCreatorLayerExposure: true,
-	LogCustomEvent: true,
-	LogDurationEvent: true,
-	LogDurationEventWithTimestamp: true,
-	LogEconomyEvent: true,
-	LogEvent: true,
-	LogFlagLinkedUserLayerExposure: true,
-	LogFunnelStepEvent: true,
-	LogImpressionEvent: true,
-	LogJourneyEvent: true,
-	LogOnboardingFunnelStepEvent: true,
-	LogPreferenceEvent: true,
-	LogProgressionCompleteEvent: true,
-	LogProgressionEvent: true,
-	LogProgressionFailEvent: true,
-	LogProgressionStartEvent: true,
-	LogPublisherWebRTCStats: true,
-	LogStat: true,
-	LogSubscriptionWebRTCStats: true,
-	LogUserLayerExposure: true,
-	LoginFailed: true,
-	LoginSucceeded: true,
-	Logout: true,
-	Looped: "AudioPlayer" | "AudioTextToSpeech",
-	MagicLogin: true,
-	MagicLoginEvent: true,
-	MakeJoints: true,
-	MakeOfferReservationAsync: true,
-	MakeRequest: true,
-	MakeReservationAsync: true,
-	MaterialFillToolEnabledChanged: true,
-	Maximize: true,
-	MenuClosed: true,
-	MenuOpened: true,
-	MenuTeleportAttempt: true,
-	MergeStateChanged: true,
-	MergeStateCleared: true,
-	MergeStatusChanged: true,
-	MergeVertices: true,
-	Message: "TestCase" | "TestService",
-	MessageOut: true,
-	MessageReceived: true,
-	MetaBreakpointAdded: true,
-	MetaBreakpointChanged: true,
-	MetaBreakpointRemoved: true,
-	MetaBreakpointSetChanged: true,
-	Minimize: true,
-	Misprediction: true,
-	MockViolationCallbackAsync: true,
-	ModifyVertices: true,
-	ModifyVoxelsAsync_beta: true,
-	MountAsync: true,
-	MouseButton1Click: true,
-	MouseButton1Down: true,
-	MouseButton1Up: true,
-	MouseButton2Click: true,
-	MouseButton2Down: true,
-	MouseButton2Up: true,
-	MouseClick: true,
-	MouseDown: true,
-	MouseDrag: true,
-	MouseEnter: true,
-	MouseEnterStudioViewport: true,
-	MouseHoverEnter: true,
-	MouseHoverLeave: true,
-	MouseLeave: true,
-	MouseLeaveStudioViewport: true,
-	MouseMove: true,
-	MouseMoved: true,
-	MouseUp: true,
-	MouseWheelBackward: true,
-	MouseWheelForward: true,
-	Move: true,
-	MoveAsync: true,
-	MoveMouse: true,
-	MoveStateChanged: true,
-	MoveTo: true,
-	MoveToFinished: true,
-	MultiEditTextAsync: true,
-	MultiGetCanCollaborate: true,
-	MultiGetCanCollaborateRetrieved: true,
-	MutateWindow: true,
-	MutationFailed: true,
-	NativeClose: true,
-	NativePurchaseFinished: true,
-	NativePurchaseFinishedV2: true,
-	NativePurchaseFinishedWithLocalPlayer: true,
-	NativePurchaseFinishedWithLocalPlayerV2: true,
-	NavigationRequested: true,
-	Negate: true,
-	NegateAsync: true,
-	NetworkPausedEnabledChanged: true,
-	NewNotificationFromRibbon: true,
-	Next: true,
-	NoPromptApplyProfileConfiguration: true,
-	NoPromptCreateOutfit: true,
-	NoPromptDeleteOutfit: true,
-	NoPromptRenameOutfit: true,
-	NoPromptSaveAvatar: true,
-	NoPromptSaveAvatarThumbnailCustomization: true,
-	NoPromptSetFavorite: true,
-	NoPromptUpdateOutfit: true,
-	NormalizeAsync: true,
-	NotificationReadFromRibbon: true,
-	NotifyAgeCheckPassed: true,
-	OnAdEvent: true,
-	OnBadgeAwarded: true,
-	OnBecomeActive: true,
-	OnBrowserTrackerLayerLoadingStatusChanged: true,
-	OnBubbleAdded: true,
-	OnCallInviteInvoked: true,
-	OnCallingRemoved: true,
-	OnCallingStateChange: true,
-	OnCameraCFrameReplicationRequest: true,
-	OnCaptureBegan: true,
-	OnCaptureEnded: true,
-	OnCaptureObjectShared: true,
-	OnCapturePermissionsPromptFinished: true,
-	OnCaptureShared: true,
-	OnChatWindowAdded: true,
-	OnClientEvent: true,
-	OnClientInvoke: true,
-	OnClose: true,
-	OnContextRegistered: true,
-	OnContextUnregistered: true,
-	OnConvertToPackageResult: true,
-	OnCreatorLayerLoadingStatusChanged: true,
-	OnCrossExperienceStarted: true,
-	OnCrossExperienceStopped: true,
-	OnDeafenVoiceAudio: true,
-	OnDemandVideoCompleteFromUI: true,
-	OnDetach: true,
-	OnDragAreaDoubleClicked: true,
-	OnDragAreaRightClicked: true,
-	OnFullscreenChanged: true,
-	OnGameLeft: true,
-	OnHide: true,
-	OnHttpResultApproved: true,
-	OnImmersiveBrandedAdDisclosureButtonActivated: true,
-	OnImportFromRoblox: true,
-	OnIncomingMessage: true,
-	OnIncomingMessageEvent: true,
-	OnInvoke: true,
-	OnInvokeSuspendOverride: true,
-	OnJavaScriptCall: true,
-	OnLuaThemeUpdated: true,
-	OnLuaUrl: true,
-	OnMessage: true,
-	OnMouseCaptureBegin: true,
-	OnMouseCaptureEnd: true,
-	OnNewData: true,
-	OnNewJoinAttempt: true,
-	OnNotificationDisplayed: true,
-	OnNotificationInteraction: true,
-	OnNotificationUpdateFromPlugin: true,
-	OnOpenConvertToPackagePlugin: true,
-	OnOpenGameSettings: true,
-	OnOpenManagePackagePlugin: true,
-	OnPinExperienceCompleted: true,
-	OnPluginInstalledFromToolbox: true,
-	OnPluginInstalledFromWeb: true,
-	OnPolo: true,
-	OnPromptSaveInstanceToRobloxAsync: true,
-	OnPublishAsPlugin: true,
-	OnPublishAttempt: true,
-	OnPublishPackageResult: true,
-	OnRecordingFinished: true,
-	OnRecordingStarted: true,
-	OnRedo: true,
-	OnResignActive: true,
-	OnRewardedVideoAdResult: true,
-	OnSaveOrPublishPlaceToRoblox: true,
-	OnSavePromptFinished: true,
-	OnSaveToRoblox: true,
-	OnSensorOutputChanged: true,
-	OnServerEvent: true,
-	OnServerInvoke: true,
-	OnSetItem: true,
-	OnSharePromptFinished: true,
-	OnShowRewardedVideoAd: true,
-	OnStart: true,
-	OnStateChanged: true,
-	OnStopped: true,
-	OnTeleport: true,
-	OnTestPlayerCountChanged: true,
-	OnUGCSubmitCompleted: true,
-	OnUndeafenVoiceAudio: true,
-	OnUndo: true,
-	OnUnhide: true,
-	OnUpdate: true,
-	OnUserChatSettingUpdateAsync: true,
-	OnUserLayerLoadingStatusChanged: true,
-	OnVideoCaptureShared: true,
-	OnWindowClosed: true,
-	OnWindowStateChanged: true,
-	Open: "CustomLog",
-	Open9SliceEditor: true,
-	OpenAllowInventoryReadAccess: true,
-	OpenAttenuationCurveEditor: true,
-	OpenAttenuationCurveEditorSignal: true,
-	OpenAudioCompressorEditorSignal: true,
-	OpenAudioEqualizerEditorSignal: true,
-	OpenAuthPrompt: true,
-	OpenBrowserWindow: true,
-	OpenCapturePermissionsPrompt: true,
-	OpenContentMapTextAsync: true,
-	OpenDiagnostic: true,
-	OpenDiagnosticLink: true,
-	OpenDirectionalCurveEditor: true,
-	OpenDirectionalCurveEditorSignal: true,
-	OpenExceptionMessagePopup: true,
-	OpenExperienceDetailsPrompt: true,
-	OpenFileInWebBrowser: true,
-	OpenFolder: true,
-	OpenInBrowser_DONOTUSE: true,
-	OpenInputActionManagerSignal: true,
-	OpenLogsFolder: true,
-	OpenNativeOverlay: true,
-	OpenPlace: true,
-	OpenPromptCreateOufit: true,
-	OpenPromptDeleteOutfit: true,
-	OpenPromptRenameOutfit: true,
-	OpenPromptSaveAvatar: true,
-	OpenPromptSetFavorite: true,
-	OpenPromptUpdateOutfit: true,
-	OpenPublishResultModal: true,
-	OpenSaveCapturesPrompt: true,
-	OpenScreenshotsFolder: true,
-	OpenScript: true,
-	OpenScriptAtLine: true,
-	OpenScriptDocumentAsync: true,
-	OpenSelfieConsent: true,
-	OpenSelfieQRCode: true,
-	OpenShareCapturePrompt: true,
-	OpenShareSheetWithLink: true,
-	OpenShop: true,
-	OpenShopRequested: true,
-	OpenStringValueDocumentAsync: true,
-	OpenStyleEditor: true,
-	OpenTemporaryDocumentAsync: true,
-	OpenTextDocumentAsync: true,
-	OpenUrl: true,
-	OpenVideosFolder: true,
-	OpenWeChatAuthWindow: true,
-	OpenWikiPage: true,
-	OpenWindow: true,
-	OpenWindowV2: true,
-	Opened: true,
-	OperationCoalesced: true,
-	OperationEnqueued: true,
-	OptInPromptClosed: true,
-	OrientationChanged: true,
-	OutfitChanged: true,
-	Output: true,
-	OverrideStateChanged: true,
-	OverrideStatusChanged: true,
-	OverrideStreamingRadii: true,
-	OverrideStudioAction: true,
-	OverridesCleared: true,
-	PGSIsEnabled: true,
-	PageEnter: true,
-	PageLeave: true,
-	PanUnits: true,
-	ParameterChanged: true,
-	Participant: true,
-	ParticipantsStateChanged: true,
-	Pass: true,
-	Passed: "FunctionalTest",
-	PasteRegion: true,
-	PathAdded: true,
-	PathChanged: true,
-	PathMoved: true,
-	PathRemoved: true,
-	Pause: true,
-	PauseSound: true,
-	Paused: true,
-	Peek: true,
-	PerformBulkPurchase: true,
-	PerformCancelSubscription: true,
-	PerformCreateOutfitWithDescription: true,
-	PerformCreatorStorePurchase: true,
-	PerformDeleteOutfit: true,
-	PerformManagedUpdate: true,
-	PerformPurchase: true,
-	PerformPurchaseV2: true,
-	PerformRenameOutfit: true,
-	PerformSaveAvatarWithDescription: true,
-	PerformSetFavorite: true,
-	PerformSubscriptionPurchase: true,
-	PerformSubscriptionPurchaseV2: true,
-	PerformSubscriptionPurchaseV3Async: true,
-	PerformSubscriptionPurchaseWithRobuxAsync: true,
-	PerformUpdateOutfit: true,
-	PerformanceStatsVisibleChanged: true,
-	PermissionsChanged: true,
-	PersistentLoaded: true,
-	PhoneBookPromptClosed: true,
-	PickAnimatedImageFileWithPromptAsync: true,
-	PickFileWithPromptAsync: true,
-	PickFilesAsync: true,
-	PickImageFileWithPrompt: true,
-	PickMeshFileWithPrompt: true,
-	PickMultipleFilesWithPrompt: true,
-	PickTextDocumentFileWithPromptAsync: true,
-	PinExperience: true,
-	PinStreamingForInstance: true,
-	PinStreamingForInstanceByUniqueId: true,
-	PivotTo: true,
-	PlaceJoinStateChanged: true,
-	PlaceSessionClosed: true,
-	PlaceSessionOpened: true,
-	PlatformStanding: true,
-	Play: true,
-	PlayAvatarEffectAsync: true,
-	PlayEmote: true,
-	PlayEmoteAndGetAnimTrackById: true,
-	PlayEmoteAsync: true,
-	PlayFailed: true,
-	PlayLocalSound: true,
-	PlayRewardedVideoAdOnClient: true,
-	PlaySound: true,
-	PlaybackCompleted: true,
-	PlaybackStatusUpdated: true,
-	Played: true,
-	PlayerAdded: true,
-	PlayerCanMakePurchases: true,
-	PlayerChatAvailabilityStatusChanged: true,
-	PlayerChatted: true,
-	PlayerClientFeaturesResolved: true,
-	PlayerConnecting: true,
-	PlayerDisconnecting: true,
-	PlayerHasPass: true,
-	PlayerMembershipChanged: true,
-	PlayerMicActivitySignalChange: true,
-	PlayerOwnsAsset: true,
-	PlayerOwnsAssetAsync: true,
-	PlayerOwnsBundle: true,
-	PlayerOwnsBundleAsync: true,
-	PlayerPartyDataChanged: true,
-	PlayerRejoining: true,
-	PlayerRemoved: true,
-	PlayerRemoving: true,
-	PluginDragDropped: true,
-	PluginDragEntered: true,
-	PluginDragLeft: true,
-	PluginDragMoved: true,
-	PointFocused: true,
-	PointerAction: true,
-	PointsAwarded: true,
-	PollClientFeatures: true,
-	PollServerFeatures: true,
-	Populate: true,
-	PostAsync: true,
-	PostAsyncFullUrl: true,
-	PostSimulation: true,
-	PreAnimation: true,
-	PreCaptureShared: true,
-	PreRender: true,
-	PreSimulation: true,
-	PreVideoCaptureShared: true,
-	PrefetchDownloadStatusChanged: true,
-	Preload: true,
-	PreloadAsync: true,
-	PrepareAvatarForPreviewAsync: true,
-	PrepareCollectiblesPurchase: true,
-	PrepareCollectiblesPurchaseRequested: true,
-	PrepareCommerceProductPurchase: true,
-	PrepareProjectionMeshDataAsync: true,
-	Pressed: true,
-	PreviewNotificationSignal: true,
-	PreviewReferenceFaceBindingBatch: true,
-	PreviewTexture: true,
-	Previous: true,
-	Print: true,
-	PrintHello: true,
-	ProcessAssetInsertionDrag: true,
-	ProcessAssetInsertionDrop: true,
-	ProcessCommand: true,
-	ProcessReceipt: true,
-	ProgressUpdate: true,
-	ProjectToNavMesh: true,
-	PromptAccessDirectoryAsync: true,
-	PromptAccessFilesAsync: true,
-	PromptAccountLinkAsync: true,
-	PromptAgeCheck: true,
-	PromptAgeCheckRequested: true,
-	PromptAllowInventoryReadAccess: true,
-	PromptAllowInventoryReadAccessCompleted: true,
-	PromptApplyProfileConfigurationCompleted: true,
-	PromptBulkPurchase: true,
-	PromptBulkPurchaseFinished: true,
-	PromptBulkPurchaseRefreshed: true,
-	PromptBulkPurchaseRequested: true,
-	PromptBulkPurchaseRequestedV2: true,
-	PromptBulkPurchaseRequestedV3: true,
-	PromptBundlePurchase: true,
-	PromptBundlePurchaseFinished: true,
-	PromptBundlePurchaseRequested: true,
-	PromptButtonHoldBegan: true,
-	PromptButtonHoldEnded: true,
-	PromptCancelSubscription: true,
-	PromptCancelSubscriptionRequested: true,
-	PromptCaptureGalleryPermissionAsync: true,
-	PromptClosePlace: true,
-	PromptCollectibleBundlePurchaseRequested: true,
-	PromptCollectiblesPurchase: true,
-	PromptCollectiblesPurchaseRequested: true,
-	PromptCommerceProductPurchase: true,
-	PromptCommerceProductPurchaseFinished: true,
-	PromptCommerceProductPurchaseRequested: true,
-	PromptCreateAvatarAssetAsync: true,
-	PromptCreateAvatarAsync: true,
-	PromptCreateMakeupAsync: true,
-	PromptCreateOutfit: true,
-	PromptCreateOutfitCompleted: true,
-	PromptCreatePlatformContentAsync: true,
-	PromptDeleteOutfit: true,
-	PromptDeleteOutfitCompleted: true,
-	PromptDownloadGameTableToCSV: true,
-	PromptExperienceDetailsAsync: true,
-	PromptExperienceDetailsCompleted: true,
-	PromptExportToCSVs: true,
-	PromptFeedbackSubmissionAsync: true,
-	PromptForExistingAssetId: true,
-	PromptForExistingAssetIdAsync: true,
-	PromptGameInvite: true,
-	PromptGamePassPurchase: true,
-	PromptGamePassPurchaseFinished: true,
-	PromptGamePassPurchaseRequested: true,
-	PromptHidden: true,
-	PromptImportAnimationClipFromVideoAsync: true,
-	PromptImportFile: true,
-	PromptImportFileAsync: true,
-	PromptImportFiles: true,
-	PromptImportFilesAsync: true,
-	PromptImportFromCSVs: true,
-	PromptInviteRequested: true,
-	PromptIrisInviteRequested: true,
-	PromptJoinAsync: true,
-	PromptJoinCompleted: true,
-	PromptLinkSharing: true,
-	PromptLinkSharingAsync: true,
-	PromptLogin: true,
-	PromptNativePurchase: true,
-	PromptNativePurchaseWithContext: true,
-	PromptNativePurchaseWithLocalPlayer: true,
-	PromptNativePurchaseWithLocalPlayerWithPaymentSessionId: true,
-	PromptNativePurchaseWithPaymentSessionId: true,
-	PromptOptIn: true,
-	PromptOptInRequested: true,
-	PromptPhoneBook: true,
-	PromptPremiumPurchase: true,
-	PromptPremiumPurchaseFinished: true,
-	PromptPremiumPurchaseRequested: true,
-	PromptProductPurchase: true,
-	PromptProductPurchaseFinished: true,
-	PromptProductPurchaseRequested: true,
-	PromptPurchase: true,
-	PromptPurchaseFinished: true,
-	PromptPurchaseRequested: true,
-	PromptPurchaseRequestedV2: true,
-	PromptRateExperienceAsync: true,
-	PromptRealWorldCommerceBrowser: true,
-	PromptRenameOutfit: true,
-	PromptRenameOutfitCompleted: true,
-	PromptRobloxPurchase: true,
-	PromptRobloxPurchaseRequested: true,
-	PromptRobloxSubscriptionPurchase: true,
-	PromptRobloxSubscriptionPurchaseFinished: true,
-	PromptRobloxSubscriptionPurchaseRequested: true,
-	PromptRobuxTransferAsync: true,
-	PromptRobuxTransferRequested: true,
-	PromptRobuxTransferSubscriptionUpsellRequested: true,
-	PromptRobuxTransferSubscriptionUpsellRequestedV2: true,
-	PromptRsvpToEventAsync: true,
-	PromptRsvpToEventCompleted: true,
-	PromptSaveAvatar: true,
-	PromptSaveAvatarCompleted: true,
-	PromptSaveAvatarThumbnailCustomizationCompleted: true,
-	PromptSaveCapturesToGallery: true,
-	PromptSaveInstanceToRobloxAsync: true,
-	PromptSaveSelection: true,
-	PromptSaveSelectionAsync: true,
-	PromptSecurityChallengeAsync: true,
-	PromptSelectAvatarGenerationImageAsync: true,
-	PromptSetFavorite: true,
-	PromptSetFavoriteCompleted: true,
-	PromptShareCapture: true,
-	PromptShown: true,
-	PromptSubscriptionPurchase: true,
-	PromptSubscriptionPurchaseFinished: true,
-	PromptSubscriptionPurchaseRequested: true,
-	PromptThirdPartyPurchase: true,
-	PromptTransformPluginCheckEnable: true,
-	PromptTriggerEnded: true,
-	PromptTriggered: true,
-	PromptUpdateOutfit: true,
-	PromptUpdateOutfitCompleted: true,
-	PromptUploadCSVToGameTable: true,
-	PromptVIPServerPurchase: true,
-	PromptVIPServerPurchaseRequested: true,
-	Publish: true,
-	PublishAs: true,
-	PublishAsync: true,
-	PublishCageMeshAsync: true,
-	PublishDescendantAssets: true,
-	PublishDescendantAssetsAsync: true,
-	PublishPackage: true,
-	PublishPause: true,
-	PublishProtocolMethodRequest: true,
-	PublishProtocolMethodResponse: true,
-	PublishThenTurnOnTeamCreate: true,
-	PublishToAssetAsync: true,
-	PublishToExperience: true,
-	PurchaseBrowserClosed: true,
-	PurchasePromptShown: true,
-	QueryDescendants: true,
-	QueuePositionChanged: true,
-	RCCProfilerDataComplete: true,
-	Ragdoll: true,
-	RankProductsAsync: true,
-	RateExperiencePromptCompleted: true,
-	Raycast: true,
-	RaycastCachedTerrain: true,
-	RaycastLocal: true,
-	RccConnectionChanged: true,
-	RccEventReceived: true,
-	ReachedTarget: true,
-	Read: true,
-	ReadAsync: true,
-	ReadBufferAsync: true,
-	ReadBytesAsync: true,
-	ReadCapturesFromGalleryAsync: true,
-	ReadImageContentAsync: true,
-	ReadPixelsBuffer: true,
-	ReadTextContentAsync: true,
-	ReadVoxelChannels: true,
-	ReadVoxels: true,
-	ReadVoxelsAsync_beta: true,
-	Ready: true,
-	RebalanceTeams: true,
-	Recalibrate: true,
-	ReceiveCall: true,
-	ReceiveIncomingCall: true,
-	Received: true,
-	ReceivedUpdate: true,
-	ReceiverConnected: true,
-	ReceiverDisconnected: true,
-	RecentApiGamesFromRegistryUpdatedSignal: true,
-	RecenterUserHeadCFrame: true,
-	RecommendTopProductsAsync: true,
-	ReconcileCommunicationAccess: true,
-	ReconcileCommunicationAccessCompleted: true,
-	ReconnectTeleportInitFailed: true,
-	RecordAsync: true,
-	RecordingCompleted: true,
-	RedeemGamePassFreeTrial: true,
-	Redo: true,
-	References: true,
-	Refresh: true,
-	RefreshBulkPurchase: true,
-	RefreshBulkPurchaseRequested: true,
-	RefreshDocumentDisplayName: true,
-	RefreshPluginState: true,
-	RegionCodeWillHaveAutomaticNonCustomPolicies: true,
-	RegisterActiveAnimationClip: true,
-	RegisterActiveKeyframeSequence: true,
-	RegisterAdOpportunityAsync: true,
-	RegisterAlternateMesh: true,
-	RegisterAnimationClip: true,
-	RegisterAutocompleteCallback: true,
-	RegisterChatCallback: true,
-	RegisterCollisionGroup: true,
-	RegisterComputerCameraMovementMode: true,
-	RegisterComputerMovementMode: true,
-	RegisterContextIdFromLua: true,
-	RegisterCreatorLayers: true,
-	RegisterDefaultEncryptionKey: true,
-	RegisterDefaultSessionKey: true,
-	RegisterDisclosureButton: true,
-	RegisterEncryptedAsset: true,
-	RegisterEvaluationParallelCallback: true,
-	RegisterForExperienceJoin: true,
-	RegisterForExperienceLeave: true,
-	RegisterGetCore: true,
-	RegisterImpressionSource: true,
-	RegisterItemAsync: true,
-	RegisterKeyframeSequence: true,
-	RegisterLuaUrl: true,
-	RegisterLuaUrlWithPolicy: true,
-	RegisterOpenCloud: true,
-	RegisterPublishHold: true,
-	RegisterRunner: true,
-	RegisterScriptAnalysisCallback: true,
-	RegisterSessionEncryptedAsset: true,
-	RegisterSetCore: true,
-	RegisterSuite: true,
-	RegisterTest: true,
-	RegisterTestLegacy: true,
-	RegisterTouchCameraMovementMode: true,
-	RegisterTouchMovementMode: true,
-	RegisterUGCValidationFunction: true,
-	RegisterUserLayers: true,
-	RegistrationComplete: true,
-	Release: "StudioActionOverride",
-	ReleaseContextFocus: true,
-	ReleaseFocus: true,
-	ReleaseRBXEventStream: true,
-	ReleaseReservation: true,
-	Released: true,
-	ReloadAnimationClipAsync: true,
-	ReloadPluginAsync: true,
-	Remove: true,
-	RemoveAccessories: true,
-	RemoveAsync: true,
-	RemoveBone: true,
-	RemoveBreakpoint: true,
-	RemoveBreakpointById: true,
-	RemoveCenterDialog: true,
-	RemoveCharacter: true,
-	RemoveCollisionGroup: true,
-	RemoveComputeFunctionAsync: true,
-	RemoveControlPoint: true,
-	RemoveCustomStatus: true,
-	RemoveDefaultLoadingGuiSignal: true,
-	RemoveDefaultLoadingScreen: true,
-	RemoveDeviceAsync: true,
-	RemoveEmote: true,
-	RemoveEntry: true,
-	RemoveEntryValue: true,
-	RemoveFace: true,
-	RemoveFileAccessGrantAsync: true,
-	RemoveGlobalPointsField: true,
-	RemoveGlobalPointsTag: true,
-	RemoveInputPin: true,
-	RemoveItem: true,
-	RemoveItemAsync: true,
-	RemoveKey: true,
-	RemoveKeyAtIndex: true,
-	RemoveKeyframe: true,
-	RemoveMarker: true,
-	RemoveMarkerAtIndex: true,
-	RemoveMetadata: true,
-	RemoveNavigationMeshConfiguration: true,
-	RemovePath: true,
-	RemovePathAsync: true,
-	RemovePathSubscribers: true,
-	RemovePersistentPlayer: true,
-	RemovePlace: true,
-	RemovePose: true,
-	RemovePreset: true,
-	RemoveReadOnlyReasonsAsync: true,
-	RemoveReplicationFocus: true,
-	RemoveReplicationFocusPosition: true,
-	RemoveScriptLineMarkers: true,
-	RemoveSelectionGroup: true,
-	RemoveSession: true,
-	RemoveSessionsWithMetadataKey: true,
-	RemoveSpecialKey: true,
-	RemoveStatus: true,
-	RemoveSubPose: true,
-	RemoveTag: true,
-	RemoveTargetLocale: true,
-	RemoveUnused: true,
-	RemoveVersionAsync: true,
-	RenameAlias: true,
-	RenameCollisionGroup: true,
-	RenameComputeFunctionAsync: true,
-	RenameModel: true,
-	RenamePlace: true,
-	RenameToDefault: true,
-	RenderStepped: true,
-	RenderdocTriggerCapture: true,
-	ReplaceBodyPartR15: true,
-	ReplaceMaterial: true,
-	ReplaceMaterialInTransform: true,
-	ReplaceMaterialInTransformSubregion: true,
-	ReplaceMaterialInTransformSubregionSlot: true,
-	ReplaceSession: true,
-	ReportAbuse: true,
-	ReportAbuseV3: true,
-	ReportAssetSale: true,
-	ReportAvatarAbuse: true,
-	ReportBuildUIClose: true,
-	ReportBuildUIOpen: true,
-	ReportCapturesUIClose: true,
-	ReportCapturesUIOpen: true,
-	ReportChatAbuse: true,
-	ReportChatLineReportingClose: true,
-	ReportChatLineReportingOpen: true,
-	ReportChatSuspensionDialogClose: true,
-	ReportChatSuspensionDialogOpen: true,
-	ReportCounter: true,
-	ReportError: true,
-	ReportInfluxSeries: true,
-	ReportLog: true,
-	ReportLuaRequireCount: true,
-	ReportMenuTabClose: true,
-	ReportMenuTabOpen: true,
-	ReportMultipleLogs: true,
-	ReportOfferDecision: true,
-	ReportPartyChatWindowClose: true,
-	ReportPartyChatWindowOpen: true,
-	ReportResult: true,
-	ReportRobuxUpsellStarted: true,
-	ReportStarted: true,
-	ReportStats: true,
-	ReportToDiagByCountryCode: true,
-	ReportUGCValidationCounter: true,
-	ReportUGCValidationFailureTelemetry: true,
-	ReportUGCValidationTelemetry: true,
-	RequestAccessTokenScopesAsync: true,
-	RequestAsync: true,
-	RequestAvatarAutosetupAsync: true,
-	RequestAvatarGenerationSessionAsync: true,
-	RequestCompleted: true,
-	RequestFlyToCollaborator: true,
-	RequestFocus: true,
-	RequestFriendship: true,
-	RequestHttpResultApproved: true,
-	RequestInitiated: true,
-	RequestInternal: true,
-	RequestLimitedAsync: true,
-	RequestModerationModeEnabled: true,
-	RequestNavigation: true,
-	RequestRCCProfilerData: true,
-	RequestRaise: true,
-	RequestScreenshotPermissionAsync: true,
-	RequestSeat: true,
-	RequestServerHttpResult: true,
-	RequestServerOutput: true,
-	RequestServerStats: true,
-	RequestSetSelectionAsync: true,
-	RequestStreamAroundAsync: true,
-	RequestTool: true,
-	RequestValidationAsync: true,
-	Require: true,
-	RequireLegacy: true,
-	ReservationExpired: true,
-	ReserveServer: true,
-	ReserveServerAsync: true,
-	Reset: true,
-	ResetCollisionFidelity: true,
-	ResetCollisionFidelityWithEditableMeshDataLua: true,
-	ResetGraph: true,
-	ResetHarmonyMemoryTarget: true,
-	ResetHighlight: true,
-	ResetKeyboardMode: true,
-	ResetLocalPlayer: true,
-	ResetMaterialSlot: true,
-	ResetNormal: true,
-	ResetOnboardingCompleted: true,
-	ResetOrientationToIdentity: true,
-	ResetPropertyToDefault: true,
-	ResetScrollVelocity: true,
-	ResetTestControl: true,
-	ResetTestRegistry: true,
-	ResetWaterFlowMap: true,
-	ResetWaypoints: true,
-	Resize: true,
-	ResolveAnnotation: true,
-	ResolveContent: true,
-	ResolveModulePath: true,
-	ResolveSaveInstanceToRoblox: true,
-	ResolveStateForUser: true,
-	RestartDrag: true,
-	Restore: true,
-	RestoreBranchAsync: true,
-	RestoreScripts: true,
-	Resume: true,
-	ResumeSound: true,
-	ResumeSyncAsync: true,
-	Resumed: true,
-	Resuming: true,
-	RetrieveCaptures: true,
-	ReturnPressedFromOnScreenKeyboard: true,
-	ReturnToJavaScript: true,
-	ReturnToPublisherExperience: true,
-	RevealFileInFolder: true,
-	RevealPinnedExperience: true,
-	RevertAttributeOverridesAsync: true,
-	RevertInstanceOverridesAsync: true,
-	RevertPackageOverridesAsync: true,
-	RevertPropertyOverridesAsync: true,
-	RevertSnapshotEnvironment: true,
-	ReviewableTextEditsAsync: true,
-	RevokeFriendship: true,
-	RewardedVideoAdEnded: true,
-	RewardedVideoAdStarted: true,
-	RightMouseClick: true,
-	Roblox17sConnectionChanged: true,
-	Roblox17sEventReceived: true,
-	RobloxConnectionChanged: true,
-	RobloxEventReceived: true,
-	RobloxGuiFocusedChanged: true,
-	RobloxOnlyTranslate: true,
-	RobuxTransferCompleted: true,
-	Rollback: true,
-	Run: true,
-	RunAsync: true,
-	RunMoreCode: true,
-	RunTest: true,
-	RunTestsAsync: true,
-	Running: true,
-	RuntimeContentFail: true,
-	RuntimeContentQuery: true,
-	RuntimeContentShare: true,
-	SafeZoneOffsetsChanged: true,
-	SampleDirectional: true,
-	SampleImageProjected: true,
-	SampleUniform: true,
-	SaveBoolean: true,
-	SaveCaptureObjectToExternalStorage: true,
-	SaveCaptureToExternalStorage: true,
-	SaveCapturesToExternalStorageAsync: true,
-	SaveData: true,
-	SaveInstance: true,
-	SaveLocallyAsComplete: true,
-	SaveNumber: true,
-	SaveOrPublishPlaceToRobloxIsCanceled: true,
-	SavePlace: true,
-	SavePlaceAsync: true,
-	SavePluginAsync: true,
-	SavePreset: true,
-	SaveScreenshotCapture: true,
-	SaveScreenshotCaptureWithId: true,
-	SaveScriptProfilingData: true,
-	SaveSelectedToRoblox: true,
-	SaveState: true,
-	SaveString: true,
-	SaveVideoCaptureToExternalStorage: true,
-	ScaleAsync: true,
-	ScaleTo: true,
-	ScheduleNotification: true,
-	ScopeCheckUIComplete: true,
-	ScopeTime: true,
-	ScreenContextReplaying: true,
-	ScreenPointToRay: true,
-	Screenshot: true,
-	ScreenshotContentReady: true,
-	ScreenshotReady: true,
-	ScreenshotSavedToAlbum: true,
-	ScreenshotUploaded: true,
-	ScriptAdded: true,
-	ScriptBeingRemoved: true,
-	ScriptChanged: true,
-	ScriptFullNameChanged: true,
-	ScriptSourceChanged: true,
-	Scroll: true,
-	ScrollStateChanged: true,
-	ScrollToTop: true,
-	Search: true,
-	SearchAudio: true,
-	SearchAudioAsync: true,
-	SearchBatch: true,
-	SearchCatalog: true,
-	SearchCatalogAsync: true,
-	Seated: true,
-	SecondaryActivated: true,
-	SegmentMeshAsync: true,
-	Select: true,
-	SelectRibbonTool: true,
-	Selected: "HopperBin",
-	SelectionChanged: true,
-	SelectionChangedThisFrame: true,
-	SelectionGained: true,
-	SelectionLost: true,
-	SelfViewHidden: true,
-	SelfViewVisible: true,
-	Send: true,
-	SendAccelerometerEvent: true,
-	SendAppUISizes: true,
-	SendAsync: true,
-	SendCommand: true,
-	SendCoreUiNotification: true,
-	SendCreateInstanceFromStudio: true,
-	SendDeleteInstanceFromStudio: true,
-	SendDictatedSpeechAsync: true,
-	SendDictatedSpeechUniverseChatAsync: true,
-	SendEnableChatButtonClicked: true,
-	SendEnableChatButtonShown: true,
-	SendEventDeferred: true,
-	SendEventImmediately: true,
-	SendExpChatLoadSuccess: true,
-	SendExpChatMessageClientRendered: true,
-	SendExpChatWindowScroll: true,
-	SendExpChatWindowStatusChange: true,
-	SendGravityEvent: true,
-	SendGyroscopeEvent: true,
-	SendInternalAsync: true,
-	SendKey: true,
-	SendKeyEvent: true,
-	SendMessage: true,
-	SendMouseButton: true,
-	SendMouseButtonEvent: true,
-	SendMouseDelta: true,
-	SendMouseMoveDeltaEvent: true,
-	SendMouseMoveEvent: true,
-	SendMousePosition: true,
-	SendMouseWheelEvent: true,
-	SendNotification: true,
-	SendPointerAction: true,
-	SendPresetAsync: true,
-	SendReparentInstanceFromStudio: true,
-	SendReport: true,
-	SendScroll: true,
-	SendTerrainChangeFromStudio: true,
-	SendTextChatCommandClientSent: true,
-	SendTextInput: true,
-	SendTextInputCharacterEvent: true,
-	SendTouch: true,
-	SendTouchEvent: true,
-	SendUIOcclusionMetricsForQueryRegion: true,
-	SendUniverseChatMessageAsync: true,
-	SendUniverseChatPresetAsync: true,
-	SendUpdate: true,
-	SendingMessage: true,
-	SendingUniverseChatMessage: true,
-	Sense: true,
-	Separate: true,
-	SeparateAsync: true,
-	SerializeInstances: true,
-	SerializeInstancesAsync: true,
-	SerializeValue: true,
-	ServerCollectConditionalResult: true,
-	ServerCollectResult: true,
-	ServerContextOut: true,
-	ServerExpandedTerrainRestartAnnouncementRequested: true,
-	ServerExpandedTerrainRestartCancellationRequested: true,
-	ServerHttpResultOut: true,
-	ServerLifecycleChanged: true,
-	ServerLoadAnnotationReplies: true,
-	ServerLoadAnnotations: true,
-	ServerLoadResolvedAnnotations: true,
-	ServerLowMemoryWarning: true,
-	ServerMessageOut: true,
-	ServerMultiGetCanCollaborateRequested: true,
-	ServerPurchaseVerification: true,
-	ServerRequestData: true,
-	ServerRequestDataAsync: true,
-	ServerRestartScheduled: true,
-	ServerStart: true,
-	ServerStop: true,
-	ServiceAdded: true,
-	ServiceRemoving: true,
-	ServiceVisibilityChanged: true,
-	SessionChanged: true,
-	SessionExists: true,
-	Set: true,
-	Set3dRenderingEnabled: true,
-	SetAbsolutePosition: true,
-	SetAbsoluteSize: true,
-	SetAccessories: true,
-	SetAccountAge: true,
-	SetActive: true,
-	SetAdGuiInteractivityHandlerInitialized: true,
-	SetAdorneeOffsetFromAbsolutePosition: true,
-	SetAllowInventoryReadAccess: true,
-	SetAllowedTraversalTypes: true,
-	SetAngleAttenuation: true,
-	SetAsync: true,
-	SetAttribute: true,
-	SetAudioApiByDefault: true,
-	SetAutoUpdate: true,
-	SetAvatarUnificationMode: true,
-	SetAxis: true,
-	SetBaseMaterialOverride: true,
-	SetBaseUrl: true,
-	SetBatchWindowDelay: true,
-	SetBlockListInitialized: true,
-	SetBoneCFrame: true,
-	SetBoneIsVirtual: true,
-	SetBoneName: true,
-	SetBoneParent: true,
-	SetBreakpoint: true,
-	SetBubbleChatSettings: true,
-	SetCageMeshContent: true,
-	SetCameraPanMode: true,
-	SetCameraYInvertVisible: true,
-	SetCell: true,
-	SetCells: true,
-	SetChannelWeights: true,
-	SetCharacterAppearanceJson: true,
-	SetChatStyle: true,
-	SetChatTranslationSettingsLocaleId: true,
-	SetChildBreakpointEnabledByScriptAndContext: true,
-	SetClickToWalkEnabled: true,
-	SetColor: true,
-	SetColorAlpha: true,
-	SetCondition: true,
-	SetConditions: true,
-	SetConnectedServerProbingActive: true,
-	SetContent: true,
-	SetContents: true,
-	SetContextEnabled: true,
-	SetContinueExecution: true,
-	SetControl: true,
-	SetControlPoints: true,
-	SetCore: true,
-	SetCoreGuiEnabled: true,
-	SetCostBiases: true,
-	SetCosts: true,
-	SetCurrentDeviceId: true,
-	SetCurrentMaterial: true,
-	SetCurrentOrientation: true,
-	SetCurrentThreadId: true,
-	SetCustomBodyTypeScale: true,
-	SetCustomHeadScale: true,
-	SetCustomHeight: true,
-	SetCustomHeightScale: true,
-	SetCustomProportionsScale: true,
-	SetCustomSortFunction: true,
-	SetCustomTitleBarHeight: true,
-	SetCustomWidthScale: true,
-	SetDefaultLoadingGuiRemoved: true,
-	SetDefaultPropertyTransition: true,
-	SetDerives: true,
-	SetDescription: true,
-	SetDesiredAngle: true,
-	SetDestination: true,
-	SetDeviceAsync: true,
-	SetDeviceMonitoringEnabled: true,
-	SetDirectChatRequester: true,
-	SetDistanceAttenuation: true,
-	SetDragStyleFunction: true,
-	SetDropdownActive: true,
-	SetEmotes: true,
-	SetEmotesMenuOpen: true,
-	SetEmulatedPolicyInfo: true,
-	SetEnableClimbing: true,
-	SetEnableContentImageSizeChangedEvents: true,
-	SetEnableCrouching: true,
-	SetEnableFallingDown: true,
-	SetEnableGettingUp: true,
-	SetEnableJumping: true,
-	SetEnableRunning: true,
-	SetEnableSitting: true,
-	SetEnableSprinting: true,
-	SetEnableSwimming: true,
-	SetEnableTurning: true,
-	SetEnabled: true,
-	SetEntries: true,
-	SetEntry: true,
-	SetEntryContext: true,
-	SetEntryExample: true,
-	SetEntryKey: true,
-	SetEntrySource: true,
-	SetEntryValue: true,
-	SetEquippedEmotes: true,
-	SetExceptionBreakMode: true,
-	SetExperienceSettingsLocaleId: true,
-	SetExperimentalFeatures: true,
-	SetFFlagOverrides: true,
-	SetFaceColors: true,
-	SetFaceNormals: true,
-	SetFaceUVs: true,
-	SetFaceVertices: true,
-	SetFacsBonePose: true,
-	SetFacsCorrectivePose: true,
-	SetFacsPose: true,
-	SetFastFlagForTesting: true,
-	SetFastIntForTesting: true,
-	SetFastStringForTesting: true,
-	SetField: true,
-	SetFilter: true,
-	SetFilters: true,
-	SetFingerControl: true,
-	SetFingerTip: true,
-	SetFixedSize: true,
-	SetFlagVersion: true,
-	SetFocusLock: true,
-	SetForcedPop: true,
-	SetFullscreen: true,
-	SetGamepadCameraSensitivityVisible: true,
-	SetGamepadCursorPosition: true,
-	SetGameplayPausedNotificationEnabled: true,
-	SetGlobal: true,
-	SetGlobalGuiInset: true,
-	SetGuiObject: true,
-	SetHardwareSafeAreaInsets: true,
-	SetHarmonyMemoryTarget: true,
-	SetHasRobloxSubscription: true,
-	SetHitAndTouchDetectionMode: true,
-	SetHttpEnabled: true,
-	SetIdentityOrientation: true,
-	SetImage: true,
-	SetImageServerView: true,
-	SetImportHeightmapPaused: true,
-	SetInputDevice: true,
-	SetInputTypesToIgnore: true,
-	SetInsertPoint: true,
-	SetInspectMenuEnabled: true,
-	SetIsEmulationEnabled: true,
-	SetIsExemptFromUGCAnalytics: true,
-	SetIsLoaded: true,
-	SetItem: true,
-	SetJoinAfterMoveInstance: true,
-	SetJoinAfterMoveTarget: true,
-	SetJoint: true,
-	SetJointRangeMax: true,
-	SetJointRangeMin: true,
-	SetJointSize: true,
-	SetKeyDown: true,
-	SetKeyUp: true,
-	SetKeys: true,
-	SetLegacyMaxItems: true,
-	SetLine: true,
-	SetListener: true,
-	SetLoadCharacterLayeredClothing: true,
-	SetLocal: true,
-	SetLocalPlayerInfo: true,
-	SetMaterialColor: true,
-	SetMaterialInTransform: true,
-	SetMaterialInTransformSubregion: true,
-	SetMaterialInTransformSubregionSlot: true,
-	SetMaterialSlot: true,
-	SetMembershipType: true,
-	SetMenuIsOpen: true,
-	SetMergeResolution: true,
-	SetMeshIdBlocking: true,
-	SetMeshPartHeadsAndAccessories: true,
-	SetMetadata: true,
-	SetMicDevice: true,
-	SetMinSize: true,
-	SetMinutesAfterMidnight: true,
-	SetMockInputAsync: true,
-	SetMockSelfieInput: true,
-	SetModerationAccessKey: true,
-	SetMotor: true,
-	SetMuted: true,
-	SetNavigationGamepad: true,
-	SetNetworkOwner: true,
-	SetNetworkOwnershipAuto: true,
-	SetNormal: true,
-	SetOnNextClicked: true,
-	SetOnboardingCompleted: true,
-	SetOrderedInputPinNames: true,
-	SetOrientationAsync: true,
-	SetOutgoingKBPSLimit: true,
-	SetOutputDevice: true,
-	SetPackageVersion: true,
-	SetParameter: true,
-	SetPartCollisionGroup: true,
-	SetPermissionPolicyFunction: true,
-	SetPermissions: true,
-	SetPhysicsThrottleEnabled: true,
-	SetPixelDensityAsync: true,
-	SetPlaceId: true,
-	SetPlaybackFrame: true,
-	SetPlaybackFramesPerStep: true,
-	SetPlaybackMode: true,
-	SetPlaybackPercentage: true,
-	SetPlayerIsUsing: true,
-	SetPlayerPartyId: true,
-	SetPluginEnabled: true,
-	SetPosition: true,
-	SetPostProcessEnabled: true,
-	SetPredictionMode: true,
-	SetPrimaryPart: true,
-	SetPrimaryPartCFrame: true,
-	SetProperties: true,
-	SetProperty: true,
-	SetPropertyTransition: true,
-	SetPropertyTransitions: true,
-	SetPurchasePromptIsShown: true,
-	SetRBXEvent: true,
-	SetRBXEventStream: true,
-	SetRateLimitForRequestType: true,
-	SetReady: true,
-	SetRecordingDevice: true,
-	SetRemoveOnHit: true,
-	SetRequestHandler: true,
-	SetResolutionAsync: true,
-	SetResolutionScale: true,
-	SetResponseDelay: true,
-	SetReturnedFields: true,
-	SetRobloxGuiFocused: true,
-	SetRobloxLocaleId: true,
-	SetRoll: true,
-	SetRolloutState: true,
-	SetSafeZoneOffsets: true,
-	SetScalingModeAsync: true,
-	SetScriptLineMarker: true,
-	SetSdk: true,
-	SetSecondaryAxis: true,
-	SetServerAttribute: true,
-	SetServiceVisibilityPreference: true,
-	SetSession: true,
-	SetSetting: true,
-	SetSettingAsync: true,
-	SetSharedTable: true,
-	SetSimulatorControlAsync: true,
-	SetSoundEnabled: true,
-	SetStateEnabled: true,
-	SetStateFieldValue: true,
-	SetStaticFacialPose: true,
-	SetStudioPreview: true,
-	SetStyleRules: true,
-	SetSuperSafeChat: true,
-	SetSwitchToGameHeld: true,
-	SetTargetInstance: true,
-	SetTeamCreateOnPublishInfo: true,
-	SetTeleportData: true,
-	SetTeleportGui: true,
-	SetTeleportSetting: true,
-	SetTerrainSelectionHack: true,
-	SetTestControl: true,
-	SetTestingValue: true,
-	SetTextFromInput: true,
-	SetTextureOffset: true,
-	SetTimeout: true,
-	SetTintMode: true,
-	SetTitle: true,
-	SetTitleBarMode: true,
-	SetTokens: true,
-	SetTopbarInset: true,
-	SetTopbarTransparency: true,
-	SetTouchpadMode: true,
-	SetTposeAdjustment: true,
-	SetTutorialCompletionStatus: true,
-	SetTutorialState: true,
-	SetUIScaleMultiplier: true,
-	SetUV: true,
-	SetUiMessage: true,
-	SetUnder13: true,
-	SetUniverseDisplayName: true,
-	SetUniverseId: true,
-	SetUploadNames: true,
-	SetUpvalue: true,
-	SetUriScript: true,
-	SetUse2022Materials: true,
-	SetUserActivity: true,
-	SetUserDataAsync: true,
-	SetUserGuiRendering: true,
-	SetUserIdAccessList: true,
-	SetValue: true,
-	SetVariable: true,
-	SetVertexBoneWeights: true,
-	SetVertexBones: true,
-	SetVertexFaceColor: true,
-	SetVertexFaceNormal: true,
-	SetVertexFaceUV: true,
-	SetVolume: true,
-	SetWatchExpressions: true,
-	SetWaterCell: true,
-	SetWaveformKeys: true,
-	SetWaypoint: true,
-	Shapecast: true,
-	ShareSheetClosed: true,
-	ShouldDeliverCallback: true,
-	ShouldLaunchTutorial: true,
-	ShouldRenderTitleBarControlsNatively: true,
-	ShouldShowLuaNotificationOnPinExperienceCompleted: true,
-	ShowAccountPicker: true,
-	ShowAsync: true,
-	ShowCameraSpeed: true,
-	ShowDiffsAgainstBase: true,
-	ShowDiffsAgainstServer: true,
-	ShowDynamicEudsaDisclosure: true,
-	ShowFeatureInterventionDetails: true,
-	ShowFeatureInterventionDetailsV2: true,
-	ShowInviteFriendsUI: true,
-	ShowJoinPrompt: true,
-	ShowLeaveConfirmation: true,
-	ShowNotification: true,
-	ShowPackageDetails: true,
-	ShowPermissibleJoints: true,
-	ShowProfile: true,
-	ShowPromptFeedbackSubmission: true,
-	ShowPromptFeedbackUnavailable: true,
-	ShowPromptRsvpToEvent: true,
-	ShowPublishToRoblox: true,
-	ShowRateExperiencePrompt: true,
-	ShowReportAdPopup: true,
-	ShowRewardedVideoAdAsync: true,
-	ShowRewardedVideoAdAtClientAsync: true,
-	ShowSaveOrPublishPlaceToRoblox: true,
-	ShowSaveToRoblox: true,
-	ShowSelfView: true,
-	ShowSourceDiffsAgainstCurrent: true,
-	ShowStatsBasedOnInputString: true,
-	ShowVideoAd: true,
-	ShowVolumes: true,
-	ShowWidgets: true,
-	Shutdown: true,
-	Signal: true,
-	SignalAssetTypePurchased: true,
-	SignalChallengeAbandoned: true,
-	SignalChallengeCompleted: true,
-	SignalChallengeInvalidated: true,
-	SignalChallengeLoaded: true,
-	SignalChallengeRequired: true,
-	SignalCheckPlayerHasRobloxSubscription: true,
-	SignalClientPurchaseSuccess: true,
-	SignalCreateOutfitFailed: true,
-	SignalCreateOutfitPermissionDenied: true,
-	SignalDeleteOutfitFailed: true,
-	SignalDeleteOutfitPermissionDenied: true,
-	SignalDialogChoiceSelected: true,
-	SignalFeedbackSubmissionCompleted: true,
-	SignalFeedbackSubmissionPermissionDenied: true,
-	SignalMockPurchasePremium: true,
-	SignalMockPurchaseRobloxSubscription: true,
-	SignalProfilingCapture: true,
-	SignalProfilingStart: true,
-	SignalProfilingStop: true,
-	SignalPromptBulkPurchaseFinished: true,
-	SignalPromptBundlePurchaseFinished: true,
-	SignalPromptCommerceProductPurchaseFinished: true,
-	SignalPromptGamePassPurchaseFinished: true,
-	SignalPromptPremiumPurchaseFinished: true,
-	SignalPromptProductPurchaseFinished: true,
-	SignalPromptPurchaseFinished: true,
-	SignalPromptRobloxSubscriptionPurchaseFinished: true,
-	SignalPromptSubscriptionPurchaseFinished: true,
-	SignalRenameOutfitFailed: true,
-	SignalRenameOutfitPermissionDenied: true,
-	SignalRobuxTransferCompleted: true,
-	SignalSaveAvatarFailed: true,
-	SignalSaveAvatarPermissionDenied: true,
-	SignalServerLuaDialogClosed: true,
-	SignalSetFavoriteFailed: true,
-	SignalSetFavoritePermissionDenied: true,
-	SignalUpdateOutfitFailed: true,
-	SignalUpdateOutfitPermissionDenied: true,
-	SignalUserSubscriptionStatusChanged: true,
-	Simulate: true,
-	SimulationRadiusChanged: true,
-	SingleFileChanged: true,
-	Sit: "Seat" | "VehicleSeat",
-	Skip: true,
-	SmoothDamp: true,
-	SmoothRegion: true,
-	SmoothRegionMaterialSlots: true,
-	SnapToNavMesh: true,
-	Solve: true,
-	SourceValueChanged: true,
-	Space: true,
-	SpecialKeyPressed: true,
-	Spherecast: true,
-	SplitApartAsync: true,
-	StandardizeQuery: true,
-	Start: true,
-	StartAudioCaptureAsync: true,
-	StartCall: true,
-	StartCrossExperience: true,
-	StartDecalDrag: true,
-	StartDrag: true,
-	StartLuaUrlDelivery: true,
-	StartMergeAsync: true,
-	StartModelGenerationAsync: true,
-	StartPlaySolo: true,
-	StartPlaying: true,
-	StartPlayingJSON: true,
-	StartRecording: true,
-	StartSessionWithPath: true,
-	StartSessionWithPathAsync: true,
-	StartSingleFileWatch: true,
-	StartSingleMeshImport: true,
-	StartSpan: true,
-	StartSyncAsync: true,
-	StartTask: true,
-	StartTestSession: true,
-	StartTextScraper: true,
-	StartUploadCaptureAsync: true,
-	StartUploadCaptureForSupportTicketAsync: true,
-	StartVideoCaptureAsync: true,
-	StartVideoCaptureForMCPAsync: true,
-	StartVideoCaptureInternalAsync: true,
-	StartVideoGenSessionAsync: true,
-	StartWatchingScriptLine: true,
-	Started: true,
-	StateChanged: true,
-	StateEnabledChanged: true,
-	StatsReceived: true,
-	Status: "SmoothVoxelsUpgraderService",
-	StatusAdded: true,
-	StatusBarTapped: true,
-	StatusChanged: true,
-	StatusRemoved: true,
-	StatusReported: true,
-	Step: true,
-	StepAnimations: true,
-	StepAnimationsInternal: true,
-	StepIn: true,
-	StepOut: true,
-	StepOver: true,
-	StepPhysics: true,
-	Stepped: true,
-	Stop: true,
-	StopAllSounds: true,
-	StopAudioCaptureAsync: true,
-	StopCrossExperience: true,
-	StopLuaUrlDelivery: true,
-	StopPlaySolo: true,
-	StopPlaying: true,
-	StopRecording: true,
-	StopSimulationAsync: true,
-	StopSingleFileWatch: true,
-	StopSyncAsync: true,
-	StopTestSession: true,
-	StopTextScraper: true,
-	StopVideoCapture: true,
-	StopVideoCaptureAsync: true,
-	StopVideoCaptureForMCP: true,
-	StopVideoCaptureInternal: true,
-	Stopped: true,
-	StoppedTouching: true,
-	StoreWasCleared: true,
-	Strafing: true,
-	StreamingPinComplete: true,
-	StripComments: true,
-	StudioModeChanged: true,
-	StyleRulePropertyChanged: true,
-	StyleRulesChanged: true,
-	StyledPropertiesChanged: true,
-	SubmitAdNotification: true,
-	SubmitStratusBugReport: true,
-	Subscribe: true,
-	SubscribeAsync: true,
-	SubscribeBlock: true,
-	SubscribePause: true,
-	SubscribePauseAll: true,
-	SubscribeRetry: true,
-	SubscribeToProtocolMethodRequest: true,
-	SubscribeToProtocolMethodResponse: true,
-	SubscribeToRccEventNamespace: true,
-	SubscribeToTopic: true,
-	SubscribeUnblock: true,
-	SubstituteGeometry: true,
-	SubtitlesChanged: true,
-	SubtractAsync: true,
-	SupportsSwitchToSettingsApp: true,
-	SweepPartAsync: true,
-	Swimming: true,
-	SwitchToSettingsApp: true,
-	SwitchedToAppShellFeature: true,
-	SyncStatusChanged: true,
-	SynchronizeWith: true,
-	SyncingCollaboratorsChanged: true,
-	TagAdded: true,
-	TagEmoteAnimation: true,
-	TagRemoved: true,
-	TakeDamage: true,
-	TakeScreenshot: true,
-	TakeScreenshotCaptureAsync: true,
-	TakeSnapshot: true,
-	TeamChat: true,
-	TeamCreateErrorStatus: true,
-	Teleport: true,
-	TeleportAsync: true,
-	TeleportCancel: true,
-	TeleportInitFailed: true,
-	TeleportPartyAsync: true,
-	TeleportReconnect: true,
-	TeleportSwitchServer: true,
-	TeleportToPlaceInstance: true,
-	TeleportToPrivateServer: true,
-	TeleportToSpawnByName: true,
-	TeleportTrustedBackForth: true,
-	TeleportTrustedBackHistory: true,
-	TeleportedPlacesBackHistory: true,
-	TeleportedUniversesBackHistory: true,
-	TempSetMicMutedToggleMic: true,
-	TestFramesCountdownAboutToStart: true,
-	TestRegistryChanged: true,
-	TextBoxFocusReleased: true,
-	TextBoxFocused: true,
-	TextChannelWindowAdded: true,
-	TextChannelWindowRemoved: true,
-	TextDocumentDidChange: true,
-	TextDocumentDidClose: true,
-	TextDocumentDidOpen: true,
-	ThemeChanged: true,
-	ThirdPartyPurchaseFinished: true,
-	TiltUnits: true,
-	TimeoutChatAttempt: true,
-	ToggleCaptureMode: true,
-	ToggleFullscreen: true,
-	ToggleGuiIsVisibleForCaptures: true,
-	ToggleGuiIsVisibleIfAllowed: true,
-	ToggleMaterialFillToolEnabled: true,
-	ToggleNotificationTray: true,
-	TogglePause: true,
-	ToggleRecording: true,
-	ToggleSelect: true,
-	ToggleSelectionHighlights: true,
-	ToggleSelectionHighlightsSignal: true,
-	ToggleTeamCreate: true,
-	TopbarTransparencyChangedSignal: true,
-	TopicNotificationReceived: true,
-	TopicSubscriptionError: true,
-	TopicTokenExpiry: true,
-	TorqueToAngularAcceleration: true,
-	TouchCameraMovementModeRegistered: true,
-	TouchDrag: true,
-	TouchEnded: true,
-	TouchLongPress: true,
-	TouchMoved: true,
-	TouchMovementModeRegistered: true,
-	TouchPan: true,
-	TouchPinch: true,
-	TouchRotate: true,
-	TouchStarted: true,
-	TouchSwipe: true,
-	TouchTap: true,
-	TouchTapInWorld: true,
-	Touched: true,
-	TouchpadModeChanged: true,
-	TrackEvent: true,
-	TrackEventWithArgs: true,
-	TrackerError: true,
-	TrackerPrompt: true,
-	TranscodeMesh: true,
-	TranscodeModel: true,
-	TranscodePropertySet: true,
-	TranscriptionFinished: true,
-	Translate: true,
-	TranslateBy: true,
-	Triangulate: true,
-	TriggerEnded: true,
-	TriggerOnLandingPageMount: true,
-	TriggerOnLuaAppInteractive: true,
-	TriggerOnLuaAppReadyToRender: true,
-	TriggerOnPageMilestone: true,
-	Triggered: true,
-	TryBeginRecording: true,
-	TryInstallPlugin: true,
-	TweenPosition: true,
-	TweenPositionInternal: true,
-	TweenSize: true,
-	TweenSizeAndPosition: true,
-	TweenSizeAndPositionInternal: true,
-	TweenSizeInternal: true,
-	TypeKey: true,
-	UgcValidationFailure: true,
-	UgcValidationSuccess: true,
-	UiMessageChanged: true,
-	UnbanAsync: true,
-	UnbindAction: true,
-	UnbindActivate: true,
-	UnbindAllActions: true,
-	UnbindButton: true,
-	UnbindCoreAction: true,
-	UnbindCoreActivate: true,
-	UnbindFromRenderStep: true,
-	UnblockAsync: true,
-	Unblocked: true,
-	UnclampAsync: true,
-	Undo: true,
-	UnequipTools: true,
-	Unequipped: true,
-	Uninstall: true,
-	UninstallCloudPluginAsync: true,
-	UninstallPlugin: true,
-	Union: true,
-	UnionAsync: true,
-	UniverseChatChannelAllocated: true,
-	UniverseChatMessageReceived: true,
-	UniverseMetadataLoaded: true,
-	UnjoinFromOutsiders: true,
-	Unlink: true,
-	Unload: true,
-	Unloading: true,
-	UnmountAsync: true,
-	UnpinStreamingForInstance: true,
-	UnregisterAdOpportunity: true,
-	UnregisterCollisionGroup: true,
-	UnregisterDefaultEncryptionKey: true,
-	UnregisterEncryptedAsset: true,
-	UnsubscribeFromTopic: true,
-	Update: true,
-	UpdateAllPackages: true,
-	UpdateAsync: true,
-	UpdateAvailable: true,
-	UpdateBranchAsync: true,
-	UpdateControlPoint: true,
-	UpdateDeviceAsync: true,
-	UpdateDeviceCFrame: true,
-	UpdateFields: true,
-	UpdateGraphNodeDefinition: true,
-	UpdateGraphNodeProperty: true,
-	UpdateHeartbeatObject: true,
-	UpdateItemAsync: true,
-	UpdatePlayerBlocked: true,
-	UpdatePlayerPartyData: true,
-	UpdatePluginManagement: true,
-	UpdatePublishedPackage: true,
-	UpdateSelectedFrame: true,
-	UpdateSourceAsync: true,
-	UpdateState: true,
-	UpdateStatusChanged: true,
-	UpdateToLatestVersion: true,
-	UpdateUI: true,
-	UpdateUnitTestOnly: true,
-	UpdateVideoGenSessionPromptAsync: true,
-	UpdateVideoGenSessionTriggersAsync: true,
-	UpgradeTempAssetId: true,
-	Upload: true,
-	UploadAndInsertAssetForJobAsync: true,
-	UploadAssetFromContentAsync: true,
-	UploadAssetFromPathAsync: true,
-	UploadCaptureAndPostMoment: true,
-	UploadCaptureAsync: true,
-	UploadComplete: true,
-	UploadPostAsync: true,
-	UploadProgress: true,
-	UploadVersionedAssetFromContentAsync: true,
-	UploadVersionedAssetFromPathAsync: true,
-	UrlEncode: true,
-	UserCFrameChanged: true,
-	UserCFrameEnabled: true,
-	UserCaptureSaved: true,
-	UserEligibleForRealWorldCommerceAsync: true,
-	UserGuiRenderingChanged: true,
-	UserHasBadge: true,
-	UserHasBadgeAsync: true,
-	UserMessageIntentSent: true,
-	UserOwnsGamePassAsync: true,
-	UserSubscriptionStatusChanged: true,
-	UserVideoCaptureFailed: true,
-	UserVideoCaptureStartFailed: true,
-	ValidateDynamicHeadEditableMesh: true,
-	ValidateEditableMeshCageMeshIntersection: true,
-	ValidateEditableMeshCageUVCoincident: true,
-	ValidateEditableMeshCageUVTriangleArea: true,
-	ValidateEditableMeshFacialBounds: true,
-	ValidateEditableMeshFacialExpressiveness: true,
-	ValidateEditableMeshMisMatchUV: true,
-	ValidateEditableMeshOverlappingVertices: true,
-	ValidateEditableMeshTriangleArea: true,
-	ValidateEditableMeshUVDuplicates: true,
-	ValidateEditableMeshUVSpace: true,
-	ValidateEditableMeshUVValuesInReference: true,
-	ValidateEditableMeshUniqueUVCount: true,
-	ValidateEditableMeshVertColors: true,
-	ValidateForUploadAsync: true,
-	ValidateHSRMeshIds: true,
-	ValidateLeaderSkinnedVertsNearCageIslands: true,
-	ValidatePartBBoxAfterFullFacs: true,
-	ValidatePropertiesSensible: true,
-	ValidateSkinnedEditableMesh: true,
-	ValidateUGCAccessoryAsync: true,
-	ValidateUGCBodyPartAsync: true,
-	ValidateUGCFullBodyAsync: true,
-	VerticesModified: true,
-	VideoAdClosed: true,
-	VideoCaptureInProgress: true,
-	VideoRecordingChangeRequest: true,
-	ViewPackageOnWebsite: true,
-	ViewportChanged: true,
-	ViewportDragDropped: true,
-	ViewportDragEntered: true,
-	ViewportDragLeft: true,
-	ViewportPointToRay: true,
-	VoiceChatStatsCollected: true,
-	WaitForChild: true,
-	WaitForDataReady: true,
-	WaitForGenerationAsync: true,
-	WaitForInputEventsProcessed: true,
-	Warn: true,
-	WatchAdded: true,
-	WatchRemoved: true,
-	WheelBackward: true,
-	WheelForward: true,
-	WhenLoaded: true,
-	WhisperChat: true,
-	WillLimitLayeredAccessoryAsync: true,
-	WindowFocusReleased: true,
-	WindowFocused: true,
-	WiringChanged: true,
-	WorldToCell: true,
-	WorldToCellPreferEmpty: true,
-	WorldToCellPreferSolid: true,
-	WorldToScreenPoint: true,
-	WorldToViewportPoint: true,
-	Write: true,
-	WriteActivityHistoryEventFromStudio: true,
-	WriteAppend: true,
-	WriteAsync: true,
-	WritePixelsBuffer: true,
-	WriteVoxelChannels: true,
-	WriteVoxels: true,
-	WriteVoxelsAsync_beta: true,
-	X: "EulerRotationCurve" | "Vector3Curve",
-	Y: "EulerRotationCurve" | "Vector3Curve",
-	Z: true,
-	Zoom: true,
-	ZoomToExtents: true,
-	adGuiRegisterUI: true,
-	adGuiStateChanged: true,
-	addItem: true,
-	applyPartyIdToPlayer: true,
-	bindButton: true,
-	breakJoints: true,
-	changed: true,
-	childAdded: true,
-	children: true,
-	clone: true,
-	destroy: true,
-	deviceMeetsRequirementsForFeature: true,
-	equipped: true,
-	findFirstChild: true,
-	findPartOnRay: true,
-	findPartsInRegion3: true,
-	fire: true,
-	forwardStateToLuaUI: true,
-	generateTempUrlInContentProvider: true,
-	getButton: true,
-	getChildren: true,
-	getDaysSinceFirstUserLogin: true,
-	getExtrapolation: true,
-	getGameTime: true,
-	getInternalChannelId: true,
-	getInternalGroupId: true,
-	getInternalPublishPause: true,
-	getInternalSessionId: true,
-	getInternalSubscribePause: true,
-	getInternalSubscribePauseAll: true,
-	getInternalVoiceChatApiVersion: true,
-	getLocalGamesFromRegistry: true,
-	getMass: true,
-	getMinutesAfterMidnight: true,
-	getPlayers: true,
-	getRecentAPIGamesFromRegistry: true,
-	getService: true,
-	getSystemTheme: true,
-	getSystemThemeAsync: true,
-	getTempUrlInContentProvider: true,
-	getTestSessionProviderStats: true,
-	getThrottleFramerateEnabled: true,
-	getVideoLod: true,
-	isA: true,
-	isAppRatingPromptAvailable: true,
-	isAudioEnabled: true,
-	isDescendantOf: true,
-	isFeatureEnabled: true,
-	isFriendsWith: true,
-	isInternalPublishPaused: true,
-	isSystemThemeAvailable: true,
-	isTutorialBannerClosed: true,
-	isTutorialPopupClosed: true,
-	isVideoEnabled: true,
-	joinVoice: true,
-	keyDown: true,
-	lastForce: true,
-	lastVoiceChatConnectivity: true,
-	lastVoiceChatRemoteOperations: true,
-	lastVoiceChatStats: true,
-	lastVoiceChatSubscriptions: true,
-	leaveVoice: true,
-	loadAnimation: true,
-	loadAsset: true,
-	loadBoolean: true,
-	loadInstance: true,
-	loadNumber: true,
-	loadString: true,
-	makeJoints: true,
-	mouseClick: true,
-	move: true,
-	moveTo: true,
-	notifyServerACSCleanup: true,
-	onDemandVideoPlayInUI: true,
-	openLink: true,
-	openLocalFile: true,
-	openPlace: true,
-	pause: true,
-	play: true,
-	playerFromCharacter: true,
-	players: true,
-	refreshAvatarThumbnails: true,
-	rejoinVoice: true,
-	remove: true,
-	removeAPIGameFromRegistry: true,
-	removeLocalFileFromRegistry: true,
-	resize: true,
-	saveBoolean: true,
-	saveInstance: true,
-	saveNumber: true,
-	saveString: true,
-	sendRobloxEvent: true,
-	sendThemeChangeEvent: true,
-	service: true,
-	setAppIcon: true,
-	setClassicThemeActive: true,
-	setMinutesAfterMidnight: true,
-	setModerationModeEnabled: true,
-	setTheme: true,
-	setThrottleFramerateEnabled: true,
-	setTutorialBannerClosed: true,
-	setTutorialPopupClosed: true,
-	shouldShowMacOSDeprecationWarning: true,
-	shouldShowWinOSDeprecationWarning: true,
-	showAppRatingPrompt: true,
-	startTutorial: true,
-	stop: true,
-	takeDamage: true,
-	unequipped: true,
-	usesCustomRestPoseLua: true,
-	waitForDataReady: true,
-	willRemoveAccessory: true,
-}
+export type NonProperty = '\
+"TODO" Color=*\
+"function" Color=*\
+"local" Color=*\
+"nil" Color=*\
+"self" Color=*\
+A=*\
+Abort=*\
+AbsolutePositionWrite=*\
+AbsoluteSizeWrite=*\
+AccessRevoked=*\
+AcquireContextFocus=*\
+AcquireFocus=*\
+AcquireProofAsync=*\
+AcquireWakeLock=*\
+ActionEnabled=*\
+ActionOnAutoResumeSync=*\
+ActionOnStopSync=*\
+ActionTaken=*\
+Activate=*\
+Activated=*\
+Active Color=*\
+Active Hover Over Color=*\
+ActiveDocumentChanged=*\
+ActiveInstance=*\
+ActiveScriptDocumentChanged=*\
+ActiveUserSignedOut=*\
+AdPlayingChanged=*\
+AdTeleportEnded=*\
+AdTeleportInitiated=*\
+Add=*\
+AddAccessory=*\
+AddAction=*\
+AddAnimatedImageClipAsync=*\
+AddAsync=*\
+AddBone=*\
+AddBoolField=*\
+AddBreakpoint=*\
+AddCFrameField=*\
+AddCenterDialog=*\
+AddColor=*\
+AddConstraintFunction=*\
+AddCoreScriptLocal=*\
+AddCustomStatus=*\
+AddDebugger=*\
+AddEmote=*\
+AddFace=*\
+AddFocusCallback=*\
+AddGlobalPointsField=*\
+AddGlobalPointsTag=*\
+AddInputPin=*\
+AddInstanceField=*\
+AddIntField=*\
+AddItem=*\
+AddKey=*\
+AddKeyframe=*\
+AddLine=*\
+AddLines=*\
+AddMarker=*\
+AddMenu=*\
+AddNavigationMeshConfiguration=*\
+AddNewAction=*\
+AddNewPlace=*\
+AddNormal=*\
+AddNumberField=*\
+AddPath=*\
+AddPersistentPlayer=*\
+AddPlayers=*\
+AddPose=*\
+AddReadOnlyReasonsAsync=*\
+AddReplicationFocus=*\
+AddReplicationFocusPosition=*\
+AddSelectionParent=*\
+AddSelectionTuple=*\
+AddSeparator=*\
+AddSpecialKey=*\
+AddStatus=*\
+AddSubPose=*\
+AddTag=*\
+AddText=*\
+AddToBlockList=*\
+AddTriangle=*\
+AddUV=*\
+AddUnitVector3Field=*\
+AddUserAsync=*\
+AddVector2Field=*\
+AddVector3Field=*\
+AddVertex=*\
+AddWatch=*\
+AdditionalLuaState=*\
+AdjustSpeed=*\
+AdjustWeight=*\
+AdorneeOffset=*\
+AdvanceToNextPageAsync=*\
+AgentHeight=*\
+AgentMaxSlopeAngle=*\
+AgentMaxStepHeight=*\
+AgentRadius=*\
+AllNotificationsReadFromRibbon=*\
+AllThreadsPaused=*\
+AllTutorialsDisabled=*\
+Allow Local Plugins To Create Assets=*\
+AllowAllTraversalTypes=*\
+AllowInsertFreeAssets=*\
+AllowSleep=*\
+AllowedGearTypeChanged=*\
+Always Save Script Changes=*\
+AncestryChanged=*\
+AnchorCostScale=*\
+AnchorIgnoresTagFilters=*\
+AnchorRow=*\
+AngleAttenuation=*\
+AngularAccelerationToTorque=*\
+Animate Hover Over=*\
+AnimatedImageLabelSelectionEnabled=*\
+Animation Skeleton Scale=*\
+Animation Skeleton Transparency=*\
+AnimationClipsMode=*\
+AnimationIdSelected=*\
+AnimationPlayed=*\
+AnimationPlayedCoreScript=*\
+AnimationStreamTrackPlayed=*\
+AnnotationAdded=*\
+AnnotationDeleted=*\
+AnnotationEdited=*\
+AnnotationResolved=*\
+AnnotationsLoadingStatus=*\
+AnnotationsVisible=*\
+AnnounceExpandedTerrainRestart=*\
+AnswerCall=*\
+AnswerIncomingCall=*\
+ApiKey=*\
+AppearanceDidLoad=*\
+AppearanceMode=*\
+AppendTempAssetId=*\
+AppendVantagePoint=*\
+ApplyAngularImpulse=*\
+ApplyAvatarRules=*\
+ApplyAvatarRulesAsync=*\
+ApplyDescription=*\
+ApplyDescriptionAsync=*\
+ApplyDescriptionFinished=*\
+ApplyDescriptionReset=*\
+ApplyDescriptionResetAsync=*\
+ApplyFillInBox=*\
+ApplyHighlight=*\
+ApplyImpulse=*\
+ApplyImpulseAtPosition=*\
+ApplyJointVelocities=*\
+ApplyLayout=*\
+ApplyMesh=*\
+ApplyPreset=*\
+ApplyRecommendedStreamingSettings=*\
+ApplyShadows=*\
+ApplySnapshotEnvironment=*\
+ApplySpecificImpulse=*\
+ApplySpotlight=*\
+ApplyToDataModel=*\
+ApplyTransform=*\
+ApplyTransformSubregion=*\
+ApproveAssetId=*\
+ApproveAssetVersionId=*\
+ArchiveBranchAsync=*\
+AreAnchorsShown=*\
+AreAssembliesShown=*\
+AreAssemblyCentersOfMassShown=*\
+AreAwakePartsHighlighted=*\
+AreBodyTypesShown=*\
+AreCollisionCostsShown=*\
+AreConstraintForcesShownForSelectedOrHoveredInstances=*\
+AreConstraintTorquesShownForSelectedOrHoveredInstances=*\
+AreContactForcesShownForSelectedOrHoveredAssemblies=*\
+AreContactIslandsShown=*\
+AreContactPointsShown=*\
+AreGravityForcesShownForSelectedOrHoveredAssemblies=*\
+AreInstanceTreesEquivalent=*\
+AreJointCoordinatesShown=*\
+AreMagnitudesShownForDrawnForcesAndTorques=*\
+AreMechanismsShown=*\
+AreModelCoordsShown=*\
+AreNonAnchorsShown=*\
+AreOwnersShown=*\
+ArePartCoordsShown=*\
+ArePartsTouchingOthers=*\
+AreRegionsShown=*\
+AreSolverIslandsShown=*\
+AreTerrainReplicationRegionsShown=*\
+AreTimestepsShown=*\
+AreUnalignedPartsShown=*\
+AreWorldCoordsShown=*\
+Assert=*\
+AssertLegacy=*\
+AssetFetchFailed=*\
+AssetImportedSignal=*\
+AssetRepresentation=*\
+AttachCallout=*\
+AttachSnapshotAsync=*\
+AttributeChanged=*\
+AudioAnimationEnabled=*\
+AudioApiByDefault=*\
+AudioDeviceInputAdded=*\
+AudioInputActive=*\
+AudioInputRequested=*\
+AudioInstanceAdded=*\
+AudioMetadataFailedResponse=*\
+AudioMetadataRequest=*\
+AudioMetadataResponse=*\
+AuthCookieCopiedToEngine=*\
+AuthorColor3=*\
+AuthorId=*\
+AuthoredHipHeight=*\
+Auto Clean Empty Line=*\
+Auto Closing Brackets=*\
+Auto Closing Quotes=*\
+Auto Delete Closing Brackets and Quotes=*\
+Auto Indent Rule=*\
+Auto-Recovery Enabled=*\
+Auto-Recovery Interval (Minutes)=*\
+AutoFRMLevel=*\
+AutoGenerateNavigation=*\
+AutoPlayAnimatedImages=*\
+AutoResumeSyncOnPlaceOpen=*\
+AutoRig=*\
+AutoSelectGui=*\
+AutoSetupAvatarAsync=*\
+AutoSetupSerializedAvatarAsync=*\
+AutoSimulate=*\
+AutoTranslateWillRun=*\
+AutoUpdate=*\
+AutoUpdateEnabled=*\
+AutocompleteAcceptanceBehavior=*\
+AutomaticRetry=*\
+Automatically trigger AI Code Completion=*\
+AutowedgeCell=*\
+AutowedgeCells=*\
+AvatarAssetModerationCompleted=*\
+AvatarJointUpgrade=*\
+AvatarModerationCompleted=*\
+AvatarOutfitModerationCompleted=*\
+AwaitAllAsync=*\
+AwaitAnyAsync=*\
+AwaitSignalAsync=*\
+AwardBadge=*\
+AwardBadgeAsync=*\
+AwardPoints=*\
+AxisChanged=*\
+AxisMode=*\
+AxisRotate=*\
+B=*\
+Background Color=*\
+BadgeAwarded=*\
+BadgeVisible=*\
+BakeToMeshAsync=*\
+BanAsync=*\
+BanningEnabled=*\
+BarrierAsync=*\
+Base64Decode=*\
+Base64Encode=*\
+Basic Objects Display Mode=*\
+BatchAdd=*\
+BatchCommitAsync=*\
+BatchCreated=*\
+BatchExhausted=*\
+BatchGetAsync=*\
+BatchGetFaceAttributes=*\
+BatchGetValues=*\
+BatchGetVertexAttributes=*\
+BatchGetVertexFaceAttributes=*\
+BatchRemove=*\
+BatchResponseReceived=*\
+BatchRetrying=*\
+BatchSent=*\
+BatchSetFaceAttributes=*\
+BatchSetValues=*\
+BatchSetVertexFaceAttributes=*\
+BeginDrag=*\
+BeginRecording=*\
+BeginReferenceFaceBindingPreview=*\
+BeginSearch=*\
+BehaviorWeak=*\
+BenefitStatusReceived=*\
+Bidirectional=*\
+Bind=*\
+BindAction=*\
+BindActionAtPriority=*\
+BindActionToInputTypes=*\
+BindActivate=*\
+BindAndFire=*\
+BindButton=*\
+BindCoreAction=*\
+BindCoreActionAtPriority=*\
+BindCoreActivate=*\
+BindReceiptHandler=*\
+BindReviewableContentEventProcessor=*\
+BindToAnimation=*\
+BindToAnimationParallel=*\
+BindToClose=*\
+BindToCollisionSummaries=*\
+BindToMessage=*\
+BindToMessageParallel=*\
+BindToRenderStep=*\
+BindToSimulation=*\
+BindToSimulationParallel=*\
+BindViolationProcessor=*\
+BiometricDataConsent=*\
+Block=*\
+BlockListChanged=*\
+Blockcast=*\
+Blocked=*\
+Bool Color=*\
+BottomBarSize=*\
+BoundActionAdded=*\
+BoundActionChanged=*\
+BoundActionRemoved=*\
+BoundInstanceWeak=*\
+Bracket Color=*\
+BreakJoints=*\
+Breakpoint=*\
+BreakpointAdded=*\
+BreakpointChanged=*\
+BreakpointRemoved=*\
+BroadcastNotification=*\
+BrowserWindowClosed=*\
+BrowserWindowWillNavigate=*\
+BubbleChatSettingsChanged=*\
+BubbleDisplayed=*\
+BufferFormat=*\
+BufferStatus=*\
+BugReportRequested=*\
+BuildRigFromAttachments=*\
+Built-in Function Color=*\
+BulkMoveTo=*\
+BustAvatarFetchCache=*\
+Button1Down=*\
+Button1Up=*\
+Button2Down=*\
+Button2Up=*\
+ButtonChanged=*\
+C=*\
+CacheCurrentTerrain=*\
+CacheDefaults=*\
+CacheHit=*\
+CacheItemAdded=*\
+CachePartOperationsAsync=*\
+CalculateAverageEditableCageMeshDistance=*\
+CalculateBodyMaxCageDistance=*\
+CalculateConstraintsToPreserve=*\
+CalculateEditableMeshInsideMeshPercentage=*\
+CalculateEditableMeshModifiedCageBoundingBox=*\
+CalculateEditableMeshNumModifiedCageUVsInSet=*\
+CalculateEditableMeshTotalSurfaceArea=*\
+CalculateEditableMeshUniqueUVCount=*\
+CalculateJumpDistance=*\
+CalculateJumpHeight=*\
+CalculateJumpPower=*\
+Call=*\
+CallFunction=*\
+CallId=*\
+CallInviteStateChanged=*\
+Camera Mouse Wheel Speed=*\
+Camera Orbit Speed=*\
+Camera Pan Speed=*\
+Camera Shift Speed=*\
+Camera Speed=*\
+Camera Speed Adjust Binding=*\
+Camera Zoom to Mouse Position=*\
+CameraAltLeftMouseToRotate=*\
+CameraFocusFillPercent=*\
+CameraID=*\
+CameraKeyMoveSmoothing=*\
+CameraLogarithmicZoom=*\
+CameraMouseMultiplier=*\
+CameraNavigationModel=*\
+CameraNavigationModelLocked=*\
+CameraRotateCursorLock=*\
+CameraRotateShiftFactor=*\
+CameraShiftFactor=*\
+CameraTweenFocus=*\
+CameraYInverted=*\
+CameraZoomStep=*\
+CameraZoomToMousePosition=*\
+CanCaptureScreenshot=*\
+CanCaptureVideo=*\
+CanCollideWith=*\
+CanEditAssetAsync=*\
+CanEnterCaptureMode=*\
+CanHaveConnectionType=*\
+CanLeaveTest=*\
+CanLoadAsset=*\
+CanPerformBinaryUpdate=*\
+CanPromptAccountLinkAsync=*\
+CanPromptOptInAsync=*\
+CanRecordAsync=*\
+CanSendCallInviteAsync=*\
+CanSendGameInviteAsync=*\
+CanSetNetworkOwnership=*\
+CanSmoothVoxelsBeUpgraded=*\
+CanUserChatAsync=*\
+CanUsersChatAsync=*\
+CanUsersDirectChatAsync=*\
+CanUsersTransferRobuxAsync=*\
+CanUsersWhisperAsync=*\
+CanViewBrandProjectAsync=*\
+Cancel=*\
+CancelActiveOperation=*\
+CancelAllNotification=*\
+CancelAutoSetupAvatarAsync=*\
+CancelExpandedTerrainRestart=*\
+CancelGameDownload=*\
+CancelGenerationRequest=*\
+CancelImportHeightmap=*\
+CancelMerge=*\
+CancelNotification=*\
+CancelPrefetch=*\
+CancelReferenceFaceBindingPreview=*\
+Cancelled=*\
+CaptureBegan=*\
+CaptureController=*\
+CaptureEnded=*\
+CaptureFocus=*\
+CaptureObjectSavedInternal=*\
+CapturePluginGui=*\
+CapturePluginGuiByPluginGuiIdAsync=*\
+CaptureSaved=*\
+CaptureSavedInternal=*\
+CaptureScreenshot=*\
+CaptureScreenshotAsync=*\
+CaptureSnapshotAsync=*\
+CellCenterToWorld=*\
+CellCornerToWorld=*\
+ChallengeAbandonedEvent=*\
+ChallengeCompletedEvent=*\
+ChallengeInvalidatedEvent=*\
+ChallengeLoadedEvent=*\
+ChallengeRequiredEvent=*\
+ChangeState=*\
+Changed=*\
+ChannelCount=*\
+ChannelId=*\
+CharacterAdded=*\
+CharacterAppearanceLoaded=*\
+CharacterControllerMode=*\
+CharacterRemoving=*\
+Chat=*\
+ChatActionReceived=*\
+ChatActionType=*\
+ChatAvailabilityStatus=*\
+ChatIsLoaded=*\
+ChatLocal=*\
+ChatMode=*\
+ChatTranslationFTUXShown=*\
+ChatTranslationLocale=*\
+ChatTranslationToggleEnabled=*\
+ChatVisible=*\
+Chatted=*\
+Check=*\
+CheckApplyDefaultClothing=*\
+CheckApplyDefaultClothingAsync=*\
+CheckEditableMeshInCameraFrustum=*\
+CheckEligibilityAsync=*\
+CheckForUpdate=*\
+CheckMomentTextStatusAsync=*\
+CheckOcclusionAsync=*\
+CheckOfferEligibility=*\
+CheckOfferEligibilityAsync=*\
+CheckOrRequestCameraPermission=*\
+CheckUploadCaptureStatusAsync=*\
+CheckUploadCaptureStatusForSupportTicketAsync=*\
+CheckUserBadgesAsync=*\
+Checked=*\
+Checkpoint=*\
+ChildAdded=*\
+ChildOrder=*\
+ChildRemoved=*\
+Clear=*\
+Clear Output On Start=*\
+ClearAllChildren=*\
+ClearAsync=*\
+ClearBreakpoints=*\
+ClearCache=*\
+ClearCachedAvatarAppearance=*\
+ClearCachedTerrain=*\
+ClearCharacterAppearance=*\
+ClearComputerCameraMovementModes=*\
+ClearComputerMovementModes=*\
+ClearCreatorLayers=*\
+ClearDefaults=*\
+ClearError=*\
+ClearInertialScrolling=*\
+ClearJoinAfterMoveJoints=*\
+ClearMockInput=*\
+ClearMockSelfieInput=*\
+ClearOutput=*\
+ClearProductInfoCaches=*\
+ClearSessionId=*\
+ClearTerrainSelectionHack=*\
+ClearTestingValue=*\
+ClearTokens=*\
+ClearTouchCameraMovementModes=*\
+ClearTouchMovementModes=*\
+ClearUploadNames=*\
+ClearUriScript=*\
+ClearUserLayers=*\
+ClearVoxelsAsync_beta=*\
+ClearanceScale=*\
+Click=*\
+ClickButton1=*\
+ClickButton2=*\
+ClientFeatures=*\
+ClientFeaturesInitialized=*\
+ClientGitHash=*\
+ClientLuaDialogRequested=*\
+ClientMemoryPressureChanged=*\
+ClientPurchaseSuccess=*\
+ClientRequestData=*\
+ClientRequestDataAsync=*\
+ClientStart=*\
+ClientStop=*\
+Climbing=*\
+ClippedRect=*\
+Clone=*\
+CloneAndFixUpForUpload=*\
+CloneForSnapshot=*\
+Close=*\
+CloseAfterPublish=*\
+CloseAsync=*\
+CloseBrowserWindow=*\
+CloseButtonEnabled=*\
+CloseGameIfUserDoesntHavePerms=*\
+CloseInspectMenu=*\
+CloseInspectMenuRequest=*\
+CloseLate=*\
+CloseStatsBasedOnInputString=*\
+CloseWindow=*\
+CloudEditSelectionChanged=*\
+ClusterCompositionFinished=*\
+CollaboratorIdleUpdate=*\
+CollaboratorInstanceCreatedSignal=*\
+CollaboratorInstanceDestroyedSignal=*\
+CollaboratorStatusUpdatedSignal=*\
+CollisionGeomColorByMemory=*\
+CollisionGeomDrawOriginalParts=*\
+CollisionGeomMatchPartTransparency=*\
+CollisionGeomOverlayTransparency=*\
+CollisionGeomShowCollidableParts=*\
+CollisionGeomShowCollisionGroup=*\
+CollisionGeomShowQueryableParts=*\
+CollisionGeomShowTouchableParts=*\
+CollisionGroupContainsPart=*\
+CollisionGroupSetCollidable=*\
+CollisionGroupsAreCollidable=*\
+ColormapHasUnknownPixels=*\
+CommandBarEnterExec=*\
+CommandBarFont=*\
+CommandBarHistoryLen=*\
+CommandBarLocalState=*\
+Comment Color=*\
+CommitBlock=*\
+CommitEdits=*\
+CommitStatusChanged=*\
+CompleteMerge=*\
+CompleteRewardedVideoGrant=*\
+Completed=*\
+ComposeDecalAsync=*\
+CompressBuffer=*\
+CompressImageAsync=*\
+CompressLuaApp=*\
+ComputeAsync=*\
+ComputeBufferHash=*\
+ComputeDiffAsync=*\
+ComputeFunctionAdded=*\
+ComputeFunctionChanged=*\
+ComputeFunctionRemoved=*\
+ComputeOriginalSizeForPart=*\
+ComputeR15BodyBoundingBox=*\
+ComputeRawPathAsync=*\
+ComputeSmoothPathAsync=*\
+ComputeStringHash=*\
+ComputerCameraMovementModeRegistered=*\
+ComputerMovementModeRegistered=*\
+ConfigurationChanged=*\
+ConformToAvatarRules=*\
+ConformToAvatarRulesAsync=*\
+ConnectAsync=*\
+ConnectLocal=*\
+ConnectionAccepted=*\
+ConnectionEnded=*\
+ConnectionFailed=*\
+ConnectionStarted=*\
+ConsumePendingExperienceLeaveWithReason=*\
+ContentImageSize=*\
+Contents=*\
+ContextLabel=*\
+ControlPointChanged=*\
+ConversationId=*\
+ConvertSlimAcrToObj=*\
+ConvertToMockPackage=*\
+ConvertToPackageAsync=*\
+ConvertToPackageClosedCallback=*\
+ConvertToPackageUpload=*\
+ConvertToSmooth=*\
+CopyAuthCookieFromBrowserToEngine=*\
+CopyRegion=*\
+CopyToClipboard=*\
+CoreEffectFolder=*\
+CoreGuiChangedSignal=*\
+CoreGuiFolder=*\
+CoreGuiRenderOverflowed=*\
+CoreMessageReceived=*\
+CountCells=*\
+CountChildren=*\
+CounterRotate=*\
+Create=*\
+CreateAdRewardFromDevProductId=*\
+CreateAlias=*\
+CreateAndSavePropertySet=*\
+CreateAnimationByUploadingVideo=*\
+CreateAnnotation=*\
+CreateAssetAndWaitForAssetId=*\
+CreateAssetAsync=*\
+CreateAssetOrAssetVersionAndPollAssetWithTelemetryAsync=*\
+CreateAssetOrAssetVersionAndPollAssetWithTelemetryAsyncWithAddParam=*\
+CreateAssetOrAssetVersionAndPollAssetWithTelemetryAsyncWithAddParamErrorJson=*\
+CreateAssetVersionAsync=*\
+CreateBasicMeshPart=*\
+CreateBranchAsync=*\
+CreateButton=*\
+CreateCageMeshPartsWithScaleForExportAsync=*\
+CreateCallAsync=*\
+CreateClient=*\
+CreateCollection=*\
+CreateCollisionGroup=*\
+CreateComputeFunctionAsync=*\
+CreateDataModelContentAsync=*\
+CreateDecalAsync=*\
+CreateDefaultPlayerModule=*\
+CreateDeviceAsync=*\
+CreateDirectoryAsync=*\
+CreateDockWidgetPluginGui=*\
+CreateDockWidgetPluginGuiAsync=*\
+CreateEditableImage=*\
+CreateEditableImageAsync=*\
+CreateEditableImageFromBinaryStringRobloxOnly=*\
+CreateEditableImageFromDownloadAsync=*\
+CreateEditableImageOriginalSizeAsync=*\
+CreateEditableMesh=*\
+CreateEditableMeshAsync=*\
+CreateEditableMeshFromBinaryStringRobloxOnly=*\
+CreateExpression=*\
+CreateExtraAssetsFileFromPropertySet=*\
+CreateFolder=*\
+CreateHumanoidModelFromDescription=*\
+CreateHumanoidModelFromDescriptionAsync=*\
+CreateHumanoidModelFromUserId=*\
+CreateHumanoidModelFromUserIdAsync=*\
+CreateInternalDlic=*\
+CreateJob=*\
+CreateJoinAfterMoveJoints=*\
+CreateLocalPlayer=*\
+CreateMeshPartAsync=*\
+CreateModel=*\
+CreateNewParty=*\
+CreateOrUpdateChannelPreferenceAsync=*\
+CreateOrUpdatePlacePreference=*\
+CreateOrUpdatePlacePreferenceAsync=*\
+CreatePartGroup=*\
+CreatePath=*\
+CreatePathFollower=*\
+CreatePlaceAsync=*\
+CreatePlaceInPlayerInventoryAsync=*\
+CreatePlatformContentAsync=*\
+CreatePlugin=*\
+CreatePluginAction=*\
+CreatePluginAsync=*\
+CreatePluginMenu=*\
+CreatePopupButton=*\
+CreatePostAsync=*\
+CreatePresetFromData=*\
+CreateQWidgetPluginGui=*\
+CreateReviewableContentAsync=*\
+CreateReviewableContentKey=*\
+CreateSearchParams=*\
+CreateSessionAsync=*\
+CreateSurfaceAppearanceAsync=*\
+CreateTable=*\
+CreateTextContentAsync=*\
+CreateTextureAsync=*\
+CreateTextureInCageSpaceAsync=*\
+CreateTextureInTargetSpaceAsync=*\
+CreateThumbnailPlayer=*\
+CreateToolbar=*\
+CreateUserNotificationAsync=*\
+CreateVideoSamplerAsync=*\
+CreateVirtualInput=*\
+CreateVirtualInputForPluginGuiId=*\
+CreateVoxelBuffer_beta=*\
+CreateWebStreamClient=*\
+CreateWebStreamClientInternal=*\
+CreationTimeUnix=*\
+Current Line Highlight Color=*\
+CurrentDataModelType=*\
+CurrentDataModelTypeAboutToChange=*\
+CurrentDataModelTypeChanged=*\
+CurrentDeviceIdChanged=*\
+CurrentFrame=*\
+CustomAccessoryMode=*\
+CustomBackAccessoryEnabled=*\
+CustomBackAccessoryId=*\
+CustomBodyBundleId=*\
+CustomBodyType=*\
+CustomBodyTypeScale=*\
+CustomClassicPantsAccessoryEnabled=*\
+CustomClassicPantsAccessoryId=*\
+CustomClassicShirtsAccessoryEnabled=*\
+CustomClassicShirtsAccessoryId=*\
+CustomClassicTShirtsAccessoryEnabled=*\
+CustomClassicTShirtsAccessoryId=*\
+CustomClimbAnimationEnabled=*\
+CustomClimbAnimationId=*\
+CustomClothingMode=*\
+CustomControlNames=*\
+CustomDressSkirtAccessoryEnabled=*\
+CustomDressSkirtAccessoryId=*\
+CustomEyebrowEnabled=*\
+CustomEyebrowId=*\
+CustomEyelashEnabled=*\
+CustomEyelashId=*\
+CustomFaceAccessoryEnabled=*\
+CustomFaceAccessoryId=*\
+CustomFaceEnabled=*\
+CustomFaceId=*\
+CustomFallAnimationEnabled=*\
+CustomFallAnimationId=*\
+CustomFrontAccessoryEnabled=*\
+CustomFrontAccessoryId=*\
+CustomHairAccessoryEnabled=*\
+CustomHairAccessoryId=*\
+CustomHeadAccessoryEnabled=*\
+CustomHeadAccessoryId=*\
+CustomHeadEnabled=*\
+CustomHeadId=*\
+CustomHeadScale=*\
+CustomHeight=*\
+CustomHeightScale=*\
+CustomIdleAlt1AnimationEnabled=*\
+CustomIdleAlt1AnimationId=*\
+CustomIdleAlt2AnimationEnabled=*\
+CustomIdleAlt2AnimationId=*\
+CustomIdleAnimationEnabled=*\
+CustomIdleAnimationId=*\
+CustomJacketAccessoryEnabled=*\
+CustomJacketAccessoryId=*\
+CustomJumpAnimationEnabled=*\
+CustomJumpAnimationId=*\
+CustomLeftArmEnabled=*\
+CustomLeftArmId=*\
+CustomLeftLegEnabled=*\
+CustomLeftLegId=*\
+CustomLeftShoesAccessoryEnabled=*\
+CustomLeftShoesAccessoryId=*\
+CustomMoodEnabled=*\
+CustomMoodId=*\
+CustomNeckAccessoryEnabled=*\
+CustomNeckAccessoryId=*\
+CustomPantsAccessoryEnabled=*\
+CustomPantsAccessoryId=*\
+CustomPoliciesEnabled=*\
+CustomProportionsScale=*\
+CustomRightArmEnabled=*\
+CustomRightArmId=*\
+CustomRightLegEnabled=*\
+CustomRightLegId=*\
+CustomRightShoesAccessoryEnabled=*\
+CustomRightShoesAccessoryId=*\
+CustomRunAnimationEnabled=*\
+CustomRunAnimationId=*\
+CustomShirtAccessoryEnabled=*\
+CustomShirtAccessoryId=*\
+CustomShortsAccessoryEnabled=*\
+CustomShortsAccessoryId=*\
+CustomShoulderAccessoryEnabled=*\
+CustomShoulderAccessoryId=*\
+CustomStatusAdded=*\
+CustomStatusRemoved=*\
+CustomSweaterAccessoryEnabled=*\
+CustomSweaterAccessoryId=*\
+CustomSwimAnimationEnabled=*\
+CustomSwimAnimationId=*\
+CustomSwimIdleAnimationEnabled=*\
+CustomSwimIdleAnimationId=*\
+CustomTShirtAccessoryEnabled=*\
+CustomTShirtAccessoryId=*\
+CustomTorsoEnabled=*\
+CustomTorsoId=*\
+CustomWaistAccessoryEnabled=*\
+CustomWaistAccessoryId=*\
+CustomWalkAnimationEnabled=*\
+CustomWalkAnimationId=*\
+CustomWidthScale=*\
+DEPRECATED_SerializeInstances=*\
+DEPRECATED_TrackEvent=*\
+DEPRECATED_TrackEventWithArgs=*\
+DataChanged=*\
+DataComplexityLimit=*\
+DataCost=*\
+DataModel=*\
+DataModelSessionEnded=*\
+DataModelSessionStarted=*\
+Deactivate=*\
+Deactivated=*\
+Deactivation=*\
+DebugClearDetachedPlaybacks=*\
+DebugCounterGet=*\
+DebugPluginAsync=*\
+Debugger Current Line Color=*\
+Debugger Error Line Color=*\
+DebuggerAdded=*\
+DebuggerRemoved=*\
+DeclareTest=*\
+DecodeAvatarMovementProto=*\
+DecompressBuffer=*\
+DefaultCameraID=*\
+DefaultDistanceAttenuation=*\
+DefaultInstancesDir=*\
+DefaultListenerLocation=*\
+DefaultLoadingGuiRemoved=*\
+DefaultScriptSyncFileType=*\
+DefaultShortcut=*\
+DefineCallout=*\
+DefineFastFlag=*\
+DefineFastInt=*\
+DefineFastString=*\
+DeleteAlias=*\
+DeleteAnnotation=*\
+DeleteCapture=*\
+DeleteCapturesAsync=*\
+DeleteLocalPluginAsync=*\
+DeleteParty=*\
+DeleteVideoCapture=*\
+DeleteVideoCaptureAsync=*\
+DeprecatedObjectsShown=*\
+DeregisterAutocompleteCallback=*\
+DeregisterScriptAnalysisCallback=*\
+DeriveNewMessageProperties=*\
+DescendantAdded=*\
+DescendantRemoving=*\
+Deselected=*\
+DeserializeAvatarModel=*\
+DeserializeInstance=*\
+DeserializeInstancesAsync=*\
+DeserializeJSON=*\
+DeserializeValue=*\
+Destroy=*\
+Destroying=*\
+DetachCalloutsByDefinitionId=*\
+DetectDlic=*\
+DetectUrl=*\
+DeviceAccelerationChanged=*\
+DeviceAccessTokenAvailable=*\
+DeviceGravityChanged=*\
+DeviceIntegrityAvailable=*\
+DeviceListChanged=*\
+DeviceRotationChanged=*\
+DevicesChanged=*\
+DiagnosticsChanged=*\
+DialogChoiceSelected=*\
+DictationEnabled=*\
+DidEnd=*\
+DidLoop=*\
+DidPointerHit=*\
+Died=*\
+Disable=*\
+DisableCSGv2=*\
+DisableCSGv3ForPlugins=*\
+DisableGamepadCursor=*\
+DisableUIDragDetectorDrags=*\
+DisableVoiceDetection=*\
+Discard=*\
+DiscardEdits=*\
+DiscardPluginAsync=*\
+Disconnect=*\
+DisconnectAsync=*\
+Disconnected=*\
+DismissNotification=*\
+DisplayBubble=*\
+DisplayLanguage=*\
+DisplayScalingMode=*\
+DisplaySystemMessage=*\
+DistanceAttenuation=*\
+DistanceFromCharacter=*\
+Doc View Code Background Color=*\
+DoesMeshHaveSkinningData=*\
+DoesSurfaceAppearanceMatchTexturePackAsync=*\
+Done=*\
+DownloadCompleted=*\
+DownloadGame=*\
+DownloadJobResult=*\
+DownloadProgressChanged=*\
+DraftAdded=*\
+DraftRemoved=*\
+DraftStatusChanged=*\
+DragBegin=*\
+DragContinue=*\
+DragEnd=*\
+DragEnter=*\
+DragStart=*\
+DragStopped=*\
+DraggerActiveColor=*\
+DraggerLengthFactor=*\
+DraggerMajorGridIncrement=*\
+DraggerMaxSoftSnaps=*\
+DraggerPassiveColor=*\
+DraggerScaleFactor=*\
+DraggerShowAxisTicks=*\
+DraggerShowDraggedPoint=*\
+DraggerShowHoverRuler=*\
+DraggerShowMeasurement=*\
+DraggerShowNegativeAxes=*\
+DraggerShowPlanes=*\
+DraggerShowTargetSnap=*\
+DraggerShowTrackball=*\
+DraggerShowWhileDragging=*\
+DraggerSoftSnapMarginFactor=*\
+DraggerSummonMarginFactor=*\
+DraggerTiltRotateDuration=*\
+DraggingScrollBar=*\
+DrawBufferAsync=*\
+DrawCircle=*\
+DrawConstraintsNetForce=*\
+DrawContactsNetForce=*\
+DrawImage=*\
+DrawImageProjected=*\
+DrawImageTransformed=*\
+DrawLine=*\
+DrawRectangle=*\
+DrawShapecast=*\
+DrawTotalNetForce=*\
+DrawTriangle=*\
+Driver=*\
+DropdownClick=*\
+Dump=*\
+DumpToFileAsync=*\
+EagerBulkExecution=*\
+EchoCancellation=*\
+EditAnnotation=*\
+EditBreakpoint=*\
+EditModeActive=*\
+EditQualityLevel=*\
+EditSourceAsyncWithRanges=*\
+EditTextAsync=*\
+EditWatch=*\
+Editor=*\
+EditorsListChanged=*\
+EffectivePathsChanged=*\
+Emit=*\
+EmitHybridEvent=*\
+EmoteTriggered=*\
+EmotesChanged=*\
+EmotesLoaded=*\
+EmotesMenuOpenChanged=*\
+EmulatePCDeviceWithResolution=*\
+EmulatedCountryCode=*\
+EmulatedGameLocale=*\
+EmulatedTotalMemoryInMB=*\
+Enable Autocomplete=*\
+Enable Autocomplete Doc View=*\
+Enable Client/Server MDI=*\
+Enable CoreScript Debugger=*\
+Enable Flag Editor=*\
+Enable Http Sandboxing=*\
+Enable Internal Beta Features=*\
+Enable Internal Features=*\
+Enable Script Analysis=*\
+Enable Scrollbar Markers=*\
+Enable Signature Help=*\
+Enable Signature Help Doc View=*\
+Enable Temporary Tabs=*\
+Enable Temporary Tabs In Explorer=*\
+Enable Type Hover=*\
+Enable VR Mode=*\
+EnableClimbing=*\
+EnableCodeAssist=*\
+EnableCoverage=*\
+EnableCrouching=*\
+EnableDebugging=*\
+EnableDefaultVoice=*\
+EnableDetachedPlaybackMetadata=*\
+EnableFRM=*\
+EnableFallingDown=*\
+EnableFindOnType=*\
+EnableForceVisualizationSmoothing=*\
+EnableGamepadCursor=*\
+EnableGettingUp=*\
+EnableHolding=*\
+EnableIndentationRulers=*\
+EnableJumping=*\
+EnableOnTypeAutocomplete=*\
+EnableOvertypeMode=*\
+EnableReaching=*\
+EnableRunning=*\
+EnableScriptCollabByDefaultOnLoad=*\
+EnableSelectionTooltips=*\
+EnableSitting=*\
+EnableSkinning=*\
+EnableSprinting=*\
+EnableStudioStreaming=*\
+EnableSwimming=*\
+EnableTurning=*\
+EnableVoice=*\
+EnableVoiceVolumeControls=*\
+EnableVolumeCheck=*\
+EncounteredBreak=*\
+EncryptStringForPlayerId=*\
+EndAttachment=*\
+EndBone=*\
+EndCall=*\
+EndDrag=*\
+EndReason=*\
+EndRecording=*\
+EndRemoteRomarkTest=*\
+EndTest=*\
+Ended=*\
+EnterLink=*\
+Environment=*\
+EquipTool=*\
+Equipped=*\
+EquippedEmotesChanged=*\
+Error Color=*\
+ErrorDetailed=*\
+ErrorMessage=*\
+ErrorMessageChanged=*\
+Evaluate=*\
+EvaluateAsync=*\
+EvaluatePlayerDeviceTrust=*\
+EvaluateWatch=*\
+Event=*\
+EventConnected=*\
+EventDisconnected=*\
+ExceptionText=*\
+ExecuteActionButton=*\
+ExecuteCommand=*\
+ExecuteCommandAsync=*\
+ExecuteCrossExperienceCall=*\
+ExecuteJavaScript=*\
+ExecuteLuau=*\
+ExecuteMultiplayerTestAsync=*\
+ExecutePlayModeAsync=*\
+ExecuteRunModeAsync=*\
+ExecuteScript=*\
+Exists=*\
+ExistsAsync=*\
+ExitLink=*\
+ExitPlayback=*\
+ExpChatFeatureValueChanged=*\
+ExpandedTerrainResolved=*\
+ExpandedTerrainRestartAnnounced=*\
+ExpandedTerrainRestartCancelled=*\
+ExperimentalSolverIsEnabled=*\
+ExportContentToBufferAsync=*\
+ExportInstanceToGlbAsync=*\
+ExportMergeByMaterial=*\
+ExportMeshToGlbAsync=*\
+ExportPlace=*\
+ExportSelection=*\
+ExpressionAdded=*\
+ExpressionsCleared=*\
+ExternalEditorMode=*\
+ExternalEditorSelection=*\
+FaceTrackingStatusEnum=*\
+Fail=*\
+FallingDown=*\
+FastForward=*\
+FeatureTimeoutAttempt=*\
+FeatureTimeoutRestored=*\
+FetchAssetQualitySummaryFromGltfAsync=*\
+FetchAssetQualitySummaryFromJobIdAsync=*\
+FetchAssetQualitySummaryFromJobIdV2Async=*\
+FetchAssetQualitySummaryFromUrlAsync=*\
+FetchAssetQualityValidationEntriesFromModelsAsync=*\
+FetchAssetQualityValidationRawFromModelsAsync=*\
+FetchAssetQualityVisualizationDataFromUrlAsync=*\
+FetchAssetWithFormat=*\
+FetchExtraAssets=*\
+FetchPostAsync=*\
+FetchReceipt=*\
+FetchTestControlsAsync=*\
+FileMoved=*\
+FilePath=*\
+FilePathString=*\
+FileRemoved=*\
+FillBall=*\
+FillBallSlot=*\
+FillBlock=*\
+FillBlockSlot=*\
+FillCylinder=*\
+FillCylinderSlot=*\
+FillRegion=*\
+FillRegionSlot=*\
+FillWedge=*\
+FillWedgeSlot=*\
+FilterAndTranslateStringAsync=*\
+FilterStringAsync=*\
+FilterStringForBroadcast=*\
+FilterStringForPlayerAsync=*\
+Find Selection Background Color=*\
+FindClosestPointOnSurface=*\
+FindClosestVertex=*\
+FindFirstAncestor=*\
+FindFirstAncestorOfClass=*\
+FindFirstAncestorWhichIsA=*\
+FindFirstChild=*\
+FindFirstChildOfClass=*\
+FindFirstChildWhichIsA=*\
+FindFirstDescendant=*\
+FindInstanceByIdentity=*\
+FindPartOnParabola=*\
+FindPartOnRay=*\
+FindPartOnRayWithIgnoreList=*\
+FindPartOnRayWithWhitelist=*\
+FindPartsInRegion3=*\
+FindPartsInRegion3WithIgnoreList=*\
+FindPartsInRegion3WithWhiteList=*\
+FindPathAsync=*\
+FindScriptDocument=*\
+FindService=*\
+FindVerticesWithinSphere=*\
+FinishFullLoading=*\
+FinishRecording=*\
+FinishSpan=*\
+FinishTask=*\
+FinishedReplicating=*\
+Fire=*\
+FireActionButtonFoundSignal=*\
+FireAllClients=*\
+FireClient=*\
+FireCustomEvent=*\
+FireEvent=*\
+FireInGameEconomyEvent=*\
+FireLogEvent=*\
+FireOnUGCSubmitCompleted=*\
+FirePlayerProgressionEvent=*\
+FireServer=*\
+FirstPersonTransition=*\
+FlagCaptured=*\
+FlipHeadOrientation=*\
+FluidForceDrawScale=*\
+Flush=*\
+FocusChanged=*\
+FocusConnection=*\
+FocusLost=*\
+FocusStateChanged=*\
+Focused=*\
+FocusedDataModelSession=*\
+ForModeration=*\
+ForceCSGv2=*\
+ForceDrawScale=*\
+ForceGeneration=*\
+ForcePlayModeGameLocaleId=*\
+ForcePlayModeRobloxLocaleId=*\
+ForceReloadSource=*\
+ForceSetSelectionAsync=*\
+ForceTenFootInterface=*\
+ForceVisualizationSmoothingSteps=*\
+Format On Paste=*\
+Format On Type=*\
+FormatByKey=*\
+ForwardAsync=*\
+ForwardInput=*\
+FragmentAsync=*\
+FrameCount=*\
+FrameName=*\
+FrameNumber=*\
+FrameRateManager=*\
+FrameType=*\
+FramerateCap=*\
+FreeFalling=*\
+FreeMemoryMBytes=*\
+FriendCommunicationRestrictionStatus=*\
+FriendRequestEvent=*\
+FriendStatusChanged=*\
+FriendsUpdated=*\
+FromHeightmapAsync=*\
+FullProcess=*\
+Fullscreen=*\
+FullscreenChanged=*\
+Function Name Color=*\
+GainControl=*\
+GameInvitePromptClosed=*\
+GameNameUpdated=*\
+GamePassFreeTrialRedeemed=*\
+GamePublishCancelled=*\
+GamePublishFinished=*\
+GameSettingsAvatar=*\
+GameSettingsR15Collision=*\
+GameStreamingEnabled=*\
+GameStreamingResolutionReady=*\
+GamepadConnected=*\
+GamepadDisconnected=*\
+GamepadSupports=*\
+GamepadThumbstick1Changed=*\
+GenerateAnimationAsync=*\
+GenerateAssetQualityGltfFromInstanceAsync=*\
+GenerateAvatar2DPreviewAsync=*\
+GenerateAvatarAsync=*\
+GenerateFragmentSites=*\
+GenerateGUID=*\
+GenerateItemListAsync=*\
+GenerateMaterialVariantsAsync=*\
+GenerateMeshAsync=*\
+GenerateModelAsync=*\
+GenerateMomentTextAsync=*\
+GenerateSessionInfoString=*\
+GenerateTextAsync=*\
+GenerateTexture=*\
+GenerateWaterFlowMap=*\
+GenerationNotificationSignal=*\
+GenerationScope=*\
+Get=*\
+GetAbsolutePosition=*\
+GetAccessories=*\
+GetAccessoryHandleScale=*\
+GetAccessoryType=*\
+GetActionButtonEvent=*\
+GetActive=*\
+GetActiveDocumentUri=*\
+GetActivePlaceSession=*\
+GetActiveRollouts=*\
+GetActiveScriptDocument=*\
+GetActor=*\
+GetActual=*\
+GetAdAvailabilityNowAsync=*\
+GetAdAvailabilityNowForUniverseAsync=*\
+GetAdTeleportInfo=*\
+GetAdjacentFaces=*\
+GetAdjacentVertices=*\
+GetAgentFileAccessGrantsAsync=*\
+GetAllBoundActionInfo=*\
+GetAllBoundCoreActionInfo=*\
+GetAllCollections=*\
+GetAllInstances=*\
+GetAllPresets=*\
+GetAllTags=*\
+GetAlliesAsync=*\
+GetAndClearCallFailureMessage=*\
+GetAndClearLastPendingUrl=*\
+GetAngleAttenuation=*\
+GetAnglesAtTime=*\
+GetAnimatedImageClipFramesAsync=*\
+GetAnimatedImageClipsAsync=*\
+GetAnimatedImageClipsChangedSignal=*\
+GetAnimatedImageFrameIndexAtTimeAsync=*\
+GetAnimationClip=*\
+GetAnimationClipAsync=*\
+GetAnimationClipById=*\
+GetAnimationMemoryAsync=*\
+GetAnimationNodeDefinition=*\
+GetAnimationNodeTypes=*\
+GetAnimationValueNodeDefinition=*\
+GetAnimationValueNodeTypes=*\
+GetAnimations=*\
+GetAnimationsAsync=*\
+GetAnnotationThreads=*\
+GetApiV1=*\
+GetAppAgeSignalsAsync=*\
+GetAppliedDescription=*\
+GetAppliedInstance=*\
+GetAppliedStyles=*\
+GetArg=*\
+GetArrivingTeleportGui=*\
+GetAssetFetchStatus=*\
+GetAssetFetchStatusChangedSignal=*\
+GetAssetIdsForPackage=*\
+GetAssetIdsForPackageAsync=*\
+GetAssetInfoAsync=*\
+GetAsync=*\
+GetAsyncFullUrl=*\
+GetAttachedReceivers=*\
+GetAttribute=*\
+GetAttributeChangedSignal=*\
+GetAttributeNames=*\
+GetAttributes=*\
+GetAudibilityFor=*\
+GetAudioApiByDefault=*\
+GetAudioInstances=*\
+GetAudioMemoryAsync=*\
+GetAudioMetadataAsync=*\
+GetAudioProcessingSettings=*\
+GetAutoUIScaleHundredths=*\
+GetAutocompleter=*\
+GetAvailableConnection=*\
+GetAvailableSubscriptionProductsAsync=*\
+GetAvailableThemes=*\
+GetAvailableTintModes=*\
+GetAvatarRules=*\
+GetAvatarRulesAsync=*\
+GetAwakeContactNormals=*\
+GetAwakeContactParts=*\
+GetAwakeContactPositions=*\
+GetAwakeRootParts=*\
+GetAwardablePoints=*\
+GetAxis=*\
+GetBadgeConfigureUrl=*\
+GetBadgeInfoAsync=*\
+GetBadgeUploadUrl=*\
+GetBanHistoryAsync=*\
+GetBaseCategories=*\
+GetBaseMaterialOverride=*\
+GetBaseSets=*\
+GetBatchItemDetails=*\
+GetBatchItemDetailsAsync=*\
+GetBatchTokenDetailsAsync=*\
+GetBatchWindowDelayMax=*\
+GetBatchWindowDelayMin=*\
+GetBinaryContents=*\
+GetBlock=*\
+GetBlockListInitialized=*\
+GetBodyPartR15=*\
+GetBoneByName=*\
+GetBoneCFrame=*\
+GetBoneIsVirtual=*\
+GetBoneName=*\
+GetBoneParent=*\
+GetBones=*\
+GetBoundActionInfo=*\
+GetBoundCoreActionInfo=*\
+GetBoundingBox=*\
+GetBoundingBoxManipulationData=*\
+GetBoundingRect=*\
+GetBranchesAsync=*\
+GetBreadcrumbs=*\
+GetBreakpointById=*\
+GetBreakpoints=*\
+GetBrickCount=*\
+GetBrowserTrackerId=*\
+GetBrowserTrackerLayerLoadingStatus=*\
+GetBrowserTrackerLayerVariables=*\
+GetBrowserTrackerStatusForLayer=*\
+GetBuffer=*\
+GetBundleDetailsAsync=*\
+GetBundleUploadParts=*\
+GetBundlesByAssetIdAsync=*\
+GetButton=*\
+GetCageOffset=*\
+GetCallingState=*\
+GetCameraDevices=*\
+GetCameraState=*\
+GetCameraYInvertValue=*\
+GetCampaignEligibilityAsync=*\
+GetCanCollideOnDeath=*\
+GetCanManageAsync=*\
+GetCanRedo=*\
+GetCanUndo=*\
+GetCapabilitiesAsync=*\
+GetCapabilitiesUsedInPackageAsync=*\
+GetCaptureFilePathAsync=*\
+GetCaptureSizeAsync=*\
+GetCaptureStorageSizeAsync=*\
+GetCaptureUploadDataAsync=*\
+GetCell=*\
+GetCenter=*\
+GetChainCount=*\
+GetChainLength=*\
+GetChangeType=*\
+GetChangedState=*\
+GetChannelId=*\
+GetChannelPreferenceAsync=*\
+GetChannelWeights=*\
+GetChannels=*\
+GetCharacterAppearanceAsync=*\
+GetCharacterAppearanceInfoAsync=*\
+GetChatForUserAsync=*\
+GetChatGroupsAsync=*\
+GetChatableUserCountAsync=*\
+GetChildren=*\
+GetClass=*\
+GetClassIcon=*\
+GetClasses=*\
+GetClientFeaturesAsync=*\
+GetClientId=*\
+GetClipEvaluatorAsync=*\
+GetClosestDialogToPosition=*\
+GetClosestPointOnSurface=*\
+GetClosestVisibleDialogToPosition=*\
+GetCollaboratorsList=*\
+GetCollection=*\
+GetCollections=*\
+GetCollisionGeometryMemoryAsync=*\
+GetCollisionGroupId=*\
+GetCollisionGroupName=*\
+GetCollisionGroups=*\
+GetColor=*\
+GetColorAlpha=*\
+GetColors=*\
+GetCommerceProductInfoAsync=*\
+GetComponentCurves=*\
+GetComposedDecalLayers=*\
+GetComputeFunctions=*\
+GetCondition=*\
+GetConditions=*\
+GetConfigAsync=*\
+GetConfigForPlayerAsync=*\
+GetConnectedGamepads=*\
+GetConnectedParts=*\
+GetConnectedServerInfo=*\
+GetConnectedServerProbeSnapshot=*\
+GetConnectedWires=*\
+GetConnectionById=*\
+GetConstraints=*\
+GetContainedJointLabels=*\
+GetContentMapMemoryBytes=*\
+GetContentMemoryData=*\
+GetContents=*\
+GetContextBreakpoints=*\
+GetControl=*\
+GetControlAndVariantRolloutFlags=*\
+GetControlNames=*\
+GetControlPoint=*\
+GetControlPoints=*\
+GetCore=*\
+GetCoreGuiEnabled=*\
+GetCoreScriptVersion=*\
+GetCorescriptLocalizations=*\
+GetCostBiases=*\
+GetCountryRegionForPlayerAsync=*\
+GetCoverageStats=*\
+GetCreatedTimestampUtcMs=*\
+GetCreatorAssetID=*\
+GetCreatorLayerLoadingStatus=*\
+GetCreatorLayerVariables=*\
+GetCreatorStatusForLayer=*\
+GetCreatorStoreProductInfoAsync=*\
+GetCredentialsHeaders=*\
+GetCurrentDeviceId=*\
+GetCurrentLocalToolIcon=*\
+GetCurrentOrientation=*\
+GetCurrentPage=*\
+GetCurrentPlaybackRestartFrames=*\
+GetCurrentPlayers=*\
+GetCurrentState=*\
+GetCurrentValue=*\
+GetCurveAnimationRenderedFrames=*\
+GetCustomBodyTypeScale=*\
+GetCustomHeadScale=*\
+GetCustomHeight=*\
+GetCustomHeightScale=*\
+GetCustomProportionsScale=*\
+GetCustomWidthScale=*\
+GetDataInRange=*\
+GetDataSize=*\
+GetDataStore=*\
+GetDebugAppliedForce=*\
+GetDebugAppliedTorque=*\
+GetDebugData=*\
+GetDebugId=*\
+GetDebuggers=*\
+GetDecompressedBufferSize=*\
+GetDefaultFramerateCap=*\
+GetDefaultPropertyTransition=*\
+GetDeformedCFrameAsync=*\
+GetDependencyContentIds=*\
+GetDerives=*\
+GetDescendants=*\
+GetDetachedPlaybackData=*\
+GetDetailedFailedRequests=*\
+GetDeveloperProductsAsync=*\
+GetDeviceAcceleration=*\
+GetDeviceAccessToken=*\
+GetDeviceAsync=*\
+GetDeviceCameraCFrame=*\
+GetDeviceCameraCFrameForSelfView=*\
+GetDeviceGravity=*\
+GetDeviceId=*\
+GetDeviceInfo=*\
+GetDeviceInfoAsync=*\
+GetDeviceIntegrityToken=*\
+GetDeviceIntegrityTokenYield=*\
+GetDeviceLevel=*\
+GetDeviceListAsync=*\
+GetDeviceRotation=*\
+GetDeviceStates=*\
+GetDeviceType=*\
+GetDevices=*\
+GetDiagnostics=*\
+GetDiffAsync=*\
+GetDimensionCount=*\
+GetDistanceAttenuation=*\
+GetDistributedCounter=*\
+GetDraftStatus=*\
+GetDrafts=*\
+GetDurationLoggerTimestamp=*\
+GetDynamicHeadEditableMeshInactiveControls=*\
+GetEditableCagingRelevancyMetrics=*\
+GetEditableImageSize=*\
+GetEditableMeshMaxNearbyVerticesCollisions=*\
+GetEditableMeshSkinningTransferJointsInfo=*\
+GetEditableMeshTriCount=*\
+GetEditableMeshVertColors=*\
+GetEditableMeshVerticesSimilarityRate=*\
+GetEditableMeshVerts=*\
+GetEditorSource=*\
+GetEditors=*\
+GetEffectiveUIScaleHundredths=*\
+GetEmotes=*\
+GetEmotesMenuOpen=*\
+GetEmulatedPartyAsync=*\
+GetEmulatedPartyConfiguration=*\
+GetEmulatedPolicyInfo=*\
+GetEnableClimbing=*\
+GetEnableCrouching=*\
+GetEnableFallingDown=*\
+GetEnableGettingUp=*\
+GetEnableJumping=*\
+GetEnableRunning=*\
+GetEnableSitting=*\
+GetEnableSprinting=*\
+GetEnableSwimming=*\
+GetEnableTurning=*\
+GetEnemiesAsync=*\
+GetEngineFeature=*\
+GetEntries=*\
+GetEnvironment=*\
+GetEquippedEmotes=*\
+GetErrorCode=*\
+GetErrorDetails=*\
+GetErrorMessage=*\
+GetErrorType=*\
+GetErrors=*\
+GetEventRsvpStatusAsync=*\
+GetEventsOfClass=*\
+GetExecutingPlayer=*\
+GetExpected=*\
+GetExpectedTposeRotation=*\
+GetExperienceEventAsync=*\
+GetExtension=*\
+GetExtents=*\
+GetExtentsSize=*\
+GetFFlag=*\
+GetFFlagOverrides=*\
+GetFFlags=*\
+GetFVariable=*\
+GetFaceColors=*\
+GetFaceNormals=*\
+GetFaceUVs=*\
+GetFaceVertices=*\
+GetFaces=*\
+GetFacesWithAttribute=*\
+GetFacesWithColor=*\
+GetFacesWithNormal=*\
+GetFacesWithUV=*\
+GetFacsCorrectivePose=*\
+GetFacsCorrectivePoses=*\
+GetFacsDrivenJointNamesFromEditableMesh=*\
+GetFacsPose=*\
+GetFacsPoses=*\
+GetFailedRequests=*\
+GetFailures=*\
+GetFamilyInfoAsync=*\
+GetFastFlag=*\
+GetFastInt=*\
+GetFastString=*\
+GetFavorite=*\
+GetFavoriteAsync=*\
+GetFeatureRow=*\
+GetFeatureRows=*\
+GetFileAccessGrantsAsync=*\
+GetFilename=*\
+GetFilesInDirAsync=*\
+GetFilters=*\
+GetFingerControl=*\
+GetFingerTip=*\
+GetFocusedContextId=*\
+GetFocusedTextBox=*\
+GetFollowUserId=*\
+GetFontMemoryData=*\
+GetForcedPop=*\
+GetFrame=*\
+GetFrameById=*\
+GetFreeDecals=*\
+GetFreeDecalsAsync=*\
+GetFreeModels=*\
+GetFreeModelsAsync=*\
+GetFriendStatus=*\
+GetFriendsAsync=*\
+GetFriendsInServerAsync=*\
+GetFriendsInUniverseAsync=*\
+GetFriendsOnline=*\
+GetFriendsOnlineAsync=*\
+GetFriendsWhoPlayedAsync=*\
+GetFullName=*\
+GetGainAt=*\
+GetGameDownloadStatus=*\
+GetGamePlacesAsync=*\
+GetGamePointBalance=*\
+GetGameSessionID=*\
+GetGamepadConnected=*\
+GetGamepadCursorPosition=*\
+GetGamepadState=*\
+GetGameplayPausedNotificationEnabled=*\
+GetGenerationBalanceAsync=*\
+GetGenerationDetailsAsync=*\
+GetGenerationModelSchemaAsync=*\
+GetGlobalDataStore=*\
+GetGlobalUserId=*\
+GetGlobals=*\
+GetGroupId=*\
+GetGroupInfoAsync=*\
+GetGroupsAsync=*\
+GetGuiInset=*\
+GetGuiIsVisible=*\
+GetGuiObjectsAtPosition=*\
+GetGuiObjectsInCircle=*\
+GetHardwareSafeViewport=*\
+GetHarmonyQualityLevel=*\
+GetHash=*\
+GetHashMap=*\
+GetHeadShapesAsync=*\
+GetHeightmapPreviewAsync=*\
+GetHistory=*\
+GetHitAndTouchDetectionMode=*\
+GetHttpEnabled=*\
+GetHttpResultHistory=*\
+GetHumanoidDescriptionFromOutfitId=*\
+GetHumanoidDescriptionFromOutfitIdAsync=*\
+GetHumanoidDescriptionFromUserId=*\
+GetHumanoidDescriptionFromUserIdAsync=*\
+GetIdentities=*\
+GetIdentity=*\
+GetImageForKeyCode=*\
+GetImportTree=*\
+GetInfoAsync=*\
+GetInputActions=*\
+GetInputBindings=*\
+GetInputContexts=*\
+GetInputDevice=*\
+GetInputDevices=*\
+GetInputPins=*\
+GetInputSchemaKeyCodeTree=*\
+GetInsetArea=*\
+GetInspectMenuEnabled=*\
+GetInstanceAddedSignal=*\
+GetInstanceByRfc4122String=*\
+GetInstanceCompositionAsync=*\
+GetInstanceConflicts=*\
+GetInstanceRemovedSignal=*\
+GetInstances=*\
+GetInteractingEmitters=*\
+GetInteractingListeners=*\
+GetInternalDebugData=*\
+GetInternalUri=*\
+GetInterstitialAdStatus=*\
+GetInventory=*\
+GetInventoryAsync=*\
+GetIsEmulationEnabled=*\
+GetIsLoadingInternalTranslations=*\
+GetIsMaterialActionAsToolEnabled=*\
+GetIsThirdPartyAssetAllowed=*\
+GetIsThirdPartyPurchaseAllowed=*\
+GetIsThirdPartyTeleportAllowed=*\
+GetItem=*\
+GetItemDetails=*\
+GetItemDetailsAsync=*\
+GetJobStatus=*\
+GetJobsInfo=*\
+GetJoinData=*\
+GetJoinMode=*\
+GetJoint=*\
+GetJointFromName=*\
+GetJointLabels=*\
+GetJointNames=*\
+GetJointRangeMax=*\
+GetJointRangeMin=*\
+GetJointSize=*\
+GetJoints=*\
+GetKeyAtIndex=*\
+GetKeyIndicesAtTime=*\
+GetKeyframeSequence=*\
+GetKeyframeSequenceAsync=*\
+GetKeyframeSequenceById=*\
+GetKeyframeSequences=*\
+GetKeyframeSequencesForSelectedRestPose=*\
+GetKeyframeSequencesForSelectedRestPoseWithClip=*\
+GetKeyframes=*\
+GetKeys=*\
+GetKeysPressed=*\
+GetLabels=*\
+GetLargestCutoffDistance=*\
+GetLast=*\
+GetLastForce=*\
+GetLastInputType=*\
+GetLastLuaUrl=*\
+GetLatestAssetVersionAsync=*\
+GetLatestVersionUriAsync=*\
+GetLayeredClothingPostDeformationSize=*\
+GetLayeredClothingPostDeformationSizeAsync=*\
+GetLayoutNodeTree=*\
+GetLength=*\
+GetLexemes=*\
+GetLimb=*\
+GetLine=*\
+GetLineCount=*\
+GetLinkedInstances=*\
+GetListener=*\
+GetListenerWorldCFrame=*\
+GetLoadCharacterLayeredClothing=*\
+GetLocalFileContents=*\
+GetLocalPlayerTeleportData=*\
+GetLocalPluginRevisionAsync=*\
+GetLocals=*\
+GetLogHistory=*\
+GetLogHistoryAsync=*\
+GetLogPath=*\
+GetLogger=*\
+GetLogicalCaptionButtonsBounds=*\
+GetLuauHeapInstanceReferenceReport=*\
+GetLuauHeapMemoryReport=*\
+GetMainViewSessionId=*\
+GetMarkerAtIndex=*\
+GetMarkerReachedSignal=*\
+GetMarkers=*\
+GetMass=*\
+GetMaterialColor=*\
+GetMaterialOverrideChanged=*\
+GetMaterialSlot=*\
+GetMaterialVariant=*\
+GetMaxCollisionGroups=*\
+GetMaxControlPoints=*\
+GetMaxQualityLevel=*\
+GetMaximalJointDistancesWithinFacs=*\
+GetMemStats=*\
+GetMemoryCategoryNames=*\
+GetMemoryUsageMbAllCategories=*\
+GetMemoryUsageMbAllCategoriesFiltered=*\
+GetMemoryUsageMbFiltered=*\
+GetMemoryUsageMbForTag=*\
+GetMergeChanges=*\
+GetMergeDetailsAsync=*\
+GetMergeResolution=*\
+GetMergeSideCopyAsync=*\
+GetMergeSideEffectChanges=*\
+GetMergeStatus=*\
+GetMeshDataBinaryString=*\
+GetMeshIdFromAliasName=*\
+GetMeshIdFromAssetId=*\
+GetMeshIdsHash=*\
+GetMeshVerts=*\
+GetMessage=*\
+GetMessageId=*\
+GetMetaDataAsync=*\
+GetMetadata=*\
+GetMetadataRow=*\
+GetMethodsOfClass=*\
+GetMicDevices=*\
+GetMimeType=*\
+GetMinAndMaxMeshSizeAcrossAllFacs=*\
+GetMinutesAfterMidnight=*\
+GetMixerTime=*\
+GetModelCFrame=*\
+GetModelGenerationStatus=*\
+GetModelSize=*\
+GetModelTriangleCount=*\
+GetMoonDirection=*\
+GetMoonPhase=*\
+GetMotor=*\
+GetMountsAsync=*\
+GetMouse=*\
+GetMouseButtonsPressed=*\
+GetMouseDelta=*\
+GetMouseLocation=*\
+GetMoveVelocity=*\
+GetName=*\
+GetNameFromUserIdAsync=*\
+GetNames=*\
+GetNativeTitleBarControlsPosition=*\
+GetNavigationGamepads=*\
+GetNetworkOwner=*\
+GetNetworkOwnershipAuto=*\
+GetNetworkPing=*\
+GetNextPosition=*\
+GetNextWaypoint=*\
+GetNoCollisionConstraints=*\
+GetNodeLocalCFrame=*\
+GetNodeWorldCFrame=*\
+GetNonChatStringForBroadcastAsync=*\
+GetNonChatStringForUserAsync=*\
+GetNormal=*\
+GetNormals=*\
+GetNotificationTypeList=*\
+GetNumAwakeParts=*\
+GetOTAPluginVersion=*\
+GetObjects=*\
+GetObjectsAllOrNone=*\
+GetObjectsAsync=*\
+GetObjectsList=*\
+GetOnboardingCompleted=*\
+GetOpaqueContentMetadataMap=*\
+GetOrCreateUniqueId=*\
+GetOrCreateUniqueIdRemoteCommand=*\
+GetOrderedDataStore=*\
+GetOrderedInputPinNames=*\
+GetOrientationAsync=*\
+GetOrphanPathSubscribers=*\
+GetOutfitDetails=*\
+GetOutfitDetailsAsync=*\
+GetOutfits=*\
+GetOutfitsAsync=*\
+GetOutputDevice=*\
+GetOutputDevices=*\
+GetOutputPins=*\
+GetOverrideStatus=*\
+GetOverrides=*\
+GetPackageInfo=*\
+GetPaginatedMemoryByTexture=*\
+GetPanSpeed=*\
+GetParameter=*\
+GetParameterDefaults=*\
+GetParents=*\
+GetPartBoundsInBox=*\
+GetPartBoundsInRadius=*\
+GetPartGroup=*\
+GetParticipants=*\
+GetPartsInPart=*\
+GetPartsObscuringTarget=*\
+GetPartyAsync=*\
+GetPartyMembers=*\
+GetPassOwnershipAsync=*\
+GetPasteText=*\
+GetPathSubscribers=*\
+GetPaths=*\
+GetPeakLevel=*\
+GetPendingJoinAttempt=*\
+GetPermissions=*\
+GetPersistentPlayers=*\
+GetPhysicsCost=*\
+GetPhysicsStepId=*\
+GetPhysicsThrottling=*\
+GetPioneerRootPlaceId=*\
+GetPioneerSource=*\
+GetPivot=*\
+GetPixelDensityAsync=*\
+GetPlaceJoinState=*\
+GetPlacePreference=*\
+GetPlacePreferenceAsync=*\
+GetPlaceholderInstanceTree=*\
+GetPlatform=*\
+GetPlatformFriends=*\
+GetPlaySessionId=*\
+GetPlaybackCurrentFrame=*\
+GetPlaybackMode=*\
+GetPlaybackState=*\
+GetPlayer=*\
+GetPlayerByUserId=*\
+GetPlayerFromCharacter=*\
+GetPlayerPlaceInstanceAsync=*\
+GetPlayerSegmentsAsync=*\
+GetPlayers=*\
+GetPlayersByPartyId=*\
+GetPlayingAnimationTracks=*\
+GetPlayingAnimationTracksCoreScript=*\
+GetPluginComponent=*\
+GetPluginConnectionsOfType=*\
+GetPluginPolicy=*\
+GetPointBalance=*\
+GetPointCoordinates=*\
+GetPolicyInfoForPlayerAsync=*\
+GetPolicyInfoForServerRobloxOnlyAsync=*\
+GetPoses=*\
+GetPosition=*\
+GetPositionOnCurve=*\
+GetPositionOnCurveArcLength=*\
+GetPostTransforms=*\
+GetPreTransforms=*\
+GetPredictionStatus=*\
+GetPreferredBindingList=*\
+GetPrefetchDownloadStatus=*\
+GetPreinitPayload=*\
+GetPreset=*\
+GetPresetsAsync=*\
+GetPreview=*\
+GetPreviousWaypoint=*\
+GetPrimaryPartCFrame=*\
+GetProductInfo=*\
+GetProductInfoAsync=*\
+GetProfileConfigurationFromUserIdAsync=*\
+GetProperties=*\
+GetPropertiesOfClass=*\
+GetPropertiesResolved=*\
+GetProperty=*\
+GetPropertyChangedSignal=*\
+GetPropertyNames=*\
+GetPropertyResolved=*\
+GetPropertyTransitions=*\
+GetPropertyValue=*\
+GetProtocolLaunchUpdateName=*\
+GetProtocolLaunchUpdateType=*\
+GetProtocolMethodRequestMessageId=*\
+GetProtocolMethodResponseMessageId=*\
+GetQueue=*\
+GetQueuePosition=*\
+GetQuotasAsync=*\
+GetR15JointLabels=*\
+GetR15JointNames=*\
+GetR6JointLabels=*\
+GetR6JointNames=*\
+GetRangeAsync=*\
+GetRankInGroup=*\
+GetRankInGroupAsync=*\
+GetRawFinalTarget=*\
+GetRawScreenScale=*\
+GetReadOnlyReasons=*\
+GetRealPathAsync=*\
+GetRealPhysicsFPS=*\
+GetReceivedUpdateSignal=*\
+GetRecommendationItemAsync=*\
+GetRecommendedAssets=*\
+GetRecommendedAssetsAsync=*\
+GetRecommendedBundles=*\
+GetRecommendedBundlesAsync=*\
+GetRecordingDevices=*\
+GetReferenceFrame=*\
+GetReferencePosition=*\
+GetReferenceRotation=*\
+GetRegionWireframe=*\
+GetRegisteredCollisionGroups=*\
+GetRegisteredComputerCameraMovementModes=*\
+GetRegisteredComputerMovementModes=*\
+GetRegisteredContexts=*\
+GetRegisteredCreatorLayersToStatus=*\
+GetRegisteredOrchestrators=*\
+GetRegisteredTouchCameraMovementModes=*\
+GetRegisteredTouchMovementModes=*\
+GetRegisteredUserLayersToStatus=*\
+GetRelativeMousePosition=*\
+GetRelativeVelocityAtFloor=*\
+GetRemoteBuildMode=*\
+GetRenderCFrame=*\
+GetReplicationWeight=*\
+GetReportAdInfo=*\
+GetRequestBudgetForRequestType=*\
+GetRequests=*\
+GetResolutionAsync=*\
+GetResolutionScale=*\
+GetResourceByCategory=*\
+GetResponseDelayMax=*\
+GetResponseDelayMin=*\
+GetReturnedFields=*\
+GetRigVisualization=*\
+GetRobloxArchitecture=*\
+GetRobloxClientChannel=*\
+GetRobloxClientIxpEnrolledExperiments=*\
+GetRobloxGuiFocused=*\
+GetRobloxSubscriptionDetailsAsync=*\
+GetRobloxVersion=*\
+GetRobuxBalance=*\
+GetRoleInGroup=*\
+GetRoleInGroupAsync=*\
+GetRolesInGroupAsync=*\
+GetRoll=*\
+GetRolloutState=*\
+GetRootPart=*\
+GetRootSID=*\
+GetRootVariables=*\
+GetRoots=*\
+GetRotationAtTime=*\
+GetRowCount=*\
+GetSafeZoneOffsets=*\
+GetSampledInertialVelocity=*\
+GetSamplesAtTimesAsync=*\
+GetScale=*\
+GetScalingModeAsync=*\
+GetScheduledNotifications=*\
+GetSchema=*\
+GetSchemaName=*\
+GetScreenResolution=*\
+GetScreenSpaceBounds=*\
+GetScreenshotCaptureObject=*\
+GetScript=*\
+GetScriptDocuments=*\
+GetScriptFilePath=*\
+GetScriptMemoryAsync=*\
+GetScrollVelocity=*\
+GetSdk=*\
+GetSearchResults=*\
+GetSeatRequested=*\
+GetSecondaryAxis=*\
+GetSecret=*\
+GetSegmentCount=*\
+GetSelectedRibbonTool=*\
+GetSelectedText=*\
+GetSelection=*\
+GetSelectionEnd=*\
+GetSelectionHighlightsEnabled=*\
+GetSelectionStart=*\
+GetSerializedSizeExcludingCollisionAsync=*\
+GetServerAttribute=*\
+GetServerFeaturesAsync=*\
+GetServerTimeNow=*\
+GetService=*\
+GetServiceVisibility=*\
+GetSessionElapsedTime=*\
+GetSessionID=*\
+GetSessionId=*\
+GetSessionTag=*\
+GetSetting=*\
+GetSettingAsync=*\
+GetSharedTable=*\
+GetShouldUseLuaChat=*\
+GetSimulatorStateAsync=*\
+GetSingleReportAdInfo=*\
+GetSize=*\
+GetSizeAsync=*\
+GetSizeBytes=*\
+GetSizeInVoxels=*\
+GetSkinnedJointNamesFromEditableMesh=*\
+GetSlimEligibilityProblems=*\
+GetSmoothedFinalTarget=*\
+GetSnapshot=*\
+GetSortedAsync=*\
+GetSortedMap=*\
+GetSoundMemoryData=*\
+GetSource=*\
+GetSourceContainerByScriptGuid=*\
+GetSourceGuid=*\
+GetSpectrum=*\
+GetStack=*\
+GetStackTrace=*\
+GetStandardQueue=*\
+GetStartupAssetId=*\
+GetStartupMessage=*\
+GetStartupPluginId=*\
+GetState=*\
+GetStateEnabled=*\
+GetStaticFacialPose=*\
+GetStats=*\
+GetStatus=*\
+GetStatuses=*\
+GetStoppingSignal=*\
+GetString=*\
+GetStringForKeyCode=*\
+GetStringUniqueId=*\
+GetStudioUserId=*\
+GetStyleInfo=*\
+GetStyleRules=*\
+GetStyleSheetDerivesChain=*\
+GetStyleSheetInfo=*\
+GetStyled=*\
+GetStyledPropertyChangedSignal=*\
+GetStyledPropertyNames=*\
+GetSubPoses=*\
+GetSubscriptionProductInfoAsync=*\
+GetSubscriptionPurchaseInfoAsync=*\
+GetSuggestions=*\
+GetSunDirection=*\
+GetSupportedGamepadKeyCodes=*\
+GetSurfaceSlotsAsync=*\
+GetSyncState=*\
+GetSyncedInstance=*\
+GetSyncingCollaborators=*\
+GetTableEntries=*\
+GetTagAddedSignal=*\
+GetTagColumns=*\
+GetTagRemovedSignal=*\
+GetTagged=*\
+GetTags=*\
+GetTangentOnCurve=*\
+GetTangentOnCurveArcLength=*\
+GetTargetInstance=*\
+GetTargetNames=*\
+GetTeams=*\
+GetTeleportData=*\
+GetTeleportSetting=*\
+GetTemporaryContent=*\
+GetTemporaryId=*\
+GetTermsOfUseUrl=*\
+GetTerrainRegionExtents=*\
+GetTerrainWireframe=*\
+GetTestArgs=*\
+GetTestControlSchema=*\
+GetTestControls=*\
+GetTestTags=*\
+GetTests=*\
+GetText=*\
+GetTextBoundsAsync=*\
+GetTextChannelWindows=*\
+GetTextSize=*\
+GetTextSizeOffsetAsync=*\
+GetTextureIdFromAliasName=*\
+GetTextureIdFromAssetId=*\
+GetThirdPartyTeleportInfo=*\
+GetThreadById=*\
+GetThreads=*\
+GetTiltSpeed=*\
+GetTimeOfKeyframe=*\
+GetTintMode=*\
+GetTitleBarMode=*\
+GetToolRequested=*\
+GetTooltip=*\
+GetTopbarTransparency=*\
+GetTotalMemoryUsageMb=*\
+GetTotalScriptPlusExecutionTime=*\
+GetTouchingParts=*\
+GetTouchpadMode=*\
+GetTposeAdjustment=*\
+GetTrackByAnimationId=*\
+GetTrackerData=*\
+GetTrackerLodController=*\
+GetTransforms=*\
+GetTranslationForLocale=*\
+GetTranslations=*\
+GetTranslator=*\
+GetTranslatorForLocaleAsync=*\
+GetTranslatorForPlayer=*\
+GetTranslatorForPlayerAsync=*\
+GetTriangleCompositionAsync=*\
+GetTutorialState=*\
+GetUIScaleOptions=*\
+GetUV=*\
+GetUVs=*\
+GetUiMessage=*\
+GetUnder13=*\
+GetUnderlyingAudioPlayer=*\
+GetUniversalAppAdsEligibility=*\
+GetUnparentedInstancesAsync=*\
+GetUnrecordableInstancesAsync=*\
+GetUpcomingExperienceEventsAsync=*\
+GetUploadStatus=*\
+GetUpvalues=*\
+GetUri=*\
+GetUserAgent=*\
+GetUserBadgesAsync=*\
+GetUserCFrame=*\
+GetUserCFrameEnabled=*\
+GetUserCategories=*\
+GetUserDataAsync=*\
+GetUserFromGlobalUserIdAsync=*\
+GetUserId=*\
+GetUserIdAccessList=*\
+GetUserIdFromNameAsync=*\
+GetUserIds=*\
+GetUserInfosByUserIdsAsync=*\
+GetUserLayerLoadingStatus=*\
+GetUserLayerVariables=*\
+GetUserPlatformName=*\
+GetUserSets=*\
+GetUserStatusForLayer=*\
+GetUserSubscriptionDetailsAsync=*\
+GetUserSubscriptionDetailsInternalAsync=*\
+GetUserSubscriptionPaymentHistoryAsync=*\
+GetUserSubscriptionStatusAsync=*\
+GetUserThumbnailAsync=*\
+GetUsersPriceLevelsAsync=*\
+GetValidationRules=*\
+GetValue=*\
+GetValueAtTime=*\
+GetValueChangedSignal=*\
+GetValueFromTweenInfo=*\
+GetValueString=*\
+GetVariableById=*\
+GetVariableByIndex=*\
+GetVariableByName=*\
+GetVariables=*\
+GetVelocityAtPosition=*\
+GetVersionAsync=*\
+GetVersionAtTimeAsync=*\
+GetVertexBoneWeights=*\
+GetVertexBones=*\
+GetVertexColors=*\
+GetVertexFaceColor=*\
+GetVertexFaceNormal=*\
+GetVertexFaceUV=*\
+GetVertexFaces=*\
+GetVertexNormals=*\
+GetVertexUVs=*\
+GetVertices=*\
+GetVerticesWithAttribute=*\
+GetVerticesWithColor=*\
+GetVerticesWithNormal=*\
+GetVerticesWithUV=*\
+GetVideoGenSessionAsync=*\
+GetVideoGenTriggersAsync=*\
+GetViewport=*\
+GetVipServerNumericId=*\
+GetVoiceChatApiVersion=*\
+GetVoiceChatAvailable=*\
+GetVoiceChatRestrictionStatus=*\
+GetVoiceExperienceId=*\
+GetWatchValue=*\
+GetWatches=*\
+GetWaterCell=*\
+GetWaveformAsync=*\
+GetWaveformKeys=*\
+GetWaypoints=*\
+GetWidgetFromLabel=*\
+GetWidgetFromPluginGui=*\
+GetWindowState=*\
+GetWithPlayerId=*\
+GetWorldCFrame=*\
+GettingUp=*\
+GizmoRaycast=*\
+GizmoReference=*\
+Globals=*\
+GrantAchievement=*\
+GraphicsMode=*\
+GraphicsOptimizationMode=*\
+GraphicsQualityChangeRequest=*\
+GraphicsQualityLevel=*\
+GraspDistance=*\
+GravityDirection=*\
+GridBackendReloadRequired=*\
+Guest=*\
+GuiVisibilityChangedSignal=*\
+Guid=*\
+GuidLineContentsChanged=*\
+GuidNameChanged=*\
+HSRAssetId=*\
+HSRContent=*\
+HandleGamepadAxisInput=*\
+HandleGamepadButtonInput=*\
+HandleGamepadConnect=*\
+HandleGamepadDisconnect=*\
+HandleLuaUIEvent=*\
+HandleSelfieConsentResult=*\
+HandleSelfieQRResult=*\
+HandleWhyThisAdClicked=*\
+HapticStrength=*\
+HasAchieved=*\
+HasActiveUser=*\
+HasAllocatedUniverseChatContext=*\
+HasAnimation=*\
+HasAppearanceLoaded=*\
+HasBlockedPlayer=*\
+HasCustomStatus=*\
+HasDeviceWithId=*\
+HasError=*\
+HasEverUsedVR=*\
+HasField=*\
+HasInternalPermission=*\
+HasItem=*\
+HasMoreResults=*\
+HasNewVersion=*\
+HasOverrideFACSData=*\
+HasSeenDeprecationDialog=*\
+HasSelectedText=*\
+HasSnapshot=*\
+HasSpawnEffectPlayed=*\
+HasStatus=*\
+HasTag=*\
+HasUserCompletedTutorial=*\
+HashMeshAsync=*\
+HaveActiveUser=*\
+HealthChanged=*\
+Heartbeat=*\
+HiddenSelectionEnabled=*\
+HiddenServices=*\
+HideEudsaDisclosure=*\
+HideNotification=*\
+HideSelfView=*\
+HideSpotlight=*\
+HideWidgets=*\
+HighFidelityMotionEnabled=*\
+Highlight Current Line=*\
+Highlight Occurances=*\
+HintColor=*\
+HitAndTouchDetectionMode=*\
+HorizontalBarRect=*\
+HorizontalCurvature=*\
+HostDataModelType=*\
+HostDataModelTypeIsCurrent=*\
+Hover Animate Speed=*\
+Hover Box Thickness=*\
+Hover Line Thickness=*\
+Hover Over Color=*\
+HoverInstance=*\
+HoverLineThickness=*\
+Hovered=*\
+HttpGetAsync=*\
+HttpPostAsync=*\
+HttpRequestAsync=*\
+HttpResultOut=*\
+IKMoveTo=*\
+IconOverrideDir=*\
+IdDebugString=*\
+Idle=*\
+Idled=*\
+IgnoresTitleBarReservation=*\
+IkSolve=*\
+ImageImportedSignal=*\
+ImportFBXAnimationFromFilePathUserMayChooseModel=*\
+ImportFBXAnimationUserMayChooseModel=*\
+ImportFbxAnimation=*\
+ImportFbxAnimationAsync=*\
+ImportFbxRig=*\
+ImportFbxRigAsync=*\
+ImportFbxRigWithoutSceneLoad=*\
+ImportHeightmap=*\
+ImportHeightmapWithMaterialSlotsAsync=*\
+ImportLoadedFBXAnimation=*\
+ImportSessionFinished=*\
+ImportSessionStarted=*\
+ImportVideoWithPrompt=*\
+InExperienceBrowserRequested=*\
+InFocusMode=*\
+InFullScreen=*\
+InStudioMode=*\
+InboundNetworkJitterMs=*\
+InboundNetworkLossPercent=*\
+InboundNetworkMinDelayMs=*\
+IncrementAsync=*\
+Indent Using Spaces=*\
+IndentationRulerColor=*\
+IndicatorHidden=*\
+IndicatorShown=*\
+Info=*\
+InformationColor=*\
+Init=*\
+InitializeCreatorLayers=*\
+InitializeRemoteAllowList=*\
+InitializeServerAttributesForStudio=*\
+InitializeUserLayers=*\
+InitiatorUserId=*\
+InputActionsChanged=*\
+InputBegan=*\
+InputBindingsChanged=*\
+InputChanged=*\
+InputContextsChanged=*\
+InputEnded=*\
+InputHoldBegin=*\
+InputHoldEnd=*\
+InputLatency=*\
+InputPinsChanged=*\
+InputSinkEnabled=*\
+InputText=*\
+InquiryAsync=*\
+Insert=*\
+InsertAsset=*\
+InsertAudio=*\
+InsertControlPoint=*\
+InsertImage=*\
+InsertImages=*\
+InsertKey=*\
+InsertKeyValue=*\
+InsertMarkerAtTime=*\
+InsertMesh=*\
+InsertMeshesWithLocation=*\
+InsertModel=*\
+InsertObjectsAndJoinIfLegacyAsync=*\
+InsertPackage=*\
+InsertStyleRule=*\
+InsertVideo=*\
+Inspect=*\
+InspectMenuEnabledChangedSignal=*\
+InspectPlayerFromHumanoidDescription=*\
+InspectPlayerFromHumanoidDescriptionRequest=*\
+InspectPlayerFromUserId=*\
+InspectPlayerFromUserIdWithCtx=*\
+InspectPlayerFromUserIdWithCtxRequest=*\
+InstallAsync=*\
+InstallCloudPluginAsync=*\
+InstalledPluginData=*\
+InstancePassesFilter=*\
+InstancePinned=*\
+InstanceUnpinned=*\
+InteractionMode=*\
+InternalCheckPlayabilityAsync=*\
+InternalDisplayName=*\
+InternalFacsOverrideChanged=*\
+InternalGenerateMeshAsync=*\
+InternalGetStartPlaceIdAsync=*\
+InternalRequestReviewableContentReviewAsync=*\
+InternalVideoUsage=*\
+InternalVideoUsageLabel=*\
+Interpolate=*\
+InterpolateView=*\
+InterpolationFinished=*\
+Intersect=*\
+IntersectAsync=*\
+Invoke=*\
+InvokeAsync=*\
+InvokeChatCallback=*\
+InvokeClient=*\
+InvokeGameInvitePromptClosed=*\
+InvokeIrisInvite=*\
+InvokeIrisInvitePromptClosed=*\
+InvokeOptInPromptClosed=*\
+InvokePluginCommand=*\
+InvokeServer=*\
+InvokeShareSheetClosed=*\
+IsA=*\
+IsAccountSwitchingSupported=*\
+IsAchievementAvailable=*\
+IsActivated=*\
+IsActivatedWithExclusiveMouse=*\
+IsAdLoaded=*\
+IsAdPlaying=*\
+IsAgeRestricted=*\
+IsAncestorOf=*\
+IsAudioEnabled=*\
+IsAutoMigrated=*\
+IsAutocompleteCallbackRegistered=*\
+IsAvailable=*\
+IsAvatar=*\
+IsBestFriendsWith=*\
+IsCaptureModeForReport=*\
+IsCapturingVideo=*\
+IsChatRestrictionSupported=*\
+IsClient=*\
+IsCloudClient=*\
+IsCollisionGroupRegistered=*\
+IsCommandBar=*\
+IsConnected=*\
+IsConnectionForPlayDataModel=*\
+IsConnectionWeak=*\
+IsContentLoaded=*\
+IsContextFocused=*\
+IsContextVoiceEnabled=*\
+IsCrossExperienceLaunchFeasible=*\
+IsDeafened=*\
+IsDebuggable=*\
+IsDefaultLoadingGuiRemoved=*\
+IsDefaultTextChannel=*\
+IsDeformedLayeredClothingOutOfRenderBounds=*\
+IsDehydrated=*\
+IsDescendantOf=*\
+IsDidDetachSupported=*\
+IsDisabled=*\
+IsEdit=*\
+IsEditableMeshNumCoplanarIntersectionsOverLimit=*\
+IsError=*\
+IsFinishedReplicating=*\
+IsFocusedWrite=*\
+IsFriendsWith=*\
+IsFriendsWithAsync=*\
+IsFullscreen=*\
+IsGamepadButtonDown=*\
+IsGearTypeAllowed=*\
+IsGltf=*\
+IsGrounded=*\
+IsHSRReady=*\
+IsHiddenMessage=*\
+IsHistorical=*\
+IsInBackground=*\
+IsInCaptureMode=*\
+IsInExperience=*\
+IsInGroup=*\
+IsInGroupAsync=*\
+IsInterpolationThrottleShown=*\
+IsInviteFriendsEnabled=*\
+IsKeyDown=*\
+IsLegacyChatDisabled=*\
+IsLegal=*\
+IsLinked=*\
+IsLoadedFromProject=*\
+IsLoadingInternalTranslationsSettingChanged=*\
+IsLocalMuted=*\
+IsLoggedIn=*\
+IsLogpoint=*\
+IsLuaChatEnabled=*\
+IsLuaGameDetailsEnabled=*\
+IsLuobuServer=*\
+IsMaquettes=*\
+IsMaterialSlotInvalid=*\
+IsMemoryTrackerEnabled=*\
+IsMirrored=*\
+IsModifierKeyDown=*\
+IsMotorSupported=*\
+IsMouseButtonPressed=*\
+IsNavigationGamepad=*\
+IsNetworkStateAvailable=*\
+IsNewExpForAudioApiByDefault=*\
+IsNextVisible=*\
+IsNotOccluded=*\
+IsOpen=*\
+IsPioneerApp=*\
+IsPioneerBuild=*\
+IsPlaceEnabled=*\
+IsPluginInstalled=*\
+IsPluginUpToDate=*\
+IsPostProcessReady=*\
+IsProfileEnabled=*\
+IsPropertyModified=*\
+IsProtectedChatEnabled=*\
+IsPublishPaused=*\
+IsPurchaseSimulated=*\
+IsR15=*\
+IsReadOnly=*\
+IsReceiveAgeShown=*\
+IsRecordingInProgress=*\
+IsRegion3Empty=*\
+IsRegion3EmptyWithIgnoreList=*\
+IsRendering=*\
+IsResimulating=*\
+IsRevealPinnedExperienceAvailable=*\
+IsRobloxRealityEnvironment=*\
+IsRunMode=*\
+IsRunning=*\
+IsSFFlagsLoaded=*\
+IsScriptAnalysisCallbackRegistered=*\
+IsScriptStackTracingEnabled=*\
+IsServer=*\
+IsServerEnabled=*\
+IsSingleSignOnSupported=*\
+IsSpatial=*\
+IsSpeaking=*\
+IsStarted=*\
+IsStreamedOut=*\
+IsStudio=*\
+IsSubscribePaused=*\
+IsSuccess=*\
+IsSupported=*\
+IsTeamCreateViewer=*\
+IsTeamTest=*\
+IsTenFootInterface=*\
+IsTextScraperRunning=*\
+IsThreadParent=*\
+IsTreeShown=*\
+IsUniverseEnabled=*\
+IsUniverseMetadataLoaded=*\
+IsUrlRegistered=*\
+IsUserDataAvailable=*\
+IsUserFeatureEnabled=*\
+IsUsingCameraYInverted=*\
+IsUsingGamepadCameraSensitivity=*\
+IsVRAppBuild=*\
+IsValidColormap=*\
+IsValidHeightmap=*\
+IsValidR15=*\
+IsValidR15Plus=*\
+IsVerified=*\
+IsVibrationSupported=*\
+IsVideoEnabled=*\
+IsVoiceEnabledForUserIdAsync=*\
+IsWatchingScriptLine=*\
+ItemAdded=*\
+ItemChanged=*\
+ItemRemoved=*\
+ItemSelectedInCaptureMode=*\
+ItemWasSet=*\
+IterateVoxelsAsync_beta=*\
+JSONDecode=*\
+JSONDecodeAsync=*\
+JSONEncode=*\
+JSONEncodeAsync=*\
+JavaScriptCallback=*\
+JitterStarted=*\
+JobCount=*\
+JoinByGroupId=*\
+JoinByGroupIdToken=*\
+JoinToOutsiders=*\
+JoiningPlaceId=*\
+JoiningUniverseId=*\
+JumpRequest=*\
+JumpTo=*\
+JumpToIndex=*\
+Jumping=*\
+KeepPlayerHead=*\
+KeyDown=*\
+KeyPressed=*\
+KeyUp=*\
+KeyframeReached=*\
+Keyword Color=*\
+Kick=*\
+LargeFileLineCountThreshold=*\
+LargeFileThreshold=*\
+LaserDistance=*\
+LaserPointerTriggered=*\
+LastInputTypeChanged=*\
+LastModifiedTimeUnix=*\
+LastUsedModificationMethod=*\
+Launch=*\
+LaunchExperience=*\
+LaunchExperienceFromSource=*\
+LaunchExperienceFromSourceWithCallback=*\
+Leave=*\
+LeaveExperienceWithReason=*\
+LeaveReason=*\
+LeaveTest=*\
+LegacyCollisionMode=*\
+LegacyInputEventsEnabled=*\
+LegacyNamingScheme=*\
+LevelOfDetail=*\
+LightingChanged=*\
+Line Thickness=*\
+ListAsync=*\
+ListBuiltInPluginsAsync=*\
+ListCloudPluginsAsync=*\
+ListDataStoresAsync=*\
+ListEncryptedAssets=*\
+ListFilesInFolderAsync=*\
+ListGenerationModelsAsync=*\
+ListInfoAsync=*\
+ListItemsAsync=*\
+ListKeysAsync=*\
+ListLocalPluginsAsync=*\
+ListPluginGuisAsync=*\
+ListTests=*\
+ListVersionsAsync=*\
+Load=*\
+LoadAllBuiltinPluginsInRunModes=*\
+LoadAnimation=*\
+LoadAnimationCoreScript=*\
+LoadAnnotationReplies=*\
+LoadAnnotations=*\
+LoadAsset=*\
+LoadAssetAsync=*\
+LoadAssetVersion=*\
+LoadAssetWithBytecodeAsync=*\
+LoadAssetWithFormat=*\
+LoadAsync=*\
+LoadAvatar2DPreviewAsync=*\
+LoadBoolean=*\
+LoadCharacter=*\
+LoadCharacterAsync=*\
+LoadCharacterBlocking=*\
+LoadCharacterWithAvatarRulesAsync=*\
+LoadCharacterWithHumanoidDescription=*\
+LoadCharacterWithHumanoidDescriptionAsync=*\
+LoadData=*\
+LoadFromModel=*\
+LoadGeneratedAvatarAsync=*\
+LoadGeneratedMeshAsync=*\
+LoadInstance=*\
+LoadInternalPlugins=*\
+LoadLocalAsset=*\
+LoadModelFromGlbAsync=*\
+LoadModelFromUrlAsync=*\
+LoadModelGenerationResultAsync=*\
+LoadNumber=*\
+LoadPackageAssetAsync=*\
+LoadPlatformAsync=*\
+LoadPlaybackAsync=*\
+LoadPostProcessModelAsync=*\
+LoadResolvedAnnotations=*\
+LoadRigAndDetectType=*\
+LoadSnapshotAsync=*\
+LoadStreamAnimation=*\
+LoadStreamAnimationForSelfieView_deprecated=*\
+LoadStreamAnimationV2=*\
+LoadString=*\
+LoadUserPluginsInRunModes=*\
+LoadingReplies=*\
+LocalGamesFromRegistryUpdatedSignal=*\
+LocalIkSolve=*\
+LocalPlayerArrivedFromTeleport=*\
+LocalPlayerModerated=*\
+LocalSimulationTouched=*\
+LocalToolEquipped=*\
+LocalToolUnequipped=*\
+Locale=*\
+LocalizationMatchIdentifier=*\
+LocalizationMatchedSourceText=*\
+LocalizedImageContent=*\
+LocalizedTextureContent=*\
+Locals=*\
+LockCameraSpeed=*\
+Log=*\
+LogActionEvent=*\
+LogBrowserTrackerLayerExposure=*\
+LogCounter=*\
+LogCreatorLayerExposure=*\
+LogCustomEvent=*\
+LogDurationEvent=*\
+LogDurationEventWithTimestamp=*\
+LogEconomyEvent=*\
+LogEvent=*\
+LogFlagLinkedUserLayerExposure=*\
+LogFunnelStepEvent=*\
+LogImpressionEvent=*\
+LogJourneyEvent=*\
+LogMessage=*\
+LogOnboardingFunnelStepEvent=*\
+LogPreferenceEvent=*\
+LogProgressionCompleteEvent=*\
+LogProgressionEvent=*\
+LogProgressionFailEvent=*\
+LogProgressionStartEvent=*\
+LogPublisherWebRTCStats=*\
+LogStat=*\
+LogSubscriptionWebRTCStats=*\
+LogUserLayerExposure=*\
+LoggingEnabled=*\
+LoginFailed=*\
+LoginSucceeded=*\
+Logout=*\
+LuaDebuggerEnabled=*\
+LuaDebuggerEnabledAtStartup=*\
+Luau Keyword Color=*\
+LuauTypeCheckMode=*\
+LuobuWhitelisted=*\
+MagicLogin=*\
+MagicLoginEvent=*\
+Main Volume=*\
+MakeJoints=*\
+MakeOfferReservationAsync=*\
+MakeRequest=*\
+MakeReservationAsync=*\
+Manifest=*\
+ManualFocusRelease=*\
+MasterVolume=*\
+MasterVolumeStudio=*\
+Matching Word Background Color=*\
+MaterialFillToolEnabledChanged=*\
+MaxCanvasPosition=*\
+MaxFindReplaceAllResults=*\
+MaxPlayersInternal=*\
+MaxQualityEnabled=*\
+MaxResults=*\
+Maximize=*\
+Maximum Output Lines=*\
+MaximumResolution=*\
+MaximumSimulationRadius=*\
+Menu Item Background Color=*\
+MenuClosed=*\
+MenuOpened=*\
+MenuTeleportAttempt=*\
+MergeProtocolVersion=*\
+MergeStateChanged=*\
+MergeStateCleared=*\
+MergeStatusChanged=*\
+MergeVertices=*\
+MeshCacheSize=*\
+MeshPartDetailLevel=*\
+MessageOut=*\
+MessageReceived=*\
+MetaBreakpointAdded=*\
+MetaBreakpointChanged=*\
+MetaBreakpointId=*\
+MetaBreakpointRemoved=*\
+MetaBreakpointSetChanged=*\
+MetalnessMap=*\
+Method Color=*\
+MicroProfilerWebServerEnabled=*\
+MicroProfilerWebServerIP=*\
+MicroProfilerWebServerPort=*\
+Minimize=*\
+Misprediction=*\
+MockViolationCallbackAsync=*\
+ModerationMode=*\
+ModifiedState=*\
+ModifyVertices=*\
+ModifyVoxelsAsync_beta=*\
+MountAsync=*\
+MouseButton1Click=*\
+MouseButton1Down=*\
+MouseButton1Up=*\
+MouseButton2Click=*\
+MouseButton2Down=*\
+MouseButton2Up=*\
+MouseClick=*\
+MouseDown=*\
+MouseDrag=*\
+MouseEnter=*\
+MouseEnterStudioViewport=*\
+MouseHoverEnter=*\
+MouseHoverLeave=*\
+MouseLeave=*\
+MouseLeaveStudioViewport=*\
+MouseMove=*\
+MouseMoved=*\
+MouseSensitivityFirstPerson=*\
+MouseSensitivityThirdPerson=*\
+MouseUp=*\
+MouseWheelBackward=*\
+MouseWheelForward=*\
+Move=*\
+MoveAsync=*\
+MoveMouse=*\
+MoveStateChanged=*\
+MoveTo=*\
+MoveToFinished=*\
+MultiEditTextAsync=*\
+MultiGetCanCollaborate=*\
+MultiGetCanCollaborateRetrieved=*\
+MultipleDocumentInterfaceInstance=*\
+MutateWindow=*\
+MutationFailed=*\
+MutedByLocalUser=*\
+NativeClose=*\
+NativePurchaseFinished=*\
+NativePurchaseFinishedV2=*\
+NativePurchaseFinishedWithLocalPlayer=*\
+NativePurchaseFinishedWithLocalPlayerV2=*\
+NavBarSize=*\
+NavigationRequested=*\
+Negate=*\
+NegateAsync=*\
+NetworkPausedEnabledChanged=*\
+NetworkStatus=*\
+NewNotificationFromRibbon=*\
+Next=*\
+NextGenerationPhysicsSolver=*\
+NoPromptApplyProfileConfiguration=*\
+NoPromptCreateOutfit=*\
+NoPromptDeleteOutfit=*\
+NoPromptRenameOutfit=*\
+NoPromptSaveAvatar=*\
+NoPromptSaveAvatarThumbnailCustomization=*\
+NoPromptSetFavorite=*\
+NoPromptUpdateOutfit=*\
+NoiseSuppression=*\
+NoiseType=*\
+NormalMap=*\
+NormalizationKey=*\
+NormalizeAsync=*\
+NotificationReadFromRibbon=*\
+NotifyAgeCheckPassed=*\
+Number Color=*\
+NumberEmotesLoaded=*\
+OnAdEvent=*\
+OnBadgeAwarded=*\
+OnBecomeActive=*\
+OnBrowserTrackerLayerLoadingStatusChanged=*\
+OnBubbleAdded=*\
+OnCallInviteInvoked=*\
+OnCallingRemoved=*\
+OnCallingStateChange=*\
+OnCameraCFrameReplicationRequest=*\
+OnCaptureBegan=*\
+OnCaptureEnded=*\
+OnCaptureObjectShared=*\
+OnCapturePermissionsPromptFinished=*\
+OnCaptureShared=*\
+OnChatWindowAdded=*\
+OnClientEvent=*\
+OnClientInvoke=*\
+OnClose=*\
+OnContextRegistered=*\
+OnContextUnregistered=*\
+OnConvertToPackageResult=*\
+OnCreatorLayerLoadingStatusChanged=*\
+OnCrossExperienceStarted=*\
+OnCrossExperienceStopped=*\
+OnDeafenVoiceAudio=*\
+OnDemandVideoCompleteFromUI=*\
+OnDetach=*\
+OnDragAreaDoubleClicked=*\
+OnDragAreaRightClicked=*\
+OnFullscreenChanged=*\
+OnGameLeft=*\
+OnHide=*\
+OnHttpResultApproved=*\
+OnImmersiveBrandedAdDisclosureButtonActivated=*\
+OnImportFromRoblox=*\
+OnIncomingMessage=*\
+OnIncomingMessageEvent=*\
+OnInvoke=*\
+OnInvokeSuspendOverride=*\
+OnJavaScriptCall=*\
+OnLuaThemeUpdated=*\
+OnLuaUrl=*\
+OnMessage=*\
+OnMouseCaptureBegin=*\
+OnMouseCaptureEnd=*\
+OnNewData=*\
+OnNewJoinAttempt=*\
+OnNotificationDisplayed=*\
+OnNotificationInteraction=*\
+OnNotificationUpdateFromPlugin=*\
+OnOpenConvertToPackagePlugin=*\
+OnOpenGameSettings=*\
+OnOpenManagePackagePlugin=*\
+OnPinExperienceCompleted=*\
+OnPluginInstalledFromToolbox=*\
+OnPluginInstalledFromWeb=*\
+OnPolo=*\
+OnPromptSaveInstanceToRobloxAsync=*\
+OnPublishAsPlugin=*\
+OnPublishAttempt=*\
+OnPublishPackageResult=*\
+OnRecordingFinished=*\
+OnRecordingStarted=*\
+OnRedo=*\
+OnResignActive=*\
+OnRewardedVideoAdResult=*\
+OnSaveOrPublishPlaceToRoblox=*\
+OnSavePromptFinished=*\
+OnSaveToRoblox=*\
+OnScreenKeyboardAnimationDuration=*\
+OnScreenProfilerEnabled=*\
+OnSensorOutputChanged=*\
+OnServerEvent=*\
+OnServerInvoke=*\
+OnSetItem=*\
+OnSharePromptFinished=*\
+OnShowRewardedVideoAd=*\
+OnStart=*\
+OnStateChanged=*\
+OnStopped=*\
+OnTeleport=*\
+OnTestPlayerCountChanged=*\
+OnTopOfCoreBlur=*\
+OnUGCSubmitCompleted=*\
+OnUndeafenVoiceAudio=*\
+OnUndo=*\
+OnUnhide=*\
+OnUpdate=*\
+OnUserChatSettingUpdateAsync=*\
+OnUserLayerLoadingStatusChanged=*\
+OnVideoCaptureShared=*\
+OnWindowClosed=*\
+OnWindowStateChanged=*\
+OnboardingsCompleted=*\
+Only Play Audio from Window in Focus=*\
+Open9SliceEditor=*\
+OpenAllowInventoryReadAccess=*\
+OpenAttenuationCurveEditor=*\
+OpenAttenuationCurveEditorSignal=*\
+OpenAudioCompressorEditorSignal=*\
+OpenAudioEqualizerEditorSignal=*\
+OpenAuthPrompt=*\
+OpenBrowserWindow=*\
+OpenCapturePermissionsPrompt=*\
+OpenContentMapTextAsync=*\
+OpenDiagnostic=*\
+OpenDiagnosticLink=*\
+OpenDirectionalCurveEditor=*\
+OpenDirectionalCurveEditorSignal=*\
+OpenExceptionMessagePopup=*\
+OpenExperienceDetailsPrompt=*\
+OpenFileInWebBrowser=*\
+OpenFolder=*\
+OpenInBrowser_DONOTUSE=*\
+OpenInputActionManagerSignal=*\
+OpenLogsFolder=*\
+OpenNativeOverlay=*\
+OpenPlace=*\
+OpenPromptCreateOufit=*\
+OpenPromptDeleteOutfit=*\
+OpenPromptRenameOutfit=*\
+OpenPromptSaveAvatar=*\
+OpenPromptSetFavorite=*\
+OpenPromptUpdateOutfit=*\
+OpenPublishResultModal=*\
+OpenSaveCapturesPrompt=*\
+OpenScreenshotsFolder=*\
+OpenScript=*\
+OpenScriptAtLine=*\
+OpenScriptDocumentAsync=*\
+OpenSelfieConsent=*\
+OpenSelfieQRCode=*\
+OpenShareCapturePrompt=*\
+OpenShareSheetWithLink=*\
+OpenShop=*\
+OpenShopRequested=*\
+OpenStringValueDocumentAsync=*\
+OpenStyleEditor=*\
+OpenTemporaryDocumentAsync=*\
+OpenTextDocumentAsync=*\
+OpenUrl=*\
+OpenVideosFolder=*\
+OpenWeChatAuthWindow=*\
+OpenWikiPage=*\
+OpenWindow=*\
+OpenWindowV2=*\
+Opened=*\
+OperationCoalesced=*\
+OperationEnqueued=*\
+Operator Color=*\
+OptInPromptClosed=*\
+OrientationChanged=*\
+OriginOffset=*\
+OriginalSize=*\
+OriginalText=*\
+OsPlatform=*\
+OutboundNetworkJitterMs=*\
+OutboundNetworkLossPercent=*\
+OutboundNetworkMinDelayMs=*\
+OutfitChanged=*\
+Output=*\
+Output Font=*\
+Output Layout Mode=*\
+OverlayNativeInput=*\
+OverrideMouseIconBehavior=*\
+OverrideStateChanged=*\
+OverrideStatusChanged=*\
+OverrideStreamingRadii=*\
+OverrideStudioAction=*\
+OverridesCleared=*\
+OverridesRecalculated=*\
+PGSIsEnabled=*\
+PageEnter=*\
+PageLeave=*\
+PanUnits=*\
+ParameterChanged=*\
+PartSnapEnabled=*\
+Participant=*\
+ParticipantsStateChanged=*\
+PartyVoiceVolume=*\
+Pass=*\
+PasteRegion=*\
+PathAdded=*\
+PathChanged=*\
+PathMoved=*\
+PathRemoved=*\
+Pause=*\
+PauseSound=*\
+Paused=*\
+Peek=*\
+PeoplePageLayout=*\
+PerformBulkPurchase=*\
+PerformCancelSubscription=*\
+PerformCreateOutfitWithDescription=*\
+PerformCreatorStorePurchase=*\
+PerformDeleteOutfit=*\
+PerformManagedUpdate=*\
+PerformPurchase=*\
+PerformPurchaseV2=*\
+PerformRenameOutfit=*\
+PerformSaveAvatarWithDescription=*\
+PerformSetFavorite=*\
+PerformSubscriptionPurchase=*\
+PerformSubscriptionPurchaseV2=*\
+PerformSubscriptionPurchaseV3Async=*\
+PerformSubscriptionPurchaseWithRobuxAsync=*\
+PerformUpdateOutfit=*\
+PerformanceStatsVisible=*\
+PerformanceStatsVisibleChanged=*\
+PermissionLevelShown=*\
+PermissionsChanged=*\
+PersistentLoaded=*\
+Phase=*\
+PhoneBookPromptClosed=*\
+Physical Draggers Select Scope By Default=*\
+PhysicsEnvironmentalThrottle=*\
+PickAnimatedImageFileWithPromptAsync=*\
+PickFileWithPromptAsync=*\
+PickFilesAsync=*\
+PickImageFileWithPrompt=*\
+PickMeshFileWithPrompt=*\
+PickMultipleFilesWithPrompt=*\
+PickTextDocumentFileWithPromptAsync=*\
+PinExperience=*\
+PinStreamingForInstance=*\
+PinStreamingForInstanceByUniqueId=*\
+PioneerSource=*\
+Pivot Snap To Geometry Color=*\
+PivotSnapToGeometry=*\
+PivotTo=*\
+PlaceJoinStateChanged=*\
+PlaceSessionClosed=*\
+PlaceSessionOpened=*\
+PlatformIntegratedChat=*\
+PlatformName=*\
+PlatformStanding=*\
+Play=*\
+PlayAvatarEffectAsync=*\
+PlayEmote=*\
+PlayEmoteAndGetAnimTrackById=*\
+PlayEmoteAsync=*\
+PlayFailed=*\
+PlayLocalSound=*\
+PlayRewardedVideoAdOnClient=*\
+PlaySound=*\
+PlaybackCompleted=*\
+PlaybackStatusUpdated=*\
+Played=*\
+PlayerAdded=*\
+PlayerCanMakePurchases=*\
+PlayerChatAvailabilityStatusChanged=*\
+PlayerChatted=*\
+PlayerClientFeaturesResolved=*\
+PlayerConnecting=*\
+PlayerCount=*\
+PlayerDisconnecting=*\
+PlayerEmulationEnabled=*\
+PlayerHasPass=*\
+PlayerHeight=*\
+PlayerListVisible=*\
+PlayerMembershipChanged=*\
+PlayerMicActivitySignalChange=*\
+PlayerModuleStatus=*\
+PlayerNamesEnabled=*\
+PlayerOwnsAsset=*\
+PlayerOwnsAssetAsync=*\
+PlayerOwnsBundle=*\
+PlayerOwnsBundleAsync=*\
+PlayerPartyDataChanged=*\
+PlayerRejoining=*\
+PlayerRemoved=*\
+PlayerRemoving=*\
+PlayerScriptsUseInputActionSystem=*\
+Plugin=*\
+PluginDebuggingEnabled=*\
+PluginDragDropped=*\
+PluginDragEntered=*\
+PluginDragLeft=*\
+PluginDragMoved=*\
+PluginsDir=*\
+PointFocused=*\
+PointerAction=*\
+PointerHitCFrame=*\
+PointsAwarded=*\
+PollClientFeatures=*\
+PollServerFeatures=*\
+Populate=*\
+Populated=*\
+PortalVersion=*\
+PostAsync=*\
+PostAsyncFullUrl=*\
+PostSimulation=*\
+PreAnimation=*\
+PreCaptureShared=*\
+PreRender=*\
+PreSimulation=*\
+PreVideoCaptureShared=*\
+PredictiveStreamingMode=*\
+PreferredPlayersInternal=*\
+PrefetchDownloadStatusChanged=*\
+PrefixTextInternal=*\
+PregameLoadingScreenOnly=*\
+Preload=*\
+PreloadAsync=*\
+PrepareAvatarForPreviewAsync=*\
+PrepareCollectiblesPurchase=*\
+PrepareCollectiblesPurchaseRequested=*\
+PrepareCommerceProductPurchase=*\
+PrepareProjectionMeshDataAsync=*\
+PrerollAdEnabled=*\
+PresentationMode=*\
+PresetChatVersion=*\
+PresetId=*\
+Pressed=*\
+PreviewNotificationSignal=*\
+PreviewReferenceFaceBindingBatch=*\
+PreviewTexture=*\
+Previous=*\
+Primary Text Color=*\
+Print=*\
+PrintHello=*\
+ProcessAssetInsertionDrag=*\
+ProcessAssetInsertionDrop=*\
+ProcessCommand=*\
+ProcessReceipt=*\
+ProcessUserInput=*\
+ProgressUpdate=*\
+ProjectToNavMesh=*\
+PromptAccessDirectoryAsync=*\
+PromptAccessFilesAsync=*\
+PromptAccountLinkAsync=*\
+PromptAgeCheck=*\
+PromptAgeCheckRequested=*\
+PromptAllowInventoryReadAccess=*\
+PromptAllowInventoryReadAccessCompleted=*\
+PromptApplyProfileConfigurationCompleted=*\
+PromptBulkPurchase=*\
+PromptBulkPurchaseFinished=*\
+PromptBulkPurchaseRefreshed=*\
+PromptBulkPurchaseRequested=*\
+PromptBulkPurchaseRequestedV2=*\
+PromptBulkPurchaseRequestedV3=*\
+PromptBundlePurchase=*\
+PromptBundlePurchaseFinished=*\
+PromptBundlePurchaseRequested=*\
+PromptButtonHoldBegan=*\
+PromptButtonHoldEnded=*\
+PromptCancelSubscription=*\
+PromptCancelSubscriptionRequested=*\
+PromptCaptureGalleryPermissionAsync=*\
+PromptClosePlace=*\
+PromptCollectibleBundlePurchaseRequested=*\
+PromptCollectiblesPurchase=*\
+PromptCollectiblesPurchaseRequested=*\
+PromptCommerceProductPurchase=*\
+PromptCommerceProductPurchaseFinished=*\
+PromptCommerceProductPurchaseRequested=*\
+PromptCreateAvatarAssetAsync=*\
+PromptCreateAvatarAsync=*\
+PromptCreateMakeupAsync=*\
+PromptCreateOutfit=*\
+PromptCreateOutfitCompleted=*\
+PromptCreatePlatformContentAsync=*\
+PromptDeleteOutfit=*\
+PromptDeleteOutfitCompleted=*\
+PromptDownloadGameTableToCSV=*\
+PromptExperienceDetailsAsync=*\
+PromptExperienceDetailsCompleted=*\
+PromptExportToCSVs=*\
+PromptFeedbackSubmissionAsync=*\
+PromptForExistingAssetId=*\
+PromptForExistingAssetIdAsync=*\
+PromptGameInvite=*\
+PromptGamePassPurchase=*\
+PromptGamePassPurchaseFinished=*\
+PromptGamePassPurchaseRequested=*\
+PromptHidden=*\
+PromptImportAnimationClipFromVideoAsync=*\
+PromptImportFile=*\
+PromptImportFileAsync=*\
+PromptImportFiles=*\
+PromptImportFilesAsync=*\
+PromptImportFromCSVs=*\
+PromptInviteRequested=*\
+PromptIrisInviteRequested=*\
+PromptJoinAsync=*\
+PromptJoinCompleted=*\
+PromptLinkSharing=*\
+PromptLinkSharingAsync=*\
+PromptLogin=*\
+PromptNativePurchase=*\
+PromptNativePurchaseWithContext=*\
+PromptNativePurchaseWithLocalPlayer=*\
+PromptNativePurchaseWithLocalPlayerWithPaymentSessionId=*\
+PromptNativePurchaseWithPaymentSessionId=*\
+PromptOptIn=*\
+PromptOptInRequested=*\
+PromptPhoneBook=*\
+PromptPremiumPurchase=*\
+PromptPremiumPurchaseFinished=*\
+PromptPremiumPurchaseRequested=*\
+PromptProductPurchase=*\
+PromptProductPurchaseFinished=*\
+PromptProductPurchaseRequested=*\
+PromptPurchase=*\
+PromptPurchaseFinished=*\
+PromptPurchaseRequested=*\
+PromptPurchaseRequestedV2=*\
+PromptRateExperienceAsync=*\
+PromptRealWorldCommerceBrowser=*\
+PromptRenameOutfit=*\
+PromptRenameOutfitCompleted=*\
+PromptRobloxPurchase=*\
+PromptRobloxPurchaseRequested=*\
+PromptRobloxSubscriptionPurchase=*\
+PromptRobloxSubscriptionPurchaseFinished=*\
+PromptRobloxSubscriptionPurchaseRequested=*\
+PromptRobuxTransferAsync=*\
+PromptRobuxTransferRequested=*\
+PromptRobuxTransferSubscriptionUpsellRequested=*\
+PromptRobuxTransferSubscriptionUpsellRequestedV2=*\
+PromptRsvpToEventAsync=*\
+PromptRsvpToEventCompleted=*\
+PromptSaveAvatar=*\
+PromptSaveAvatarCompleted=*\
+PromptSaveAvatarThumbnailCustomizationCompleted=*\
+PromptSaveCapturesToGallery=*\
+PromptSaveInstanceToRobloxAsync=*\
+PromptSaveSelection=*\
+PromptSaveSelectionAsync=*\
+PromptSecurityChallengeAsync=*\
+PromptSelectAvatarGenerationImageAsync=*\
+PromptSetFavorite=*\
+PromptSetFavoriteCompleted=*\
+PromptShareCapture=*\
+PromptShown=*\
+PromptSubscriptionPurchase=*\
+PromptSubscriptionPurchaseFinished=*\
+PromptSubscriptionPurchaseRequested=*\
+PromptThirdPartyPurchase=*\
+PromptTransformPluginCheckEnable=*\
+PromptTriggerEnded=*\
+PromptTriggered=*\
+PromptUpdateOutfit=*\
+PromptUpdateOutfitCompleted=*\
+PromptUploadCSVToGameTable=*\
+PromptVIPServerPurchase=*\
+PromptVIPServerPurchaseRequested=*\
+Property Color=*\
+PseudolocalizationEnabled=*\
+Publish=*\
+PublishAs=*\
+PublishAsync=*\
+PublishCageMeshAsync=*\
+PublishDescendantAssets=*\
+PublishDescendantAssetsAsync=*\
+PublishLocked=*\
+PublishPackage=*\
+PublishPause=*\
+PublishProtocolMethodRequest=*\
+PublishProtocolMethodResponse=*\
+PublishThenTurnOnTeamCreate=*\
+PublishToAssetAsync=*\
+PublishToExperience=*\
+PurchaseBrowserClosed=*\
+PurchasePromptShown=*\
+QualityResetLevel=*\
+QueryDescendants=*\
+QuestASWState=*\
+QuestDisplayRefreshRate=*\
+QueuePositionChanged=*\
+RCCProfilerDataComplete=*\
+Ragdoll=*\
+RankProductsAsync=*\
+RateExperiencePromptCompleted=*\
+RawRect2D=*\
+Raycast=*\
+RaycastCachedTerrain=*\
+RaycastLocal=*\
+RccConnectionChanged=*\
+RccEventReceived=*\
+ReachedTarget=*\
+Read=*\
+ReadAloud=*\
+ReadAsync=*\
+ReadBufferAsync=*\
+ReadBytesAsync=*\
+ReadCapturesFromGalleryAsync=*\
+ReadImageContentAsync=*\
+ReadPixelsBuffer=*\
+ReadTextContentAsync=*\
+ReadVoxelChannels=*\
+ReadVoxels=*\
+ReadVoxelsAsync_beta=*\
+Ready=*\
+Reason=*\
+RebalanceTeams=*\
+Recalibrate=*\
+ReceiveCall=*\
+ReceiveIncomingCall=*\
+Received=*\
+ReceivedUpdate=*\
+ReceiverConnected=*\
+ReceiverDisconnected=*\
+RecentApiGamesFromRegistryUpdatedSignal=*\
+RecenterUserHeadCFrame=*\
+RecommendTopProductsAsync=*\
+ReconcileCommunicationAccess=*\
+ReconcileCommunicationAccessCompleted=*\
+ReconnectTeleportInitFailed=*\
+RecordAsync=*\
+RecordingCompleted=*\
+RedeemGamePassFreeTrial=*\
+Redo=*\
+ReducedMotion=*\
+References=*\
+Refresh=*\
+RefreshBulkPurchase=*\
+RefreshBulkPurchaseRequested=*\
+RefreshDocumentDisplayName=*\
+RefreshPluginState=*\
+RegionCodeWillHaveAutomaticNonCustomPolicies=*\
+RegisterActiveAnimationClip=*\
+RegisterActiveKeyframeSequence=*\
+RegisterAdOpportunityAsync=*\
+RegisterAlternateMesh=*\
+RegisterAnimationClip=*\
+RegisterAutocompleteCallback=*\
+RegisterChatCallback=*\
+RegisterCollisionGroup=*\
+RegisterComputerCameraMovementMode=*\
+RegisterComputerMovementMode=*\
+RegisterContextIdFromLua=*\
+RegisterCreatorLayers=*\
+RegisterDefaultEncryptionKey=*\
+RegisterDefaultSessionKey=*\
+RegisterDisclosureButton=*\
+RegisterEncryptedAsset=*\
+RegisterEvaluationParallelCallback=*\
+RegisterForExperienceJoin=*\
+RegisterForExperienceLeave=*\
+RegisterGetCore=*\
+RegisterImpressionSource=*\
+RegisterItemAsync=*\
+RegisterKeyframeSequence=*\
+RegisterLuaUrl=*\
+RegisterLuaUrlWithPolicy=*\
+RegisterOpenCloud=*\
+RegisterPublishHold=*\
+RegisterRunner=*\
+RegisterScriptAnalysisCallback=*\
+RegisterSessionEncryptedAsset=*\
+RegisterSetCore=*\
+RegisterSuite=*\
+RegisterTest=*\
+RegisterTestLegacy=*\
+RegisterTouchCameraMovementMode=*\
+RegisterTouchMovementMode=*\
+RegisterUGCValidationFunction=*\
+RegisterUserLayers=*\
+RegistrationComplete=*\
+ReleaseContextFocus=*\
+ReleaseFocus=*\
+ReleaseRBXEventStream=*\
+ReleaseReservation=*\
+Released=*\
+ReloadAnimationClipAsync=*\
+ReloadAssets=*\
+ReloadBuiltinPluginsOnChange=*\
+ReloadLocalPluginsOnChange=*\
+ReloadPluginAsync=*\
+Remove=*\
+RemoveAccessories=*\
+RemoveAsync=*\
+RemoveBone=*\
+RemoveBreakpoint=*\
+RemoveBreakpointById=*\
+RemoveCenterDialog=*\
+RemoveCharacter=*\
+RemoveCollisionGroup=*\
+RemoveComputeFunctionAsync=*\
+RemoveControlPoint=*\
+RemoveCustomStatus=*\
+RemoveDefaultLoadingGuiSignal=*\
+RemoveDefaultLoadingScreen=*\
+RemoveDeviceAsync=*\
+RemoveEmote=*\
+RemoveEntry=*\
+RemoveEntryValue=*\
+RemoveFace=*\
+RemoveFileAccessGrantAsync=*\
+RemoveGlobalPointsField=*\
+RemoveGlobalPointsTag=*\
+RemoveInputPin=*\
+RemoveItem=*\
+RemoveItemAsync=*\
+RemoveKey=*\
+RemoveKeyAtIndex=*\
+RemoveKeyframe=*\
+RemoveMarker=*\
+RemoveMarkerAtIndex=*\
+RemoveMetadata=*\
+RemoveNavigationMeshConfiguration=*\
+RemoveOnHit=*\
+RemovePath=*\
+RemovePathAsync=*\
+RemovePathSubscribers=*\
+RemovePersistentPlayer=*\
+RemovePlace=*\
+RemovePose=*\
+RemovePreset=*\
+RemoveReadOnlyReasonsAsync=*\
+RemoveReplicationFocus=*\
+RemoveReplicationFocusPosition=*\
+RemoveScriptLineMarkers=*\
+RemoveSelectionGroup=*\
+RemoveSession=*\
+RemoveSessionsWithMetadataKey=*\
+RemoveSpecialKey=*\
+RemoveStatus=*\
+RemoveSubPose=*\
+RemoveTag=*\
+RemoveTargetLocale=*\
+RemoveUnused=*\
+RemoveVersionAsync=*\
+RenameAlias=*\
+RenameCollisionGroup=*\
+RenameComputeFunctionAsync=*\
+RenameModel=*\
+RenamePlace=*\
+RenameToDefault=*\
+RenderCSGTrianglesDebug=*\
+RenderMode=*\
+RenderStepped=*\
+RenderdocTriggerCapture=*\
+ReplaceBodyPartR15=*\
+ReplaceMaterial=*\
+ReplaceMaterialInTransform=*\
+ReplaceMaterialInTransformSubregion=*\
+ReplaceMaterialInTransformSubregionSlot=*\
+ReplaceRange=*\
+ReplaceSession=*\
+ReplicationFrequency=*\
+ReplicationThroughput=*\
+ReplyCount=*\
+ReportAbuse=*\
+ReportAbuseV3=*\
+ReportAssetSale=*\
+ReportAvatarAbuse=*\
+ReportBuildUIClose=*\
+ReportBuildUIOpen=*\
+ReportCapturesUIClose=*\
+ReportCapturesUIOpen=*\
+ReportChatAbuse=*\
+ReportChatLineReportingClose=*\
+ReportChatLineReportingOpen=*\
+ReportChatSuspensionDialogClose=*\
+ReportChatSuspensionDialogOpen=*\
+ReportCounter=*\
+ReportError=*\
+ReportInfluxSeries=*\
+ReportLog=*\
+ReportLuaRequireCount=*\
+ReportMenuTabClose=*\
+ReportMenuTabOpen=*\
+ReportMultipleLogs=*\
+ReportOfferDecision=*\
+ReportPartyChatWindowClose=*\
+ReportPartyChatWindowOpen=*\
+ReportResult=*\
+ReportRobuxUpsellStarted=*\
+ReportSoundWarnings=*\
+ReportStarted=*\
+ReportStats=*\
+ReportToDiagByCountryCode=*\
+ReportUGCValidationCounter=*\
+ReportUGCValidationFailureTelemetry=*\
+ReportUGCValidationTelemetry=*\
+RequestAccessTokenScopesAsync=*\
+RequestAsync=*\
+RequestAvatarAutosetupAsync=*\
+RequestAvatarGenerationSessionAsync=*\
+RequestCompleted=*\
+RequestFlyToCollaborator=*\
+RequestFocus=*\
+RequestFriendship=*\
+RequestHttpResultApproved=*\
+RequestId=*\
+RequestInitiated=*\
+RequestInternal=*\
+RequestLimitedAsync=*\
+RequestModerationModeEnabled=*\
+RequestNavigation=*\
+RequestRCCProfilerData=*\
+RequestRaise=*\
+RequestScreenshotPermissionAsync=*\
+RequestSeat=*\
+RequestServerHttpResult=*\
+RequestServerOutput=*\
+RequestServerStats=*\
+RequestSetSelectionAsync=*\
+RequestStreamAroundAsync=*\
+RequestTool=*\
+RequestValidationAsync=*\
+Require=*\
+RequireLegacy=*\
+RequiresOutsideContext=*\
+ReservationExpired=*\
+ReserveServer=*\
+ReserveServerAsync=*\
+ReservedId=*\
+Reset=*\
+ResetCollisionFidelity=*\
+ResetCollisionFidelityWithEditableMeshDataLua=*\
+ResetGraph=*\
+ResetHarmonyMemoryTarget=*\
+ResetHighlight=*\
+ResetIncludesBodyParts=*\
+ResetKeyboardMode=*\
+ResetLocalPlayer=*\
+ResetMaterialSlot=*\
+ResetNormal=*\
+ResetOnboardingCompleted=*\
+ResetOrientationToIdentity=*\
+ResetPropertyToDefault=*\
+ResetScrollVelocity=*\
+ResetTestControl=*\
+ResetTestRegistry=*\
+ResetWaterFlowMap=*\
+ResetWaypoints=*\
+Resize=*\
+ResolutionScale=*\
+ResolveAnnotation=*\
+ResolveContent=*\
+ResolveModulePath=*\
+ResolveSaveInstanceToRoblox=*\
+ResolveStateForUser=*\
+Resolved=*\
+ResolvedLoadingStatus=*\
+Respect Studio shortcuts when game has focus=*\
+RestartDrag=*\
+Restore=*\
+RestoreBranchAsync=*\
+RestoreScripts=*\
+Resume=*\
+ResumeSound=*\
+ResumeSyncAsync=*\
+Resumed=*\
+Resuming=*\
+RetrieveCaptures=*\
+ReturnChannelCosts=*\
+ReturnKeyType=*\
+ReturnPressedFromOnScreenKeyboard=*\
+ReturnToJavaScript=*\
+ReturnToPublisherExperience=*\
+RevealFileInFolder=*\
+RevealPinnedExperience=*\
+RevertAttributeOverridesAsync=*\
+RevertInstanceOverridesAsync=*\
+RevertPackageOverridesAsync=*\
+RevertPropertyOverridesAsync=*\
+RevertSnapshotEnvironment=*\
+ReviewableChangeAddedTextColor=*\
+ReviewableChangeRemovedTextColor=*\
+ReviewableTextEditsAsync=*\
+RevokeFriendship=*\
+RewardedVideoAdEnded=*\
+RewardedVideoAdStarted=*\
+RewrittenText=*\
+RewrittenTranslation=*\
+RightBarSize=*\
+RightMouseClick=*\
+Roblox17sConnectionChanged=*\
+Roblox17sEventReceived=*\
+RobloxConnectionChanged=*\
+RobloxEventReceived=*\
+RobloxForcePlayModeGameLocaleId=*\
+RobloxForcePlayModeRobloxLocaleId=*\
+RobloxGuiFocusedChanged=*\
+RobloxLocked=*\
+RobloxOnlyTranslate=*\
+RobloxRealityFilterEnabled=*\
+RobloxVersion=*\
+RobuxTransferCompleted=*\
+RollOffGain=*\
+Rollback=*\
+RoughnessMap=*\
+RowName=*\
+Ruler Color=*\
+Rulers=*\
+RulesSchemaVersion=*\
+Run=*\
+RunAsync=*\
+RunMoreCode=*\
+RunState=*\
+RunTest=*\
+RunTestsAsync=*\
+Running=*\
+RuntimeContentFail=*\
+RuntimeContentQuery=*\
+RuntimeContentShare=*\
+RuntimeUndoBehavior=*\
+SafeZoneOffsetsChanged=*\
+SampleDirectional=*\
+SampleImageProjected=*\
+SampleUniform=*\
+SaveBoolean=*\
+SaveCaptureObjectToExternalStorage=*\
+SaveCaptureToExternalStorage=*\
+SaveCapturesToExternalStorageAsync=*\
+SaveData=*\
+SaveInstance=*\
+SaveLocallyAsComplete=*\
+SaveNumber=*\
+SaveOrPublishPlaceToRobloxIsCanceled=*\
+SavePlace=*\
+SavePlaceAsync=*\
+SavePluginAsync=*\
+SavePreset=*\
+SaveScreenshotCapture=*\
+SaveScreenshotCaptureWithId=*\
+SaveScriptProfilingData=*\
+SaveSelectedToRoblox=*\
+SaveState=*\
+SaveString=*\
+SaveVideoCaptureToExternalStorage=*\
+ScaleAsync=*\
+ScaleTo=*\
+ScheduleNotification=*\
+ScopeCheckUIComplete=*\
+ScopeTime=*\
+ScreenContextReplaying=*\
+ScreenPointToRay=*\
+Screenshot=*\
+ScreenshotContentReady=*\
+ScreenshotReady=*\
+ScreenshotSavedToAlbum=*\
+ScreenshotUploaded=*\
+Script Editor Color Preset=*\
+Script Editor Scrollbar Background Color=*\
+Script Editor Scrollbar Handle Color=*\
+ScriptAdded=*\
+ScriptBeingRemoved=*\
+ScriptChanged=*\
+ScriptCollabEnabled=*\
+ScriptEditorMenuBorderColor=*\
+ScriptEditorShouldShowPluginMethods=*\
+ScriptFullNameChanged=*\
+ScriptSourceChanged=*\
+ScriptTimeoutLength=*\
+ScriptsDisabled=*\
+Scroll=*\
+Scroll Past Last Line=*\
+ScrollRate=*\
+ScrollStateChanged=*\
+ScrollToTop=*\
+ScrollVelocity=*\
+Search=*\
+SearchAudio=*\
+SearchAudioAsync=*\
+SearchBatch=*\
+SearchCatalog=*\
+SearchCatalogAsync=*\
+Seated=*\
+Secondary Text Color=*\
+SecondaryActivated=*\
+Secrets=*\
+SegmentMeshAsync=*\
+Select=*\
+Select Color=*\
+Select/Hover Color=*\
+SelectRibbonTool=*\
+Selected Menu Item Background Color=*\
+Selected Text Color=*\
+SelectedControlPoint=*\
+SelectedControlPointData=*\
+SelectedCoreObject=*\
+SelectedTheme=*\
+Selection Background Color=*\
+Selection Box Thickness=*\
+Selection Color=*\
+Selection Line Thickness=*\
+SelectionBoxThickness=*\
+SelectionChanged=*\
+SelectionChangedThisFrame=*\
+SelectionGained=*\
+SelectionLineThickness=*\
+SelectionLost=*\
+SelectionMode=*\
+SelectionRect2D=*\
+SelectionSeed=*\
+SelectionTemperature=*\
+SelfViewHidden=*\
+SelfViewVisible=*\
+Send=*\
+SendAccelerometerEvent=*\
+SendAppUISizes=*\
+SendAsync=*\
+SendCommand=*\
+SendCoreUiNotification=*\
+SendCreateInstanceFromStudio=*\
+SendDeleteInstanceFromStudio=*\
+SendDictatedSpeechAsync=*\
+SendDictatedSpeechUniverseChatAsync=*\
+SendEnableChatButtonClicked=*\
+SendEnableChatButtonShown=*\
+SendEventDeferred=*\
+SendEventImmediately=*\
+SendExpChatLoadSuccess=*\
+SendExpChatMessageClientRendered=*\
+SendExpChatWindowScroll=*\
+SendExpChatWindowStatusChange=*\
+SendGravityEvent=*\
+SendGyroscopeEvent=*\
+SendInternalAsync=*\
+SendKey=*\
+SendKeyEvent=*\
+SendMessage=*\
+SendMouseButton=*\
+SendMouseButtonEvent=*\
+SendMouseDelta=*\
+SendMouseMoveDeltaEvent=*\
+SendMouseMoveEvent=*\
+SendMousePosition=*\
+SendMouseWheelEvent=*\
+SendNotification=*\
+SendPointerAction=*\
+SendPresetAsync=*\
+SendReparentInstanceFromStudio=*\
+SendReport=*\
+SendScroll=*\
+SendTerrainChangeFromStudio=*\
+SendTextChatCommandClientSent=*\
+SendTextInput=*\
+SendTextInputCharacterEvent=*\
+SendTouch=*\
+SendTouchEvent=*\
+SendUIOcclusionMetricsForQueryRegion=*\
+SendUniverseChatMessageAsync=*\
+SendUniverseChatPresetAsync=*\
+SendUpdate=*\
+SendingMessage=*\
+SendingUniverseChatMessage=*\
+Sense=*\
+Separate=*\
+SeparateAsync=*\
+SerializeInstances=*\
+SerializeInstancesAsync=*\
+SerializeValue=*\
+SerializedEmulatedPolicyInfo=*\
+ServerCollectConditionalResult=*\
+ServerCollectResult=*\
+ServerContextOut=*\
+ServerExpandedTerrainRestartAnnouncementRequested=*\
+ServerExpandedTerrainRestartCancellationRequested=*\
+ServerFeatures=*\
+ServerHttpResultOut=*\
+ServerLifecycleChanged=*\
+ServerLoadAnnotationReplies=*\
+ServerLoadAnnotations=*\
+ServerLoadResolvedAnnotations=*\
+ServerLowMemoryWarning=*\
+ServerMessageOut=*\
+ServerMultiGetCanCollaborateRequested=*\
+ServerPurchaseVerification=*\
+ServerRequestData=*\
+ServerRequestDataAsync=*\
+ServerRestartScheduled=*\
+ServerStart=*\
+ServerStop=*\
+ServiceAdded=*\
+ServiceRemoving=*\
+ServiceState=*\
+ServiceVisibility=*\
+ServiceVisibilityChanged=*\
+SessionChanged=*\
+SessionExists=*\
+SessionId=*\
+SessionTimeLimit=*\
+Set=*\
+Set Pivot of Imported Parts=*\
+Set3dRenderingEnabled=*\
+SetAbsolutePosition=*\
+SetAbsoluteSize=*\
+SetAccessories=*\
+SetAccountAge=*\
+SetActive=*\
+SetAdGuiInteractivityHandlerInitialized=*\
+SetAdorneeOffsetFromAbsolutePosition=*\
+SetAllowInventoryReadAccess=*\
+SetAllowedTraversalTypes=*\
+SetAngleAttenuation=*\
+SetAsync=*\
+SetAttribute=*\
+SetAudioApiByDefault=*\
+SetAutoUpdate=*\
+SetAvatarUnificationMode=*\
+SetAxis=*\
+SetBaseMaterialOverride=*\
+SetBaseUrl=*\
+SetBatchWindowDelay=*\
+SetBlockListInitialized=*\
+SetBoneCFrame=*\
+SetBoneIsVirtual=*\
+SetBoneName=*\
+SetBoneParent=*\
+SetBreakpoint=*\
+SetBubbleChatSettings=*\
+SetCageMeshContent=*\
+SetCameraPanMode=*\
+SetCameraYInvertVisible=*\
+SetCell=*\
+SetCells=*\
+SetChannelWeights=*\
+SetCharacterAppearanceJson=*\
+SetChatStyle=*\
+SetChatTranslationSettingsLocaleId=*\
+SetChildBreakpointEnabledByScriptAndContext=*\
+SetClickToWalkEnabled=*\
+SetColor=*\
+SetColorAlpha=*\
+SetCondition=*\
+SetConditions=*\
+SetConnectedServerProbingActive=*\
+SetContent=*\
+SetContents=*\
+SetContextEnabled=*\
+SetContinueExecution=*\
+SetControl=*\
+SetControlPoints=*\
+SetCore=*\
+SetCoreGuiEnabled=*\
+SetCostBiases=*\
+SetCosts=*\
+SetCurrentDeviceId=*\
+SetCurrentMaterial=*\
+SetCurrentOrientation=*\
+SetCurrentThreadId=*\
+SetCustomBodyTypeScale=*\
+SetCustomHeadScale=*\
+SetCustomHeight=*\
+SetCustomHeightScale=*\
+SetCustomProportionsScale=*\
+SetCustomSortFunction=*\
+SetCustomTitleBarHeight=*\
+SetCustomWidthScale=*\
+SetDefaultLoadingGuiRemoved=*\
+SetDefaultPropertyTransition=*\
+SetDerives=*\
+SetDescription=*\
+SetDesiredAngle=*\
+SetDestination=*\
+SetDeviceAsync=*\
+SetDeviceMonitoringEnabled=*\
+SetDirectChatRequester=*\
+SetDistanceAttenuation=*\
+SetDragStyleFunction=*\
+SetDropdownActive=*\
+SetEmotes=*\
+SetEmotesMenuOpen=*\
+SetEmulatedPolicyInfo=*\
+SetEnableClimbing=*\
+SetEnableContentImageSizeChangedEvents=*\
+SetEnableCrouching=*\
+SetEnableFallingDown=*\
+SetEnableGettingUp=*\
+SetEnableJumping=*\
+SetEnableRunning=*\
+SetEnableSitting=*\
+SetEnableSprinting=*\
+SetEnableSwimming=*\
+SetEnableTurning=*\
+SetEnabled=*\
+SetEntries=*\
+SetEntry=*\
+SetEntryContext=*\
+SetEntryExample=*\
+SetEntryKey=*\
+SetEntrySource=*\
+SetEntryValue=*\
+SetEquippedEmotes=*\
+SetExceptionBreakMode=*\
+SetExperienceSettingsLocaleId=*\
+SetExperimentalFeatures=*\
+SetFFlagOverrides=*\
+SetFaceColors=*\
+SetFaceNormals=*\
+SetFaceUVs=*\
+SetFaceVertices=*\
+SetFacsBonePose=*\
+SetFacsCorrectivePose=*\
+SetFacsPose=*\
+SetFastFlagForTesting=*\
+SetFastIntForTesting=*\
+SetFastStringForTesting=*\
+SetField=*\
+SetFilter=*\
+SetFilters=*\
+SetFingerControl=*\
+SetFingerTip=*\
+SetFixedSize=*\
+SetFlagVersion=*\
+SetFocusLock=*\
+SetForcedPop=*\
+SetFullscreen=*\
+SetGamepadCameraSensitivityVisible=*\
+SetGamepadCursorPosition=*\
+SetGameplayPausedNotificationEnabled=*\
+SetGlobal=*\
+SetGlobalGuiInset=*\
+SetGuiObject=*\
+SetHardwareSafeAreaInsets=*\
+SetHarmonyMemoryTarget=*\
+SetHasRobloxSubscription=*\
+SetHitAndTouchDetectionMode=*\
+SetHttpEnabled=*\
+SetIdentityOrientation=*\
+SetImage=*\
+SetImageServerView=*\
+SetImportHeightmapPaused=*\
+SetInputDevice=*\
+SetInputTypesToIgnore=*\
+SetInsertPoint=*\
+SetInspectMenuEnabled=*\
+SetIsEmulationEnabled=*\
+SetIsExemptFromUGCAnalytics=*\
+SetIsLoaded=*\
+SetItem=*\
+SetJoinAfterMoveInstance=*\
+SetJoinAfterMoveTarget=*\
+SetJoint=*\
+SetJointRangeMax=*\
+SetJointRangeMin=*\
+SetJointSize=*\
+SetKeyDown=*\
+SetKeyUp=*\
+SetKeys=*\
+SetLegacyMaxItems=*\
+SetLine=*\
+SetListener=*\
+SetLoadCharacterLayeredClothing=*\
+SetLocal=*\
+SetLocalPlayerInfo=*\
+SetMaterialColor=*\
+SetMaterialInTransform=*\
+SetMaterialInTransformSubregion=*\
+SetMaterialInTransformSubregionSlot=*\
+SetMaterialSlot=*\
+SetMembershipType=*\
+SetMenuIsOpen=*\
+SetMergeResolution=*\
+SetMeshIdBlocking=*\
+SetMeshPartHeadsAndAccessories=*\
+SetMetadata=*\
+SetMicDevice=*\
+SetMinSize=*\
+SetMinutesAfterMidnight=*\
+SetMockInputAsync=*\
+SetMockSelfieInput=*\
+SetModerationAccessKey=*\
+SetMotor=*\
+SetMuted=*\
+SetNavigationGamepad=*\
+SetNetworkOwner=*\
+SetNetworkOwnershipAuto=*\
+SetNormal=*\
+SetOnNextClicked=*\
+SetOnboardingCompleted=*\
+SetOrderedInputPinNames=*\
+SetOrientationAsync=*\
+SetOutgoingKBPSLimit=*\
+SetOutputDevice=*\
+SetPackageVersion=*\
+SetParameter=*\
+SetPartCollisionGroup=*\
+SetPermissionPolicyFunction=*\
+SetPermissions=*\
+SetPhysicsThrottleEnabled=*\
+SetPixelDensityAsync=*\
+SetPlaceId=*\
+SetPlaybackFrame=*\
+SetPlaybackFramesPerStep=*\
+SetPlaybackMode=*\
+SetPlaybackPercentage=*\
+SetPlayerIsUsing=*\
+SetPlayerPartyId=*\
+SetPluginEnabled=*\
+SetPosition=*\
+SetPostProcessEnabled=*\
+SetPredictionMode=*\
+SetPrimaryPart=*\
+SetPrimaryPartCFrame=*\
+SetProperties=*\
+SetProperty=*\
+SetPropertyTransition=*\
+SetPropertyTransitions=*\
+SetPurchasePromptIsShown=*\
+SetRBXEvent=*\
+SetRBXEventStream=*\
+SetRateLimitForRequestType=*\
+SetReady=*\
+SetRecordingDevice=*\
+SetRemoveOnHit=*\
+SetRequestHandler=*\
+SetResolutionAsync=*\
+SetResolutionScale=*\
+SetResponseDelay=*\
+SetReturnedFields=*\
+SetRobloxGuiFocused=*\
+SetRobloxLocaleId=*\
+SetRoll=*\
+SetRolloutState=*\
+SetSafeZoneOffsets=*\
+SetScalingModeAsync=*\
+SetScriptLineMarker=*\
+SetSdk=*\
+SetSecondaryAxis=*\
+SetServerAttribute=*\
+SetServiceVisibilityPreference=*\
+SetSession=*\
+SetSetting=*\
+SetSettingAsync=*\
+SetSharedTable=*\
+SetSimulatorControlAsync=*\
+SetSoundEnabled=*\
+SetStateEnabled=*\
+SetStateFieldValue=*\
+SetStaticFacialPose=*\
+SetStudioPreview=*\
+SetStyleRules=*\
+SetSuperSafeChat=*\
+SetSwitchToGameHeld=*\
+SetTargetInstance=*\
+SetTeamCreateOnPublishInfo=*\
+SetTeleportData=*\
+SetTeleportGui=*\
+SetTeleportSetting=*\
+SetTerrainSelectionHack=*\
+SetTestControl=*\
+SetTestingValue=*\
+SetTextFromInput=*\
+SetTextureOffset=*\
+SetTimeout=*\
+SetTintMode=*\
+SetTitle=*\
+SetTitleBarMode=*\
+SetTokens=*\
+SetTopbarInset=*\
+SetTopbarTransparency=*\
+SetTouchpadMode=*\
+SetTposeAdjustment=*\
+SetTutorialCompletionStatus=*\
+SetTutorialState=*\
+SetUIScaleMultiplier=*\
+SetUV=*\
+SetUiMessage=*\
+SetUnder13=*\
+SetUniverseDisplayName=*\
+SetUniverseId=*\
+SetUploadNames=*\
+SetUpvalue=*\
+SetUriScript=*\
+SetUse2022Materials=*\
+SetUserActivity=*\
+SetUserDataAsync=*\
+SetUserGuiRendering=*\
+SetUserIdAccessList=*\
+SetValue=*\
+SetVariable=*\
+SetVertexBoneWeights=*\
+SetVertexBones=*\
+SetVertexFaceColor=*\
+SetVertexFaceNormal=*\
+SetVertexFaceUV=*\
+SetVolume=*\
+SetWatchExpressions=*\
+SetWaterCell=*\
+SetWaveformKeys=*\
+SetWaypoint=*\
+Shapecast=*\
+ShareSheetClosed=*\
+ShellPackagesCount=*\
+ShouldDeliverCallback=*\
+ShouldEmitReturnEvents=*\
+ShouldEmitTabEvents=*\
+ShouldEmitUpAndDownArrowEvents=*\
+ShouldLaunchTutorial=*\
+ShouldRenderTitleBarControlsNatively=*\
+ShouldShowLuaNotificationOnPinExperienceCompleted=*\
+Show Animation Skeleton=*\
+Show Animation Skeleton Attachments=*\
+Show Animation Skeleton Axes=*\
+Show Animation Skeleton Rotations=*\
+Show Animation Skeleton Text=*\
+Show Core GUI in Explorer while Playing=*\
+Show Diagnostics Bar=*\
+Show FileSyncService=*\
+Show Hidden Objects in Explorer=*\
+Show Hover Over=*\
+Show Light Guides=*\
+Show Navigation Labels=*\
+Show Navigation Mesh=*\
+Show Pathfinding Links=*\
+Show Plugin GUI Service in Explorer=*\
+Show Singly Selected Attachment Parent Frame=*\
+Show Whitespace=*\
+Show plus button on hover in Explorer=*\
+ShowAccountPicker=*\
+ShowActiveInstanceHighlight=*\
+ShowAsync=*\
+ShowBoundingBoxes=*\
+ShowCameraSpeed=*\
+ShowCorePackagesInExplorer=*\
+ShowDecompositionGeometry=*\
+ShowDiffsAgainstBase=*\
+ShowDiffsAgainstServer=*\
+ShowDynamicEudsaDisclosure=*\
+ShowFeatureInterventionDetails=*\
+ShowFeatureInterventionDetailsV2=*\
+ShowFluidForcesForSelectedOrHoveredMechanisms=*\
+ShowInstanceNamesForDrawnForcesAndTorques=*\
+ShowInviteFriendsUI=*\
+ShowJoinPrompt=*\
+ShowLeaveConfirmation=*\
+ShowNotification=*\
+ShowPackageDetails=*\
+ShowPermissibleJoints=*\
+ShowProfile=*\
+ShowPromptFeedbackSubmission=*\
+ShowPromptFeedbackUnavailable=*\
+ShowPromptRsvpToEvent=*\
+ShowPublishToRoblox=*\
+ShowRateExperiencePrompt=*\
+ShowReportAdPopup=*\
+ShowRewardedVideoAdAsync=*\
+ShowRewardedVideoAdAtClientAsync=*\
+ShowSaveOrPublishPlaceToRoblox=*\
+ShowSaveToRoblox=*\
+ShowSelfView=*\
+ShowSourceDiffsAgainstCurrent=*\
+ShowStatsBasedOnInputString=*\
+ShowVideoAd=*\
+ShowVolumes=*\
+ShowWeldDetails=*\
+ShowWidgets=*\
+Shutdown=*\
+Signal=*\
+SignalAssetTypePurchased=*\
+SignalChallengeAbandoned=*\
+SignalChallengeCompleted=*\
+SignalChallengeInvalidated=*\
+SignalChallengeLoaded=*\
+SignalChallengeRequired=*\
+SignalCheckPlayerHasRobloxSubscription=*\
+SignalClientPurchaseSuccess=*\
+SignalCreateOutfitFailed=*\
+SignalCreateOutfitPermissionDenied=*\
+SignalDeleteOutfitFailed=*\
+SignalDeleteOutfitPermissionDenied=*\
+SignalDialogChoiceSelected=*\
+SignalFeedbackSubmissionCompleted=*\
+SignalFeedbackSubmissionPermissionDenied=*\
+SignalMockPurchasePremium=*\
+SignalMockPurchaseRobloxSubscription=*\
+SignalProfilingCapture=*\
+SignalProfilingStart=*\
+SignalProfilingStop=*\
+SignalPromptBulkPurchaseFinished=*\
+SignalPromptBundlePurchaseFinished=*\
+SignalPromptCommerceProductPurchaseFinished=*\
+SignalPromptGamePassPurchaseFinished=*\
+SignalPromptPremiumPurchaseFinished=*\
+SignalPromptProductPurchaseFinished=*\
+SignalPromptPurchaseFinished=*\
+SignalPromptRobloxSubscriptionPurchaseFinished=*\
+SignalPromptSubscriptionPurchaseFinished=*\
+SignalRenameOutfitFailed=*\
+SignalRenameOutfitPermissionDenied=*\
+SignalRobuxTransferCompleted=*\
+SignalSaveAvatarFailed=*\
+SignalSaveAvatarPermissionDenied=*\
+SignalServerLuaDialogClosed=*\
+SignalSetFavoriteFailed=*\
+SignalSetFavoritePermissionDenied=*\
+SignalUpdateOutfitFailed=*\
+SignalUpdateOutfitPermissionDenied=*\
+SignalUserSubscriptionStatusChanged=*\
+Simulate=*\
+SimulationRadius=*\
+SimulationRadiusChanged=*\
+SimulationRate=*\
+SingleFileChanged=*\
+Skip=*\
+Skip Closing Brackets and Quotes=*\
+SkippedInstancesCount=*\
+SlotName=*\
+SmoothDamp=*\
+SmoothRegion=*\
+SmoothRegionMaterialSlots=*\
+SmoothScroll=*\
+SmoothVoxelsUpgraded=*\
+SnapToNavMesh=*\
+Solve=*\
+SolverConvergenceMetricType=*\
+SolverConvergenceVisualizationMode=*\
+SourceAssetId=*\
+SourceValueChanged=*\
+Space=*\
+SpecialKeyPressed=*\
+Spherecast=*\
+SplitApartAsync=*\
+StandardizeQuery=*\
+Start=*\
+StartAttachment=*\
+StartAudioCaptureAsync=*\
+StartBone=*\
+StartCall=*\
+StartCrossExperience=*\
+StartDecalDrag=*\
+StartDrag=*\
+StartLuaUrlDelivery=*\
+StartMergeAsync=*\
+StartModelGenerationAsync=*\
+StartPlaySolo=*\
+StartPlaying=*\
+StartPlayingJSON=*\
+StartRecording=*\
+StartSessionWithPath=*\
+StartSessionWithPathAsync=*\
+StartSingleFileWatch=*\
+StartSingleMeshImport=*\
+StartSpan=*\
+StartSyncAsync=*\
+StartTask=*\
+StartTestSession=*\
+StartTextScraper=*\
+StartUploadCaptureAsync=*\
+StartUploadCaptureForSupportTicketAsync=*\
+StartVideoCaptureAsync=*\
+StartVideoCaptureForMCPAsync=*\
+StartVideoCaptureInternalAsync=*\
+StartVideoGenSessionAsync=*\
+StartWatchingScriptLine=*\
+Started=*\
+StateChanged=*\
+StateEnabledChanged=*\
+StatsReceived=*\
+StatusAdded=*\
+StatusBarSize=*\
+StatusBarTapped=*\
+StatusChanged=*\
+StatusRemoved=*\
+StatusReported=*\
+Step=*\
+StepAnimations=*\
+StepAnimationsInternal=*\
+StepIn=*\
+StepOut=*\
+StepOver=*\
+StepPhysics=*\
+Stepped=*\
+Stop=*\
+StopAllSounds=*\
+StopAudioCaptureAsync=*\
+StopCrossExperience=*\
+StopLuaUrlDelivery=*\
+StopPlaySolo=*\
+StopPlaying=*\
+StopRecording=*\
+StopSimulationAsync=*\
+StopSingleFileWatch=*\
+StopSyncAsync=*\
+StopTestSession=*\
+StopTextScraper=*\
+StopVideoCapture=*\
+StopVideoCaptureAsync=*\
+StopVideoCaptureForMCP=*\
+StopVideoCaptureInternal=*\
+Stopped=*\
+StoppedTouching=*\
+StoreWasCleared=*\
+Strafing=*\
+StreamOutBehavior=*\
+Streaming=*\
+StreamingAdaptiveRadius=*\
+StreamingIntegrityMode=*\
+StreamingMinRadius=*\
+StreamingPinComplete=*\
+StreamingTargetRadius=*\
+String Color=*\
+StripComments=*\
+StudioAction=*\
+StudioDefaultStyleSheet=*\
+StudioInsertWidgetLayerCollectorAutoLinkStyleSheet=*\
+StudioModeChanged=*\
+StudioPreferredTextSize=*\
+StudioSelectionBox=*\
+StyleRulePropertyChanged=*\
+StyleRulesChanged=*\
+StyledPropertiesChanged=*\
+SubmitAdNotification=*\
+SubmitStratusBugReport=*\
+Subscribe=*\
+SubscribeAsync=*\
+SubscribeBlock=*\
+SubscribePause=*\
+SubscribePauseAll=*\
+SubscribeRetry=*\
+SubscribeToProtocolMethodRequest=*\
+SubscribeToProtocolMethodResponse=*\
+SubscribeToRccEventNamespace=*\
+SubscribeToTopic=*\
+SubscribeUnblock=*\
+SubstituteGeometry=*\
+SubtitlesChanged=*\
+SubtractAsync=*\
+SupportedMaterials=*\
+SupportsSwitchToSettingsApp=*\
+SweepPartAsync=*\
+Swimming=*\
+SwitchToSettingsApp=*\
+SwitchedToAppShellFeature=*\
+SyncStatusChanged=*\
+SynchronizeWith=*\
+SyncingCollaboratorsChanged=*\
+Tab Width=*\
+TabKeyboardNavigation=*\
+TagAdded=*\
+TagEmoteAnimation=*\
+TagRemoved=*\
+TaggedUsers=*\
+TakeDamage=*\
+TakeScreenshot=*\
+TakeScreenshotCaptureAsync=*\
+TakeSnapshot=*\
+TargetId=*\
+TeamChat=*\
+TeamCreateErrorStatus=*\
+Technology=*\
+Teleport=*\
+TeleportAsync=*\
+TeleportCancel=*\
+TeleportInitFailed=*\
+TeleportPartyAsync=*\
+TeleportReconnect=*\
+TeleportSwitchServer=*\
+TeleportToPlaceInstance=*\
+TeleportToPrivateServer=*\
+TeleportToSpawnByName=*\
+TeleportTrustedBackForth=*\
+TeleportTrustedBackHistory=*\
+Teleported=*\
+TeleportedIn=*\
+TeleportedPlacesBackHistory=*\
+TeleportedUniversesBackHistory=*\
+TempSetMicMutedToggleMic=*\
+TestFramesCountdownAboutToStart=*\
+TestRegistryChanged=*\
+Text Color=*\
+Text Wrapping=*\
+TextBoxFocusReleased=*\
+TextBoxFocused=*\
+TextChannelWindowAdded=*\
+TextChannelWindowRemoved=*\
+TextContent=*\
+TextDocumentDidChange=*\
+TextDocumentDidClose=*\
+TextDocumentDidOpen=*\
+TextElongationFactor=*\
+TextInputType=*\
+TextInternal=*\
+TexturePack=*\
+TexturePackContent=*\
+Theme=*\
+ThemeChanged=*\
+ThirdPartyPurchaseFinished=*\
+ThirdPartyTextChatRestrictionStatus=*\
+ThreadId=*\
+ThreadName=*\
+ThrottleAdjustTime=*\
+TickCountPreciseOverride=*\
+TiltUnits=*\
+TimedOut=*\
+TimeoutChatAttempt=*\
+ToggleCaptureMode=*\
+ToggleFullscreen=*\
+ToggleGuiIsVisibleForCaptures=*\
+ToggleGuiIsVisibleIfAllowed=*\
+ToggleMaterialFillToolEnabled=*\
+ToggleNotificationTray=*\
+TogglePause=*\
+ToggleRecording=*\
+ToggleSelect=*\
+ToggleSelectionHighlights=*\
+ToggleSelectionHighlightsSignal=*\
+ToggleTeamCreate=*\
+TopbarTransparencyChangedSignal=*\
+TopicNotificationReceived=*\
+TopicSubscriptionError=*\
+TopicTokenExpiry=*\
+TorqueDrawScale=*\
+TorqueToAngularAcceleration=*\
+TotalGroupScale=*\
+TouchCameraMovementModeRegistered=*\
+TouchDrag=*\
+TouchEnded=*\
+TouchLongPress=*\
+TouchMoved=*\
+TouchMovementModeRegistered=*\
+TouchPan=*\
+TouchPinch=*\
+TouchRotate=*\
+TouchScreenEnabled=*\
+TouchStarted=*\
+TouchSwipe=*\
+TouchTap=*\
+TouchTapInWorld=*\
+Touched=*\
+TouchpadModeChanged=*\
+Track=*\
+TrackEvent=*\
+TrackEventWithArgs=*\
+TrackerError=*\
+TrackerPrompt=*\
+TranscodeMesh=*\
+TranscodeModel=*\
+TranscodePropertySet=*\
+TranscriptionFinished=*\
+Translate=*\
+TranslateBy=*\
+TranslationInternal=*\
+TraversalType=*\
+Triangulate=*\
+TriggerEnded=*\
+TriggerOnLandingPageMount=*\
+TriggerOnLuaAppInteractive=*\
+TriggerOnLuaAppReadyToRender=*\
+TriggerOnPageMilestone=*\
+Triggered=*\
+TryBeginRecording=*\
+TryInstallPlugin=*\
+TweenPosition=*\
+TweenPositionInternal=*\
+TweenSize=*\
+TweenSizeAndPosition=*\
+TweenSizeAndPositionInternal=*\
+TweenSizeInternal=*\
+TypeColor=*\
+TypeKey=*\
+UI Theme=*\
+UICaptureMode=*\
+UIScaleMultiplierHundredths=*\
+UgcValidationFailure=*\
+UgcValidationSuccess=*\
+UiMessageChanged=*\
+UiNavigationKeyBindEnabled=*\
+UnbanAsync=*\
+UnbindAction=*\
+UnbindActivate=*\
+UnbindAllActions=*\
+UnbindButton=*\
+UnbindCoreAction=*\
+UnbindCoreActivate=*\
+UnbindFromRenderStep=*\
+UnblockAsync=*\
+Unblocked=*\
+UnclampAsync=*\
+Undo=*\
+UnequipTools=*\
+Unequipped=*\
+UnfilteredChat=*\
+Uninstall=*\
+UninstallCloudPluginAsync=*\
+UninstallPlugin=*\
+Union=*\
+UnionAsync=*\
+UniqueId=*\
+UniverseChatChannelAllocated=*\
+UniverseChatMessageReceived=*\
+UniverseMetadataLoaded=*\
+UnjoinFromOutsiders=*\
+Unlink=*\
+Unload=*\
+Unloading=*\
+UnmountAsync=*\
+UnpinStreamingForInstance=*\
+UnregisterAdOpportunity=*\
+UnregisterCollisionGroup=*\
+UnregisterDefaultEncryptionKey=*\
+UnregisterEncryptedAsset=*\
+UnscaledCofm=*\
+UnscaledVolInertiaDiags=*\
+UnscaledVolInertiaOffDiags=*\
+UnscaledVolume=*\
+UnsubscribeFromTopic=*\
+Unsupported=*\
+Update=*\
+UpdateAllPackages=*\
+UpdateAsync=*\
+UpdateAvailable=*\
+UpdateBranchAsync=*\
+UpdateControlPoint=*\
+UpdateDeviceAsync=*\
+UpdateDeviceCFrame=*\
+UpdateFields=*\
+UpdateGraphNodeDefinition=*\
+UpdateGraphNodeProperty=*\
+UpdateHeartbeatObject=*\
+UpdateItemAsync=*\
+UpdatePlayerBlocked=*\
+UpdatePlayerPartyData=*\
+UpdatePluginManagement=*\
+UpdatePublishedPackage=*\
+UpdateSelectedFrame=*\
+UpdateSourceAsync=*\
+UpdateState=*\
+UpdateStatusChanged=*\
+UpdateToLatestVersion=*\
+UpdateUI=*\
+UpdateUnitTestOnly=*\
+UpdateVideoGenSessionPromptAsync=*\
+UpdateVideoGenSessionTriggersAsync=*\
+UpgradeTempAssetId=*\
+Upload=*\
+UploadAndInsertAssetForJobAsync=*\
+UploadAssetFromContentAsync=*\
+UploadAssetFromPathAsync=*\
+UploadCaptureAndPostMoment=*\
+UploadCaptureAsync=*\
+UploadComplete=*\
+UploadPostAsync=*\
+UploadProgress=*\
+UploadSource=*\
+UploadVersionedAssetFromContentAsync=*\
+UploadVersionedAssetFromPathAsync=*\
+Upvalues=*\
+UrlEncode=*\
+UsageContextPermission=*\
+UsageType=*\
+Use Bounding Box Move Handles=*\
+Use2022Materials=*\
+UseAudioApi=*\
+UseBoundingBoxes=*\
+UseCSGv2=*\
+UseDefaultExternalEditor=*\
+UseNewAudioApi=*\
+UseNewControlPaths=*\
+UseNewJoinFlow=*\
+UseStrafingAnimations=*\
+UseStreamSwitching=*\
+UsedCoreGuiIsVisibleToggle=*\
+UsedCustomGuiIsVisibleToggle=*\
+UsedHideHudShortcut=*\
+UserCFrameChanged=*\
+UserCFrameEnabled=*\
+UserCaptureSaved=*\
+UserEligibleForRealWorldCommerceAsync=*\
+UserGuiRenderingChanged=*\
+UserHasBadge=*\
+UserHasBadgeAsync=*\
+UserMessageIntentSent=*\
+UserOwnsGamePassAsync=*\
+UserSubscriptionStatusChanged=*\
+UserVideoCaptureFailed=*\
+UserVideoCaptureStartFailed=*\
+UsesAssetInsertionDrag=*\
+VAxisColor=*\
+VRComfortSetting=*\
+VRDevice=*\
+VRDeviceAvailable=*\
+VRDeviceName=*\
+VRRotationIntensity=*\
+VRSafetyBubbleMode=*\
+VRSessionActive=*\
+VRSessionState=*\
+VRSmoothRotationEnabledCustomOption=*\
+VRThirdPersonFollowCamEnabled=*\
+VRThirdPersonFollowCamEnabledCustomOption=*\
+Valid=*\
+ValidateDynamicHeadEditableMesh=*\
+ValidateEditableMeshCageMeshIntersection=*\
+ValidateEditableMeshCageUVCoincident=*\
+ValidateEditableMeshCageUVTriangleArea=*\
+ValidateEditableMeshFacialBounds=*\
+ValidateEditableMeshFacialExpressiveness=*\
+ValidateEditableMeshMisMatchUV=*\
+ValidateEditableMeshOverlappingVertices=*\
+ValidateEditableMeshTriangleArea=*\
+ValidateEditableMeshUVDuplicates=*\
+ValidateEditableMeshUVSpace=*\
+ValidateEditableMeshUVValuesInReference=*\
+ValidateEditableMeshUniqueUVCount=*\
+ValidateEditableMeshVertColors=*\
+ValidateForUploadAsync=*\
+ValidateHSRMeshIds=*\
+ValidateLeaderSkinnedVertsNearCageIslands=*\
+ValidatePartBBoxAfterFullFacs=*\
+ValidatePropertiesSensible=*\
+ValidateSkinnedEditableMesh=*\
+ValidateUGCAccessoryAsync=*\
+ValidateUGCBodyPartAsync=*\
+ValidateUGCFullBodyAsync=*\
+VariableId=*\
+VariablesCount=*\
+Verified=*\
+VerticalBarRect=*\
+VerticesModified=*\
+VideoAdClosed=*\
+VideoAnimationEnabled=*\
+VideoCaptureEnabled=*\
+VideoCaptureInProgress=*\
+VideoRecordingChangeRequest=*\
+ViewMode=*\
+ViewPackageOnWebsite=*\
+ViewportChanged=*\
+ViewportDragDropped=*\
+ViewportDragEntered=*\
+ViewportDragLeft=*\
+ViewportPointToRay=*\
+ViewportSizeInMM=*\
+VignetteEnabledCustomOption=*\
+VirtualCursorMode=*\
+VisibleServices=*\
+VoiceChatEnabledForPlaceOnRcc=*\
+VoiceChatEnabledForUniverseOnRcc=*\
+VoiceChatRestrictionStatus=*\
+VoiceChatStatsCollected=*\
+VoiceChatVolume=*\
+VoiceDetectedOverride=*\
+WaitForChild=*\
+WaitForDataReady=*\
+WaitForGenerationAsync=*\
+WaitForInputEventsProcessed=*\
+Warn=*\
+Warning Color=*\
+WasRewritten=*\
+WatchAdded=*\
+WatchRemoved=*\
+WheelBackward=*\
+WheelForward=*\
+WhenLoaded=*\
+WhisperChat=*\
+Whitespace Color=*\
+WillLimitLayeredAccessoryAsync=*\
+Wind=*\
+WindDirection=*\
+WindowFocusReleased=*\
+WindowFocused=*\
+WiringChanged=*\
+WorldToCell=*\
+WorldToCellPreferEmpty=*\
+WorldToCellPreferSolid=*\
+WorldToScreenPoint=*\
+WorldToViewportPoint=*\
+Write=*\
+WriteActivityHistoryEventFromStudio=*\
+WriteAppend=*\
+WriteAsync=*\
+WritePixelsBuffer=*\
+WriteVoxelChannels=*\
+WriteVoxels=*\
+WriteVoxelsAsync_beta=*\
+XAxisColor=*\
+YAxisColor=*\
+Z=*\
+ZAxisColor=*\
+Zoom=*\
+ZoomToExtents=*\
+adGuiRegisterUI=*\
+adGuiStateChanged=*\
+addItem=*\
+applyPartyIdToPlayer=*\
+bindButton=*\
+breakJoints=*\
+changed=*\
+childAdded=*\
+children=*\
+clone=*\
+destroy=*\
+deviceMeetsRequirementsForFeature=*\
+equipped=*\
+findFirstChild=*\
+findPartOnRay=*\
+findPartsInRegion3=*\
+fire=*\
+forwardStateToLuaUI=*\
+generateTempUrlInContentProvider=*\
+getButton=*\
+getChildren=*\
+getDaysSinceFirstUserLogin=*\
+getExtrapolation=*\
+getGameTime=*\
+getInternalChannelId=*\
+getInternalGroupId=*\
+getInternalPublishPause=*\
+getInternalSessionId=*\
+getInternalSubscribePause=*\
+getInternalSubscribePauseAll=*\
+getInternalVoiceChatApiVersion=*\
+getLocalGamesFromRegistry=*\
+getMass=*\
+getMinutesAfterMidnight=*\
+getPlayers=*\
+getRecentAPIGamesFromRegistry=*\
+getService=*\
+getSystemTheme=*\
+getSystemThemeAsync=*\
+getTempUrlInContentProvider=*\
+getTestSessionProviderStats=*\
+getThrottleFramerateEnabled=*\
+getVideoLod=*\
+isA=*\
+isAppRatingPromptAvailable=*\
+isAudioEnabled=*\
+isDescendantOf=*\
+isFeatureEnabled=*\
+isFriendsWith=*\
+isInternalPublishPaused=*\
+isSystemThemeAvailable=*\
+isTutorialBannerClosed=*\
+isTutorialPopupClosed=*\
+isVideoEnabled=*\
+joinVoice=*\
+keyDown=*\
+lastForce=*\
+lastVoiceChatConnectivity=*\
+lastVoiceChatRemoteOperations=*\
+lastVoiceChatStats=*\
+lastVoiceChatSubscriptions=*\
+leaveVoice=*\
+loadAnimation=*\
+loadAsset=*\
+loadBoolean=*\
+loadInstance=*\
+loadNumber=*\
+loadString=*\
+makeJoints=*\
+mouseClick=*\
+move=*\
+moveTo=*\
+notifyServerACSCleanup=*\
+onDemandVideoPlayInUI=*\
+openLink=*\
+openLocalFile=*\
+openPlace=*\
+pause=*\
+play=*\
+playerFromCharacter=*\
+players=*\
+refreshAvatarThumbnails=*\
+rejoinVoice=*\
+remove=*\
+removeAPIGameFromRegistry=*\
+removeLocalFileFromRegistry=*\
+resize=*\
+saveBoolean=*\
+saveInstance=*\
+saveNumber=*\
+saveString=*\
+sendRobloxEvent=*\
+sendThemeChangeEvent=*\
+service=*\
+setAppIcon=*\
+setClassicThemeActive=*\
+setMinutesAfterMidnight=*\
+setModerationModeEnabled=*\
+setTheme=*\
+setThrottleFramerateEnabled=*\
+setTutorialBannerClosed=*\
+setTutorialPopupClosed=*\
+shouldShowMacOSDeprecationWarning=*\
+shouldShowWinOSDeprecationWarning=*\
+showAppRatingPrompt=*\
+startTutorial=*\
+stop=*\
+takeDamage=*\
+unequipped=*\
+usesCustomRestPoseLua=*\
+waitForDataReady=*\
+willRemoveAccessory=*\
+'
 
-export type Callbacks = {
-	EvaluatePlayerDeviceTrust: "IntegrityService",
-	OnAdEvent: "AdGui",
-	OnBubbleAdded: "TextChatService",
-	OnCallInviteInvoked: "SocialService",
-	OnChatWindowAdded: "TextChatService",
-	OnClientInvoke: "RemoteFunction",
-	OnClose: "DataModel",
-	OnIncomingMessage: "TextChannel" | "TextChatService",
-	OnInvoke: "BindableFunction",
-	OnServerInvoke: "RemoteFunction",
-	ProcessReceipt: "MarketplaceService",
-	ShouldDeliverCallback: "TextChannel",
-}
+export type Callbacks = '\
+AdGui=OnAdEvent\
+BindableFunction=OnInvoke\
+DataModel=OnClose\
+IntegrityService=EvaluatePlayerDeviceTrust\
+MarketplaceService=ProcessReceipt\
+RemoteFunction=OnClientInvoke,OnServerInvoke\
+SocialService=OnCallInviteInvoked\
+TextChannel=OnIncomingMessage,ShouldDeliverCallback\
+TextChatService=OnBubbleAdded,OnChatWindowAdded,OnIncomingMessage\
+'
 
-export type ScopedMembers = {
-	Active: "VideoCaptureService",
-	Adornee: "WorkspaceAnnotation",
-	AlignDraggedObjects: "StudioService",
-	AnchorPoint: "StudioCallout",
-	AvatarType: "AvatarRules",
-	Axis: "FollowTwistBoneBehavior",
-	CFrame: "NavigationGenerator",
-	CameraMode: "Studio" | "UserGameSettings",
-	ChatTranslationEnabled: "UserGameSettings",
-	Closed: "WebSocketClient" | "WebStreamClient",
-	ColorMap: "MaterialVariant" | "SurfaceAppearance" | "TerrainDetail",
-	ColorMapContent: "MaterialVariant" | "TerrainDetail",
-	Condition: "Breakpoint" | "MetaBreakpoint",
-	Connected: "PluginConnection" | "PluginConnectionService",
-	ContinueExecution: "Breakpoint" | "MetaBreakpoint",
-	Data: "RobloxSerializableInstance",
-	DisplayName: "StatsItem" | "TextSource",
-	EmissiveMaskContent: "MaterialVariant" | "TerrainDetail",
-	Enabled: "Breakpoint"
-		| "MetaBreakpoint"
-		| "NavigationGenerator"
-		| "PluginAction"
-		| "StudioActionOverride"
-		| "VisualizationMode"
-		| "VisualizationModeCategory",
-	Error: "FriendsCallingParticipant"
-		| "FunctionalTest"
-		| "LogService"
-		| "Logger"
-		| "ScriptContext"
-		| "TestService"
-		| "VideoCaptureService"
-		| "WebStreamClient",
-	Failed: "FunctionalTest",
-	FocusDistance: "StudioCameraService",
-	Font: "Studio",
-	FrameId: "StackFrame",
-	Hit: "Explosion",
-	IconContent: "PluginToolbarButton",
-	Id: "Breakpoint" | "DebuggerConnection" | "MetaBreakpoint",
-	InstanceCount: "DebugSettings",
-	IsActive: "AnimationPlayer",
-	IsArrowVisible: "StudioCallout",
-	IsEnabled: "AvatarChatService" | "PopLatencyService",
-	IsFocused: "TextBox",
-	IsLoaded: "DataModel",
-	IsPaused: "DebuggerConnection",
-	IsReady: "AudioDeviceInput",
-	Label: "NavigationLink" | "NavigationModifier",
-	Line: "Breakpoint" | "MetaBreakpoint" | "StackFrame",
-	LineThickness: "Highlight",
-	LoadCharacterAppearance: "Player",
-	Loaded: "AvatarSettings" | "DataModel" | "Sound" | "VideoFrame",
-	Looped: "AudioPlayer" | "AudioTextToSpeech",
-	MaxDistance: "FeatureSearchParams",
-	MaxSize: "WrapLayer",
-	Message: "DebuggerLuaResponse" | "TestCase" | "TestService",
-	MetalnessMapContent: "MaterialVariant" | "TerrainDetail",
-	Mode: "AnnotationsService" | "NavigationModifier",
-	Name: "DebuggerVariable",
-	NodeId: "StateMachineDefinition",
-	NormalMapContent: "MaterialVariant" | "TerrainDetail",
-	Offset: "WrapLayer",
-	Open: "CustomLog",
-	Passed: "FunctionalTest",
-	PhysicsStepTime: "WorldRoot",
-	Position: "NavigationGenerator" | "StudioScreenshotCapture",
-	PreferredTextSize: "Studio" | "UserGameSettings",
-	PreferredTransparency: "UserGameSettings",
-	QualityLevel: "RenderSettings",
-	Radius: "NavigationGenerator",
-	Range: "ParabolaAdornment",
-	Release: "StudioActionOverride",
-	Resolution: "StudioScreenshotCapture",
-	RoughnessMapContent: "MaterialVariant" | "TerrainDetail",
-	Script: "Breakpoint" | "MetaBreakpoint" | "StackFrame",
-	Seed: "Noise",
-	Selected: "AnnotationsService" | "HopperBin",
-	SelectionImageObject: "CoreGui",
-	Shape: "SurfaceGui",
-	Sit: "Seat" | "VehicleSeat",
-	Size: "File",
-	Source: "ModuleScript" | "Script",
-	Status: "DebuggerLuaResponse"
-		| "FriendsCallingParticipant"
-		| "NavigationPathFollower"
-		| "PackageLink"
-		| "SmoothVoxelsUpgraderService",
-	Target: "AnimationBinding",
-	Text: "StudioCallout",
-	Thickness: "ParabolaAdornment",
-	Timeout: "DebuggerConnectionManager",
-	Title: "StudioCallout" | "VisualizationMode" | "VisualizationModeCategory",
-	ToolTip: "VisualizationMode",
-	Transparency: "Path2D",
-	Type: "DebuggerVariable" | "PluginConnection",
-	UserId: "FriendsCallingParticipant",
-	Username: "TextSource",
-	VREnabled: "Player" | "UserGameSettings",
-	Value: "DebuggerVariable",
-	Visible: "PluginAction" | "PluginMenu",
-	Volume: "FriendsCallingInstance" | "FriendsCallingParticipant",
-	Weight: "FollowRotationBoneBehavior" | "FollowTwistBoneBehavior",
-	WorldCFrame: "NavigationGenerator",
-	WorldPosition: "NavigationGenerator",
-	X: "EulerRotationCurve" | "Vector3Curve",
-	Y: "EulerRotationCurve" | "Vector3Curve",
-}
+export type ScopedMembers = '\
+Active=VideoCaptureService\
+Adornee=WorkspaceAnnotation\
+AlignDraggedObjects=StudioService\
+AnchorPoint=StudioCallout\
+AvatarType=AvatarRules\
+Axis=FollowTwistBoneBehavior\
+CFrame=NavigationGenerator\
+CameraMode=Studio,UserGameSettings\
+ChatTranslationEnabled=UserGameSettings\
+Closed=WebSocketClient,WebStreamClient\
+ColorMap=MaterialVariant,SurfaceAppearance,TerrainDetail\
+ColorMapContent=MaterialVariant,TerrainDetail\
+Condition=Breakpoint,MetaBreakpoint\
+Connected=PluginConnection,PluginConnectionService\
+ContinueExecution=Breakpoint,MetaBreakpoint\
+Data=RobloxSerializableInstance\
+DisplayName=StatsItem,TextSource\
+EmissiveMaskContent=MaterialVariant,TerrainDetail\
+Enabled=Breakpoint,MetaBreakpoint,NavigationGenerator,PluginAction,StudioActionOverride,VisualizationMode,VisualizationModeCategory\
+Error=FriendsCallingParticipant,FunctionalTest,LogService,Logger,ScriptContext,TestService,VideoCaptureService,WebStreamClient\
+Failed=FunctionalTest\
+FocusDistance=StudioCameraService\
+Font=Studio\
+FrameId=StackFrame\
+Hit=Explosion\
+IconContent=PluginToolbarButton\
+Id=Breakpoint,DebuggerConnection,MetaBreakpoint\
+InstanceCount=DebugSettings\
+IsActive=AnimationPlayer\
+IsArrowVisible=StudioCallout\
+IsEnabled=AvatarChatService,PopLatencyService\
+IsFocused=TextBox\
+IsLoaded=DataModel\
+IsPaused=DebuggerConnection\
+IsReady=AudioDeviceInput\
+Label=NavigationLink,NavigationModifier\
+Line=Breakpoint,MetaBreakpoint,StackFrame\
+LineThickness=Highlight\
+LoadCharacterAppearance=Player\
+Loaded=AvatarSettings,DataModel,Sound,VideoFrame\
+Looped=AudioPlayer,AudioTextToSpeech\
+MaxDistance=FeatureSearchParams\
+MaxSize=WrapLayer\
+Message=DebuggerLuaResponse,TestCase,TestService\
+MetalnessMapContent=MaterialVariant,TerrainDetail\
+Mode=AnnotationsService,NavigationModifier\
+NodeId=StateMachineDefinition\
+NormalMapContent=MaterialVariant,TerrainDetail\
+Offset=WrapLayer\
+Open=CustomLog\
+Passed=FunctionalTest\
+PhysicsStepTime=WorldRoot\
+Position=NavigationGenerator,StudioScreenshotCapture\
+PreferredTextSize=Studio,UserGameSettings\
+PreferredTransparency=UserGameSettings\
+QualityLevel=RenderSettings\
+Radius=NavigationGenerator\
+Range=ParabolaAdornment\
+Release=StudioActionOverride\
+Resolution=StudioScreenshotCapture\
+RoughnessMapContent=MaterialVariant,TerrainDetail\
+Script=Breakpoint,MetaBreakpoint,StackFrame\
+Seed=Noise\
+Selected=AnnotationsService,HopperBin\
+SelectionImageObject=CoreGui\
+Shape=SurfaceGui\
+Sit=Seat,VehicleSeat\
+Size=File\
+Source=ModuleScript,Script\
+Status=DebuggerLuaResponse,FriendsCallingParticipant,NavigationPathFollower,PackageLink,SmoothVoxelsUpgraderService\
+Target=AnimationBinding\
+Text=StudioCallout\
+Thickness=ParabolaAdornment\
+Timeout=DebuggerConnectionManager\
+Title=StudioCallout,VisualizationMode,VisualizationModeCategory\
+ToolTip=VisualizationMode\
+Transparency=Path2D\
+Type=DebuggerVariable,PluginConnection\
+UserId=FriendsCallingParticipant\
+Username=TextSource\
+VREnabled=Player,UserGameSettings\
+Value=DebuggerVariable\
+Visible=PluginAction,PluginMenu\
+Volume=FriendsCallingInstance,FriendsCallingParticipant\
+Weight=FollowRotationBoneBehavior,FollowTwistBoneBehavior\
+WorldCFrame=NavigationGenerator\
+WorldPosition=NavigationGenerator\
+X=EulerRotationCurve,Vector3Curve\
+Y=EulerRotationCurve,Vector3Curve\
+'
 
-export type ClassScopes = {
-	AnimationBinding: "AnimationBinding",
-	AnimationPlayer: "AnimationPlayer",
-	Annotation: "WorkspaceAnnotation",
-	AnnotationsService: "AnnotationsService",
-	AudioDeviceInput: "AudioDeviceInput",
-	AudioPlayer: "AudioPlayer",
-	AudioTextToSpeech: "AudioTextToSpeech",
-	AvatarChatService: "AvatarChatService",
-	AvatarRules: "AvatarRules",
-	AvatarSettings: "AvatarSettings",
-	BackpackItem: "HopperBin",
-	BasePart: "Seat" | "VehicleSeat",
-	BasePlayerGui: "CoreGui",
-	BaseScript: "Script",
-	BaseWrap: "WrapLayer",
-	Breakpoint: "Breakpoint",
-	CoreGui: "CoreGui",
-	CustomLog: "CustomLog",
-	DataModel: "DataModel",
-	DebugSettings: "DebugSettings",
-	DebuggerConnection: "DebuggerConnection",
-	DebuggerConnectionManager: "DebuggerConnectionManager",
-	DebuggerLuaResponse: "DebuggerLuaResponse",
-	DebuggerVariable: "DebuggerVariable",
-	EulerRotationCurve: "EulerRotationCurve",
-	Explosion: "Explosion",
-	FeatureSearchParams: "FeatureSearchParams",
-	File: "File",
-	FollowRotationBoneBehavior: "FollowRotationBoneBehavior",
-	FollowTwistBoneBehavior: "FollowTwistBoneBehavior",
-	FormFactorPart: "Seat",
-	FriendsCallingInstance: "FriendsCallingInstance",
-	FriendsCallingParticipant: "FriendsCallingParticipant",
-	FunctionalTest: "FunctionalTest",
-	GuiBase: "ParabolaAdornment" | "Path2D" | "SurfaceGui" | "TextBox" | "VideoFrame",
-	GuiBase2d: "SurfaceGui" | "TextBox" | "VideoFrame",
-	GuiBase3d: "ParabolaAdornment",
-	GuiObject: "TextBox" | "VideoFrame",
-	Highlight: "Highlight",
-	HopperBin: "HopperBin",
-	LayerCollector: "SurfaceGui",
-	LocalDebuggerConnection: "DebuggerConnection",
-	LocalScript: "Script",
-	LogService: "LogService",
-	Logger: "Logger",
-	LuaSourceContainer: "ModuleScript" | "Script",
-	MaterialVariant: "MaterialVariant",
-	MetaBreakpoint: "MetaBreakpoint",
-	Model: "HopperBin" | "WorldRoot",
-	ModuleScript: "ModuleScript",
-	NavigationGenerator: "NavigationGenerator",
-	NavigationLink: "NavigationLink",
-	NavigationModifier: "NavigationModifier",
-	NavigationPathFollower: "NavigationPathFollower",
-	Noise: "Noise",
-	Object: "FeatureSearchParams"
-		| "Logger"
-		| "PluginConnection"
-		| "StudioActionOverride"
-		| "TestCase"
-		| "WebStreamClient",
-	PVAdornment: "ParabolaAdornment",
-	PVInstance: "HopperBin" | "Seat" | "VehicleSeat" | "WorldRoot",
-	PackageLink: "PackageLink",
-	ParabolaAdornment: "ParabolaAdornment",
-	Part: "Seat",
-	Path2D: "Path2D",
-	Player: "Player",
-	PluginAction: "PluginAction",
-	PluginConnection: "PluginConnection",
-	PluginConnectionService: "PluginConnectionService",
-	PluginMenu: "PluginMenu",
-	PluginToolbarButton: "PluginToolbarButton",
-	PopLatencyService: "PopLatencyService",
-	RenderSettings: "RenderSettings",
-	RobloxSerializableInstance: "RobloxSerializableInstance",
-	RunningAverageItemDouble: "StatsItem",
-	RunningAverageItemInt: "StatsItem",
-	RunningAverageTimeIntervalItem: "StatsItem",
-	Script: "Script",
-	ScriptContext: "ScriptContext",
-	Seat: "Seat",
-	ServiceProvider: "DataModel",
-	SmoothVoxelsUpgraderService: "SmoothVoxelsUpgraderService",
-	Sound: "Sound",
-	StackFrame: "StackFrame",
-	StateMachineDefinition: "StateMachineDefinition",
-	StatsItem: "StatsItem",
-	Studio: "Studio",
-	StudioActionOverride: "StudioActionOverride",
-	StudioCallout: "StudioCallout",
-	StudioCameraService: "StudioCameraService",
-	StudioScreenshotCapture: "StudioScreenshotCapture",
-	StudioService: "StudioService",
-	SurfaceAppearance: "SurfaceAppearance",
-	SurfaceGui: "SurfaceGui",
-	SurfaceGuiBase: "SurfaceGui",
-	TerrainDetail: "TerrainDetail",
-	TestCase: "TestCase",
-	TestService: "TestService",
-	TextBox: "TextBox",
-	TextSource: "TextSource",
-	TotalCountTimeIntervalItem: "StatsItem",
-	UserGameSettings: "UserGameSettings",
-	Vector3Curve: "Vector3Curve",
-	VehicleSeat: "VehicleSeat",
-	VideoCaptureService: "VideoCaptureService",
-	VideoFrame: "VideoFrame",
-	VisualizationMode: "VisualizationMode",
-	VisualizationModeCategory: "VisualizationModeCategory",
-	WebSocketClient: "WebSocketClient",
-	WebStreamClient: "WebStreamClient",
-	Workspace: "WorldRoot",
-	WorkspaceAnnotation: "WorkspaceAnnotation",
-	WorldModel: "WorldRoot",
-	WorldRoot: "WorldRoot",
-	WrapLayer: "WrapLayer",
-}
+export type ClassScopes = '\
+AnimationBinding=AnimationBinding\
+AnimationPlayer=AnimationPlayer\
+Annotation=WorkspaceAnnotation\
+AnnotationsService=AnnotationsService\
+AudioDeviceInput=AudioDeviceInput\
+AudioPlayer=AudioPlayer\
+AudioTextToSpeech=AudioTextToSpeech\
+AvatarChatService=AvatarChatService\
+AvatarRules=AvatarRules\
+AvatarSettings=AvatarSettings\
+BackpackItem=HopperBin\
+BasePart=Seat,VehicleSeat\
+BasePlayerGui=CoreGui\
+BaseScript=Script\
+BaseWrap=WrapLayer\
+Breakpoint=Breakpoint\
+CoreGui=CoreGui\
+CustomLog=CustomLog\
+DataModel=DataModel\
+DebugSettings=DebugSettings\
+DebuggerConnection=DebuggerConnection\
+DebuggerConnectionManager=DebuggerConnectionManager\
+DebuggerLuaResponse=DebuggerLuaResponse\
+DebuggerVariable=DebuggerVariable\
+EulerRotationCurve=EulerRotationCurve\
+Explosion=Explosion\
+FeatureSearchParams=FeatureSearchParams\
+File=File\
+FollowRotationBoneBehavior=FollowRotationBoneBehavior\
+FollowTwistBoneBehavior=FollowTwistBoneBehavior\
+FormFactorPart=Seat\
+FriendsCallingInstance=FriendsCallingInstance\
+FriendsCallingParticipant=FriendsCallingParticipant\
+FunctionalTest=FunctionalTest\
+GuiBase=ParabolaAdornment,Path2D,SurfaceGui,TextBox,VideoFrame\
+GuiBase2d=SurfaceGui,TextBox,VideoFrame\
+GuiBase3d=ParabolaAdornment\
+GuiObject=TextBox,VideoFrame\
+Highlight=Highlight\
+HopperBin=HopperBin\
+LayerCollector=SurfaceGui\
+LocalDebuggerConnection=DebuggerConnection\
+LocalScript=Script\
+LogService=LogService\
+Logger=Logger\
+LuaSourceContainer=ModuleScript,Script\
+MaterialVariant=MaterialVariant\
+MetaBreakpoint=MetaBreakpoint\
+Model=HopperBin,WorldRoot\
+ModuleScript=ModuleScript\
+NavigationGenerator=NavigationGenerator\
+NavigationLink=NavigationLink\
+NavigationModifier=NavigationModifier\
+NavigationPathFollower=NavigationPathFollower\
+Noise=Noise\
+Object=FeatureSearchParams,Logger,PluginConnection,StudioActionOverride,TestCase,WebStreamClient\
+PVAdornment=ParabolaAdornment\
+PVInstance=HopperBin,Seat,VehicleSeat,WorldRoot\
+PackageLink=PackageLink\
+ParabolaAdornment=ParabolaAdornment\
+Part=Seat\
+Path2D=Path2D\
+Player=Player\
+PluginAction=PluginAction\
+PluginConnection=PluginConnection\
+PluginConnectionService=PluginConnectionService\
+PluginMenu=PluginMenu\
+PluginToolbarButton=PluginToolbarButton\
+PopLatencyService=PopLatencyService\
+RenderSettings=RenderSettings\
+RobloxSerializableInstance=RobloxSerializableInstance\
+RunningAverageItemDouble=StatsItem\
+RunningAverageItemInt=StatsItem\
+RunningAverageTimeIntervalItem=StatsItem\
+Script=Script\
+ScriptContext=ScriptContext\
+Seat=Seat\
+ServiceProvider=DataModel\
+SmoothVoxelsUpgraderService=SmoothVoxelsUpgraderService\
+Sound=Sound\
+StackFrame=StackFrame\
+StateMachineDefinition=StateMachineDefinition\
+StatsItem=StatsItem\
+Studio=Studio\
+StudioActionOverride=StudioActionOverride\
+StudioCallout=StudioCallout\
+StudioCameraService=StudioCameraService\
+StudioScreenshotCapture=StudioScreenshotCapture\
+StudioService=StudioService\
+SurfaceAppearance=SurfaceAppearance\
+SurfaceGui=SurfaceGui\
+SurfaceGuiBase=SurfaceGui\
+TerrainDetail=TerrainDetail\
+TestCase=TestCase\
+TestService=TestService\
+TextBox=TextBox\
+TextSource=TextSource\
+TotalCountTimeIntervalItem=StatsItem\
+UserGameSettings=UserGameSettings\
+Vector3Curve=Vector3Curve\
+VehicleSeat=VehicleSeat\
+VideoCaptureService=VideoCaptureService\
+VideoFrame=VideoFrame\
+VisualizationMode=VisualizationMode\
+VisualizationModeCategory=VisualizationModeCategory\
+WebSocketClient=WebSocketClient\
+WebStreamClient=WebStreamClient\
+Workspace=WorldRoot\
+WorkspaceAnnotation=WorkspaceAnnotation\
+WorldModel=WorldRoot\
+WorldRoot=WorldRoot\
+WrapLayer=WrapLayer\
+'
+
+-- stylua: ignore end
 
 return nil

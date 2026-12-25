@@ -129,10 +129,21 @@ const function isPlainTbl(v: any): boolean
 end
 --- @ignore
 type Selection = Type.Selection
+-- A `string` that isn't a literal resolves to plain `Instance`. Any other name reaches `index` unchanged, so an unknown
+-- class fails there. Never pass `keyof` a class map to a type function, and keep this out of `Type`, whose lists
+-- it would convert: both cost time on every editor keystroke.
+--- @ignore
+type function classNameKey(name: type): type
+	return if name:is("string") or name:is("any") then types.singleton("Instance") else name
+end
+--- @ignore
+type Resolve<Name> = index<Type.Creatable & { Instance: Instance }, classNameKey<Name>>
+--- @ignore
+type ResolveEditable<Name> = index<Type.Editable, classNameKey<Name>>
 --- @ignore
 type ClassSelector = <T>(
 	className: T | keyof<Type.Editable>
-) -> (Type.ConstructorProperties<Type.ResolveEditable<T>>) -> Selection
+) -> (Type.ConstructorProperties<ResolveEditable<T>, Instance>) -> Selection
 --- @ignore
 type QuerySelector = (query: string) -> ({ read [string | number]: any }) -> Selection
 --- @ignore
@@ -3013,7 +3024,7 @@ return table.freeze({
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#the-flux-edit-function)
 	]]
 	edit = function<T>(instance: T & Instance)
-		return function(properties: Type.ConstructorProperties<T>): T
+		return function(properties: Type.ConstructorProperties<T, Instance>): T
 			return editInstance(instance, properties :: any) :: any
 		end
 	end,
@@ -3035,7 +3046,7 @@ return table.freeze({
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function)
 	]]
 	new = function<T>(className: T | keyof<Type.Creatable>)
-		return Constructors[className] :: (Type.ConstructorProperties<Type.Resolve<T>>) -> Type.Resolve<T>
+		return Constructors[className] :: (Type.ConstructorProperties<Resolve<T>, Instance>) -> Resolve<T>
 	end,
 	--[[
 	Turns a component into a fast way to make many copies of it. `build` runs once with placeholder props, and each call

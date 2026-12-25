@@ -577,7 +577,7 @@ Creates a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/U
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#corner)
 ]]
-function Layout.corner(radius: Reactive<Length | CornerSides>?): UICorner
+function Layout.corner(radius: Reactive<(Length | CornerSides)?>): UICorner
 	ensureEnv("Flux.corner")
 	const r: any = radius
 	if isDynamic(radius) then
@@ -713,7 +713,7 @@ numeric `GrowRatio` (`Custom` mode), a preset `"fill"`, `"grow"`, `"shrink"`, `"
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#flex)
 ]]
-function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFlexMode>?): UIFlexItem
+function Layout.flex(config: Reactive<(FlexConfig | number | FlexMode | Enum.UIFlexMode)?>): UIFlexItem
 	ensureEnv("Flux.flex")
 	const fm, ila = E.flexMode, E.lineAlign
 	if config == nil then

@@ -74,17 +74,12 @@ const dynamicClass: string = "Frame"
 const dynamicInst: Instance = Flux.new(dynamicClass)({ Name = "Dynamic" })
 assert(dynamicInst.Name == "Dynamic")
 
-const Type = require("../../src/Type")
-
 const baseFrameProps: Flux.Props<"Frame"> = { Name = "Merged" }
 const _mergedDirect: Frame = Flux.new("Frame")(Flux.merge(baseFrameProps, { ZIndex = 2 }))
 const _mergedFrame: Frame = Flux.new("Frame")({ Flux.merge({ Name = "Merged" }, { ZIndex = 2 }) })
 const _mergedFrozen: Frame = Flux.new("Frame")({ Flux.merge(table.freeze({ Name = "Frozen" }), { ZIndex = 3 }) })
 
-const function _checkUnionAndSubclass(
-	unionProps: Type.Properties<Frame | TextLabel>,
-	btnProps: Type.Properties<TextButton>
-)
+const function _checkUnionAndSubclass(unionProps: Flux.Props<Frame | TextLabel>, btnProps: Flux.Props<TextButton>)
 	const _bg: Flux.PropValue<Color3>? = unionProps.BackgroundColor3
 	const _text: Flux.PropValue<string>? = btnProps.Text
 	return _bg, _text
@@ -126,6 +121,15 @@ const _respCfg: Flux.ResponsiveConfig = {
 	max = 1.5,
 	breakpoints = _bps,
 }
+const function _configureResponsive()
+	const config = Flux.Responsive.config
+	config.reference, config.mode, config.min, config.max, config.breakpoints = nil, nil, nil, nil, nil
+	config.breakpoints = { phone = 480 }
+	config.breakpoints = _bps
+	config.breakpoints.tablet = 900
+	const _phone: number = config.breakpoints.phone
+	const _mode: Flux.ScaleMode = config.mode
+end
 const _respPartial: Flux.ResponsivePartialConfig = { mode = "width", min = 0.5 }
 
 const _layoutList: { Instance } = {}
@@ -323,6 +327,13 @@ const dynProp: string = "Name"
 const _attrNode: Flux.Node<unknown> = Flux.attr(box, "Title")
 const _tagNode: Flux.Node<boolean> = Flux.tag(box, "Hot")
 const _dynPropNode: Flux.Node<unknown> = Flux.property(box, dynProp)
+const anyValue: any = box
+const _anyPropNode: Flux.Node<unknown> = Flux.property(anyValue, "Name")
+const _fluxAnyProp: Flux.Node<unknown> = Flux(anyValue, "Name")
+const _fluxAnyInitial = Flux(anyValue, 5)
+const _fluxAnyKey: Flux.Node<unknown> = Flux(box, anyValue)
+const _fluxInitial: Flux.Node<boolean | string> = Flux(box.FocusLost, "none")
+const _anyClass: Instance = Flux.new(anyValue)({ Name = "Any" })
 const _fluxNum: Flux.Node<number> = Flux(42)
 const _fluxFn: Flux.Node<string> = Flux(function()
 	return "hi"
@@ -561,6 +572,7 @@ return {
 	_scaleMode,
 	_bps,
 	_respCfg,
+	_configureResponsive,
 	_respPartial,
 	_layoutList,
 	_hoverCheckFrame,
