@@ -4574,6 +4574,45 @@ test("forValue · dense array fast path handles append, swap, reverse, holes, Na
 	list:Destroy()
 end)
 
+test("forKey / forValue · a large cut or growth keeps the rows that stay", function()
+	const function range(n: number): { number }
+		const out = table.create(n)
+		for i = 1, n do
+			out[i] = i
+		end
+		return out
+	end
+	for _, mode in { "forKey", "forValue" } do
+		const list = Flux.signal(range(100))
+		local mounts, gone = 0, 0
+		const function row(index: any): any
+			mounts += 1
+			Flux.cleanup(function()
+				gone += 1
+			end)
+			return { index = index }
+		end
+		const mapped = if mode == "forKey"
+			then Flux.forKey(list, function(v)
+				return v
+			end, row)
+			else Flux.forValue(list, row)
+		const full = mapped:get()
+		list:set(range(20))
+		const cut = mapped:get()
+		expect(#cut == 20 and gone == 80 and mounts == 100, `{mode}: cutting 100 rows to 20 destroys only the other 80`)
+		list:set(range(100))
+		const grown = mapped:get()
+		expect(#grown == 100 and gone == 80 and mounts == 180, `{mode}: growing back mounts only the 80 new rows`)
+		for i = 1, 20 do
+			expect(cut[i] == full[i] and grown[i] == full[i], `{mode}: row {i} survives both changes`)
+		end
+		expect(grown[100].index:peek() == 100, `{mode}: the last new row has its index`)
+		mapped:Destroy()
+		list:Destroy()
+	end
+end)
+
 test(
 	"forKey and forValue · interior sparse holes drop destroyed rows without resurrection and duplicate shrinkage trims output",
 	function()

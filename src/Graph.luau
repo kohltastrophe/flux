@@ -251,30 +251,22 @@ const function maybeFlushPrunes()
 		while pendingPrunes ~= nil do
 			const list = pendingPrunes
 			pendingPrunes = nil
+			const pOwner, pSet, pCh = curOwner, ownerSet, curChildren
+			curOwner, ownerSet, curChildren = nil, false, nil
 			for i = 1, #list, 3 do
 				const target, fn: any, arg: any = list[i], list[i + 1], list[i + 2]
-				if target == true then
-					const pOwner, pSet, pCh = curOwner, ownerSet, curChildren
-					curOwner, ownerSet, curChildren = nil, false, nil
+				if type(target) == "boolean" then
 					fn(arg)
-					curOwner, ownerSet, curChildren = pOwner, pSet, pCh
-				elseif target == false then
-					fn()
 				elseif not isDisposed(target) then
 					if isNodeObserved(target) then
-						target.prune = fn
-						if arg ~= nil then
-							target.pruneArg = arg
-						end
+						target.prune, target.pruneArg = fn, arg
 						weak.hasPrunes = true
 					else
-						const pOwner, pSet, pCh = curOwner, ownerSet, curChildren
-						curOwner, ownerSet, curChildren = nil, false, nil
 						fn(arg)
-						curOwner, ownerSet, curChildren = pOwner, pSet, pCh
 					end
 				end
 			end
+			curOwner, ownerSet, curChildren = pOwner, pSet, pCh
 		end
 	end
 end
@@ -1443,6 +1435,7 @@ end
 local disposeOne: (any) -> ()
 local disposeChildList: (c: any, value: any, destroyed: boolean) -> ()
 local disposeChildren: (owner: any, slot: number, value: any, destroyed: boolean) -> ()
+local spareChildren: { any }? = nil
 local unfail: (node: any) -> boolean
 
 do
@@ -1585,6 +1578,11 @@ do
 		weak.pruneDefer += 1
 		disposeChildList(c, value, destroyed)
 		weak.pruneDefer -= 1
+		-- An effect that registers a cleanup usually does so on every run, so keep one emptied list for the next.
+		if c[1] == 1 and c.fns ~= nil and not c.hasNested and not c.indexed then
+			table.clear(c.fns)
+			c.disposing, spareChildren = nil, c
+		end
 		if pendingPrunes ~= nil and weak.pruneDefer == 0 then
 			maybeFlushPrunes()
 		end
@@ -2885,6 +2883,48 @@ do
 			reap(e)
 		end
 	end
+	const function settleFnBind(
+		e: any,
+		target: any,
+		userFn: any,
+		ref: any,
+		prop: string,
+		prevVal: any,
+		nextVal: any,
+		compact: boolean
+	)
+		const idx, last = curIdx, e[E_NSRC]
+		if selfWritten == e then
+			selfWritten = nil
+			if e[E_FN] then
+				requeue(e)
+			end
+		end
+		local isCompact = compact
+		if idx ~= last or curNew ~= nil or (isCompact and e[E_CHILDREN]) then
+			if isCompact and e[E_FN] ~= nil then
+				e.fn, e.ref, e.prop, e.val = userFn, ref, prop, prevVal
+				e[8], e[9], e[10], e[11] = nil, nil, nil, nil
+				isCompact = false
+			end
+			if idx ~= last or curNew ~= nil then
+				reconcileEffectDeps(e, idx, last)
+			end
+		elseif e[E_FN] == nil and e[E_CHILDREN] then
+			runningEffect = noEffect
+			disposeChildren(e, E_CHILDREN, nil, true)
+		end
+		if e[E_FN] ~= nil and nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
+			if isCompact then
+				e[11] = nextVal
+			else
+				e.val = nextVal
+			end
+			orderedReader, curNode, runningEffect, bindActive = NO_READER, nil, noEffect, e
+			writeTarget(target, prop, nextVal, e.attr)
+			bindActive = nil
+		end
+	end
 	const function runFastBind(e: any, fn: any): boolean
 		if fn == weak.propTag then
 			e[STAMP] = INF
@@ -2947,44 +2987,14 @@ do
 			else
 				nextVal = userFn(prevVal)
 			end
-			const idx, last = curIdx, e[E_NSRC]
-			if selfWritten == e then
-				selfWritten = nil
-				if e[E_FN] then
-					requeue(e)
-				end
-			end
-			local isCompact = compact
-			if idx ~= last or curNew ~= nil or (isCompact and e[E_CHILDREN]) then
-				if isCompact and e[E_FN] ~= nil then
-					e.fn, e.ref, e.prop, e.val = userFn, ref, prop, prevVal
-					e[8], e[9], e[10], e[11] = nil, nil, nil, nil
-					isCompact = false
-				end
-				if idx ~= last or curNew ~= nil then
-					reconcileEffectDeps(e, idx, last)
-				end
-			elseif e[E_FN] == nil and e[E_CHILDREN] then
-				runningEffect = noEffect
-				disposeChildren(e, E_CHILDREN, nil, true)
-			end
-			if e[E_FN] ~= nil and nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
-				if isCompact then
-					e[11] = nextVal
-				else
-					e.val = nextVal
-				end
-				orderedReader, curNode, runningEffect, bindActive = NO_READER, nil, noEffect, e
-				writeTarget(target, prop, nextVal, e.attr)
-				bindActive = nil
-			end
+			settleFnBind(e, target, userFn, ref, prop, prevVal, nextVal, compact)
 			return heapMin ~= INF
 		end
 		return false
 	end
 	-- vararg prevents Luau -O2 from inlining cold path into hot loop
 	const function drainEffectsSlow(q: { any }, start: number, tail: number, ...: any)
-		const propTag = weak.propTag
+		const propTag, fnPropTag, weakV = weak.propTag, weak.fnPropTag, weak.weakV
 		orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
 		for i = start, tail do
 			const e = q[i]
@@ -2999,6 +3009,36 @@ do
 					e[STAMP], bindActive = INF, e
 					e[8][e[5]] = s[VALUE]
 					bindActive = nil
+					if heapMin ~= INF then
+						break
+					end
+					continue
+				end
+			end
+			if fn == fnPropTag then
+				const userFn: any, ref: any = e[8], e[9]
+				const target: any = if type(ref) == "table" and getmetatable(ref) == weakV then ref[1] else ref
+				if e.fn == nil and target ~= nil and not hasEffContext and not e[E_CHILDREN] then
+					const prevVal = e[11]
+					e[STAMP], curRun, runningEffect, curNode, curIdx = INF, -1, e, e, E_SRC1
+					orderedReader = if checkHeap then NO_READER else e
+					const nextVal = userFn(prevVal)
+					if
+						curIdx ~= e[E_NSRC]
+						or curNew ~= nil
+						or selfWritten == e
+						or e[E_CHILDREN]
+						or e.attr
+						or e[E_FN] == nil
+					then
+						settleFnBind(e, target, userFn, ref, e[10], prevVal, nextVal, true)
+					elseif nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
+						e[11] = nextVal
+						orderedReader, curNode, runningEffect, bindActive = NO_READER, nil, noEffect, e
+						target[e[10]] = nextVal
+						bindActive = nil
+					end
+					orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
 					if heapMin ~= INF then
 						break
 					end
@@ -3310,7 +3350,11 @@ const function childrenOf(o: any): any
 	const slot: any = if h == nil then "owned" elseif h == INF then E_CHILDREN else CHILDREN
 	local c = o[slot]
 	if not c then
-		c = { 1 }
+		if spareChildren ~= nil then
+			c, spareChildren = spareChildren, nil
+		else
+			c = { 1 }
+		end
 		o[slot] = c
 		if h ~= nil and h ~= SCOPE then
 			liveReactionChildren += 1
@@ -5758,6 +5802,28 @@ const Graph = {
 			end
 			return execEffect(n, true)
 		end,
+		-- Flips the two keys a selection change touches. Only the selector's own watcher may call it during a flush, since
+		-- nothing it notifies can be the running effect; anything else returns false and takes the general path.
+		setKeyPair = function(off: any, on: any): boolean
+			if not flushing or curNode == nil or curNode ~= runningEffect or nestedRunning ~= 0 then
+				return false
+			end
+			const ep = epoch + 1
+			epoch, orderedReader = ep, NO_READER
+			if off ~= nil and off[OBSERVERS] ~= nil and off[VALUE] then
+				off[VALUE], off[SIG_CHANGED] = false, ep
+				for i = SIG_OBS1, off[OBSERVERS] + SIG_OBS0 do
+					markOne(off[i])
+				end
+			end
+			if on ~= nil and on[OBSERVERS] ~= nil and not on[VALUE] then
+				on[VALUE], on[SIG_CHANGED] = true, ep
+				for i = SIG_OBS1, on[OBSERVERS] + SIG_OBS0 do
+					markOne(on[i])
+				end
+			end
+			return true
+		end,
 		setRowSignals = function(buf: { any }, count: number)
 			if count <= 0 then
 				return
@@ -5815,7 +5881,7 @@ const Graph = {
 				if pCtx ~= nil then
 					s.ctx = pCtx
 				end
-				const itemNode: any = if hasItems then setmetatable({ { value, nil, 0, 0 } }, SignalMT) else nil
+				const itemNode: any = if hasItems then setmetatable({ { value, nil, 0, 0, 0, nil } }, SignalMT) else nil
 				const a = if hasItems then node elseif keyedByValue then node else index
 				const b = if hasItems then itemNode elseif keyedByValue then value else node
 				const pNode, pOwner, pSet, pEval, pCh = curNode, curOwner, ownerSet, evalNode, curChildren
@@ -5866,7 +5932,7 @@ const Graph = {
 							return getSignal(s)
 						end
 						const selected = self[3] == key
-						const ns: any = { selected, nil, 0, 0 }
+						const ns: any = { selected, nil, 0, 0, 0, nil }
 						nodes[key], self[5] = ns, self[5] + 1
 						const val = getSignal(ns)
 						if livePull or r[HEIGHT] == INF or r[OBSERVERS] ~= false then
@@ -5948,7 +6014,7 @@ const Graph = {
 			return found
 		end,
 		createSelectorNode = function(selected: boolean, evictFn: (any) -> (), slot: any): (any, boolean, boolean)
-			const s: any = { selected, nil, 0, 0 }
+			const s: any = { selected, nil, 0, 0, 0, nil }
 			const r = curNode
 			if r == weak.fnProbe and curIdx == E_SRC1 then
 				r[E_SRC1], curIdx = s, E_SRC1 + 2
@@ -5981,8 +6047,14 @@ const Graph = {
 		setRawSignal = setSignal,
 		evictRawSignal = function(s: any)
 			if s ~= nil and s[OBSERVERS] ~= nil then
-				setSignal(s, false, true)
-				disposeOne(s)
+				if s[OBSERVERS] == 0 and curNode == nil and not flushing then
+					-- Nothing reads this key now. The new epoch makes a dormant reader re-check before it reconnects.
+					epoch += 1
+					table.clear(s)
+				else
+					setSignal(s, false, true)
+					disposeOne(s)
+				end
 			end
 		end,
 		pruneRawSignal = function(s: any, onDrop: (any) -> (), arg: any)
@@ -6091,7 +6163,10 @@ const Graph = {
 		end,
 		disposePlainSignals = function(nodes: { [any]: any })
 			for _, s in nodes do
-				if s ~= nil and s[OBSERVERS] ~= nil then
+				const n = s[OBSERVERS]
+				if n == 0 then
+					table.clear(s)
+				elseif n ~= nil then
 					disposeOne(s)
 				end
 			end
@@ -6234,12 +6309,15 @@ const Graph = {
 						return true, e, hookedSrc
 					end
 				end
+				-- Two sources fit before this has to grow.
 				const e: any = {
 					fnTag,
 					INF,
 					INF,
 					E_SRC1,
 					probeChildren,
+					nil,
+					nil,
 					nil,
 					nil,
 					fn = fn,

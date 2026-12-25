@@ -3378,6 +3378,26 @@ test("store · a row placed in two branches keeps its proxy when one branch drop
 				return store.y.row
 			end
 		end,
+		["listed twice in one table"] = function(store, row)
+			store.a = { row, row }
+			return store.a[1],
+				function()
+					store.a[1] = { id = 2, hp = 0 }
+				end,
+				function()
+					return store.a[2]
+				end
+		end,
+		["read, then listed again"] = function(store, row)
+			store.a[1] = row
+			const proxy = store.a[1]
+			store.a[2] = proxy
+			return proxy, function()
+				store.a[1] = { id = 2, hp = 0 }
+			end, function()
+				return store.a[2]
+			end
+		end,
 		["assigned, then reconciled"] = function(store, row)
 			store.y = { row = row }
 			Store.reconcile(store.a, { row }, "id")

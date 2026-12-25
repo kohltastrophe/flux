@@ -42,7 +42,7 @@ local seenDepth, keyScratchDepth = 0, 0
 local index: (any, any) -> any, newindex: (any, any, any) -> (), iter: (any) -> ...any, len: (any) -> number
 
 const function toRaw(v: any): any
-	return if type(v) == "table" then proxyToRaw[v] or v else v
+	return if type(v) == "table" and getmetatable(v) ~= nil then proxyToRaw[v] or v else v
 end
 const function isPlainMutable(v: any): boolean
 	return type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v)
@@ -288,6 +288,9 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 		target = rawTarget,
 		nodes = {},
 		root = parentProxy == nil,
+		-- Named here so the table is made large enough to hold them when they are set below.
+		proxy = nil :: any,
+		parents = nil,
 	}
 	const proxy: any = setmetatable({}, meta)
 	meta.proxy, proxyCache[rawTarget], proxyToRaw[proxy] = proxy, proxy, rawTarget
@@ -366,14 +369,14 @@ const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 	seenDepth -= 1
 end
 const function linkAttached(rv: any, pp: any)
-	if type(rv) ~= "table" then
+	const cached = if type(rv) == "table" then proxyCache[rv] else nil
+	if cached == nil and not isPlainMutable(rv) then
 		return
 	end
-	const cached = proxyCache[rv]
+	placements[rv] = (placements[rv] or 0) + 1
 	if cached ~= nil then
 		linkParent(cached, pp)
-	elseif isPlainMutable(rv) then
-		placements[rv] = (placements[rv] or 0) + 1
+	else
 		linkNestedProxies(rv, pp, false)
 	end
 end
@@ -422,7 +425,8 @@ const function teardownDisplaced(
 	const dp = if type(displaced) == "table" then proxyCache[displaced] else nil
 	if dp == nil or (retained ~= nil and retained[displaced]) then
 		return
-	elseif retained == nil then
+	elseif retained == nil and placements[displaced] ~= 1 then
+		-- Placed more than once, so another slot in this table may still hold it.
 		for _, v in target do
 			if v == displaced or v == dp then
 				return
@@ -701,6 +705,7 @@ const MAX_SCRATCH_KEYS = 512
 const function reserveSnapshot(snapshot: any, seen: { [any]: any }): number
 	seen[snapshot], seen[1] = snapshot, snapshot
 	local top, count = 1, 1
+	local live = seen[DISPLACED] ~= nil
 	while top > 0 do
 		const current = seen[top]
 		seen[top] = nil
@@ -709,8 +714,8 @@ const function reserveSnapshot(snapshot: any, seen: { [any]: any }): number
 			if type(value) == "table" then
 				const child = toRaw(value)
 				if not seen[child] and getmetatable(child) == nil then
-					if not seen[DISPLACED] and proxyCache[child] then
-						seen[DISPLACED] = {}
+					if not live and proxyCache[child] then
+						live, seen[DISPLACED] = true, {}
 					end
 					top += 1
 					count += 1
@@ -753,6 +758,16 @@ const function reconcileLeaf(
 	seen: { [any]: any }
 ): boolean
 	const rawOld = rawget(target, key)
+	if type(rawOld) ~= "table" and type(rawNew) ~= "table" then
+		if gi.sameValue(rawOld, rawNew) then
+			return false
+		end
+		rawset(target, key, rawNew)
+		if meta ~= nil then
+			setKeyValue(meta, key, rawNew)
+		end
+		return true
+	end
 	const oldValue = toRaw(rawOld)
 	if gi.sameValue(oldValue, rawNew) then
 		unwrapStored(target, key, rawOld, oldValue)
@@ -1152,4 +1167,12 @@ return table.freeze({
 		end
 		return proxy
 	end,
+	-- Lets list mapping compare raw rows and create a row's proxy only when the row changed.
+	_internal = table.freeze({
+		rawOf = proxyToRaw,
+		proxyOf = proxyCache,
+		readRow = function(proxy: any, row: any): any
+			return if isPlainMutable(row) then createProxy(row, proxy) else row
+		end,
+	}),
 })
