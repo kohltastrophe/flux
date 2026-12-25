@@ -134,6 +134,14 @@ const function protect(fn: (...any) -> ...any, ...: any)
 		Compat.warn(`[Flux] cleanup error:\n{err}`)
 	end
 end
+-- Destroys `inst` unless the engine is already doing so. Its cleanups run from `Destroying`, where they can dispose the
+-- scope that owns it, and a second `Destroy` there throws because `Parent` is locked.
+const function destroyInstance(inst: Instance)
+	const ok, err: any = (xpcall :: (...any) -> (boolean, any))(rawDestroy, Compat.traceback, inst)
+	if not ok and not (IS_ROBLOX and type(err) == "string" and string.find(err, "is locked", 1, true) ~= nil) then
+		Compat.warn(`[Flux] cleanup error:\n{err}`)
+	end
+end
 local clean: (obj: any) -> ()
 const function iterClean(obj: any)
 	for k, item in obj do
@@ -187,10 +195,7 @@ function clean(obj: any)
 			protect(disposeTable, obj)
 		end
 	elseif kind == "Instance" then
-		const ok, err: any = (xpcall :: (...any) -> (boolean, any))(rawDestroy, Compat.traceback, obj)
-		if not ok and not (IS_ROBLOX and type(err) == "string" and string.find(err, "is locked", 1, true) ~= nil) then
-			Compat.warn(`[Flux] cleanup error:\n{err}`)
-		end
+		destroyInstance(obj)
 	elseif kind == "RBXScriptConnection" then
 		protect(disconnectConn, obj)
 	elseif kind == "userdata" then
@@ -223,12 +228,15 @@ end
 
 return table.freeze({
 	--- @ignore
-	_internal = table.freeze({
-		kindOf = kindOf,
-		register = function(obj: { [any]: any }, teardown: ((obj: any) -> ())?)
-			registry[obj] = teardown
-		end,
-		isCleanable = isCleanable,
-		clean = clean,
-	}),
+	kindOf = kindOf,
+	--- @ignore
+	register = function(obj: { [any]: any }, teardown: ((obj: any) -> ())?)
+		registry[obj] = teardown
+	end,
+	--- @ignore
+	isCleanable = isCleanable,
+	--- @ignore
+	clean = clean,
+	--- @ignore
+	destroyInstance = destroyInstance,
 })

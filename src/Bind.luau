@@ -15,7 +15,7 @@ const compatTask, IS_ROBLOX, compatTypeof, warn, gi =
 const bindContext, cleanup, dispose, effect, getOwner, signal, raw, read, untrack, isNode =
 	Graph.bindContext,
 	Graph.cleanup,
-	Clean._internal.clean,
+	Clean.clean,
 	Graph.effect,
 	Graph.getOwner,
 	Graph.signal,

@@ -23,7 +23,7 @@ const Compat = require("./Compat")
 const Context = require("./Context")
 
 const compatTypeof, traceback, warn = Compat.typeof, Compat.traceback, Compat.warn
-const register, isCleanable, clean = Clean._internal.register, Clean._internal.isCleanable, Clean._internal.clean
+const register, isCleanable, clean = Clean.register, Clean.isCleanable, Clean.clean
 
 --[[
 Value that `Flux.cleanup` or `Flux.dispose` can tear down: a callback, thread, `Instance`, `RBXScriptConnection`,
@@ -6193,6 +6193,7 @@ return table.freeze({
 		): (number, number)
 			const propTag, icTag = weak.propTag, weak.instCleanTag
 			const icMap, fallback = weak.instCleanMap, weak.disposeFallbackFn :: (any) -> ()
+			const destroyInstance = Clean.destroyInstance
 			const noHooks, noDestroys, noEquals = not hasHooks, not hasDestroys, not hasSigEquals
 			local liveN, removed = 0, 0
 			weak.pruneDefer += 1
@@ -6234,7 +6235,7 @@ return table.freeze({
 							-- LIFO pass matches reverse creation order so multi-observer selector slots tail-pop in O(1).
 							disposeFastBindEntries(ic, #ic, 3, -1, s, fallback)
 							table.clear(ic)
-							inst:Destroy()
+							destroyInstance(inst)
 						end
 						const n = s[OBSERVERS]
 						if n ~= nil and n > 0 then
@@ -6588,7 +6589,7 @@ return table.freeze({
 			wakeHook = fn
 			return p
 		end,
-		kindOf = Clean._internal.kindOf,
+		kindOf = Clean.kindOf,
 		SignalMT = SignalMT,
 		ReadOnlySignalMT = ReadOnlySignalMT,
 		Node = table.freeze(Node),

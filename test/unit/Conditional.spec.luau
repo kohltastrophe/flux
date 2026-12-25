@@ -5441,3 +5441,57 @@ test("selector & forValue · first-class createSignal fast path", function()
 	isSelected:Destroy()
 	s:Destroy()
 end)
+
+do
+	const function rows(): (any, Instance, any)
+		const list = Flux.signal({ "a", "b", "c" })
+		const parent = env.Instance.new("Folder")
+		const scope = Flux.scope(function()
+			Flux.edit(parent) {
+				Flux.forKey(list, function(value)
+					return value
+				end, function(value)
+					return Flux.new "TextLabel" { Text = value }
+				end),
+			}
+		end)
+		flush()
+		return list, parent, scope
+	end
+	const function expectCleared(list: any, parent: Instance, scope: any)
+		expect.eq(#parent:GetChildren(), 0, "every row is gone")
+		list:set({ "d" })
+		flush()
+		expect.eq(#parent:GetChildren(), 1, "the list still updates")
+		scope:Destroy()
+	end
+	test("forKey · a row whose Destroy throws is reported and doesn't stop the others", function()
+		const list, parent, scope = rows()
+		const row = parent:GetChildren()[2]
+		rawset(row :: any, "Destroy", function()
+			error("can't destroy")
+		end)
+		const warnings = env.warnings(function()
+			list:set({})
+			flush()
+		end)
+		expect.eq(#warnings, 1, "the failure is reported once")
+		expect.contains(warnings[1], "[Flux] cleanup error", "the list's own update isn't aborted")
+		rawset(row :: any, "Destroy", nil)
+		row:Destroy()
+		expectCleared(list, parent, scope)
+	end)
+	sert.test.roblox("forKey · a list emptied while the engine destroys one of its rows drops them all", function()
+		const list, parent, scope = rows()
+		const row = parent:GetChildren()[2]
+		row.Destroying:Connect(function()
+			list:set({})
+			flush()
+		end)
+		const warnings = env.warnings(function()
+			row:Destroy()
+		end)
+		expect.eq(warnings, {}, "destroying the row again is not an error")
+		expectCleared(list, parent, scope)
+	end)
+end

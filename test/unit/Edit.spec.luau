@@ -5308,3 +5308,126 @@ test("edit · a model tag replaced by an immediate listener during its first wri
 	rawset(added, "Fire", nil)
 	inst:Destroy()
 end)
+
+test("new · destroying an instance whose cleanup disposes its owner destroys it once", function()
+	local owner: any = nil
+	local destroys = 0
+	const scope, frame = Flux.scope(function()
+		return Flux.new "Frame" {
+			-- A tag listener makes Flux watch Destroying itself instead of leaving teardown to the scope.
+			Flux.changed.tag("Any", function() end),
+			Flux.clean(function()
+				owner:Destroy()
+			end),
+		}
+	end)
+	owner = scope
+	const inst: any = frame
+	const destroy = inst.Destroy
+	const okPatch = pcall(rawset, inst, "Destroy", function(self: any)
+		destroys += 1
+		return destroy(self)
+	end)
+	inst:Destroy()
+	expect(not okPatch or destroys == 1, `Destroy ran {destroys} times`)
+end)
+
+-- The engine locks `Parent` while it destroys an instance, so a cleanup that disposes the scope that made it can't
+-- destroy it again. The headless engine allows that, so this needs Roblox.
+sert.test.roblox("new · a scope disposed while the engine destroys its instance neither throws nor warns", function()
+	const text = Flux.signal("a")
+	const Template = Flux.template(function()
+		return Flux.new "TextLabel" { Text = text }
+	end)
+	const makers = {
+		["without bindings"] = function()
+			return Flux.new "Frame" {}
+		end,
+		bound = function()
+			return Flux.new "TextLabel" { Text = text }
+		end,
+		["with a ref callback"] = function()
+			return Flux.new "TextLabel" { Text = text, Flux.ref(function() end) }
+		end,
+		["after a sibling"] = function()
+			Flux.new "TextLabel" { Text = text }
+			return Flux.new "TextLabel" { Text = text }
+		end,
+		["from a template"] = Template,
+	}
+	const disposers = {
+		["Flux.clean"] = function(inst: Instance, stop: () -> ())
+			Flux.edit(inst) { Flux.clean(stop) }
+		end,
+		Destroying = function(inst: Instance, stop: () -> ())
+			inst.Destroying:Connect(stop)
+		end,
+		["a child's Destroying"] = function(inst: Instance, stop: () -> ())
+			const child = Instance.new("Frame")
+			child.Parent = inst
+			child.Destroying:Connect(stop)
+		end,
+	}
+	for made, make in makers do
+		for via, connect in disposers do
+			for _, destroyParent in { false, true } do
+				const case = `{made}, via {via}, destroying {if destroyParent then "its parent" else "it"}`
+				const holder = Instance.new("Folder")
+				local inst: any, thrown: any, cleaned = nil, nil, 0
+				const scope = Flux.scope(function()
+					inst = make()
+					Flux.cleanup(function()
+						cleaned += 1
+					end)
+				end)
+				inst.Parent = holder
+				connect(inst, function()
+					const ok, err = pcall(scope.Destroy, scope)
+					if not ok then
+						thrown = err
+					end
+				end)
+				const warnings = env.warnings(function()
+					(if destroyParent then holder else inst):Destroy()
+				end)
+				expect.eq(thrown, nil, `{case}: disposing the scope doesn't throw`)
+				expect.eq(warnings, {}, `{case}: no cleanup error`)
+				expect.eq(cleaned, 1, `{case}: the scope's other cleanups run once`)
+				expect.eq(inst.Parent, nil, `{case}: the instance is gone`)
+			end
+		end
+	end
+end)
+
+test("new · what a child's own listener reads isn't tracked by the effect that builds it", function()
+	const builders: { [string]: (Instance) -> Instance } = {
+		new = function(child)
+			return Flux.new "Frame" { child }
+		end,
+		nested = function(child)
+			return Flux.new "Frame" { { child } }
+		end,
+		edit = function(child)
+			return Flux.edit(Instance.new("Frame")) { child }
+		end,
+	}
+	for name, make in builders do
+		const value, runs = Flux.signal(0), { 0 }
+		const effect = Flux.effect(function()
+			runs[1] += 1
+			const child = Instance.new("Frame")
+			for _, event in { child.AncestryChanged, child:GetPropertyChangedSignal("LayoutOrder") } :: { any } do
+				event:Connect(function()
+					value()
+				end)
+			end
+			make(child)
+		end)
+		flush()
+		env.settle()
+		value:set(1)
+		flush()
+		expect.eq(runs[1], 1, name)
+		effect:Destroy()
+	end
+end)

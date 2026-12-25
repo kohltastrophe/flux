@@ -18,6 +18,7 @@ const Type = require("./Type")
 const IS_ROBLOX, Color3, Enum, Vector3 = Compat.isRoblox, Compat.Color3, Compat.Enum, Compat.Vector3
 const compatTypeof, task, warn = Compat.typeof, Compat.task, Compat.warn
 const dispose, effect = Graph.dispose, Graph.effect
+const destroyInstance = Clean.destroyInstance
 const cleanup, bindContext, isNode, untrack = Graph.cleanup, Graph.bindContext, Graph.isNode, Graph.untrack
 const gi = Graph._internal
 const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindList, lastScopedInst, bindPropFn, bindSignalProp, commitInstClean, SignalMT, Node, hooksFlag, isComputed =
@@ -1311,7 +1312,7 @@ const function destroyInstClean(clean: { any })
 	end
 	disposeBindList(clean, 3, disposeFallback)
 	table.clear(clean)
-	inst:Destroy()
+	destroyInstance(inst)
 end
 gi.setInstCleanHook(INST_CLEAN_TAG, destroyInstClean, instClean, disposeFallback)
 const function collectNestedPlans(
@@ -1543,6 +1544,26 @@ end
 
 local editInstance: (instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?) -> Instance
 
+const function attachChild(inst: Instance, child: any, isNew: boolean?)
+	placeChildOrder(inst, child, isNew)
+	child.Parent = inst
+end
+const function attachNewChildren(inst: Instance, props: Type.Map<any>, childKeys: { number }?, count: number)
+	for i = 1, count do
+		placeChildOrder(inst, props[if childKeys ~= nil then childKeys[i] else i] :: any, true)
+	end
+	for i = 1, count do
+		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
+		child.Parent = inst
+	end
+end
+-- Runs one of the functions above untracked, so an effect that builds UI doesn't track what listeners on a child read.
+const function adoptChildren(attach: (...any) -> (), ...: any)
+	const ok, err = (untrack :: any)(pcall, attach, ...)
+	if not ok then
+		error(err, 0)
+	end
+end
 const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 	if plan == nil then
 		return
@@ -1553,12 +1574,7 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 		for _, key in keys do
 			const child: any = props[key]
 			if kindOf(child) == "Instance" then
-				if state.isNew then
-					placeChildOrder(inst, child, true)
-				else
-					placeChildOrder(inst, child)
-				end
-				child.Parent = inst
+				adoptChildren(attachChild, inst, child, state.isNew)
 			elseif type(child) == "function" then
 				state.actions = push(state.actions, child)
 			elseif isNode(child) then
@@ -1658,8 +1674,11 @@ const function attachDestroyingClean(inst: Instance, clean: { any }, owner: any,
 		if isNew then
 			lastScopedInst[1] = inst
 			commitInstClean(owner, function()
-				cleanAll()
-				inst:Destroy()
+				-- Already cleaned means `inst` is being destroyed, and one of its cleanups disposed this owner.
+				if not flag[1] then
+					cleanAll()
+					destroyInstance(inst)
+				end
 			end, false)
 		else
 			commitInstClean(owner, cleanAll, false)
@@ -1892,15 +1911,7 @@ const function parentNewChildren(
 	if childKeys ~= nil and childUnsorted then
 		table.sort(childKeys)
 	end
-	const nKids = if childKeys ~= nil then #childKeys else seqKids
-	for i = 1, nKids do
-		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
-		placeChildOrder(inst, child, true)
-	end
-	for i = 1, nKids do
-		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
-		child.Parent = inst
-	end
+	adoptChildren(attachNewChildren, inst, props, childKeys, if childKeys ~= nil then #childKeys else seqKids)
 	if childKeys ~= nil and freeKeys == nil then
 		table.clear(childKeys)
 		freeKeys = childKeys
