@@ -109,6 +109,48 @@ rtest("frame · an effect that calls task.wait fails alone and never resumes", f
 	expect(not resumed, "the engine doesn't resume the stopped effect")
 end)
 
+rtest("frame · a scope or batch cut off by task.wait leaves later updates working", function()
+	for name, host in { scope = Flux.scope :: any, batch = Flux.batch :: any } do
+		const source, other = Flux.signal(1), Flux.signal(0)
+		local waits, resumed = true, false
+		const slow = Flux.computed(function()
+			const value = source()
+			if waits then
+				task.wait()
+				resumed = true
+			end
+			return value
+		end)
+		const total = Flux.computed(function()
+			const ok = pcall(host, function()
+				return slow()
+			end)
+			return if ok then "ok" else `failed {other()}`
+		end)
+		expect.eq(total:peek(), "failed 0", `{name}: the caller can handle it`)
+		expect(not Flux.isTracking(), `{name}: nothing stays active`)
+		waits = false
+		local seen = ""
+		const reads = Flux.effect(function()
+			seen = `{total()} {source()}`
+		end)
+		Flux.flush()
+		other:set(1)
+		source:set(2)
+		expect(
+			env.frames(function()
+				return string.find(seen, "2", 1, true) ~= nil
+			end),
+			`{name}: later frames still flush, got {seen}`
+		)
+		task.wait(0.1)
+		expect(not resumed, `{name}: the engine doesn't resume what was cut off`)
+		reads:Destroy()
+		total:Destroy()
+		slow:Destroy()
+	end
+end)
+
 rtest("template · rows reach the right descendants of a real clone", function()
 	const Row = Flux.template(function(props: { first: any, second: any, deep: any })
 		return Flux.new "Frame" {

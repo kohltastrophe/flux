@@ -3239,10 +3239,47 @@ end)
 
 -- Model-based properties ------------------------------------------------------------------------------------------
 
+-- Runs `fn` as if no node had a lifecycle hook, like an app that never uses one. The graph takes shorter paths then, and
+-- the viewport's own hook would otherwise keep every test off them.
+const function withoutHooks(fn: () -> ())
+	const flags = Graph._internal.hooksFlag :: any
+	const hooks, destroys = table.clone(flags.hookNodes), table.clone(flags.destroyNodes)
+	table.clear(flags.hookNodes)
+	table.clear(flags.destroyNodes)
+	flags.recheckWeak()
+	const ok, err = xpcall(fn, function(e)
+		return if type(e) == "string" then `{e}\n{debug.traceback()}` else e
+	end)
+	for node in hooks do
+		flags.hookNodes[node] = true
+		flags.liveHooks += 1
+	end
+	for node in destroys do
+		flags.destroyNodes[node] = true
+		flags.liveDestroys += 1
+	end
+	-- Adding one of each turns the slower paths back on.
+	const last = Flux.signal(0)
+	last:onObserved(function() end)
+	last:onDestroy(function() end)
+	last:Destroy()
+	if not ok then
+		error(err, 0)
+	end
+end
+
 const function model(options)
 	return function(g)
+		const program = GraphModel.generate(g, options)
+		const function run()
+			GraphModel.run(Flux, program, options)
+		end
 		env.warnings(function()
-			GraphModel.run(Flux, GraphModel.generate(g, options), options)
+			if options.plain then
+				withoutHooks(run)
+			else
+				run()
+			end
 		end)
 	end
 end
@@ -3259,6 +3296,18 @@ sert.prop(
 	"graph · fault injection recovers and restores global state (expected warn)",
 	model({ faults = true }),
 	{ runs = 100, exhaustive = { size = 3 }, regressions = { 1406592155, 3668587576 } }
+)
+
+sert.prop(
+	"graph · dense programs agree with the reference",
+	model({ dense = true }),
+	{ runs = 200, regressions = { 691258605, 1109114025 } }
+)
+
+sert.prop(
+	"graph · dense programs agree with the reference when no node has a hook",
+	model({ dense = true, plain = true }),
+	{ runs = 200 }
 )
 
 sert.prop("graph · teardown runs exactly once", model({ teardown = true }), { runs = 150, exhaustive = { size = 3 } })
@@ -15716,6 +15765,76 @@ test("graph · an effect that yields fails alone and later flushes still run", f
 end)
 
 -- A computed waiting on something slow, read outside a flush, used to stop every effect until it came back.
+test("flush · one called during a read leaves a stalled flush to the next frame", function()
+	const callers: { [string]: () -> () } = {
+		["the computed"] = flush,
+		["a cleanup"] = function()
+			const node = Flux.signal(0)
+			node:onDestroy(flush)
+			node:Destroy()
+		end,
+		["an effect it reads"] = function()
+			const nested: any = Flux.effect(flush)
+			nested:get()
+			nested:Destroy()
+		end,
+		["code it doesn't track"] = function()
+			Flux.untrack(flush)
+		end,
+		["a scope's setup"] = function()
+			Flux.scope(flush):Destroy()
+		end,
+	}
+	for caller, call in callers do
+		for _, isCancelled in { false, true } do
+			const where = `{caller}, cancelled = {isCancelled}`
+			const source, slow = Flux.signal(0), Flux.signal(0)
+			local isArmed, seen = false, 0
+			const inner = Flux.computed(function()
+				if isArmed then
+					call()
+				end
+				return source()
+			end)
+			const middle = Flux.computed(function()
+				return inner() * 2
+			end)
+			const outer = Flux.computed(function()
+				return middle() + 1
+			end)
+			const stuck = Flux.effect(function()
+				if slow() > 0 then
+					Flux.untrack(coroutine.yield :: any)
+				end
+			end)
+			const waiting = Flux.effect(function()
+				seen = slow()
+			end)
+			flush()
+			outer:peek()
+			slow:set(1)
+			const thread = coroutine.create(flush)
+			coroutine.resume(thread)
+			if isCancelled then
+				coroutine.close(thread)
+			end
+			source:set(1)
+			isArmed = true
+			const value = outer:peek()
+			isArmed = false
+			expect.eq(value, 3, `{where}: the read finishes`)
+			expect.eq(seen, 0, `{where}: the flush waits`)
+			const warnings = env.warnings(Graph._internal.flushFrame)
+			expect.eq({ #warnings, seen }, { 1, 1 }, `{where}: the next frame stops the effect and runs the rest`)
+			source:set(2)
+			flush()
+			expect.eq(outer:peek(), 5, `{where}: later reads work`)
+			stuck:Destroy()
+			waiting:Destroy()
+		end
+	end
+end)
+
 test("graph · a frame flush gives up on a read that is still waiting on a yield", function()
 	const flushFrame = Graph._internal.flushFrame
 	const wait: () -> () = coroutine.yield :: any
@@ -15995,4 +16114,1486 @@ test("graph · an effect can read a chain of computeds hundreds deep during a fr
 	Graph._internal.flushFrame()
 	expect.eq(seen, 601)
 	eff:Destroy()
+end)
+
+-- Each place a yield can leave the graph halfway through, by what notices it and where its thread comes back.
+do
+	const wait: () -> () = coroutine.yield :: any
+	const internal = Graph._internal
+	const flushFrame = internal.flushFrame
+	const context = Flux.context(0)
+	local a, b = Flux.signal("a"), Flux.signal("b")
+	const function frame(name: () -> string): Frame
+		return Flux.new "Frame" { Name = name }
+	end
+	const places: { [string]: () -> () } = {
+		["the function"] = wait,
+		untrack = function()
+			Flux.untrack(wait)
+		end,
+		["untrack in untrack"] = function()
+			Flux.untrack(Flux.untrack, wait)
+		end,
+		raw = function()
+			Flux.raw(function()
+				wait()
+				return 1
+			end)
+		end,
+		equals = function()
+			Flux.signal({}, function()
+				wait()
+				return false
+			end):set({})
+		end,
+		dispose = function()
+			Flux.dispose(function()
+				wait()
+			end)
+		end,
+		["a property"] = function()
+			frame(function()
+				const name = a() .. b()
+				wait()
+				return name
+			end)
+		end,
+		["a computed in a property"] = function()
+			const inner = Flux.computed(function()
+				wait()
+				return "c"
+			end)
+			frame(function()
+				return a() .. b() .. inner()
+			end)
+		end,
+		["a property in a property"] = function()
+			frame(function()
+				a()
+				return frame(function()
+					b()
+					wait()
+					return "n"
+				end).Name
+			end)
+		end,
+		provide = function()
+			context:provide(1, wait)
+		end,
+		["a row"] = function()
+			Flux.raw(Flux.forValue(Flux.signal({ 1 }), function()
+				wait()
+				return nil
+			end))
+		end,
+		safe = function()
+			Flux.raw(Flux.safe(function()
+				wait()
+				return 1
+			end, 2))
+		end,
+		["a scope"] = function()
+			Flux.scope(wait)
+		end,
+		["a cleanup"] = function()
+			Flux.scope(function()
+				Flux.cleanup(function()
+					wait()
+				end)
+			end):Destroy()
+		end,
+	}
+	const function quietly(fn: (...any) -> ...any, ...: any): { string }
+		const args = table.pack(...)
+		return env.warnings(function()
+			pcall(fn, table.unpack(args, 1, args.n))
+		end)
+	end
+	const function checkGraph(where: string)
+		expect(not Flux.isTracking() and Flux.getOwner() == nil, `{where}: nothing stays active`)
+		const flags = internal.hooksFlag
+		expect(not flags.fnProbeBusy and flags.pruneDefer == 0, `{where}: nothing stays held`)
+		const x, y, source = Flux.signal("x"), Flux.signal("y"), Flux.signal(0)
+		local runs, observed = 0, 0
+		source:onObserved(function()
+			observed += 1
+		end)
+		const label = frame(function()
+			return x() .. y()
+		end)
+		const eff = Flux.effect(function()
+			source()
+			runs += 1
+		end)
+		flush()
+		x:set("X")
+		source:set(1)
+		flush()
+		y:set("Y")
+		flush()
+		expect.eq({ label.Name, runs, observed }, { "XY", 2, 1 }, `{where}: bindings, effects, and hooks work`)
+		eff:Destroy()
+		label:Destroy()
+		expect(not internal.isObserved(a) and not internal.isObserved(b), `{where}: what yielded is unsubscribed`)
+		const store = Flux.store({ rows = { { id = 1 } } })
+		local _row = store.rows[1]
+		store.rows = {}
+		flushFrame()
+		expect(not internal.hasPending(), `{where}: pruning runs`)
+		a, b = Flux.signal("a"), Flux.signal("b")
+	end
+
+	test("graph · a yield anywhere under an effect leaves the graph usable", function()
+		for place, run in places do
+			const go = Flux.signal(false)
+			const scope = Flux.scope(function()
+				Flux.effect(function()
+					if go() then
+						run()
+					end
+				end)
+			end)
+			flush()
+			go:set(true)
+			expect.eq(#quietly(flushFrame), 1, `{place}: warns once`)
+			scope:Destroy()
+			checkGraph(place)
+		end
+	end)
+
+	test("graph · a yield anywhere under a setup function leaves the graph usable", function()
+		const setups: { [string]: (run: () -> ()) -> () } = {
+			scope = Flux.scope,
+			batch = Flux.batch,
+			mount = function(run)
+				Flux.mount(run, Flux.new "Folder" {})
+			end,
+			["an effect"] = function(run)
+				Flux.effect(run)
+			end,
+			["a property"] = function(run)
+				frame(function()
+					run()
+					return "n"
+				end)
+			end,
+		}
+		for setup, start in setups do
+			for place, run in places do
+				const thread = coroutine.create(function()
+					quietly(start, run)
+				end)
+				coroutine.resume(thread)
+				expect(coroutine.status(thread) == "dead", `{place} in {setup}: fails at once`)
+				quietly(flushFrame)
+				checkGraph(`{place} in {setup}`)
+			end
+		end
+	end)
+
+	test("graph · a read that returns late can't change what is running", function()
+		const returns: { [string]: (resume: () -> ()) -> boolean } = {
+			never = function()
+				return true
+			end,
+			["at top level"] = function(resume)
+				resume()
+				return true
+			end,
+			["in untrack"] = function(resume)
+				Flux.untrack(resume)
+				return true
+			end,
+			["in an effect"] = function(resume)
+				const before, after = Flux.signal(0), Flux.signal(0)
+				local runs = 0
+				const eff = Flux.effect(function()
+					before()
+					resume()
+					after()
+					runs += 1
+				end)
+				flushFrame()
+				after:set(1)
+				flushFrame()
+				before:set(1)
+				flushFrame()
+				eff:Destroy()
+				return runs == 3
+			end,
+			["in a property"] = function(resume)
+				const before, after = Flux.signal("b"), Flux.signal("a")
+				const label = frame(function()
+					const first = before()
+					resume()
+					return first .. after()
+				end)
+				after:set("A")
+				flushFrame()
+				before:set("B")
+				flushFrame()
+				const name = label.Name
+				label:Destroy()
+				return name == "BA"
+			end,
+			["in a computed"] = function(resume)
+				const source = Flux.signal(1)
+				const node = Flux.computed(function()
+					resume()
+					return source()
+				end)
+				node()
+				source:set(2)
+				return node() == 2
+			end,
+			["in a scope"] = function(resume)
+				const source = Flux.signal(0)
+				local runs = 0
+				const scope = Flux.scope(function()
+					resume()
+					Flux.effect(function()
+						source()
+						runs += 1
+					end)
+				end)
+				flushFrame()
+				scope:Destroy()
+				source:set(1)
+				flushFrame()
+				return runs == 1
+			end,
+			["in a row"] = function(resume)
+				const source = Flux.signal(0)
+				local runs = 0
+				const scope = Flux.scope(function()
+					const rows = Flux.forValue(Flux.signal({ 1 }), function()
+						resume()
+						Flux.effect(function()
+							source()
+							runs += 1
+						end)
+						return 1
+					end)
+					Flux.effect(function()
+						rows()
+					end)
+				end)
+				flushFrame()
+				scope:Destroy()
+				source:set(1)
+				flushFrame()
+				return runs == 1
+			end,
+		}
+		for moment, run in returns do
+			for place, wrap in places do
+				const where = `{place}, back {moment}`
+				const node = Flux.computed(function()
+					wrap()
+					return 1
+				end)
+				local thread: thread? = coroutine.create(function()
+					pcall(node.peek, node)
+				end)
+				const reader = thread :: thread
+				coroutine.resume(reader)
+				quietly(flushFrame)
+				local works = false
+				quietly(function()
+					works = run(function()
+						if thread ~= nil then
+							thread = nil
+							coroutine.resume(reader)
+						end
+					end)
+				end)
+				expect(works, `{where}: what was running still works`)
+				checkGraph(where)
+			end
+		end
+	end)
+
+	test("graph · a cleanup that waits on its own thread doesn't hold up pruning or hooks", function()
+		const source = Flux.signal(0)
+		const scope = Flux.scope(function()
+			Flux.effect(function()
+				source()
+			end)
+			Flux.cleanup(function()
+				wait()
+			end)
+		end)
+		flush()
+		source:onUnobserved(function() end)
+		const thread = coroutine.create(function()
+			scope:Destroy()
+		end)
+		coroutine.resume(thread)
+		expect.eq(coroutine.status(thread), "suspended", "the cleanup may wait")
+		flushFrame()
+		checkGraph("while it waits")
+		coroutine.resume(thread)
+		checkGraph("after it returns")
+	end)
+end
+
+test("graph · nothing joins a scope that was destroyed during its own setup", function()
+	const destroys: { [string]: (scope: any) -> () } = {
+		directly = function(scope)
+			scope:Destroy()
+		end,
+		["from a property"] = function(scope)
+			Flux.new "Frame" {
+				Name = function()
+					scope:Destroy()
+					return "n"
+				end,
+			}
+		end,
+		["from a row"] = function(scope)
+			Flux.raw(Flux.forValue(Flux.signal({ 1 }), function()
+				scope:Destroy()
+				return 1
+			end))
+		end,
+		["from a hook"] = function(scope)
+			const source = Flux.signal(0)
+			source:onObserved(function()
+				scope:Destroy()
+			end)
+			Flux.new "Frame" {
+				Name = function()
+					return tostring(source())
+				end,
+			}
+		end,
+		["from isolated code"] = function(scope)
+			Graph._internal.isolate(function()
+				scope:Destroy()
+			end)
+		end,
+	}
+	for how, destroy in destroys do
+		const source = Flux.signal(0)
+		local runs = 0
+		Flux.scope(function(scope)
+			Flux.effect(function() end)
+			destroy(scope)
+			Flux.effect(function()
+				source()
+				runs += 1
+			end)
+		end)
+		flush()
+		source:set(1)
+		flush()
+		expect.eq(runs, 0, `{how}: a later effect never runs`)
+	end
+end)
+
+test("graph · every observer hook runs when an earlier one fails", function()
+	const source = Flux.signal(0)
+	local seen = ""
+	source:onObserved(function()
+		error("first")
+	end)
+	source:onObserved(function()
+		seen ..= "observed "
+	end)
+	source:onUnobserved(function()
+		error("first")
+	end)
+	source:onUnobserved(function()
+		seen ..= "unobserved"
+	end)
+	const warnings = env.warnings(function()
+		const eff = Flux.effect(function()
+			source()
+		end)
+		flush()
+		eff:Destroy()
+	end)
+	expect.eq(seen, "observed unobserved")
+	expect.eq(#warnings, 2, "each failure is reported")
+end)
+
+test("graph · a batch that finishes on another thread doesn't make the next one flush early", function()
+	const source = Flux.signal(0)
+	const seen = {}
+	const eff = Flux.effect(function()
+		table.insert(seen, source())
+	end)
+	flush()
+	const thread = coroutine.create(function()
+		Flux.batch(coroutine.yield :: any)
+	end)
+	Flux.batch(function()
+		coroutine.resume(thread)
+	end)
+	coroutine.resume(thread)
+	Flux.batch(function()
+		Flux.batch(function()
+			source:set(1)
+		end)
+		source:set(2)
+	end)
+	expect.eq(seen, { 0, 2 })
+	eff:Destroy()
+end)
+
+test("graph · createEffect warns without an owner even where a context is provided", function()
+	const context = Flux.context(0)
+	local value: number? = nil
+	const warnings = env.warnings(function()
+		context:provide(1, function()
+			Flux.createEffect(function()
+				value = context:get()
+			end)
+		end)
+		flush()
+	end)
+	expect.eq(value, 1, "it still sees the context")
+	expect(#warnings == 1 and string.find(warnings[1], "outside an owning scope", 1, true) ~= nil, "it warns")
+end)
+
+test("safe · a fallback gets the error as thrown through code that adds a trace", function()
+	const context = Flux.context(0)
+	const function fail(): number
+		return error("boom", 0)
+	end
+	const paths: { [string]: () -> number } = {
+		direct = fail,
+		untrack = function()
+			return Flux.untrack(fail)
+		end,
+		provide = function()
+			return context:provide(1, function()
+				return context:provide(2, fail)
+			end)
+		end,
+		scope = function()
+			const _, value = Flux.scope(fail)
+			return value
+		end,
+		["untrack in provide"] = function()
+			return context:provide(1, function()
+				return Flux.untrack(fail)
+			end)
+		end,
+	}
+	for name, path in paths do
+		local got: unknown = nil
+		const node = Flux.safe(path, function(err)
+			got = err
+			return 0
+		end)
+		const warnings = env.warnings(function()
+			node()
+		end)
+		expect.eq(got, "boom", name)
+		expect(
+			#warnings == 1 and string.find(warnings[1], "Graph.spec", 1, true) ~= nil,
+			`{name}: the trace is printed`
+		)
+	end
+end)
+
+test("graph · changing sources never unsubscribes another effect", function()
+	const s, on, other = Flux.signal(1), Flux.signal(true), Flux.signal(0)
+	const tens = Flux.computed(function()
+		return s() * 10
+	end)
+	local bystander, runs = nil, 0
+	const scope = Flux.scope(function()
+		const first = Flux.effect(function()
+			tens()
+		end)
+		Flux.effect(function()
+			bystander = s()
+		end)
+		Flux.effect(function()
+			runs += 1
+			if on() then
+				s()
+				tens()
+			else
+				other()
+			end
+		end)
+		Flux.flush()
+		first:Destroy()
+	end)
+	on:set(false)
+	Flux.flush()
+	const before = runs
+	s:set(2)
+	Flux.flush()
+	expect.eq(bystander, 2, "the effect that only reads `s` still runs")
+	expect.eq(runs, before, "the effect that stopped reading `s` doesn't")
+	scope:Destroy()
+end)
+
+test("graph · a read between flushes sees a change below a computed that got shallower", function()
+	const s, k = Flux.signal(0), Flux.signal(0)
+	const deep = Flux.computed(function()
+		return k()
+	end)
+	const a = Flux.computed(function()
+		const v = s()
+		return if v == 0 then deep() else v
+	end)
+	const b = Flux.computed(function()
+		return a() * 10
+	end)
+	const effect = Flux.effect(function()
+		b()
+	end)
+	Flux.flush()
+	s:set(1)
+	expect.eq(b:peek(), 10)
+	s:set(2)
+	expect.eq(b:peek(), 20)
+	effect:Destroy()
+end)
+
+test("graph · a read sees a change below a computed that went dormant while waiting to run", function()
+	const s, k = Flux.signal(0), Flux.signal(0)
+	local deep: any = k
+	for _ = 1, 4 do
+		const below = deep
+		deep = Flux.computed(function()
+			return below()
+		end)
+	end
+	const x = Flux.computed(function()
+		const v = s()
+		return if v == 0 then deep() else v
+	end)
+	const y = Flux.computed(function()
+		return x() * 10
+	end)
+	const first = Flux.effect(function()
+		x()
+	end)
+	Flux.flush()
+	s:set(1)
+	first:Destroy()
+	const second = Flux.effect(function()
+		y()
+	end)
+	second:peek()
+	s:set(2)
+	expect.eq(y:peek(), 20)
+	second:Destroy()
+end)
+
+test("graph · a computed never mixes old and new values when another gets shallower", function()
+	const on = Flux.signal(true)
+	const deep = Flux.computed(function()
+		return if on() then 1 else 2
+	end)
+	const a = Flux.computed(function()
+		return if on() then deep() else 5
+	end)
+	const b = Flux.computed(function()
+		on()
+		return a() * 10
+	end)
+	const c = Flux.computed(function()
+		return b() + 0
+	end)
+	const seen = {}
+	const d = Flux.computed(function()
+		const pair = { a(), c() }
+		table.insert(seen, pair)
+		return pair[2]
+	end)
+	const late = Flux.computed(function()
+		on()
+		return if a() == 5 then d() else 0
+	end)
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			d()
+		end)
+		Flux.effect(function()
+			late()
+		end)
+	end)
+	Flux.flush()
+	on:set(false)
+	Flux.flush()
+	expect.eq(seen, { { 1, 10 }, { 5, 50 } })
+	scope:Destroy()
+end)
+
+test("graph · a failed computed recovers when its source changes before the reader subscribes", function()
+	const id = Flux.signal(0)
+	const user = Flux.computed(function()
+		if id() == 0 then
+			error("no user", 0)
+		end
+		return `user{id()}`
+	end)
+	const label = Flux.safe(function()
+		return user()
+	end, "signed out")
+	const seen = {}
+	const effect = Flux.effect(function()
+		table.insert(seen, label())
+		id:set(1)
+	end)
+	env.warnings(function()
+		Flux.flush()
+		Flux.flush()
+	end)
+	expect.eq(seen, { "signed out", "user1" })
+	expect.eq(label:peek(), "user1")
+	effect:Destroy()
+end)
+
+test("graph · an effect that changes what it read and then fails runs again", function()
+	const ready, seen = Flux.signal(false), {}
+	const effect = Flux.effect(function()
+		const isReady = ready()
+		table.insert(seen, isReady)
+		if not isReady then
+			ready:set(true)
+			error("not ready", 0)
+		end
+	end)
+	env.warnings(function()
+		Flux.flush()
+		Flux.flush()
+	end)
+	expect.eq(seen, { false, true })
+	effect:Destroy()
+end)
+
+test("graph · an effect that keeps changing what it read and failing stops", function()
+	const count, runs = Flux.signal(0), { 0 }
+	const effect = Flux.effect(function()
+		runs[1] += 1
+		count:set(count() + 1)
+		error("again", 0)
+	end)
+	env.warnings(function()
+		pcall(Flux.flush)
+	end)
+	expect(runs[1] > 1 and runs[1] <= 200, `ran {runs[1]} times`)
+	effect:Destroy()
+end)
+
+test("graph · updating a destroyed signal does nothing", function()
+	const signal, calls = Flux.signal(1), { 0 }
+	signal:Destroy()
+	signal:update(function(value: number)
+		calls[1] += 1
+		return value + 1
+	end)
+	expect.eq(calls[1], 0)
+	expect.eq(signal:peek(), nil)
+end)
+
+test("graph · pruning runs outside the scope that caused it, and the scope goes on collecting cleanups", function()
+	const internal = Graph._internal
+	for _, count in { 1, 2 } do
+		const owners, cleaned = {}, { 0 }
+		const scope = Flux.scope(function()
+			const owner = Flux.getOwner()
+			-- Two at once are destroyed as a list, which holds back pruning until the end.
+			const child = Flux.scope(function()
+				for _ = 1, count do
+					const source = Flux.signal(0)
+					Flux.createEffect(function()
+						source()
+					end)
+					internal.pruneWhenUnobserved(source, function()
+						table.insert(owners, Flux.getOwner() or "none")
+						Flux.effect(function() end)
+					end)
+				end
+			end)
+			Flux.flush()
+			child:Destroy()
+			expect.eq(owners, table.create(count, "none"), `{count}: pruning has no owner`)
+			expect(Flux.getOwner() == owner, `{count}: the scope is still the owner`)
+			Flux.cleanup(function()
+				cleaned[1] += 1
+			end)
+		end)
+		expect.eq(cleaned[1], 0)
+		scope:Destroy()
+		expect.eq(cleaned[1], 1, `{count}: a cleanup added after pruning runs with the scope`)
+	end
+end)
+
+test("graph · a destroyed handle keeps nothing alive, however it was destroyed", function()
+	const internal = Graph._internal
+	const context = Flux.context(0)
+	const makers: { [string]: (source: any, other: any, outside: any) -> ...any } = {
+		["an effect on a computed from outside"] = function(_, _, outside)
+			return Flux.effect(function()
+				outside()
+			end)
+		end,
+		["an effect"] = function(source)
+			return Flux.effect(function()
+				source()
+			end)
+		end,
+		["an effect with many sources"] = function(source, other)
+			const derived = Flux.computed(function()
+				return source() + other()
+			end)
+			return Flux.effect(function()
+				return source() + other() + derived()
+			end), derived
+		end,
+		["an effect that was told to skip a source"] = function(source, other)
+			return Flux.effect(function()
+				if source() == 0 then
+					other()
+				end
+			end)
+		end,
+		["a chain"] = function(source)
+			const first = Flux.computed(function()
+				return source()
+			end)
+			return first, Flux.effect(function()
+				first()
+			end)
+		end,
+		["a shared computed"] = function(source)
+			const shared = Flux.computed(function()
+				return source()
+			end)
+			const function read()
+				shared()
+			end
+			return shared, Flux.effect(read), Flux.effect(read)
+		end,
+		["an unread computed"] = function(source, other)
+			const idle = Flux.computed(function()
+				return source() + other()
+			end)
+			idle:peek()
+			return idle
+		end,
+		["a computed that failed"] = function(source)
+			const failing = Flux.computed(function()
+				error(`failed at {source()}`, 0)
+			end)
+			pcall(failing.peek, failing)
+			return failing
+		end,
+	}
+	const ways: { [string]: (make: () -> ...any) -> { any } } = {
+		alone = function(make)
+			const handles = { make() }
+			Flux.flush()
+			for i = #handles, 1, -1 do
+				handles[i]:Destroy()
+			end
+			return handles
+		end,
+		["with its scope"] = function(make)
+			local handles
+			const scope = Flux.scope(function()
+				handles = { make() }
+			end)
+			Flux.flush()
+			scope:Destroy()
+			return handles
+		end,
+		["with its scope and a hook"] = function(make)
+			const watched = Flux.signal(0)
+			watched:onObserved(function() end)
+			local handles
+			const scope = Flux.scope(function()
+				Flux.scope(function()
+					handles = { make() }
+				end)
+			end)
+			Flux.flush()
+			scope:Destroy()
+			watched:Destroy()
+			return handles
+		end,
+		["with its scope before a flush"] = function(make)
+			local handles
+			Flux.scope(function()
+				handles = { make() }
+			end):Destroy()
+			return handles
+		end,
+		["inside a context"] = function(make)
+			local handles
+			const scope = context:provide(1, function()
+				return Flux.scope(function()
+					handles = { make() }
+				end)
+			end)
+			Flux.flush()
+			scope:Destroy()
+			return handles
+		end,
+	}
+	for made, make in makers do
+		for way, destroy in ways do
+			const source, other = Flux.signal(0), Flux.signal(0)
+			const outside = Flux.computed(function()
+				return source()
+			end)
+			local handles
+			env.warnings(function()
+				withoutHooks(function()
+					handles = destroy(function()
+						return make(source, other, outside)
+					end)
+					Flux.flush()
+				end)
+			end)
+			for _, handle in handles do
+				for key, value in rawget(handle, 1) do
+					const kind = type(value)
+					expect(
+						kind ~= "table" and kind ~= "function",
+						`{made} destroyed {way} still holds a {kind} at {key}`
+					)
+				end
+			end
+			expect(
+				not internal.isObserved(source) and not internal.isObserved(other),
+				`{made} destroyed {way}: unsubscribed`
+			)
+		end
+	end
+end)
+
+test("graph · every callback runs in the context it was made in, next to ones made without", function()
+	const internal = Graph._internal
+	const context = Flux.context("none")
+	const makers: { [string]: (seen: () -> (), source: any) -> any } = {
+		effect = function(seen, source)
+			return Flux.effect(function()
+				source()
+				seen()
+			end)
+		end,
+		["effect with children"] = function(seen, source)
+			return Flux.effect(function()
+				source()
+				seen()
+				Flux.effect(function()
+					source()
+					seen()
+				end)
+				Flux.cleanup(function() end)
+			end)
+		end,
+		computed = function(seen, source)
+			const node = Flux.computed(function()
+				seen()
+				return source()
+			end)
+			return Flux.effect(function()
+				node()
+			end)
+		end,
+		["computed with equals"] = function(seen, source)
+			const node = Flux.computed(function()
+				seen()
+				return source()
+			end, function(a, b)
+				seen()
+				return a == b
+			end)
+			return Flux.effect(function()
+				node()
+			end)
+		end,
+		property = function(seen, source)
+			return Flux.new "Frame" {
+				Name = function()
+					seen()
+					return tostring(source())
+				end,
+			}
+		end,
+	}
+	for made, make in makers do
+		for _, hooked in { false, true } do
+			const source, wrong = Flux.signal(0), {}
+			if hooked then
+				source:onObserved(function() end)
+			end
+			const handles = {}
+			for i, value in { "none", "first", "none", "second", "none" } do
+				const function add()
+					handles[i] = make(function()
+						if context:get() ~= value then
+							table.insert(wrong, `{value} saw {context:get()}`)
+						end
+					end, source)
+				end
+				if value == "none" then
+					add()
+				else
+					context:provide(value, add)
+				end
+			end
+			for n = 1, 3 do
+				Flux.flush()
+				expect.eq(context:get(), "none", `{made}: a flush leaves no context behind`)
+				source:set(n)
+			end
+			internal.flushFrame()
+			expect.eq(wrong, {}, made)
+			for _, handle in handles do
+				handle:Destroy()
+			end
+			source:Destroy()
+		end
+	end
+end)
+
+test("graph · a scope forgets children destroyed early, and keeps the rest in order", function()
+	const random = Random.new(1)
+	for _, count in { 3, 16, 17, 60 } do
+		const order, alive = {}, {}
+		const scope = Flux.scope(function()
+			for i = 1, count do
+				alive[i] = Flux.scope(function()
+					Flux.cleanup(function()
+						table.insert(order, i)
+					end)
+				end)
+			end
+		end)
+		const list = rawget(scope, 1)[10]
+		for left = count - 1, 1, -1 do
+			local i
+			repeat
+				i = random:NextInteger(1, count)
+			until alive[i]
+			alive[i]:Destroy()
+			alive[i] = nil
+			local slots, held = list[1] - 1, 0
+			for slot = 2, list[1] do
+				held += if next(list[slot]) ~= nil then 1 else 0
+			end
+			expect.eq(held, left, `{count}: only living children are held`)
+			expect(slots <= math.max(2 * left, 2), `{count}: {slots} slots for {left} children`)
+			expect(list[list[1] + 1] == nil, `{count}: nothing is left past the end`)
+			if left == count // 3 then
+				Flux.withOwner(scope, function()
+					alive[i] = Flux.scope(function() end)
+				end)
+				alive[i]:Destroy()
+				alive[i] = nil
+			end
+			if left == math.max(1, count // 4) then
+				break
+			end
+		end
+		const expected = {}
+		for i = count, 1, -1 do
+			if alive[i] then
+				table.insert(expected, i)
+			end
+		end
+		table.clear(order)
+		scope:Destroy()
+		expect.eq(order, expected, `{count}: the last made goes first`)
+	end
+end)
+
+test("computed · one that fails after its source was destroyed doesn't keep running what observes it", function()
+	const version, removed = Flux.signal(0), Flux.signal(0)
+	const failing = Flux.computed(function()
+		version()
+		removed()
+		error("bad", 0)
+	end)
+	local runs = 0
+	const reader = Flux.computed(function()
+		runs += 1
+		if runs > 100 then
+			error("never settles", 0)
+		end
+		return Flux.computed(function()
+			return failing()
+		end)()
+	end)
+	pcall(function()
+		reader()
+	end)
+	removed:Destroy()
+	runs = 0
+	local caught: unknown
+	const watcher = Flux.effect(function()
+		const _, err = pcall(function()
+			reader()
+		end)
+		caught = err
+	end)
+	Flux.flush()
+	expect.eq(caught, "bad")
+	expect(runs <= 2, `ran {runs} times`)
+	version:set(1)
+	Flux.flush()
+	expect.eq(caught, "bad")
+	expect(runs <= 4, `ran {runs} times after a change`)
+	watcher:Destroy()
+end)
+
+test("graph · a canceled prune never runs, whether it was waiting or watching", function()
+	const internal = Graph._internal
+	for _, observed in { false, true } do
+		const source, runs = Flux.signal(0), { 0 }
+		local effect: any = nil
+		const function watch()
+			effect = Flux.effect(function()
+				source()
+			end)
+			Flux.flush()
+		end
+		if observed then
+			watch()
+		end
+		local cancel: () -> ()
+		Flux.batch(function()
+			cancel = internal.pruneWhenUnobserved(source, function()
+				runs[1] += 1
+			end)
+			if not observed then
+				cancel()
+			end
+		end)
+		if observed then
+			cancel()
+			cancel()
+			effect:Destroy()
+		end
+		Flux.flush()
+		expect.eq(runs[1], 0, `observed: {observed}`)
+	end
+	-- Observed only by the time the prune is due: it waits for that to end, then runs once.
+	const late, ran = Flux.signal(0), { 0 }
+	local effect
+	Flux.batch(function()
+		internal.pruneWhenUnobserved(late, function()
+			ran[1] += 1
+		end)
+		effect = Flux.effect(function()
+			late()
+		end)
+	end)
+	Flux.flush()
+	effect:Destroy()
+	Flux.flush()
+	expect.eq(ran[1], 1, "a prune that had to wait runs once")
+end)
+
+test("cleanup · one that suspends tracking leaves the computed it belongs to as the owner", function()
+	const suspends: { [string]: () -> () } = {
+		untrack = function()
+			Flux.untrack(function() end)
+		end,
+		scope = function()
+			Flux.scope(function() end)
+		end,
+		withOwner = function()
+			Flux.withOwner(nil, function() end)
+		end,
+	}
+	for name, suspend in suspends do
+		const source, tick = Flux.signal(1), Flux.signal(0)
+		local cleaned = 0
+		const label = Flux.computed(function()
+			Flux.cleanup(function()
+				cleaned += 1
+				suspend()
+			end)
+			return source()
+		end)
+		local seen = 0
+		const reader = Flux.effect(function()
+			tick()
+			seen = Flux.untrack(function()
+				return label()
+			end)
+		end)
+		flush()
+		source:set(2)
+		tick:set(1)
+		flush()
+		expect.eq({ seen, cleaned }, { 2, 1 }, `{name}: the computed runs again and can register its cleanup`)
+		reader:Destroy()
+		label:Destroy()
+	end
+end)
+
+test("cleanup · destroying a computed's last reader leaves the computed current", function()
+	const source = Flux.signal(1)
+	local reader: any
+	const value = Flux.computed(function()
+		Flux.cleanup(function()
+			reader:Destroy()
+		end)
+		return source()
+	end)
+	reader = Flux.effect(function()
+		value()
+	end)
+	flush()
+	source:set(2)
+	flush()
+	expect.eq(value(), 2)
+	source:set(3)
+	expect.eq(value(), 3, "a read after a write")
+	local seen = 0
+	const other = Flux.effect(function()
+		seen = value()
+	end)
+	flush()
+	source:set(4)
+	flush()
+	expect.eq(seen, 4, "a new effect follows it")
+	other:Destroy()
+	value:Destroy()
+end)
+
+test("dispose · a computed whose own child is its last reader goes with everything else", function()
+	const function check(where: string)
+		const source = Flux.signal(1)
+		const ran = {}
+		const scope = Flux.scope(function()
+			Flux.cleanup(function()
+				table.insert(ran, "first")
+			end)
+			Flux.effect(function()
+				source()
+			end)
+			local view: any
+			view = Flux.computed(function()
+				Flux.effect(function()
+					view()
+				end)
+				return source()
+			end)
+			view()
+			Flux.cleanup(function()
+				table.insert(ran, "last")
+			end)
+		end)
+		flush()
+		scope:Destroy()
+		expect.eq(ran, { "last", "first" }, `{where}: every cleanup runs`)
+		expect(not Graph._internal.isObserved(source), `{where}: nothing still observes the source`)
+	end
+	check("with hooks")
+	withoutHooks(function()
+		check("without hooks")
+	end)
+end)
+
+test("hooks · a write to what a new effect has read runs the effect again", function()
+	const active, other, item = Flux.signal(1), Flux.signal(0), Flux.signal(0)
+	const watcher = Flux.effect(function()
+		item()
+	end)
+	item:onUnobserved(function()
+		active:set(2)
+	end)
+	flush()
+	local seen, runs, otherRuns = 0, 0, 0
+	const unrelated = Flux.effect(function()
+		otherRuns += 1
+		other()
+	end)
+	const late = Flux.effect(function()
+		runs += 1
+		seen = active()
+		watcher:Destroy()
+	end)
+	flush()
+	expect.eq({ seen, runs, otherRuns }, { 2, 2, 1 })
+	late:Destroy()
+	unrelated:Destroy()
+end)
+
+test("graph · what caught a yield in a nested call keeps following its sources", function()
+	const owner = Flux.scope(function() end)
+	const hosts: { [string]: (fn: () -> any) -> ...any } = {
+		scope = Flux.scope,
+		batch = Flux.batch,
+		withOwner = function(fn)
+			return Flux.withOwner(owner, fn)
+		end,
+	}
+	for name, host in hosts do
+		for _, nested in { false, true } do
+			const where = `{name}{if nested then " in a computed" else ""}`
+			local waits = true
+			const a, b, from = Flux.signal(0), Flux.signal(0), Flux.signal(0)
+			const inner = Flux.computed(function()
+				const value = a() + a()
+				if waits then
+					coroutine.yield()
+				end
+				return value
+			end)
+			const function read(): boolean
+				return (pcall(host, function()
+					return inner()
+				end))
+			end
+			const middle = Flux.computed(read)
+			local seen, sum = 0, 0
+			const reader = Flux.effect(function()
+				if nested then
+					middle()
+				else
+					read()
+				end
+				seen, sum = b(), a()
+			end)
+			const writer = Flux.effect(function()
+				b:set(from() * 10)
+			end)
+			flush()
+			waits = false
+			for step = 1, 3 do
+				from:set(step)
+				flush()
+				expect.eq(seen, step * 10, `{where}: a write from another effect`)
+				a:set(step)
+				flush()
+				expect.eq(sum, step, `{where}: a source the yield had read`)
+			end
+			Flux.scope(function()
+				from:set(4)
+				flush()
+				expect.eq(seen, 40, `{where}: a flush inside a scope`)
+			end):Destroy()
+			reader:Destroy()
+			writer:Destroy()
+			middle:Destroy()
+			inner:Destroy()
+		end
+	end
+	owner:Destroy()
+end)
+
+test("graph · a scope or batch that yields in a computed leaves nothing active", function()
+	const owner = Flux.scope(function() end)
+	const hosts: { [string]: (fn: () -> any) -> () } = {
+		scope = Flux.scope :: any,
+		withOwner = function(fn)
+			Flux.withOwner(owner, fn)
+		end,
+		batch = Flux.batch :: any,
+		template = Flux.template :: any,
+		show = function(fn)
+			(Flux.show(function()
+				return true
+			end, fn) :: any)()
+		end,
+	}
+	for name, host in hosts do
+		for _, nested in { false, true } do
+			const where = `{name}, {if nested then "in a computed it reads" else "directly"}`
+			const a, b, extra = Flux.signal(1), Flux.signal(10), Flux.signal(0)
+			local waits = false
+			const function wait()
+				extra()
+				if waits then
+					coroutine.yield()
+				end
+				return nil
+			end
+			const slow = Flux.computed(wait)
+			const node = Flux.computed(function()
+				const sum = a()
+				pcall(
+					host,
+					if nested
+						then function()
+							return slow()
+						end
+						else wait
+				)
+				return sum + b()
+			end)
+			waits = true
+			local ok, value
+			env.warnings(function()
+				ok, value = pcall(node.peek, node)
+			end)
+			waits = false
+			expect(ok and value == 11, `{where}: got {value}`)
+			expect(not Flux.isTracking() and Flux.getOwner() == nil, `{where}: nothing stays active`)
+			local seen = 0
+			const eff = Flux.effect(function()
+				seen = b()
+			end)
+			flush()
+			b:set(20)
+			flush()
+			expect.eq(seen, 20, `{where}: Flux.flush still runs effects`)
+			expect.eq(node:peek(), 21, `{where}: it kept the source it read afterwards`)
+			a:set(2)
+			expect.eq(node:peek(), 22, `{where}: it kept the source it read before`)
+			eff:Destroy()
+		end
+	end
+end)
+
+test("graph · a read given up on can't put its state back through a memo getter or effect", function()
+	const cases: { [string]: (slow: () -> any) -> () } = {
+		["a bound memo"] = function(slow)
+			Graph._internal.resolveGetter(Flux.createMemo(slow))
+		end,
+		["effect:get()"] = function(slow)
+			(Flux.effect(slow) :: any):get()
+		end,
+		["a raw memo"] = function(slow)
+			Flux.raw(Flux.createMemo(slow))
+		end,
+	}
+	for name, use in cases do
+		local waits = true
+		const node = Flux.computed(function()
+			use(function()
+				if waits then
+					waits = false
+					coroutine.yield()
+				end
+				return 1
+			end)
+			return 1
+		end)
+		const thread = coroutine.create(function()
+			pcall(node.peek, node)
+		end)
+		coroutine.resume(thread)
+		env.warnings(Graph._internal.flushFrame)
+		coroutine.resume(thread)
+		expect(not Flux.isTracking(), `{name}: nothing stays active`)
+		local seen = 0
+		const source = Flux.signal(0)
+		const eff = Flux.effect(function()
+			seen = source()
+		end)
+		flush()
+		source:set(5)
+		flush()
+		expect.eq(seen, 5, `{name}: later flushes run`)
+		eff:Destroy()
+	end
+end)
+
+test("graph · an effect stopped by a computed that yields stays stopped", function()
+	for name, run in
+		{
+			["the frame loop"] = Graph._internal.flushFrame,
+			["Flux.flush"] = function()
+				coroutine.wrap(flush)()
+				flush()
+			end,
+		} :: { [string]: () -> () }
+	do
+		const on, late = Flux.signal(0), Flux.signal(0)
+		local waits, runs = true, 0
+		const slow = Flux.computed(function()
+			if waits then
+				coroutine.yield()
+			end
+			return 1
+		end)
+		const eff = Flux.effect(function()
+			runs += 1
+			if on() ~= 0 then
+				late()
+				slow()
+			end
+		end)
+		flush()
+		on:set(1)
+		const warnings = env.warnings(run)
+		expect(string.find(warnings[1], "stopped an effect", 1, true) ~= nil, `{name}: says so`)
+		waits = false
+		on:set(2)
+		flush()
+		expect.eq(runs, 2, `{name}: a stopped effect doesn't run again`)
+		eff:Destroy()
+		local seen = -1
+		const other = Flux.effect(function()
+			seen = late()
+		end)
+		flush()
+		late:set(3)
+		flush()
+		expect.eq(seen, 3, `{name}: its sources still notify others`)
+		other:Destroy()
+	end
+end)
+
+test("graph · a live computed that read one that yields subscribes to what it reads next", function()
+	for name, run in
+		{
+			["the frame loop"] = Graph._internal.flushFrame,
+			["Flux.flush"] = function()
+				coroutine.wrap(flush)()
+				flush()
+			end,
+		} :: { [string]: () -> () }
+	do
+		const a, late, tail = Flux.signal(0), Flux.signal(0), Flux.signal(0)
+		local waits = true
+		const slow = Flux.computed(function()
+			if waits then
+				coroutine.yield()
+			end
+			return 1
+		end)
+		const node = Flux.computed(function()
+			if a() == 0 then
+				return 0
+			end
+			const value = late()
+			if waits then
+				slow()
+			end
+			return value + tail()
+		end)
+		local seen: any = -1
+		const eff = Flux.effect(function()
+			seen = node()
+		end)
+		flush()
+		a:set(1)
+		env.warnings(run)
+		waits = false
+		a:set(2)
+		flush()
+		late:set(5)
+		flush()
+		expect.eq(seen, 5, `{name}: it follows every source`)
+		eff:Destroy()
+	end
+end)
+
+test("graph · raw runs a memo getter once and never as a live read", function()
+	local runs, live = 0, nil
+	const memo = Flux.createMemo(function()
+		runs += 1
+		live = Graph._internal.isLiveTracking()
+		error("boom", 0)
+	end)
+	pcall(Flux.raw, memo)
+	expect(runs == 1 and live == false, `ran {runs} times, live = {live}`)
 end)

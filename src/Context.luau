@@ -66,6 +66,19 @@ const function setCurrent(frame: ContextFrame?, target: thread?)
 		changed(frame ~= nil or next(frames) ~= nil)
 	end
 end
+-- Adding a trace to an error changes its text. This keeps the plain text of the latest one for `Flux.safe`.
+local plain: string?, withTrace: string? = nil, nil
+const function traced(err: string, full: string): string
+	plain, withTrace = if err == withTrace then plain else err, full
+	return full
+end
+const function untraced(err: unknown): unknown
+	return if withTrace ~= nil and err == withTrace then plain else err
+end
+const function addTrace(err: unknown): unknown
+	const full = Compat.traceback(err)
+	return if type(err) == "string" then traced(err, full :: any) else full
+end
 const function finishContext(prevCtx: ContextFrame?, ok: boolean, ...: any): ...any
 	setCurrent(prevCtx)
 	if not ok then
@@ -76,7 +89,7 @@ end
 const function runInContext(nextCtx: ContextFrame?, fn: (...any) -> ...any, ...: any): ...any
 	const prevCtx = current()
 	setCurrent(nextCtx)
-	return finishContext(prevCtx, xpcall(fn, Compat.traceback, ...))
+	return finishContext(prevCtx, xpcall(fn, addTrace, ...))
 end
 
 --[[
@@ -160,6 +173,9 @@ return table.freeze({
 	_internal = table.freeze({
 		current = current,
 		setCurrent = setCurrent,
+		addTrace = addTrace,
+		traced = traced,
+		untraced = untraced,
 		dispatchFrom = function(frame: ContextFrame?, key: any, arg: any): boolean
 			local cur = frame
 			while cur do

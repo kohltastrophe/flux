@@ -2921,7 +2921,7 @@ const createTemplate: (build: any) -> any = (function()
 		end
 		return finishNewSlow(inst, clean, cleanLen, owner, scoped, rootParent, needsDestroy)
 	end
-	const runBuilder = gi.newRunner("Flux.template builders can't yield; load what they need first", false)
+	const runBuilder = gi.newRunner("Flux.template builders can't yield; load what they need first", false, true)
 	return function(build: any): any
 		if type(build) ~= "function" then
 			error(`Flux.template expects a builder function, got {compatTypeof(build)}`, 3)

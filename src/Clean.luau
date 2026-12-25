@@ -46,27 +46,6 @@ end
 
 const registry: { [any]: (obj: any) -> () } = setmetatable({}, { __mode = "k" })
 const TEARDOWN_KEYS = { "Destroy", "destroy", "Disconnect", "disconnect" }
-const NON_CLEANABLE_TYPES: { [string]: boolean } = {
-	Vector3 = true,
-	CFrame = true,
-	Color3 = true,
-	UDim2 = true,
-	UDim = true,
-	Vector2 = true,
-	Rect = true,
-	Font = true,
-	BrickColor = true,
-	NumberRange = true,
-	NumberSequence = true,
-	ColorSequence = true,
-	TweenInfo = true,
-	Ray = true,
-	Region3 = true,
-	PhysicalProperties = true,
-	Faces = true,
-	Axes = true,
-	Content = true,
-}
 const cleanSeen: { [any]: boolean } = {}
 
 const function teardownOf(obj: any): ((obj: any) -> ())?
@@ -78,55 +57,50 @@ const function teardownOf(obj: any): ((obj: any) -> ())?
 	end
 	return nil
 end
-const function findTeardown(obj: any, isTable: boolean): (((obj: any) -> ())?, boolean)
-	if not isTable and NON_CLEANABLE_TYPES[typeof(obj)] then
-		return nil, true
-	end
+const function findTeardown(obj: any, isTable: boolean): ((obj: any) -> ())?
 	const mt = getmetatable(obj)
 	if mt == nil then
-		return if isTable then teardownOf(obj) else nil, true
+		return if isTable then teardownOf(obj) else nil
 	elseif type(mt) == "table" then
 		const idx = rawget(mt, "__index")
 		if idx == nil then
-			return if isTable then teardownOf(obj) else nil, true
+			return if isTable then teardownOf(obj) else nil
 		elseif type(idx) == "table" and getmetatable(idx) == nil then
-			return teardownOf(obj), true
+			return teardownOf(obj)
 		end
 	end
 	const ok, method = pcall(teardownOf, obj)
 	if ok then
-		return method, true
+		return method
 	end
 	for _, k in TEARDOWN_KEYS do
 		const rawFn = if isTable then rawget(obj, k) else nil
 		if type(rawFn) == "function" then
-			return rawFn, true
+			return rawFn
 		end
 		const okK, fn = pcall(indexKey, obj, k)
 		if okK and type(fn) == "function" then
-			return fn, true
+			return fn
 		end
 	end
-	return nil, false
+	return nil
 end
 -- True when `obj` has index `[1]` or any sparse numeric key (INV-36), while still rejecting pure non-numeric dicts (B008).
-const function hasNumericItem(obj: any): (boolean, boolean)
+const function hasNumericItem(obj: any): boolean
 	if rawget(obj, 1) ~= nil then
-		return true, true
-	end
-	local ok, first: any = true, nil
-	if getmetatable(obj) ~= nil then
-		ok, first = pcall(indexKey, obj, 1)
+		return true
+	elseif getmetatable(obj) ~= nil then
+		const ok, first = pcall(indexKey, obj, 1)
 		if ok and first ~= nil then
-			return true, true
+			return true
 		end
 	end
 	for k in next, obj do
 		if type(k) == "number" then
-			return true, ok
+			return true
 		end
 	end
-	return false, ok
+	return false
 end
 const function protect(fn: (...any) -> ...any, ...: any)
 	const ok, err = xpcall(fn, Compat.traceback, ...)
@@ -214,12 +188,7 @@ const function isCleanable(obj: any): boolean
 		if registry[obj] ~= nil or (mt ~= nil and registry[mt] ~= nil) then
 			return true
 		end
-		const method, okM = findTeardown(obj, true)
-		if method ~= nil then
-			return true
-		end
-		const hasNum, okI = hasNumericItem(obj)
-		return hasNum or (mt == nil and okM and okI and next(obj) == nil)
+		return findTeardown(obj, true) ~= nil or hasNumericItem(obj) or (mt == nil and next(obj) == nil)
 	elseif kind == "userdata" then
 		return findTeardown(obj, false) ~= nil
 	end
