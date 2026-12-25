@@ -598,6 +598,23 @@ engineTest("responsive · onObserved preserves programmatic overrides when engin
 	Responsive.input:set("keyboard")
 end)
 
+test("responsive · config.mode restores the default on nil", function()
+	const viewport = Flux.signal(Vector2.new(1920, 540))
+	const scale = Responsive.scaleOf({ viewport = viewport, reference = Vector2.new(1920, 1080) })
+	Responsive.config.mode = "width"
+	const wide = scale:get()
+	const warnings = env.warnings(function()
+		Responsive.config.mode = nil :: any
+		Flux.flush()
+		expect.eq(scale:get(), 0.5, "the default mode follows the smaller axis")
+	end)
+	const mode = Responsive.config.mode
+	Responsive.config.mode = "min"
+	scale:Destroy()
+	viewport:Destroy()
+	expect.eq({ wide, mode, #warnings }, { 1, "min", 0 }, "nil reads back as the default without a warning")
+end)
+
 test(
 	"responsive · config.breakpoints merges partial tables, restores on nil, and rejects non-finite values",
 	function()
@@ -772,4 +789,25 @@ test("responsive · breakpointOf partial overrides inherit reactive Responsive.c
 	bpPhoneOnly:Destroy()
 	bpTabletOnly:Destroy()
 	vp:Destroy()
+end)
+
+engineTest("responsive · a computed nothing observes follows the engine", function()
+	const width = Flux.computed(function()
+		return Responsive.viewport().X
+	end)
+	const function resize(size: Vector2)
+		env.engine:setViewport(size)
+		env.engine.camera:GetPropertyChangedSignal("ViewportSize"):Fire()
+	end
+	for _, size in { 960, 480, 1440 } do
+		resize(Vector2.new(size, size * 9 / 16))
+		expect.eq(width:peek(), size)
+		expect.eq(Responsive.scale:peek(), size / 1920)
+		expect.eq(
+			Responsive.breakpoint:peek(),
+			if size < 600 then "phone" elseif size < 1024 then "tablet" else "desktop"
+		)
+	end
+	width:Destroy()
+	resize(Vector2.new(1920, 1080))
 end)

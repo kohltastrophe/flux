@@ -197,16 +197,16 @@ end)
 
 test("motion · waking a sleeping motion inside step callback does not corrupt iteration", function()
 	const b = Flux.tween(0, info(0, "Linear"))
-	const a = Flux.tween(0, info(0, "Linear"))
+	const a = Flux.tween(Compat.NumberRange.new(0), info(0, "Linear"))
 	const motionA = Motion.NodeToMotion[a]
 	const origUnpack = motionA.unpack
 	motionA.unpack = function(arr)
 		b:set(50)
 		return origUnpack(arr)
 	end
-	a:set(10)
+	a:set(Compat.NumberRange.new(10))
 	advance(0)
-	sert.near(a:get(), 10, nil, "first tween completed")
+	expect.eq(a:get(), Compat.NumberRange.new(10), "first tween completed")
 	advance(0)
 	sert.near(b:get(), 50, nil, "woken second tween completed on subsequent step")
 	a:Destroy()
@@ -3069,7 +3069,7 @@ test(
 		revHdrSdr:Destroy()
 
 		-- 4. DelayTime returns false from stepTween without calling unpack/writing node
-		const delayTw = Flux.tween(0, { Time = 0.2, EasingStyle = "Linear", DelayTime = 0.5 })
+		const delayTw = Flux.tween(Compat.NumberRange.new(0), { Time = 0.2, EasingStyle = "Linear", DelayTime = 0.5 })
 		const delayMotion = Motion.NodeToMotion[delayTw]
 		local unpackCalls = 0
 		const origUnpack = delayMotion.unpack
@@ -3077,9 +3077,11 @@ test(
 			unpackCalls += 1
 			return origUnpack(arr, m)
 		end
-		delayTw:set(100)
+		delayTw:set(Compat.NumberRange.new(100))
 		advance(0.2)
-		expect(unpackCalls == 0 and delayTw:peek() == 0, "tween inside DelayTime skips unpack and node writes")
+		expect(unpackCalls == 0 and delayTw:peek().Max == 0, "tween inside DelayTime skips unpack and node writes")
+		advance(0.5)
+		expect(unpackCalls == 1 and delayTw:peek().Max > 0, "the tween moves once the delay is over")
 		delayTw:Destroy()
 
 		-- 5. math.huge step: finite RepeatCount=0 completes & deactivates; infinite forward/reversing jump & stay active
@@ -3800,3 +3802,130 @@ test(
 		rmGoal:Destroy()
 	end
 )
+
+test("motion · a finished tween that later turns on Reverses rests where it ended", function()
+	const config = Flux.signal({ Time = 0.2, EasingStyle = "Linear" } :: any)
+	const tween = Flux.tween(0, config)
+	tween:set(10)
+	advance(0.3)
+	config:set({ Time = 0.2, Reverses = true, reducedMotion = true })
+	flush()
+	tween:set(20)
+	expect.eq(tween:peek(), 10, "a reversing tween under reduced motion stays at the value it last rested on")
+	tween:Destroy()
+	config:Destroy()
+end)
+
+test("motion · a retarget away from a NaN or infinite value animates finite values again", function()
+	for _, bad in { 0 / 0, math.huge, -math.huge } do
+		for _, repeats in { 0, -1 } do
+			const tween = Flux.tween(0, { Time = 1, EasingStyle = "Linear", RepeatCount = repeats })
+			tween:set(bad)
+			tween:snap()
+			tween:set(5)
+			advance(0.25)
+			expect.eq(tween:peek(), 5, `a tween from {bad} with RepeatCount {repeats} holds the new target`)
+			tween:Destroy()
+		end
+		const spring = Flux.spring(bad, 4)
+		spring:set(5)
+		for _ = 1, 3 do
+			advance(1 / 60)
+			expect.eq(spring:peek(), 5, `a spring from {bad} holds the new target`)
+		end
+		spring:Destroy()
+	end
+end)
+
+const engineTest = if env.engine ~= nil then test else sert.test.skip
+engineTest("motion · a retarget sees a reduced motion change made while everything was at rest", function()
+	const GuiService = env.Compat.services.GuiService
+	const optedOut, plain = Flux.spring(0, 4, 1, nil, false), Flux.spring(0, 4)
+	GuiService.ReducedMotionEnabled = true
+	env.settle()
+	optedOut:set(10)
+	plain:set(10)
+	const reduced = { optedOut:peek(), plain:peek() }
+	flush()
+	GuiService.ReducedMotionEnabled = false
+	env.settle()
+	plain:set(0)
+	const restored = plain:peek()
+	optedOut:Destroy()
+	plain:Destroy()
+	expect.eq(reduced, { 0, 10 }, "only the opted-out spring animates")
+	expect.eq(restored, 10, "turning the setting back off animates again")
+end)
+
+test("motion · an infinite axis jumps and leaves the finite one moving", function()
+	const Vector2 = Compat.Vector2
+	for _, from in { 50, math.huge } do
+		for _, to in { 400, math.huge } do
+			const tween = Flux.tween(Vector2.new(200, from), { Time = 1, EasingStyle = "Linear" })
+			const spring = Flux.spring(Vector2.new(200, from), 1)
+			tween:set(Vector2.new(400, to))
+			spring:set(Vector2.new(400, to))
+			advance(0.5)
+			const case, isFinite = `from {from} to {to}`, from + to < math.huge
+			expect.eq(tween:peek(), Vector2.new(300, if isFinite then 225 else to), `tween {case}`)
+			const at = spring:peek()
+			expect(at.X > 200 and at.X < 400, `spring {case}: X is {at.X}`)
+			expect(if isFinite then at.Y > 50 and at.Y < 400 else at.Y == to, `spring {case}: Y is {at.Y}`)
+			tween:Destroy()
+			spring:Destroy()
+		end
+	end
+end)
+
+test("motion · setCurrent keeps the target of a sequence with more keypoints", function()
+	const NumberSequence, Keypoint = Compat.NumberSequence, Compat.NumberSequenceKeypoint
+	const target = NumberSequence.new({ Keypoint.new(0, 0), Keypoint.new(0.5, 1), Keypoint.new(1, 1) })
+	const spring = Flux.spring(target, 4)
+	spring:setCurrent(NumberSequence.new({ Keypoint.new(0, 0), Keypoint.new(1, 1) }))
+	expect.eq(#spring:peek().Keypoints, 2, "the new value shows first")
+	advance(1)
+	expect.eq(#spring:peek().Keypoints, 3, "then the target comes back")
+	spring:Destroy()
+end)
+
+test("motion · setCurrent keeps a CFrame spring turning at the same speed", function()
+	const CFrame = Compat.CFrame
+	for _, degrees in { 0, 90, 180, 200 } do
+		const turned = CFrame.Angles(0, math.rad(degrees), 0)
+		const spring = Flux.spring(CFrame.new(), 1e-4, 1)
+		spring:setVelocity(CFrame.Angles(0, 1, 0))
+		spring:setCurrent(turned)
+		advance(1e-3)
+		const axis, angle = (spring:peek() * turned:Inverse()):ToAxisAngle()
+		near(axis.Y * angle * 1000, 1, 2e-2, `after a turn of {degrees} degrees`)
+		spring:Destroy()
+	end
+end)
+
+test("motion · a bad easing name is reported where the tween was made", function()
+	const _, err = pcall(function()
+		Flux.tween(0, { EasingStyle = "Nope" })
+	end)
+	expect(string.find(tostring(err), "Motion.spec", 1, true) ~= nil, tostring(err))
+	const late = Flux.tween(Flux.signal(nil :: number?), { EasingStyle = "Nope" })
+	const _, lateErr = pcall(function()
+		late:set(1)
+	end)
+	expect(string.find(tostring(lateErr), "Motion.spec", 1, true) ~= nil, tostring(lateErr))
+	late:Destroy()
+end)
+
+test("motion · a config change during a reversing HDR tween keeps the HDR start", function()
+	const Color3 = Compat.Color3
+	const config = Flux.signal({ Time = 1, EasingStyle = "Linear", Reverses = true } :: any)
+	const tween = Flux.tween(Color3.new(0, 0, 0), config)
+	flush()
+	tween:set(Color3.new(4, 4, 4))
+	advance(0.75)
+	const start = tween:peek().R
+	expect(start > 1, "the tween is outside the 0-1 range")
+	config:set({ Time = 2, EasingStyle = "Linear", Reverses = true })
+	flush()
+	advance(10)
+	near(tween:peek().R, start, 1e-3)
+end)

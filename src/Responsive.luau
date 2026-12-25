@@ -16,7 +16,7 @@ const Compat = require("./Compat")
 const Graph = require("./Graph")
 
 const getService, warn = Compat.getService, Compat.warn
-const computed, read, signal = Graph.computed, Graph.read, Graph.signal
+const computed, isTracking, read, signal = Graph.computed, Graph.isTracking, Graph.read, Graph.signal
 const SignalMT: any, isObserved, isolate = Graph._internal.SignalMT, Graph._internal.isObserved, Graph._internal.isolate
 
 --[[
@@ -121,10 +121,11 @@ end
 const function bumpConfig()
 	configVersion:set(configVersion:peek() + 1)
 end
+const function getProp(obj: any, prop: string): any
+	return obj[prop]
+end
 const function readProp(obj: any, prop: string): (boolean, any)
-	return pcall(function()
-		return obj[prop]
-	end)
+	return pcall(getProp, obj, prop)
 end
 const function nameOf(item: EnumItem): string
 	return item.Name
@@ -182,13 +183,15 @@ const config: Config = (
 				validateConfigField("Flux.Responsive.config.", 3, key, value)
 				const p = if value ~= nil and value.phone ~= nil then value.phone else DEFAULT_BP.phone
 				const t = if value ~= nil and value.tablet ~= nil then value.tablet else DEFAULT_BP.tablet
-				if rawBp.phone ~= p or rawBp.tablet ~= t or rawCfg.breakpoints ~= bpProxy then
-					rawBp.phone, rawBp.tablet, rawCfg.breakpoints = p, t, bpProxy
+				if rawBp.phone ~= p or rawBp.tablet ~= t then
+					rawBp.phone, rawBp.tablet = p, t
 					bumpConfig()
 				end
 				return
 			elseif key == "reference" and value == nil then
 				value = DEFAULT_SIZE
+			elseif key == "mode" and value == nil then
+				value = "min"
 			else
 				validateConfigField("Flux.Responsive.config.", 3, key, value)
 			end
@@ -225,8 +228,8 @@ const function scaleFor(w: number, h: number, p: PartialConfig): number
 end
 const function breakpointFor(w: number, p: PartialConfig): Breakpoint
 	const ov = p.breakpoints
-	const ph = if ov and ov.phone ~= nil then ov.phone else rawBp.phone or DEFAULT_BP.phone
-	const tb = if ov and ov.tablet ~= nil then ov.tablet else rawBp.tablet or DEFAULT_BP.tablet
+	const ph = if ov and ov.phone ~= nil then ov.phone else rawBp.phone
+	const tb = if ov and ov.tablet ~= nil then ov.tablet else rawBp.tablet
 	return if w < ph then "phone" elseif w < tb then "tablet" else "desktop"
 end
 const function derivedOf<T>(partial: PartialConfig?, caller: string, fn: (Vector2, PartialConfig) -> T): Graph.Node<T>
@@ -339,6 +342,7 @@ if isClient then
 	for _, node in { platform, displaySize, input, viewport, textSize, reducedMotion, preferredTransparency } :: { any } do
 		lastEngine[node] = node:peek()
 	end
+	const pins: { [any]: () -> () } = {}
 	const NodeMT: { [string]: any } = table.clone(SignalMT)
 	const function refreshUnobserved(self: any)
 		const wire = hooksPending[self]
@@ -346,7 +350,12 @@ if isClient then
 			hooksPending[self] = nil
 			wire()
 		end
-		if not isObserved(self) and refreshers[self] ~= nil then
+		-- A computed that nothing observes trusts its cache until something is set, so stay connected once one may read this.
+		const pin = pins[self]
+		if pin ~= nil and isTracking() then
+			pins[self] = nil
+			isolate(pin)
+		elseif not isObserved(self) and refreshers[self] ~= nil then
 			isolate(refreshers[self])
 		end
 	end
@@ -412,12 +421,14 @@ if isClient then
 		hooksPending[node] = function()
 			const target: any = node
 			local refs = 0
-			target:onObserved(function()
+			const function acquire()
 				refs += 1
 				if refs == 1 then
 					onFirst()
 				end
-			end)
+			end
+			pins[node] = acquire
+			target:onObserved(acquire)
 			target:onUnobserved(function()
 				refs -= 1
 				if refs == 0 then

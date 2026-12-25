@@ -524,10 +524,7 @@ const function runFrame(dt: number)
 		end
 		Clock.drain()
 	end
-	if resetGen ~= gen or not manual or not runSubscribers(postSimulation, dt, gen) then
-		return
-	end
-	if resetGen == gen and manual then
+	if resetGen == gen and manual and runSubscribers(postSimulation, dt, gen) then
 		runSubscribers(heartbeat, dt, gen)
 	end
 end

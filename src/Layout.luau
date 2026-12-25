@@ -392,10 +392,12 @@ const function evalUDim(a: any, b: any, c: any, d: any): UDim
 	return toUDim(if v4 == nil then 0 else v4)
 end
 const function firstUDim(a: any, b: any, c: any, d: any): any
-	const function eval(): UDim
-		return evalUDim(a, b, c, d)
+	if isDynamic(a) or isDynamic(b) or isDynamic(c) or isDynamic(d) then
+		return function()
+			return evalUDim(a, b, c, d)
+		end
 	end
-	return if isDynamic(a) or isDynamic(b) or isDynamic(c) or isDynamic(d) then eval else eval()
+	return evalUDim(a, b, c, d)
 end
 const function isCornerSidesTable(v: any): boolean
 	return type(v) == "table" and not isNode(v) and v.Offset == nil
@@ -425,18 +427,40 @@ const function toSequence(v: any, seqT: string, leafT: string, kpT: string, kpLi
 	end
 	return seqLib.new(empty)
 end
+const function evalPair(vec: any, x: any, y: any, fb: number): Vector2
+	const base, w, h = read(vec), read(x), read(y)
+	return Compat.Vector2.new(
+		if w ~= nil then w elseif base ~= nil then base.X else fb,
+		if h ~= nil then h elseif base ~= nil then base.Y else fb
+	)
+end
 const function axisPair(vec: any, x: any, y: any, fb: number): any
 	if vec == nil and x == nil and y == nil then
 		return nil
 	end
-	const function eval(): Vector2
-		const base, w, h = read(vec), read(x), read(y)
-		return Compat.Vector2.new(
-			if w ~= nil then w elseif base ~= nil then base.X else fb,
-			if h ~= nil then h elseif base ~= nil then base.Y else fb
-		)
+	if isDynamic(vec) or isDynamic(x) or isDynamic(y) then
+		return function()
+			return evalPair(vec, x, y, fb)
+		end
 	end
-	return if isDynamic(vec) or isDynamic(x) or isDynamic(y) then eval else eval()
+	return evalPair(vec, x, y, fb)
+end
+const function readAlign(
+	dir: any,
+	align: any,
+	justify: any,
+	axis: Direction,
+	pinned: any?,
+	label: string?
+): (any, string)
+	if pinned ~= nil then
+		const ov = read(pinned)
+		if ov ~= nil then
+			return ov, label :: string
+		end
+	end
+	const isMain = (axis == "x") == (read(dir) == E.dir.x)
+	return if isMain then read(justify) else read(align), if isMain then "justify" else "align"
 end
 const function axisAlign(
 	dir: any,
@@ -465,28 +489,18 @@ const function axisAlign(
 	if reactive == nil then
 		return nil, nil
 	end
-	const function readPair(): (any, string)
-		if pinned ~= nil then
-			const ov = read(pinned)
-			if ov ~= nil then
-				return ov, label :: string
-			end
-		end
-		const isMain = (axis == "x") == (read(dir) == E.dir.x)
-		return if isMain then read(justify) else read(align), if isMain then "justify" else "align"
-	end
 	if reactive then
 		return function()
-			const v, src = readPair()
+			const v, src = readAlign(dir, align, justify, axis, pinned, label)
 			return if allowFlex and toFlexAlign(v) ~= nil then map.start else resolveEnum(map, v, src) or map.start
 		end,
 			if allowFlex
 				then function()
-					return toFlexAlign((readPair())) or E.flexAlign.none
+					return toFlexAlign((readAlign(dir, align, justify, axis, pinned, label))) or E.flexAlign.none
 				end
 				else nil
 	end
-	const v, src = readPair()
+	const v, src = readAlign(dir, align, justify, axis, pinned, label)
 	const flex = if allowFlex then toFlexAlign(v) else nil
 	if flex ~= nil then
 		return map.start, flex

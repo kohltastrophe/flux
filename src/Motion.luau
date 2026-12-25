@@ -255,20 +255,35 @@ const function alignQuat(ref: { number }, arr: { number })
 		arr[4], arr[5], arr[6], arr[7] = -arr[4], -arr[5], -arr[6], -arr[7]
 	end
 end
+-- Writes the rate of change of the quaternion `q` while it turns by half the angular velocity `h`.
+const function packSpin(t: { number }, hx: number, hy: number, hz: number, q: { number })
+	const qx, qy, qz, qw = q[4], q[5], q[6], q[7]
+	t[4], t[5], t[6], t[7] =
+		hx * qw + hy * qz - hz * qy,
+		-hx * qz + hy * qw + hz * qx,
+		hx * qy - hy * qx + hz * qw,
+		-hx * qx - hy * qy - hz * qz
+end
 const function packCFrameVelocity(t: { number }, v: CFrame, cur: { number })
 	table.clear(t)
 	const axis, angle = v:ToAxisAngle()
+	const half = if angle < 1e-6 then 0 else 0.5 * angle
 	t[1], t[2], t[3] = v.X, v.Y, v.Z
-	if angle < 1e-6 then
-		t[4], t[5], t[6], t[7] = 0, 0, 0, 0
-		return
+	packSpin(t, axis.X * half, axis.Y * half, axis.Z * half, cur)
+end
+-- Keeps the same turning speed when a rotation jumps from `from` to `to`.
+const function moveSpin(vel: { number }, from: { number }, to: { number })
+	const x, y, z, w, vx, vy, vz, vw = from[4], from[5], from[6], from[7], vel[4], vel[5], vel[6], vel[7]
+	const size = x * x + y * y + z * z + w * w
+	if size > 0 then
+		packSpin(
+			vel,
+			(vx * w - vw * x - vy * z + vz * y) / size,
+			(vy * w - vw * y + vx * z - vz * x) / size,
+			(vz * w - vw * z - vx * y + vy * x) / size,
+			to
+		)
 	end
-	const ox, oy, oz, qx, qy, qz, qw = axis.X * angle, axis.Y * angle, axis.Z * angle, cur[4], cur[5], cur[6], cur[7]
-	t[4], t[5], t[6], t[7] =
-		0.5 * (ox * qw + oy * qz - oz * qy),
-		0.5 * (-ox * qz + oy * qw + oz * qx),
-		0.5 * (ox * qy - oy * qx + oz * qw),
-		0.5 * (-ox * qx - oy * qy - oz * qz)
 end
 const function unpackSeq(t: { number }, stride: number, isColor: boolean): any
 	const n = #t // stride
@@ -375,7 +390,6 @@ const function getUnpacker(ts: string): ({ number }, Motion?) -> any
 	end
 	return fn
 end
-const unpackNumber = getUnpacker("number")
 const BACK = 1.70158
 const function bounceOut(t: number): number
 	const d = if t < 1 / 2.75
@@ -479,7 +493,8 @@ const spFreq: { number }, spDamp: { number }, spKind: { number }, spCnt: { numbe
 const activeSpringIdx: { [EngineSpring]: number }, activeTweens: { EngineTween }, twNode: { any }, activeTweenIdx: { [EngineTween]: number } =
 	{}, {}, {}, {}
 const snapBuf, tempArray = { 0, 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0, 0 }
-local activeSpringN, lastClock: number?, wakeHook: (() -> ())?, rmWatcher: Graph.Node<any>? = 0, nil, nil, nil
+local activeSpringN, lastClock: number?, wakeHook: (() -> ())?, rmWatcher: Graph.Node<any>?, rmFresh =
+	0, nil, nil, nil, false
 local snapAllReducedMotion: () -> ()
 
 -- The first implicit step after a reset cannot use a sample from the old clock.
@@ -492,12 +507,21 @@ const function copyArr(dst: { number }, src: { number }, n: number)
 	table.move(src, 1, n, 1, dst)
 end
 const function isReducedMotion(override: boolean?): boolean
-	return if override ~= nil then override else (Flags.reducedMotion and Responsive.reducedMotion:peek() == true)
+	if override ~= nil or not Flags.reducedMotion then
+		return override == true
+	end
+	const node = Responsive.reducedMotion
+	if rmFresh then
+		return SignalMT.peek(node) == true
+	end
+	-- An unobserved node asks the engine on every peek. Once anything moves, one answer lasts: the watcher tracks changes.
+	rmFresh = rmWatcher ~= nil
+	return node:peek() == true
 end
 const function releaseRmWatcherIfIdle()
 	if rmWatcher ~= nil and activeSpringN == 0 and #activeTweens == 0 then
 		const w = rmWatcher
-		rmWatcher = nil
+		rmWatcher, rmFresh = nil, false
 		w:Destroy()
 	end
 end
@@ -687,6 +711,7 @@ function Engine.setupTween(
 		info.reducedMotion
 	if activate ~= false then
 		table.move(tw.value, 1, #tw.value, 1, tw.start)
+		tw.startHdr = tw.kind == KIND_COLOR3 and tw.hdr == true and isHDRColor3(tw.unpack(tw.start, tw))
 		activateTween(tw, node)
 	end
 end
@@ -761,18 +786,23 @@ function Engine.setTarget(m: Motion, arr: { number }, force: boolean?, node: any
 	elseif m.kind == KIND_CFRAME then
 		alignQuat(m.value, arr)
 	end
-	const target = m.target
+	const target, value = m.target, m.value
 	local changed = false
 	for i = 1, n do
-		if target[i] ~= arr[i] then
-			changed, target[i] = true, arr[i]
+		const goal, current = arr[i], value[i]
+		if target[i] ~= goal then
+			changed, target[i] = true, goal
+		end
+		-- Nothing finite lies between NaN or infinity and the goal, so start at the goal. Either one minus itself is NaN.
+		if current - current ~= 0 then
+			value[i] = goal
 		end
 	end
 	if not changed and not force then
 		return
 	elseif m.type == TYPE_TWEEN then
 		const wasActive = activeTweenIdx[m] ~= nil
-		table.move(m.value, 1, n, 1, m.start)
+		table.move(value, 1, n, 1, m.start)
 		if m.kind == KIND_COLOR3 and (wasActive or m.startHdr == nil) then
 			m.startHdr = m.hdr == true and isHDRColor3(m.unpack(m.start, m))
 		end
@@ -787,9 +817,8 @@ const function completeTween(tw: EngineTween, reverses: boolean)
 	deactivateTween(tw)
 	const src = if reverses then tw.start else tw.target
 	table.move(src, 1, #src, 1, tw.value)
-	if reverses then
-		table.move(src, 1, #src, 1, tw.target)
-	end
+	-- At rest the start and the target agree, so turning on Reverses later has no old start to return to.
+	table.move(src, 1, #src, 1, if reverses then tw.target else tw.start)
 	if tw.kind == KIND_COLOR3 then
 		const h = if reverses then tw.startHdr == true else tw.targetHdr == true
 		tw.startHdr, tw.targetHdr, tw.hdr = h, h, h
@@ -798,18 +827,21 @@ end
 const function lerpTween(tw: EngineTween, t: number): boolean
 	const value, target, startArr = tw.value, tw.target, tw.start
 	for i = 1, tw.count do
-		value[i] = startArr[i] + (target[i] - startArr[i]) * t
+		const from, goal = startArr[i], target[i]
+		const span = goal - from
+		-- Nothing lies between a finite value and NaN or infinity, so jump like a spring does.
+		value[i] = if span - span == 0 then from + span * t else goal
 	end
 	return true
 end
 const function stepTween(tw: EngineTween, dt: number): boolean
 	local elapsed = tw.elapsed + dt
 	tw.elapsed = elapsed
-	if elapsed ~= elapsed or elapsed < -TIME_EPSILON then
+	if elapsed < -TIME_EPSILON then
 		return false
 	end
 	const tInfo = tw.info
-	const duration, delay, reverses = tInfo.Time, math_max(tInfo.DelayTime, 0), tInfo.Reverses == true
+	const duration, delay, reverses = tInfo.Time, tInfo.DelayTime, tInfo.Reverses
 	const endSrc = if reverses then tw.start else tw.target
 	if not (elapsed < math.huge) then
 		if tw.repeatsLeft >= 0 then
@@ -886,7 +918,7 @@ function snapAllReducedMotion()
 end
 
 const function emitMotionValue(m: Motion, kind: number, v: { number }, node: any)
-	if kind == KIND_NUMBER and m.unpack == unpackNumber then
+	if kind == KIND_NUMBER then
 		setNode(node, v[1])
 	elseif kind == KIND_UDIM2 then
 		const a, b, c, d = v[1], round(v[2]), v[3], round(v[4])
@@ -982,10 +1014,11 @@ const function stepActiveSprings(dt: number)
 			end
 			for c = 1, count do
 				const tar, vel = target[c], mVel[c]
-				if not (math_abs(tar) < math.huge) then
+				const disp = value[c] - tar
+				if disp - disp ~= 0 then
+					-- Nothing lies between a finite value and NaN or infinity.
 					value[c], mVel[c] = tar, 0
-				elseif math_abs(value[c] - tar) > EPSILON or math_abs(vel) > EPSILON then
-					const disp = value[c] - tar
+				elseif math_abs(disp) > EPSILON or math_abs(vel) > EPSILON then
 					isSleeping, value[c], mVel[c] = false, tar + m00 * disp + m01 * vel, m10 * disp + m11 * vel
 				end
 			end
@@ -1090,7 +1123,7 @@ const function handlePendingGoal(self: any, goal: any, force: boolean?, clearCur
 			error(`Flux.Motion: Cannot animate a {ts} value`, 3)
 		end
 		PendingMotion[self] = nil
-		initMotion(self, goal, ts, pending, true, force, 4)
+		initMotion(self, goal, ts, pending, true, force, 5)
 	else
 		setNode(self, goal, force)
 	end
@@ -1192,13 +1225,15 @@ function MotionStateMetatable.setCurrent<T>(self: Graph.Node<T>, value: T)
 	if sp == nil or isReducedMotion(sp.reducedMotion) then
 		return
 	elseif #tempArray ~= sp.count then
-		Engine.snap(sp, tempArray)
-		setNode(self, sp.unpack(sp.value, sp))
+		table.move(sp.target, 1, sp.count, 1, sp.value)
+		setNode(self, val)
+		activateSpring(sp, self)
 		return
 	elseif sp.kind == KIND_COLOR3 and isHDRColor3(val) then
 		sp.hdr = true
 	elseif sp.kind == KIND_CFRAME then
 		alignQuat(sp.target, tempArray)
+		moveSpin(sp.vel, sp.value, tempArray)
 	end
 	sp.q1, sp.q2, sp.q3, sp.q4 = nil, nil, nil, nil
 	table.move(tempArray, 1, sp.count, 1, sp.value)
@@ -1345,7 +1380,7 @@ const function createMotion(target: any, spec: PendingSpec): any
 			PendingMotion[stateNode] = nil
 		end)
 	else
-		initMotion(stateNode, initialVal, ts, spec, false, nil, 4)
+		initMotion(stateNode, initialVal, ts, spec, false, nil, 5)
 	end
 	if Graph.getOwner() then
 		Graph.cleanup(stateNode)
