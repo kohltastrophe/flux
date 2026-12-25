@@ -38,6 +38,12 @@ const Visible = require("@self/Visible")
 const WindowManager = require("@self/WindowManager")
 
 --[[
+Drag handle returned by `Adjust.drag`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustdrag)
+]]
+export type AdjustDrag = Adjust.Drag
+--[[
 Pointer drag options accepted by `Adjust.drag`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustdragoptions)
@@ -325,6 +331,18 @@ Options accepted by `Overlay.holdModal`.
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlayholdmodaloptions)
 ]]
 export type OverlayHoldModalOptions = Overlay.HoldModalOptions
+--[[
+Options accepted by `Overlay.float`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlayfloatoptions)
+]]
+export type OverlayFloatOptions = Overlay.FloatOptions
+--[[
+Options accepted by `Overlay.closeFloats`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlayclosefloatsoptions)
+]]
+export type OverlayCloseFloatsOptions = Overlay.CloseFloatsOptions
 --[[
 Axis constraint (`"x" | "y"`) accepted by `Pointer.follow`.
 

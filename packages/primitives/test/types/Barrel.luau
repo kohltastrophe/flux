@@ -158,13 +158,17 @@ const _secOpts: FluxPrimitives.SecondaryOptions = {
 	longPress = true,
 }
 const _stopSecondary: () -> () = FluxPrimitives.Pressable.secondary(_frame, _secOpts)
-const _dragging: Flux.Node<boolean>, _stopAdjustDrag: () -> () = FluxPrimitives.Adjust.drag({
+const _adjustDrag: FluxPrimitives.AdjustDrag = FluxPrimitives.Adjust.drag({
 	targets = { _frame },
 	area = _frame,
 	onMove = function(_pos: Vector2) end,
 	onStart = function() end,
+	onEnd = function(_canceled: boolean) end,
 	onFeedback = function(_ev: FluxPrimitives.FeedbackEvent) end,
 })
+const _adjusting: Flux.Node<boolean> = _adjustDrag.dragging
+_adjustDrag:Destroy()
+FluxPrimitives.Adjust.drag({ targets = { _frame }, area = _frame, onMove = function() end, onEnd = function() end })
 const _stopAdjustKeys: () -> () = FluxPrimitives.Adjust.keys(Flux.signal(true), function(_x: number, _y: number) end)
 
 -- LayoutReady, Popper, Coordinators
@@ -194,6 +198,14 @@ const _holdModalOpts: FluxPrimitives.OverlayHoldModalOptions = {
 	opened = _stamp,
 }
 FluxPrimitives.Overlay.holdModal(Flux.signal(false), _frame, _holdModalOpts)
+const _floatOpts: FluxPrimitives.OverlayFloatOptions = { tooltip = true, opened = _stamp }
+const _unfloat: () -> () = FluxPrimitives.Overlay.float(function(): Instance?
+	return _frame
+end, function() end, _floatOpts)
+const _closeFloatsOpts: FluxPrimitives.OverlayCloseFloatsOptions = { tooltipsOnly = true, opened = _stamp }
+FluxPrimitives.Overlay.closeFloats(_frame, _closeFloatsOpts)
+FluxPrimitives.Overlay.closeFloats(_frame, { opened = _stamp })
+FluxPrimitives.Overlay.closeFloats(_frame)
 
 const _dimLayer: FluxPrimitives.DismissableLayer = FluxPrimitives.DismissableLayer.new(_frame, {
 	onDismiss = function(_reason: FluxPrimitives.DismissReason) end,
@@ -429,8 +441,7 @@ const _ = {
 	_providedVal,
 	_press,
 	_stopSecondary,
-	_dragging,
-	_stopAdjustDrag,
+	_adjusting,
 	_stopAdjustKeys,
 	_unregGate,
 	_ready,

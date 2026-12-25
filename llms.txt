@@ -489,6 +489,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 ## FluxPrimitives
 
 - [FluxPrimitives](packages/primitives/src/init.luau): FluxPrimitives: headless UI primitives and shared Roblox coordinators for Flux.
+- [`type AdjustDrag = Adjust.Drag`](packages/primitives/src/init.luau): Drag handle returned by `Adjust.drag`.
 - [`type AdjustDragOptions = Adjust.DragOptions`](packages/primitives/src/init.luau): Pointer drag options accepted by `Adjust.drag`.
 - [`type AdjustKeyOptions = Adjust.KeyOptions`](packages/primitives/src/init.luau): Keyboard/gamepad step options accepted by `Adjust.keys`.
 - [`type Controllable<T> = Controllable.Controllable<T>`](packages/primitives/src/init.luau): Reactive controllable state handle returned by `Controllable.value` and `Controllable.field`.
@@ -537,6 +538,8 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`type LookupCache<K, V> = LookupCache.Cache<K, V>`](packages/primitives/src/init.luau): Shared reactive lookup cache handle returned by `LookupCache.new`.
 - [`type OverlayGroup = Overlay.Group`](packages/primitives/src/init.luau): Overlay group handle returned by `Overlay.group`.
 - [`type OverlayHoldModalOptions = Overlay.HoldModalOptions`](packages/primitives/src/init.luau): Options accepted by `Overlay.holdModal`.
+- [`type OverlayFloatOptions = Overlay.FloatOptions`](packages/primitives/src/init.luau): Options accepted by `Overlay.float`.
+- [`type OverlayCloseFloatsOptions = Overlay.CloseFloatsOptions`](packages/primitives/src/init.luau): Options accepted by `Overlay.closeFloats`.
 - [`type PointerAxis = Pointer.Axis`](packages/primitives/src/init.luau): Axis constraint (`"x" | "y"`) accepted by `Pointer.follow`.
 - [`type PointerFollowOptions = Pointer.FollowOptions`](packages/primitives/src/init.luau): Options accepted by `Pointer.follow`.
 - [`type PopperPlacement = Popper.Placement`](packages/primitives/src/init.luau): Computed floating element placement `{ x, y, side, align, arrow, fits }` returned by `Popper`.
@@ -605,8 +608,9 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 
 - [Adjust](packages/primitives/src/Adjust.luau): Pointer drag and keyboard/gamepad step input for value controls such as sliders, color boards, and dials.
 - [`type DragOptions`](packages/primitives/src/Adjust.luau): Configuration options accepted by `Adjust.drag`.
+- [`type Drag`](packages/primitives/src/Adjust.luau): Drag handle returned by `Adjust.drag`.
 - [`type KeyOptions`](packages/primitives/src/Adjust.luau): Configuration options accepted by `Adjust.keys`.
-- [`Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())`](packages/primitives/src/Adjust.luau): [Client] Starts pointer drag tracking across `options.targets` against `options.area` and returns `(dragging, destroy)`.
+- [`Adjust.drag(options: DragOptions): Drag`](packages/primitives/src/Adjust.luau): [Client] Starts pointer drag tracking across `options.targets` against `options.area` and returns a `Drag` handle.
 - [`Adjust.keys(selected: Flux.Reactive<boolean>, onStep: (x: number, y: number) -> (), options: KeyOptions?): () -> ()`](packages/primitives/src/Adjust.luau): [Client] Steps `onStep(x, y)` on arrow/D-pad keys and left-thumbstick tilt while `selected` is `true`; returns a `destroy` callback.
 
 ## FluxPrimitives.Controllable
@@ -804,6 +808,8 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [Overlay](packages/primitives/src/Overlay.luau): Global overlay coordinator: tracks open modal surfaces and overlay groups, hides `CoreGui` touch controls while modals are open, tracks open floats so modals or newer floats can dismiss older ones, and retires transient watches.
 - [`type Group`](packages/primitives/src/Overlay.luau): Handle returned by `Overlay.group()` for coordinating and dismissing a set of related overlays together.
 - [`type HoldModalOptions`](packages/primitives/src/Overlay.luau): Configuration passed to `Overlay.holdModal`.
+- [`type FloatOptions`](packages/primitives/src/Overlay.luau): Options accepted by `Overlay.float`.
+- [`type CloseFloatsOptions`](packages/primitives/src/Overlay.luau): Options accepted by `Overlay.closeFloats`.
 - [`Overlay.modalOpen: Flux.Node<boolean>`](packages/primitives/src/Overlay.luau): [Read Only] Read-only boolean node that is `true` while at least one modal surface is open.
 - [`Overlay.foremostModal: Flux.Node<GuiObject?>`](packages/primitives/src/Overlay.luau): [Read Only] Read-only node holding the topmost currently open modal `GuiObject`, or `nil` when none are open.
 - [`Overlay.openStamp(): number`](packages/primitives/src/Overlay.luau): Returns a monotonically increasing open stamp so same-frame overlays close older floats without dismissing newer ones.
@@ -814,8 +820,8 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`Overlay.whenGone<T>(element: Flux.Node<T>, fn: () -> ()): Flux.Node<nil>`](packages/primitives/src/Overlay.luau): Runs `fn` once, deferred by one frame, after `element` has held a non-nil value and returned to `nil`.
 - [`Overlay.countModal(surface: GuiObject): () -> ()`](packages/primitives/src/Overlay.luau): [Client] Registers `surface` as an open modal until the returned release callback runs (hiding Roblox's CoreGui touch controls while any modal is counted).
 - [`Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ()): () -> ()`](packages/primitives/src/Overlay.luau): Keeps `attach()` active whenever `exiting` is `false`, invoking its returned release callback when `exiting` turns `true` or the owning scope disposes.
-- [`Overlay.float(owner: () -> Instance?, close: () -> (), tooltip: boolean?, opened: number?): () -> ()`](packages/primitives/src/Overlay.luau): Registers an open float with an `owner()` lookup, `close` callback, optional `tooltip` flag, and `opened` stamp, returning an unregister callback (also cleaned up with the caller's scope if present).
-- [`Overlay.closeFloats(over: GuiObject, tooltipsOnly: boolean?, opened: number?)`](packages/primitives/src/Overlay.luau): Closes open floats whose owner is `nil` or outside `over` (restricting to tooltips when `tooltipsOnly` is `true`, and skipping floats opened after `opened`).
+- [`Overlay.float(owner: () -> Instance?, close: () -> (), options: FloatOptions?): () -> ()`](packages/primitives/src/Overlay.luau): Registers an open float with an `owner()` lookup and a `close` callback, and returns an unregister callback that also runs with the caller's scope if there is one.
+- [`Overlay.closeFloats(over: GuiObject, options: CloseFloatsOptions?)`](packages/primitives/src/Overlay.luau): Closes open floats whose owner is `nil` or outside `over`.
 - [`Overlay.holdModal(exiting: Flux.Reactive<boolean>, surface: GuiObject, options: HoldModalOptions): () -> ()`](packages/primitives/src/Overlay.luau): [Client] Coordinates a modal surface across `Overlay.hold`: closes older floats, pushes a `DismissableLayer` with focus trapping, joins the active or provided `Overlay.Group`, and increments `Overlay.countModal`.
 
 ## FluxPrimitives.Pointer

@@ -89,6 +89,30 @@ export type HoldModalOptions = {
 	ready: Flux.Reactive<boolean>?,
 }
 
+--[[
+Options accepted by `Overlay.float`.
+
+[Open Documentation](https://flux.kohl.gg/api/Overlay#floatoptions)
+]]
+export type FloatOptions = {
+	-- Marks the float as a tooltip, which `Overlay.closeFloats` can close on its own (`false` by default).
+	tooltip: boolean?,
+	-- Open stamp (`Overlay.openStamp()`), taken when the float registers by default.
+	opened: number?,
+}
+
+--[[
+Options accepted by `Overlay.closeFloats`.
+
+[Open Documentation](https://flux.kohl.gg/api/Overlay#closefloatsoptions)
+]]
+export type CloseFloatsOptions = {
+	-- Closes only floats registered with `tooltip = true` (`false` by default).
+	tooltipsOnly: boolean?,
+	-- Open stamp (`Overlay.openStamp()`): floats opened after it stay open.
+	opened: number?,
+}
+
 --- @ignore
 type Member = { close: () -> () }
 --- @ignore
@@ -378,17 +402,18 @@ function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ()): 
 end
 
 --[[
-Registers an open float with an `owner()` lookup, `close` callback, optional `tooltip` flag, and `opened` stamp,
-returning an unregister callback (also cleaned up with the caller's scope if present).
+Registers an open float with an `owner()` lookup and a `close` callback, and returns an unregister callback that also runs
+with the caller's scope if there is one.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#float)
 ]]
-function Overlay.float(owner: () -> Instance?, close: () -> (), tooltip: boolean?, opened: number?): () -> ()
+function Overlay.float(owner: () -> Instance?, close: () -> (), options: FloatOptions?): () -> ()
+	const opts: FloatOptions = options or {}
 	const entry: Float = {
 		owner = owner,
 		close = close,
-		tooltip = tooltip == true,
-		opened = opened or Overlay.openStamp(),
+		tooltip = opts.tooltip == true,
+		opened = opts.opened or Overlay.openStamp(),
 	}
 	table.insert(floats, entry)
 	local active = true
@@ -409,12 +434,13 @@ function Overlay.float(owner: () -> Instance?, close: () -> (), tooltip: boolean
 end
 
 --[[
-Closes open floats whose owner is `nil` or outside `over` (restricting to tooltips when `tooltipsOnly` is `true`, and
-skipping floats opened after `opened`).
+Closes open floats whose owner is `nil` or outside `over`.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#closefloats)
 ]]
-function Overlay.closeFloats(over: GuiObject, tooltipsOnly: boolean?, opened: number?)
+function Overlay.closeFloats(over: GuiObject, options: CloseFloatsOptions?)
+	const opts: CloseFloatsOptions = options or {}
+	const tooltipsOnly, opened = opts.tooltipsOnly, opts.opened
 	for _, entry in table.clone(floats) do
 		if table.find(floats, entry) == nil then
 			continue
@@ -448,7 +474,7 @@ function Overlay.holdModal(exiting: Flux.Reactive<boolean>, surface: GuiObject, 
 	const close = options.close
 	const dismissable = options.dismissable ~= false
 	return Overlay.hold(exiting, function(): () -> ()
-		Overlay.closeFloats(surface, false, options.opened)
+		Overlay.closeFloats(surface, { opened = options.opened })
 		const layer = DismissableLayer.new(surface, {
 			onDismiss = function()
 				if dismissable then

@@ -14,6 +14,7 @@ const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const Internal = require("./Internal")
 const Pointer = require("./Pointer")
 const Pressable = require("./Pressable")
 const Testing = require("./Testing")
@@ -37,8 +38,8 @@ export type DragOptions = {
 	disabled: Flux.Reactive<boolean>?,
 	-- Called on pointer press and each move with the current pointer position in screen coordinates.
 	onMove: (position: Vector2) -> (),
-	-- Called when the pointer drag ends or cancels.
-	onEnd: (() -> ())?,
+	-- Called when the drag ends. `canceled` is `true` when the menu or a lost window focus ended it.
+	onEnd: ((canceled: boolean) -> ())?,
 	-- Called when the pointer drag starts.
 	onStart: (() -> ())?,
 	-- Custom feedback handler overriding ambient `Pressable.provide` feedback on drag start.
@@ -47,6 +48,26 @@ export type DragOptions = {
 	sound: boolean?,
 	-- Whether drag start emits haptic feedback (`true` by default).
 	haptics: boolean?,
+}
+
+--[[
+Drag handle returned by `Adjust.drag`.
+
+[Open Documentation](https://flux.kohl.gg/api/Adjust#drag-1)
+]]
+export type Drag = {
+	--[[
+	Reactive boolean node that is `true` while a pointer drag is in progress.
+
+	[Open Documentation](https://flux.kohl.gg/api/Adjust#drag-1)
+	]]
+	read dragging: Flux.Node<boolean>,
+	--[[
+	Stops the current drag without calling `onEnd`, disconnects every target, and destroys `dragging`.
+
+	[Open Documentation](https://flux.kohl.gg/api/Adjust#drag-1)
+	]]
+	read Destroy: (self: unknown) -> (),
 }
 
 --[[
@@ -70,30 +91,29 @@ local menuOpenOverride: boolean? = nil
 const Adjust = {}
 
 --[[
-Starts pointer drag tracking across `options.targets` against `options.area` and returns `(dragging, destroy)`.
-Also stops when the active scope is destroyed.
+Starts pointer drag tracking across `options.targets` against `options.area` and returns a `Drag` handle.
+Also stops when the active scope or `options.area` is destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/Adjust#drag)
 ]]
-function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
+function Adjust.drag(options: DragOptions): Drag
 	const dragging = Flux.signal(false)
 	local destroyed = false
 	local stopFollow: (() -> ())? = nil
+	local stopDestroying: (() -> ())? = nil
 	const connections: { RBXScriptConnection } = {}
 
-	const function destroy()
+	const function destroy(_self: any?)
 		if destroyed then
 			return
 		end
 		destroyed = true
-		for _, conn in connections do
-			conn:Disconnect()
+		Internal.disconnectList(connections)
+		if stopDestroying ~= nil then
+			stopDestroying()
 		end
-		table.clear(connections)
 		if stopFollow ~= nil then
-			const stop = stopFollow
-			stopFollow = nil
-			stop()
+			stopFollow()
 		end
 		dragging:set(false)
 		dragging:Destroy()
@@ -102,14 +122,13 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
 	end
-
 	if options.area ~= nil then
-		const stopDestroy = Handles.onDestroying(options.area, destroy)
-		table.insert(connections, { Disconnect = stopDestroy } :: any)
+		stopDestroying = Handles.onDestroying(options.area, destroy)
 	end
 
+	const handle: Drag = table.freeze({ dragging = dragging :: Flux.Node<boolean>, Destroy = destroy })
 	if not IS_ROBLOX then
-		return dragging, destroy
+		return handle
 	end
 
 	const onMove = Flux.bindContext(options.onMove)
@@ -136,6 +155,27 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 		end
 	end)
 
+	const function moveTo(position: Vector2)
+		if not dragging:peek() then
+			dragging:set(true)
+			emitStart()
+		end
+		if not destroyed then
+			onMove(position)
+		end
+	end
+
+	const function finish(canceled: boolean)
+		stopFollow = nil
+		if destroyed or not dragging:peek() then
+			return
+		end
+		dragging:set(false)
+		if onEnd then
+			onEnd(canceled)
+		end
+	end
+
 	const function onInputBegan(target: GuiObject, input: InputObject)
 		if destroyed or stopFollow ~= nil or not Pointer.isPrimary(input) or Flux.read(options.disabled) == true then
 			return
@@ -151,43 +191,25 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 		then
 			return
 		end
-		const function startAndMove(): boolean
-			dragging:set(true)
-			emitStart()
+		-- A touch may turn out to be a scroll, so it starts the drag on its first move or on release.
+		if input.UserInputType ~= Enum.UserInputType.Touch then
+			moveTo(position)
 			if destroyed then
-				return false
+				return
 			end
-			onMove(position)
-			return not destroyed
-		end
-		const touch = input.UserInputType == Enum.UserInputType.Touch
-		if not touch and not startAndMove() then
-			return
 		end
 		stopFollow = Pointer.follow(input, function(at: Vector2)
-			if destroyed then
-				return
+			if not destroyed then
+				moveTo(at)
 			end
-			if not dragging:peek() then
-				dragging:set(true)
-				emitStart()
-				if destroyed then
-					return
-				end
-			end
-			onMove(at)
 		end, function(canceled: boolean)
-			stopFollow = nil
 			if destroyed then
 				return
 			end
-			if not dragging:peek() and (canceled or not startAndMove()) then
-				return
+			if not canceled and not dragging:peek() then
+				moveTo(position)
 			end
-			dragging:set(false)
-			if onEnd then
-				onEnd()
-			end
+			finish(canceled)
 		end, { target = options.area, axis = options.axis })
 	end
 
@@ -200,7 +222,7 @@ function Adjust.drag(options: DragOptions): (Flux.Node<boolean>, () -> ())
 		)
 	end
 
-	return dragging, destroy
+	return handle
 end
 
 const function keyStep(code: Enum.KeyCode): (number, number)

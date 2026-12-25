@@ -83,6 +83,8 @@ const _badAdjust = FluxPrimitives.Adjust.drag({
 	onMove = function() end,
 	onStart = 123, -- expect-error: onStart is () -> ()
 })
+const _noAdjustTuple: () -> () =
+	FluxPrimitives.Adjust.drag({ targets = {}, area = Instance.new("Frame"), onMove = function() end }) -- expect-error: drag returns a handle, not a node and a stop function
 
 const _badFwOpts: FluxPrimitives.FocusWithinOptions = { except = Instance.new("Frame") } -- expect-error: except is { GuiObject }?
 const _badFsOpts: FluxPrimitives.FocusScopeOptions = { trap = "yes" } -- expect-error: trap is boolean?

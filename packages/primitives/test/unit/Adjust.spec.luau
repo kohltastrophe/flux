@@ -22,19 +22,19 @@ test(
 	"adjust · headless-safe drag/keys handles, scope cleanup, area.Destroying, and processed=true with SelectedObject",
 	function()
 		Testing.reset()
-		const dragging, stopDrag = Adjust.drag({
+		const loose = Adjust.drag({
 			targets = {},
 			area = nil :: any,
 			onMove = function() end,
 		})
-		expect.eq(dragging:get(), false)
+		expect.eq(loose.dragging:get(), false)
 		const selected = Flux.signal(true)
 		const stopKeys = Adjust.keys(selected, function() end)
-		stopDrag()
-		stopDrag()
+		loose:Destroy()
+		loose:Destroy()
 		stopKeys()
 		stopKeys()
-		expect.eq(dragging:peek(), nil)
+		expect.eq(loose.dragging:peek(), nil)
 
 		-- Scope cleanup disposes dragging signal and detaches on area.Destroying.
 		const area: any = {
@@ -42,26 +42,26 @@ test(
 			AbsoluteSize = Compat.Vector2.new(100, 100),
 			Destroying = Helpers.fakeSignal(),
 		}
-		local dragSignal: any
+		local owned: any
 		const adjScope = Flux.scope(function()
-			dragSignal = Adjust.drag({
+			owned = Adjust.drag({
 				targets = {},
 				area = area,
 				onMove = function() end,
 			})
 			Adjust.keys(false, function() end)
 		end)
-		expect.eq(dragSignal:peek(), false)
+		expect.eq(owned.dragging:peek(), false)
 		adjScope:Destroy()
-		expect.eq(dragSignal:peek(), nil, "Adjust scope teardown disposes dragging signal")
-		const drag2, stop2 = Adjust.drag({
+		expect.eq(owned.dragging:peek(), nil, "Adjust scope teardown disposes dragging signal")
+		const unowned = Adjust.drag({
 			targets = {},
 			area = area,
 			onMove = function() end,
 		})
 		area.Destroying:Fire()
-		expect.eq(drag2:peek(), nil, "area.Destroying cleans up Adjust drag")
-		stop2()
+		expect.eq(unowned.dragging:peek(), nil, "area.Destroying cleans up Adjust drag")
+		unowned:Destroy()
 
 		-- Adjust.keys accepts Flux.Reactive<boolean>, wraps callback with Flux.bindContext,
 		-- and accepts processed = true when GuiService.SelectedObject is active (not typing).
@@ -126,15 +126,14 @@ ctest("adjust · drag re-entrant destroy in onStart suppresses onMove and onEnd"
 	end)
 
 	local moves, ends = 0, 0
-	local stopReentrant: () -> () = nil :: any
-	local dragging: any
-	dragging, stopReentrant = Adjust.drag({
+	local drag: any
+	drag = Adjust.drag({
 		targets = { target },
 		area = area,
 		sound = false,
 		haptics = false,
 		onStart = function()
-			stopReentrant()
+			drag:Destroy()
 		end,
 		onMove = function()
 			moves += 1
@@ -150,7 +149,7 @@ ctest("adjust · drag re-entrant destroy in onStart suppresses onMove and onEnd"
 	})
 	expect.eq(moves, 0, "re-entrant destroy inside onStart suppresses onMove")
 	expect.eq(ends, 0, "re-entrant destroy inside onStart suppresses onEnd")
-	expect.eq(dragging:peek(), nil, "re-entrant destroy disposes dragging signal")
+	expect.eq(drag.dragging:peek(), nil, "re-entrant destroy disposes dragging signal")
 	gui:Destroy()
 	Testing.reset()
 end)
@@ -234,7 +233,7 @@ ptest("adjust · drag checks coverage against connected target so sibling thumb 
 	Helpers.frames(1)
 
 	local moves = 0
-	const dragging, stop = Adjust.drag({
+	const drag = Adjust.drag({
 		targets = { track, thumb },
 		area = track,
 		sound = false,
@@ -260,8 +259,8 @@ ptest("adjust · drag checks coverage against connected target so sibling thumb 
 		false,
 		"connected sibling thumb is not covered by itself"
 	)
-	stop()
-	expect.eq(dragging:peek(), nil)
+	drag:Destroy()
+	expect.eq(drag.dragging:peek(), nil)
 	expect.eq(moves, 0)
 	gui:Destroy()
 	Testing.reset()
