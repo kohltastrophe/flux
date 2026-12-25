@@ -49,6 +49,16 @@ const function searchAsync(tree: any, query: string, options: any?): ({ any }, b
 	return result[1], result[2]
 end
 
+-- Steps the clock until a search on its own thread returns, for the same reason.
+const function finishes(thread: thread, message: string?)
+	expect(
+		advanceUntil(function(): boolean
+			return coroutine.status(thread) == "dead"
+		end, 60),
+		message or "the search finishes"
+	)
+end
+
 -- A folder in the stage: two models (one holding a part) and a camera, and a loose script.
 const function stage()
 	const root = Instance.new("Folder")
@@ -79,6 +89,42 @@ const function names(tree, list): { string }
 		table.insert(out, node.name)
 	end
 	return out
+end
+
+-- Stands in for `CollectionService:CreateCollection` and returns every collection made. As in Roblox, callbacks are
+-- assigned once each, and assigning `OnAdded` calls it for every member.
+const function fakeCollections(members: { any }?): { any }
+	const created: { any } = {}
+	Helpers.Testing.seam("InstanceTree").setCollectionFactory(function(query: string, target: Instance)
+		const callbacks: { [string]: (any) -> () } = {}
+		const col = setmetatable({
+			query = query,
+			root = target,
+			destroyed = false,
+			Destroy = function(self: any)
+				self.destroyed = true
+			end,
+			fireAdded = function(instance: any)
+				callbacks.OnAdded(instance)
+			end,
+			fireRemoved = function(instance: any)
+				callbacks.OnRemoved(instance)
+			end,
+		}, {
+			__newindex = function(_self: any, name: string, callback: (any) -> ())
+				assert(callbacks[name] == nil, `{name} is already assigned`)
+				callbacks[name] = callback
+				if name == "OnAdded" then
+					for _, member in members or {} do
+						callback(member)
+					end
+				end
+			end,
+		})
+		table.insert(created, col)
+		return col
+	end)
+	return created
 end
 
 const function guarded(staged, tree, body: () -> ())
@@ -814,47 +860,7 @@ test("instance tree · live search collection seam handles OnAdded, OnRemoved, l
 	hiddenScript:AddTag("LiveSearchTag")
 	hiddenScript.Parent = root
 
-	const created = {}
-	seam.setCollectionFactory(function(query: string, target: Instance)
-		const addedListeners: { (Instance) -> () } = {}
-		const removedListeners: { (Instance) -> () } = {}
-		const col = {
-			query = query,
-			root = target,
-			destroyed = false,
-			OnAdded = {
-				Connect = function(_self, fn: (Instance) -> ())
-					table.insert(addedListeners, fn)
-					return {
-						Disconnect = function() end,
-					}
-				end,
-			},
-			OnRemoved = {
-				Connect = function(_self, fn: (Instance) -> ())
-					table.insert(removedListeners, fn)
-					return {
-						Disconnect = function() end,
-					}
-				end,
-			},
-			Destroy = function(self)
-				self.destroyed = true
-			end,
-			fireAdded = function(inst: Instance)
-				for _, fn in table.clone(addedListeners) do
-					fn(inst)
-				end
-			end,
-			fireRemoved = function(inst: Instance)
-				for _, fn in table.clone(removedListeners) do
-					fn(inst)
-				end
-			end,
-		}
-		table.insert(created, col)
-		return col
-	end)
+	const created = fakeCollections()
 
 	const tree = InstanceTree.adapter({
 		root = root,
@@ -1020,6 +1026,22 @@ ctest("instance tree · live CollectionService:CreateCollection watches selector
 			"destroy bumps searchVersion"
 		)
 		expect.eq(#tree.search("Part.LiveSearchTag"), 0)
+
+		-- `OnAdded` replays every member, and those past a search's limit must not ask for another search.
+		for i = 1, 5 do
+			const extra = Instance.new("Part")
+			extra.Name = `Extra{i}`
+			extra:AddTag("LiveSearchTag")
+			extra.Parent = staged.alpha
+		end
+		tree.search("")
+		settle(0.2)
+		const limited, capped = tree.search("Part.LiveSearchTag", { limit = 2 })
+		expect.eq(#limited, 2)
+		expect.eq(capped, true)
+		const v3 = tree.searchVersion:peek()
+		settle(0.2)
+		expect.eq(tree.searchVersion:peek(), v3, "members past the limit don't bump searchVersion")
 
 		-- Teardown via search(""), setActive(false), and destroy().
 		expect.eq(tree.search(""), {})
@@ -1492,11 +1514,7 @@ test("instance tree · isSelector dispatches comma unions and hyphenated pseudo-
 
 	seam.setCollectionFactory(function(query: string)
 		table.insert(collectionQueries, query)
-		return {
-			OnAdded = makeSig(),
-			OnRemoved = makeSig(),
-			Destroy = function() end,
-		}
+		return { Destroy = function() end }
 	end)
 
 	const tree = InstanceTree.adapter({ root = mockRoot, interval = 0.05 })
@@ -1978,6 +1996,10 @@ test("instance tree · searchAsync cancelled via setActive(false) evicts slice-1
 	end)
 	const okStart, errStart = coroutine.resume(searchThread)
 	expect.eq(okStart, true, tostring(errStart))
+	-- A busy machine can use up the time budget before the first match.
+	while tree.id(earlyNeedle) == nil and coroutine.status(searchThread) == "suspended" do
+		Helpers.advance(0)
+	end
 	expect.eq(coroutine.status(searchThread), "suspended", "searchAsync yields after slice 1")
 
 	const slice1Id = tree.id(earlyNeedle)
@@ -2133,40 +2155,7 @@ test(
 		slice2C:AddTag("LiveAsyncTag")
 		slice2C.Parent = root
 
-		const created = {}
-		seam.setCollectionFactory(function(query: string, target: Instance)
-			const addedListeners: { (Instance) -> () } = {}
-			const removedListeners: { (Instance) -> () } = {}
-			const col = {
-				query = query,
-				root = target,
-				OnAdded = {
-					Connect = function(_self, fn: (Instance) -> ())
-						table.insert(addedListeners, fn)
-						return { Disconnect = function() end }
-					end,
-				},
-				OnRemoved = {
-					Connect = function(_self, fn: (Instance) -> ())
-						table.insert(removedListeners, fn)
-						return { Disconnect = function() end }
-					end,
-				},
-				Destroy = function() end,
-				fireAdded = function(inst: Instance)
-					for _, fn in table.clone(addedListeners) do
-						fn(inst)
-					end
-				end,
-				fireRemoved = function(inst: Instance)
-					for _, fn in table.clone(removedListeners) do
-						fn(inst)
-					end
-				end,
-			}
-			table.insert(created, col)
-			return col
-		end)
+		const created = fakeCollections()
 
 		const tree = InstanceTree.adapter({
 			root = root,
@@ -2219,8 +2208,7 @@ test(
 			col.fireRemoved(transient)
 
 			-- Resume searchAsync and wait for completion.
-			Helpers.advance(0.1)
-			expect.eq(coroutine.status(searchThread), "dead", "searchAsync completes after yield")
+			finishes(searchThread, "searchAsync completes after yield")
 			expect.eq(
 				names(tree, asyncHits),
 				{ "AddedDuringYield", "KeepA", "Slice2C" },
@@ -2258,8 +2246,7 @@ test(
 			expect.eq(#freshHits, 3)
 			expect.eq(seam.searchMatchCount(tree), 3)
 
-			Helpers.advance(0.1)
-			expect.eq(coroutine.status(staleThread), "dead")
+			finishes(staleThread)
 			expect.eq(seam.searchMatchCount(tree), 3, "cancelled searchAsync leaves newer searchMatchCount untouched")
 		end)
 
@@ -2445,61 +2432,7 @@ test(
 		slice2C:AddTag("ColdTag")
 		slice2C.Parent = root
 
-		const created: { any } = {}
-		seam.setCollectionFactory(function(queryText: string, _scopeRoot: Instance)
-			const addedCbs: { (Instance) -> () } = {}
-			const removedCbs: { (Instance) -> () } = {}
-			local destroyed = false
-			const col = {
-				query = queryText,
-				destroyed = function()
-					return destroyed
-				end,
-				OnAdded = {
-					Connect = function(_self: any, fn: (Instance) -> ())
-						table.insert(addedCbs, fn)
-						return {
-							Disconnect = function()
-								const idx = table.find(addedCbs, fn)
-								if idx ~= nil then
-									table.remove(addedCbs, idx)
-								end
-							end,
-						}
-					end,
-				},
-				OnRemoved = {
-					Connect = function(_self: any, fn: (Instance) -> ())
-						table.insert(removedCbs, fn)
-						return {
-							Disconnect = function()
-								const idx = table.find(removedCbs, fn)
-								if idx ~= nil then
-									table.remove(removedCbs, idx)
-								end
-							end,
-						}
-					end,
-				},
-				Destroy = function()
-					destroyed = true
-					table.clear(addedCbs)
-					table.clear(removedCbs)
-				end,
-				fireAdded = function(inst: Instance)
-					for _, fn in table.clone(addedCbs) do
-						fn(inst)
-					end
-				end,
-				fireRemoved = function(inst: Instance)
-					for _, fn in table.clone(removedCbs) do
-						fn(inst)
-					end
-				end,
-			}
-			table.insert(created, col)
-			return col
-		end)
+		const created = fakeCollections()
 
 		const tree = InstanceTree.adapter({
 			root = root,
@@ -2536,8 +2469,7 @@ test(
 			dropB:RemoveTag("ColdTag")
 			col.fireRemoved(dropB)
 
-			Helpers.advance(0.1)
-			expect.eq(coroutine.status(searchThread), "dead")
+			finishes(searchThread)
 			expect.eq(
 				names(tree, asyncHits),
 				{ "AddedCold", "KeepA", "Slice2C" },
@@ -2551,24 +2483,7 @@ test(
 
 		-- Error path: QueryDescendants throwing clears the preemptively attached searchCollection.
 		if ok then
-			local errorColDestroyed = false
-			seam.setCollectionFactory(function()
-				return {
-					OnAdded = {
-						Connect = function()
-							return { Disconnect = function() end }
-						end,
-					},
-					OnRemoved = {
-						Connect = function()
-							return { Disconnect = function() end }
-						end,
-					},
-					Destroy = function()
-						errorColDestroyed = true
-					end,
-				}
-			end)
+			const failed = fakeCollections()
 			const makeSig = function()
 				return {
 					Connect = function()
@@ -2617,7 +2532,7 @@ test(
 			const fallbackHits = searchAsync(errTree, ".BadSelectorMatch")
 			expect.eq(#fallbackHits, 1, "falls back to descendant name scan when QueryDescendants errors")
 			expect.eq(
-				errorColDestroyed,
+				failed[1].destroyed,
 				true,
 				"clears preemptively attached searchCollection on QueryDescendants error"
 			)
@@ -3040,12 +2955,12 @@ test(
 		stopFailedWatch()
 		lockGoodDisconnect = false
 
-		-- attachSearchCollection survives throwing .Connect and throwing :Destroy() on a bad collection object.
+		-- attachSearchCollection survives a collection that rejects its callbacks and throws on :Destroy().
 		seam.setCollectionFactory(function()
-			return setmetatable({
-				OnAdded = makeLockedProxy("BadOnAdded"),
-				OnRemoved = makeLockedProxy("BadOnRemoved"),
-			}, {
+			return setmetatable({}, {
+				__newindex = function()
+					error("Collection.OnAdded locked")
+				end,
 				__index = function(_self, key: string)
 					if key == "Destroy" then
 						error("Collection.Destroy locked")
@@ -3200,42 +3115,7 @@ test(
 			table.insert(coldMatches, p)
 		end
 
-		const createdCols: { any } = {}
-		seam.setCollectionFactory(function(queryText: string, target: Instance)
-			const addedCbs: { (Instance) -> () } = {}
-			const removedCbs: { (Instance) -> () } = {}
-			const col = {
-				query = queryText,
-				root = target,
-				OnAdded = {
-					Connect = function(_self, fn: (Instance) -> ())
-						table.insert(addedCbs, fn)
-						-- Simulate synchronous initial echo for an existing match during Connect.
-						fn(coldMatches[1])
-						return { Disconnect = function() end }
-					end,
-				},
-				OnRemoved = {
-					Connect = function(_self, fn: (Instance) -> ())
-						table.insert(removedCbs, fn)
-						return { Disconnect = function() end }
-					end,
-				},
-				Destroy = function() end,
-				fireAdded = function(inst: Instance)
-					for _, fn in table.clone(addedCbs) do
-						fn(inst)
-					end
-				end,
-				fireRemoved = function(inst: Instance)
-					for _, fn in table.clone(removedCbs) do
-						fn(inst)
-					end
-				end,
-			}
-			table.insert(createdCols, col)
-			return col
-		end)
+		const createdCols = fakeCollections({ coldMatches[1] })
 
 		const asyncTree = InstanceTree.adapter({
 			root = asyncRoot,
@@ -3264,8 +3144,7 @@ test(
 			coldMatches[3]:RemoveTag("ColdEchoTag")
 			col.fireRemoved(coldMatches[3])
 
-			Helpers.advance(0.1)
-			expect.eq(coroutine.status(co), "dead", "cold searchAsync finishes")
+			finishes(co, "cold searchAsync finishes")
 			expect.eq(#hits, 2005, "2005 initial - 1 removed + 1 added = 2005")
 			Helpers.advance(0.1)
 			expect.eq(
@@ -3518,4 +3397,375 @@ test("instance tree · search enforces limit + capped flag and setSearchPaused d
 	tree:Destroy()
 	root:Destroy()
 	env:destroy()
+end)
+
+-- A tree over a root holding one folder, on immediate signals.
+const function deltaStage(options: { [string]: any }?)
+	const env = Helpers.sert.env.new({ signalBehavior = "Immediate" })
+	const function mk(className: string, name: string, parent: any?): any
+		const inst = env.Instance.new(className)
+		inst.Name = name
+		inst.Parent = parent
+		return inst
+	end
+	const root = mk("Folder", "Root", env.workspace)
+	const folder = mk("Folder", "Folder", root)
+	const spec: { [string]: any } = { root = root, interval = 0.2 }
+	for key, value in options or {} :: { [string]: any } do
+		spec[key] = value
+	end
+	const tree = InstanceTree.adapter(spec :: any)
+	Helpers.sert.defer(function()
+		tree:Destroy()
+		env:destroy()
+	end)
+	return { env = env, mk = mk, root = root, folder = folder, tree = tree, folderId = tree.id(folder) :: string }
+end
+
+-- Applies deltas to a list of rows the way a view does: removed, then added, then updated.
+const function mirror(tree: any, id: string)
+	const rows: { [string]: string } = {}
+	for _, node in tree.children(id) do
+		rows[node.id] = node.name
+	end
+	const deltas: { any } = {}
+	const stop = tree.watchDelta(id, function(delta: any)
+		table.insert(deltas, delta)
+		for _, removedId in delta.removed do
+			rows[removedId] = nil
+		end
+		for _, node in delta.added do
+			rows[node.id] = node.name
+		end
+		for _, node in delta.updated do
+			expect(rows[node.id] ~= nil, "an update names a row the view has")
+			rows[node.id] = node.name
+		end
+	end)
+	return { rows = rows, deltas = deltas, stop = stop }
+end
+
+-- Fails unless `rows` lists exactly the live children of `id`.
+const function matches(tree: any, id: string, rows: { [string]: string }, message: string)
+	const live: { [string]: string } = {}
+	for _, node in tree.children(id) do
+		live[node.id] = node.name
+	end
+	expect.eq(rows, live, message)
+end
+
+const function rootRows(tree: any): { [string]: string }
+	const rows: { [string]: string } = {}
+	for _, node in tree.roots:peek() do
+		rows[node.id] = node.name
+	end
+	return rows
+end
+
+test("instance tree · a child detached and re-attached within one throttle window keeps a live row", function()
+	const s = deltaStage()
+	const tree = s.tree
+	const child = s.mk("Part", "Child", s.folder)
+	const view = mirror(tree, s.folderId)
+
+	-- A flush starts the throttle window, and the deferred cleanup then drops the detached child's id.
+	const top = s.mk("Part", "Top", s.root)
+	child.Name = "Warm"
+	Helpers.advance(0.01)
+	const oldId, oldTopId = tree.id(child) :: string, tree.id(top) :: string
+	child.Parent = nil
+	top.Parent = nil
+	Helpers.advance(0.01)
+	child.Parent = s.folder
+	top.Parent = s.root
+	Helpers.advance(0.5)
+	expect.eq(tree.instance(oldId), nil, "the first id is gone")
+	matches(tree, s.folderId, view.rows, "the branch swaps the dead id for the new one")
+	expect.eq(tree.instance(oldTopId), nil)
+	matches(tree, InstanceTree.ROOT, rootRows(tree), "and so do the roots")
+
+	-- In a single step the id survives, but a rename while detached had no listener to hear it.
+	const id = tree.id(child)
+	child.Parent = nil
+	child.Name = "Renamed"
+	child.Parent = s.folder
+	top.Parent = nil
+	top.Name = "TopRenamed"
+	top.Parent = s.root
+	Helpers.advance(0.5)
+	expect.eq(tree.id(child), id, "the id survives")
+	matches(tree, s.folderId, view.rows, "the branch hears the new name")
+	matches(tree, InstanceTree.ROOT, rootRows(tree), "and so do the roots")
+	view.stop()
+end)
+
+test("instance tree · a child read by a consumer before its add is flushed still leaves the view", function()
+	const s = deltaStage()
+	const tree = s.tree
+	const view = mirror(tree, s.folderId)
+	const child = s.mk("Part", "Brief", s.folder)
+	for _, node in tree.children(s.folderId) do
+		view.rows[node.id] = node.name
+	end
+	child.Parent = nil
+	Helpers.advance(0.5)
+	expect.eq(view.rows, {}, "the removal is sent")
+
+	-- Added, found by a search, and moved out and back: the view never had the row, so it needs an add.
+	const found = s.mk("Part", "Found", s.folder)
+	expect.eq(#tree.search("Found", { live = false }), 1)
+	found.Parent = nil
+	found.Parent = s.folder
+	Helpers.advance(0.5)
+	matches(tree, s.folderId, view.rows, "the add survives the round trip")
+
+	-- A child nothing has read cancels out.
+	const before = #view.deltas
+	const unseen = s.mk("Part", "Unseen", s.folder)
+	unseen.Parent = nil
+	Helpers.advance(0.5)
+	expect.eq(#view.deltas, before, "an unread add and remove send nothing")
+	view.stop()
+end)
+
+test("instance tree · a rename that include rejects removes the row", function()
+	const s = deltaStage({
+		include = function(instance: Instance): boolean
+			return instance.Name ~= "Hidden"
+		end,
+	})
+	const tree = s.tree
+	const child = s.mk("Part", "Child", s.folder)
+	const top = s.mk("Part", "Top", s.root)
+	Helpers.advance(0.5)
+	const view = mirror(tree, s.folderId)
+	child.Name = "Hidden"
+	top.Name = "Hidden"
+	Helpers.advance(0.5)
+	expect.eq(view.rows, {}, "the branch drops the row")
+	matches(tree, InstanceTree.ROOT, rootRows(tree), "the roots drop the row")
+
+	child.Name = "Shown"
+	top.Name = "Shown"
+	tree.refresh()
+	Helpers.advance(0.5)
+	matches(tree, InstanceTree.ROOT, rootRows(tree), "refresh() finds rows that include accepts again")
+	expect.eq(view.deltas[#view.deltas].full, true, "refresh() asks the branch to read again")
+	view.stop()
+end)
+
+ctest("instance tree · a child that leaves and returns keeps a live row under the engine's signals", function()
+	const staged = stage()
+	const tree = InstanceTree.adapter({ root = staged.root, interval = 0.05 })
+	guarded(staged, tree, function()
+		const id = tree.id(staged.alpha) :: string
+		const view = mirror(tree, id)
+		const rounds = {
+			function() end,
+			function()
+				settle(0.1)
+			end,
+		}
+		for index, between in rounds do
+			staged.crate.Parent = nil
+			between()
+			staged.crate.Name = `Crate{index}`
+			staged.crate.Parent = staged.alpha
+			settle(0.1)
+			settle(0.1)
+			matches(tree, id, view.rows, `round {index}`)
+		end
+		view.stop()
+	end)
+end)
+
+test("instance tree · instances that leave are released, even while paused", function()
+	const collect = (_G :: any).collectgarbage
+	const s = deltaStage()
+	const tree = s.tree
+	const weak: { [number]: any } = setmetatable({}, { __mode = "v" }) :: any
+	const stop = tree.watch(s.folderId, function() end)
+	const kept = s.mk("Part", "Kept", s.folder)
+	do
+		const child = s.mk("Part", "Child", s.folder)
+		const top = s.mk("Part", "Top", s.root)
+		const early = s.mk("Part", "Early", s.folder)
+		Helpers.advance(0.5)
+		tree.children(s.folderId)
+		early.Parent = nil
+		tree.setActive(false)
+		child.Parent = nil
+		top.Parent = nil
+		weak[1], weak[2], weak[3] = child, top, early
+	end
+	const keptId = tree.id(kept)
+	tree.setActive(true)
+	Helpers.advance(0.5)
+	collect("collect")
+	collect("collect")
+	expect.eq(weak[1], nil, "a watched child that left is released")
+	expect.eq(weak[2], nil, "a root child that left is released")
+	expect.eq(weak[3], nil, "a child that left just before the pause is released")
+	expect.eq(tree.id(kept), keptId, "an instance that stayed keeps its id")
+
+	-- Nothing has read this child, so it has a listener and no id.
+	const function addAndRemove()
+		const child = s.mk("Folder", "Unread", s.folder)
+		s.mk("Part", "Inner", child)
+		child.Parent = nil
+		weak[1] = child
+	end
+	addAndRemove()
+	Helpers.advance(0.5)
+	collect("collect")
+	collect("collect")
+	expect.eq(weak[1], nil, "an unread child that left is released")
+	stop()
+end)
+
+test("instance tree · active = false starts inline properties paused", function()
+	const s = deltaStage({ active = false, properties = { interval = 0.05 } })
+	const props = s.tree.properties
+	const id = s.tree.children(InstanceTree.ROOT)[1].id
+	const heard: { string } = {}
+	const stop = props.watch(id, function(name: string?)
+		table.insert(heard, name or "")
+	end)
+	s.folder:AddTag("Tagged")
+	Helpers.advance(0.5)
+	expect.eq(heard, {}, "no polling while the tree is inactive")
+	s.tree.setActive(true)
+	Helpers.advance(0.5)
+	expect.eq(heard, { ExplorerTypes.TAGS }, "polling starts with the tree")
+	stop()
+end)
+
+test("instance tree · one callback can watch the same rows twice", function()
+	const s = deltaStage()
+	const places = { { s.folderId, s.folder }, { InstanceTree.ROOT, s.root } } :: { { any } }
+	for _, place in places do
+		const id, parent = place[1], place[2]
+		for _, method in { "watch", "watchDelta" } do
+			const watch, label = (s.tree :: any)[method], `{method} on {parent.Name}`
+			local heard = 0
+			const function changed()
+				heard += 1
+			end
+			const stopA, stopB = watch(id, changed), watch(id, changed)
+			s.mk("Part", "One", parent)
+			Helpers.advance(0.5)
+			expect.eq(heard, 2, `{label}: each registration hears the change`)
+			stopA()
+			stopA()
+			s.mk("Part", "Two", parent)
+			Helpers.advance(0.5)
+			expect.eq(heard, 3, `{label}: stopping one leaves the other`)
+			stopB()
+			s.mk("Part", "Three", parent)
+			Helpers.advance(0.5)
+			expect.eq(heard, 3, `{label}: both stopped`)
+		end
+	end
+end)
+
+test("instance tree · a search limit caps the matches that bump searchVersion", function()
+	const s = deltaStage()
+	const tree = s.tree
+	for i = 1, 8 do
+		s.mk("Part", `Part{i}`, s.folder):AddTag("Hit")
+	end
+	const created = fakeCollections(s.folder:GetChildren())
+	const before = tree.searchVersion:peek()
+	const hits, capped = tree.search(".Hit", { limit = 3 })
+	expect.eq(#hits, 3)
+	expect.eq(capped, true)
+	Helpers.advance(0.5)
+	expect.eq(tree.searchVersion:peek(), before, "members past the limit aren't news")
+	created[1].fireAdded(s.mk("Part", "Late", s.folder))
+	Helpers.advance(0.5)
+	expect.eq(tree.searchVersion:peek(), before, "nor is a new match the capped list can't show")
+
+	const listed = tree.instance(hits[1].id)
+	created[1].fireRemoved(listed)
+	Helpers.advance(0.5)
+	expect.eq(tree.searchVersion:peek(), before + 1, "losing a listed match is")
+end)
+
+test("instance tree · a search made while paused goes live once unpaused", function()
+	const s = deltaStage()
+	const tree = s.tree
+	const seam = Helpers.Testing.seam("InstanceTree")
+	s.mk("Part", "Match", s.folder):AddTag("Hit")
+	fakeCollections()
+	const before = tree.searchVersion:peek()
+	tree.setSearchPaused(true)
+	tree.search(".Hit")
+	expect.eq(seam.hasSearchCollection(tree), false, "nothing attaches while paused")
+	tree.setSearchPaused(false)
+	Helpers.advance(0.5)
+	expect.eq(tree.searchVersion:peek(), before + 1, "unpausing asks for the search again")
+	tree.search(".Hit")
+	expect.eq(seam.hasSearchCollection(tree), true)
+
+	-- A search that would never have attached has nothing to catch up on.
+	for _, query in { "Mat", "" } do
+		tree.setSearchPaused(true)
+		tree.search(".Hit")
+		tree.search(query)
+		tree.setSearchPaused(false)
+		Helpers.advance(0.5)
+		expect.eq(tree.searchVersion:peek(), before + 1, `"{query}" doesn't bump`)
+	end
+	tree.setSearchPaused(true)
+	tree.search(".Hit", { live = false })
+	tree.setSearchPaused(false)
+	Helpers.advance(0.5)
+	expect.eq(tree.searchVersion:peek(), before + 1, "live = false doesn't bump")
+end)
+
+test("instance tree · a selected search result keeps its id when the search clears", function()
+	const s = deltaStage()
+	const tree = s.tree
+	const picked = s.mk("Part", "PickMe", s.folder)
+	const other = s.mk("Part", "PickOther", s.folder)
+	tree.search("Pick")
+	const id = tree.id(picked) :: string
+	expect(tree.id(other) ~= nil)
+	tree.onSelect({ id })
+	tree.search("")
+	expect.eq(tree.id(picked), id, "the selected id survives")
+	expect.eq(tree.id(other), nil, "the rest are evicted")
+
+	tree.onSelect({})
+	tree.search("")
+	expect.eq(tree.id(picked), nil, "a deselected id goes with the next search")
+end)
+
+test("instance tree · clearing a folder checks its remaining children once", function()
+	local checks = 0
+	const s = deltaStage({
+		include = function(instance: Instance): boolean
+			checks += 1
+			return instance.Name ~= "Skip"
+		end,
+	})
+	for _ = 1, 100 do
+		s.mk("Part", "Skip", s.folder)
+	end
+	const shown = s.mk("Part", "Shown", s.folder)
+	Helpers.advance(0.5)
+	expect.eq(s.tree.roots:peek()[1].branch, true)
+
+	checks = 0
+	for _, child in s.folder:GetChildren() do
+		if child ~= shown then
+			child.Parent = nil
+		end
+	end
+	Helpers.advance(0.5)
+	expect(checks < 300, `{checks} include calls for 100 removals`)
+	expect.eq(s.tree.roots:peek()[1].branch, true, "a shown child is left")
+	shown.Parent = nil
+	Helpers.advance(0.5)
+	expect.eq(s.tree.roots:peek()[1].branch, false, "none are left")
 end)

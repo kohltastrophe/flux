@@ -1078,7 +1078,7 @@ Keep it current: after changing the public surface, a doc comment, or a guide, r
 - [`ValueTypes.editable(valueType: ValueType): boolean`](packages/inspect/src/ValueTypes/init.luau): Returns whether `valueType.kind` has both a registered codec and runtime constructor support in the current environment.
 - [`ValueTypes.typed(valueType: ValueType): boolean`](packages/inspect/src/ValueTypes/init.luau): Returns whether `valueType.kind` supports direct typed text input editing in the current environment.
 - [`ValueTypes.format(value: Value, valueType: ValueType?, describe: ((instance: Instance) -> string)?): string`](packages/inspect/src/ValueTypes/init.luau): Formats `value` using `valueType.kind`'s codec when compatible, falling back to its runtime tag codec or `tostring`.
-- [`ValueTypes.parse(text: string, valueType: ValueType, current: Value): (boolean, (Value | string)?)`](packages/inspect/src/ValueTypes/init.luau): Parses typed `text` into a value of `valueType`, using `current` when preserving partial fields such as `CFrame` rotation.
+- [`ValueTypes.parse(text: string, valueType: ValueType, current: Value): (boolean, (Value | string)?)`](packages/inspect/src/ValueTypes/init.luau): Parses typed `text` into a value of `valueType`.
 - [`ValueTypes.default(valueType: ValueType): Value`](packages/inspect/src/ValueTypes/init.luau): Returns a starting value for a newly created attribute or optional property, or `nil` when unavailable or unsupported.
 - [`ValueTypes.equal(a: Value, b: Value): boolean`](packages/inspect/src/ValueTypes/init.luau): Returns whether `a` and `b` match, including `NaN` self-equality and `Content` URI/Object equality via registered codecs.
 

@@ -68,6 +68,26 @@ test("explorer types · sentinels and sibling arrange", function()
 		error("no order", 0)
 	end
 	expect.eq(#ExplorerTypes.arrange(list, { sort = broken, hidden = broken }), 4, "a check that errors keeps it all")
+
+	-- The input is never reordered or handed back, and a sort that fails halfway leaves the given order.
+	local compared = 0
+	const failsLate = function(a, b)
+		compared += 1
+		if compared > 1 then
+			error("lost count", 0)
+		end
+		return a.name < b.name
+	end
+	for _, options in { { sort = failsLate }, { sort = failsLate, hidden = hidden }, { sort = byName }, {} } do
+		compared = 0
+		const out = ExplorerTypes.arrange(list, options)
+		expect(out ~= list, "a new list")
+		expect.eq(ids(list), { "W.Camera", "W.Map", "W.Base", "W.Assets" }, "the input keeps its order")
+		if options.sort == failsLate then
+			const kept = if options.hidden then { "W.Map", "W.Base", "W.Assets" } else ids(list)
+			expect.eq(ids(out), kept, "a failed sort keeps the given order")
+		end
+	end
 end)
 
 test("explorer types · merge intersects shared properties, enum forms, classNames, and numeric bounds", function()

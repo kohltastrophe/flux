@@ -86,7 +86,7 @@ export type ValueTypeOptions = {
 	]]
 	multiline: boolean?,
 	--[[
-	Maximum allowed character length enforced during string parsing.
+	Longest string `parse` accepts, in bytes. A character outside ASCII takes 2 to 4 bytes.
 
 	[Open Documentation](https://flux.kohl.gg/api/ValueTypes#valuetypeoptions)
 	]]
@@ -131,7 +131,7 @@ export type Codec<T> = {
 	]]
 	none: string?,
 	--[[
-	Parses typed `text` into `(true, value)` or `(false, reason)`, using `current` when preserving partial fields.
+	Parses typed `text` into `(true, value)` or `(false, reason)`, taking what the text leaves out from `current`.
 
 	[Open Documentation](https://flux.kohl.gg/api/ValueTypes#codec)
 	]]
@@ -422,6 +422,7 @@ end
 
 --[[
 Formats `value` using `valueType.kind`'s codec when compatible, falling back to its runtime tag codec or `tostring`.
+Whole-number types such as `int64` show every digit up to 2^53.
 For `nil`, returns `codec.none` when defined or `""`.
 
 [Open Documentation](https://flux.kohl.gg/api/ValueTypes#format)
@@ -432,6 +433,9 @@ function ValueTypes.format(value: Value, valueType: ValueType?, describe: ((inst
 		return if codec ~= nil and codec.none ~= nil then codec.none else ""
 	end
 	if valueType ~= nil then
+		if valueType.integer and type(value) == "number" then
+			return Codecs.exact(value)
+		end
 		const preferred = CODECS[valueType.kind]
 		if preferred ~= nil then
 			const ok, text = pcall(preferred.format, value, describe)
@@ -453,7 +457,8 @@ function ValueTypes.format(value: Value, valueType: ValueType?, describe: ((inst
 end
 
 --[[
-Parses typed `text` into a value of `valueType`, using `current` when preserving partial fields such as `CFrame` rotation.
+Parses typed `text` into a value of `valueType`. `current` fills in what the text leaves out: `CFrame` rotation, and
+the full precision of any number, color channel, or date typed back the way `format` shows it.
 Returns `(true, value)` on success or `(false, reason)` on failure.
 
 [Open Documentation](https://flux.kohl.gg/api/ValueTypes#parse)

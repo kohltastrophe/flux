@@ -87,7 +87,7 @@ export type Parts<T> = {
 }
 type Numeric<T> = Parts<T> & {
 	format: ((value: T) -> string)?,
-	parse: (((text: string, valueType: ValueType) -> (boolean, (T | string)?)) | false)?,
+	parse: (((text: string, valueType: ValueType, current: Value) -> (boolean, (T | string)?)) | false)?,
 	default: (() -> T)?,
 }
 export type Flags<T> = {
@@ -331,11 +331,14 @@ function Codecs.numbers(text: string): { number }?
 	return out
 end
 
-const function formatBound(bound: number): string
-	if math.isfinite(bound) and bound == math.floor(bound) and math.abs(bound) <= INT53 then
-		return if bound == 0 then "0" else string.format("%d", bound)
+--[[
+Formats a whole number up to 2^53 with every digit, and any other number as `Codecs.number` does.
+]]
+function Codecs.exact(value: number): string
+	if math.isfinite(value) and value == math.floor(value) and math.abs(value) <= INT53 then
+		return if value == 0 then "0" else string.format("%d", value)
 	end
-	return Codecs.number(bound)
+	return Codecs.number(value)
 end
 
 --[[
@@ -358,7 +361,7 @@ function Codecs.exactly(text: string, count: number, options: Bounds?): ({ numbe
 			return nil, "Expected whole numbers"
 		end
 		if value < low or value > high then
-			return nil, `Values must be between {formatBound(low)} and {formatBound(high)}`
+			return nil, `Values must be between {Codecs.exact(low)} and {Codecs.exact(high)}`
 		end
 	end
 	return found, nil
@@ -478,13 +481,29 @@ const function registerCodec<T>(kind: string, codec: Codec<T>)
 	codecs[kind] = codec :: any
 end
 
-const function numbersParse<T>(count: number, bounds: Bounds?, make: (found: { number }) -> T)
-	return function(text: string): (boolean, (T | string)?)
+-- Text shows about three decimals. Where a typed number still reads the way `held` does, the person didn't change it,
+-- so this puts the exact number back.
+const function keepPrecision(typed: { number }, held: { number }): { number }
+	for index, value in typed do
+		const before = held[index]
+		if before ~= nil and value == tonumber(Codecs.number(before)) then
+			typed[index] = before
+		end
+	end
+	return typed
+end
+
+const function keepParts(typed: { number }, kind: string, current: Value): { number }
+	return if Codecs.typeTag(current) == kind then keepPrecision(typed, parts[kind].split(current)) else typed
+end
+
+const function numbersParse<T>(kind: string, count: number, bounds: Bounds?, make: (found: { number }) -> T)
+	return function(text: string, _valueType: ValueType, current: Value): (boolean, (T | string)?)
 		const found, why = Codecs.exactly(text, count, bounds)
 		if found == nil then
 			return false, why
 		end
-		return true, make(found)
+		return true, make(keepParts(found, kind, current))
 	end
 end
 
@@ -494,14 +513,8 @@ const function registerNumeric<T>(kind: string, shape: Numeric<T>)
 	const typedParse: ((text: string, valueType: ValueType, current: Value) -> (boolean, (T | string)?))? = if customParse
 			== false
 		then nil
-		elseif customParse then function(
-			text: string,
-			valueType: ValueType,
-			_current: Value
-		): (boolean, (T | string)?)
-			return customParse(text, valueType)
-		end
-		else numbersParse(shape.count, shape.bounds, shape.join)
+		elseif customParse then customParse
+		else numbersParse(kind, shape.count, shape.bounds, shape.join)
 	const typedDefault: ((valueType: ValueType) -> T?)? = if customDefault
 		then function(_valueType: ValueType): T?
 			return customDefault()
@@ -619,7 +632,7 @@ registerCodec("string", {
 			if math.isnan(limit) or limit < 0 then
 				return false, "Invalid string length limit"
 			elseif #text > limit then
-				return false, `String exceeds {limit} character limit`
+				return false, `String is longer than {limit} bytes`
 			end
 		end
 		return true, text
@@ -632,7 +645,7 @@ registerCodec("string", {
 registerCodec("number", {
 	format = Codecs.number,
 	typed = true,
-	parse = function(text: string, valueType: ValueType): (boolean, (number | string)?)
+	parse = function(text: string, valueType: ValueType, current: Value): (boolean, (number | string)?)
 		const value = tonumber(trim(text))
 		if value == nil or not math.isfinite(value) then
 			return false, "Expected a finite number"
@@ -646,9 +659,15 @@ registerCodec("number", {
 		then
 			return false, "Invalid numeric bounds"
 		elseif valueType.min ~= nil and value < valueType.min then
-			return false, `Value must be at least {formatBound(valueType.min)}`
+			return false, `Value must be at least {Codecs.exact(valueType.min)}`
 		elseif valueType.max ~= nil and value > valueType.max then
-			return false, `Value must be at most {formatBound(valueType.max)}`
+			return false, `Value must be at most {Codecs.exact(valueType.max)}`
+		end
+		if type(current) == "number" and not valueType.integer then
+			const kept = keepPrecision({ value }, { current })[1]
+			if kept >= (valueType.min or -math.huge) and kept <= (valueType.max or math.huge) then
+				return true, kept
+			end
 		end
 		return true, value
 	end,
@@ -869,9 +888,9 @@ registerCodec("CFrame", {
 			return false, "Values exceed 32-bit float range"
 		end
 		if found ~= nil and #found == 3 then
-			const base = if Codecs.typeTag(current) == "CFrame" and CFrameHelpers.isFinite(current :: CFrame)
-				then current :: CFrame
-				else CFrame.identity
+			const held = if Codecs.typeTag(current) == "CFrame" then current :: CFrame else CFrame.identity
+			const base = if CFrameHelpers.isFinite(held) then held else CFrame.identity
+			keepPrecision(found, vector3Parts(base.Position))
 			const nextFrame = CFrameHelpers.withPosition(base, Vector3.new(found[1], found[2], found[3]))
 			if nextFrame == nil then
 				return false, "Expected finite position coordinates"
@@ -912,7 +931,7 @@ const function withinInt32Offset(value: number): boolean
 	return value >= -INT32 and value <= INT32_MAX
 end
 
-const function parseUDimOffsets(text: string, count: number): ({ number }?, string?)
+const function parseUDimOffsets(text: string, kind: string, count: number, current: Value): ({ number }?, string?)
 	const found, why = Codecs.exactly(text, count, FLOAT32_BOUNDS)
 	if found == nil then
 		return nil, why
@@ -922,7 +941,7 @@ const function parseUDimOffsets(text: string, count: number): ({ number }?, stri
 			return nil, `Offset must be between {-INT32} and {INT32_MAX}`
 		end
 	end
-	return found, nil
+	return keepParts(found, kind, current), nil
 end
 
 registerNumeric("UDim", {
@@ -934,8 +953,8 @@ registerNumeric("UDim", {
 	join = function(n: { number }): UDim
 		return UDim.new(n[1], clampOffset(n[2]))
 	end,
-	parse = function(text: string): (boolean, (UDim | string)?)
-		const found, why = parseUDimOffsets(text, 2)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (UDim | string)?)
+		const found, why = parseUDimOffsets(text, "UDim", 2, current)
 		if found == nil then
 			return false, why
 		end
@@ -956,8 +975,8 @@ registerNumeric("UDim2", {
 	join = function(n: { number }): UDim2
 		return UDim2.new(n[1], clampOffset(n[2]), n[3], clampOffset(n[4]))
 	end,
-	parse = function(text: string): (boolean, (UDim2 | string)?)
-		const found, why = parseUDimOffsets(text, 4)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (UDim2 | string)?)
+		const found, why = parseUDimOffsets(text, "UDim2", 4, current)
 		if found == nil then
 			return false, why
 		end
@@ -1076,12 +1095,22 @@ const function byte(channel: number): number
 	return math.clamp(math.round(channel * 255), 0, 255)
 end
 
-const function colorParse(text: string): (Color3?, string?)
+-- Does for the bytes a color is shown in what `keepPrecision` does for decimals. A channel outside 0 to 1 isn't kept,
+-- so typing over it can still fix it.
+const function keepChannels(typed: Color3, held: Color3): Color3
+	const shown = Color3.fromRGB(byte(held.R), byte(held.G), byte(held.B))
+	const function keep(channel: number, before: number, shownAs: number): number
+		return if channel == shownAs and before >= 0 and before <= 1 then before else channel
+	end
+	return Color3.new(keep(typed.R, held.R, shown.R), keep(typed.G, held.G, shown.G), keep(typed.B, held.B, shown.B))
+end
+
+const function colorParse(text: string, held: Color3?): (Color3?, string?)
 	const color = Codecs.color(text)
 	if color == nil then
 		return nil, "Expected #RRGGBB or three numbers from 0 to 255"
 	end
-	return color, nil
+	return if held ~= nil then keepChannels(color, held) else color, nil
 end
 
 registerCodec("Color3", {
@@ -1089,8 +1118,8 @@ registerCodec("Color3", {
 		return `{byte(value.R)}, {byte(value.G)}, {byte(value.B)}`
 	end,
 	typed = true,
-	parse = function(text: string): (boolean, (Color3 | string)?)
-		const color, why = colorParse(text)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (Color3 | string)?)
+		const color, why = colorParse(text, if Codecs.typeTag(current) == "Color3" then current :: Color3 else nil)
 		return color ~= nil, color or why
 	end,
 	default = function(): Color3
@@ -1175,12 +1204,13 @@ registerNumeric("NumberRange", {
 	join = function(n: { number }): NumberRange
 		return NumberRange.new(math.min(n[1], n[2]), math.max(n[1], n[2]))
 	end,
-	parse = function(text: string): (boolean, (NumberRange | string)?)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (NumberRange | string)?)
 		const found = Codecs.numbers(text)
 		if found ~= nil and (#found == 1 or #found == 2) then
 			if not withinFloat32(found) then
 				return false, "Values exceed 32-bit float range"
 			end
+			keepParts(found, "NumberRange", current)
 			return true,
 				if #found == 1
 					then NumberRange.new(found[1])
@@ -1200,23 +1230,27 @@ const function readAcousticAbsorption(value: PhysicalProperties): number?
 	return if ok and type(absorption) == "number" then absorption else nil
 end
 
+const function physicsParts(value: PhysicalProperties): { number }
+	const values = {
+		value.Density,
+		value.Friction,
+		value.Elasticity,
+		value.FrictionWeight,
+		value.ElasticityWeight,
+	}
+	const absorption = readAcousticAbsorption(value)
+	if absorption ~= nil and absorption ~= 0 then
+		table.insert(values, absorption)
+	end
+	return values
+end
+
 registerCodec("PhysicalProperties", {
 	format = function(value: PhysicalProperties): string
-		const values = {
-			value.Density,
-			value.Friction,
-			value.Elasticity,
-			value.FrictionWeight,
-			value.ElasticityWeight,
-		}
-		const absorption = readAcousticAbsorption(value)
-		if absorption ~= nil and absorption ~= 0 then
-			table.insert(values, absorption)
-		end
-		return formatList(values)
+		return formatList(physicsParts(value))
 	end,
 	none = "Default",
-	parse = function(text: string): (boolean, (PhysicalProperties | string)?)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (PhysicalProperties | string)?)
 		const lower = string.lower(trim(text))
 		if lower == "" or lower == "default" then
 			return true, nil
@@ -1228,7 +1262,9 @@ registerCodec("PhysicalProperties", {
 		if not withinFloat32(f) then
 			return false, "PhysicalProperties values are out of range"
 		end
-		const nums = f
+		const nums = if Codecs.typeTag(current) == "PhysicalProperties"
+			then keepPrecision(f, physicsParts(current :: PhysicalProperties))
+			else f
 		local ok, physics = pcall(function(): PhysicalProperties
 			if #nums == 3 then
 				return PhysicalProperties.new(nums[1], nums[2], nums[3])
@@ -1269,7 +1305,7 @@ registerCodec("DateTime", {
 	end,
 
 	typed = true,
-	parse = function(text: string): (boolean, (DateTime | string)?)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (DateTime | string)?)
 		const clean = trim(text)
 		if string.lower(clean) == "now" then
 			return true, nowDateTime()
@@ -1282,6 +1318,10 @@ registerCodec("DateTime", {
 		end
 		if not string.find(iso, "Z$") and not string.find(iso, "[+-]%d%d:?%d%d$") then
 			iso ..= "Z"
+		end
+		-- ISO text drops the milliseconds, so the same text means the same date.
+		if Codecs.typeTag(current) == "DateTime" and iso == (current :: DateTime):ToIsoDate() then
+			return true, current :: DateTime
 		end
 		const ok, date = pcall(DateTime.fromIsoDate, iso)
 		if ok and date ~= nil then
@@ -1324,8 +1364,35 @@ registerCodec("TweenInfo", {
 
 -- Sequences --------------------------------------------------------------------------------------------------------
 
-const function ends(first: string, last: string): string
-	return if first == last then first else `{first} → {last}`
+-- Joins the text of every keypoint, since one value may only stand for a sequence that never changes.
+const function formatPoints<K>(points: { K }, format: (point: K) -> string): string
+	const out = table.create(#points)
+	for index, point in points do
+		out[index] = format(point)
+	end
+	return table.concat(out, " → ")
+end
+
+const function constantNumber(value: NumberSequence): number?
+	const points = value.Keypoints
+	const first = points[1].Value
+	for _, point in points do
+		if point.Envelope ~= 0 or not sameNumber(point.Value, first) then
+			return nil
+		end
+	end
+	return first
+end
+
+const function constantColor(value: ColorSequence): Color3?
+	const points = value.Keypoints
+	const first = points[1].Value
+	for _, point in points do
+		if not sameColor3(point.Value, first) then
+			return nil
+		end
+	end
+	return first
 end
 
 const function sameSequence<S, K>(samePoint: (a: K, b: K) -> boolean): (a: S, b: S) -> boolean
@@ -1345,18 +1412,27 @@ end
 
 registerCodec("NumberSequence", {
 	format = function(value: NumberSequence): string
-		const points = value.Keypoints
-		return ends(Codecs.number(points[1].Value), Codecs.number(points[#points].Value))
+		const constant = constantNumber(value)
+		if constant ~= nil then
+			return Codecs.number(constant)
+		end
+		return formatPoints(value.Keypoints, function(point: NumberSequenceKeypoint): string
+			const text = Codecs.number(point.Value)
+			return if point.Envelope == 0 then text else `{text} ± {Codecs.number(point.Envelope)}`
+		end)
 	end,
 	typed = true,
-	parse = function(text: string): (boolean, (NumberSequence | string)?)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (NumberSequence | string)?)
 		const value = tonumber(trim(text))
 		if value == nil or not math.isfinite(value) then
 			return false, "Expected a finite number"
 		elseif math.abs(value) > FLOAT32_MAX then
 			return false, "Value exceeds 32-bit float range"
 		end
-		return true, NumberSequence.new(value)
+		const held = if Codecs.typeTag(current) == "NumberSequence"
+			then constantNumber(current :: NumberSequence)
+			else nil
+		return true, NumberSequence.new(if held ~= nil then keepPrecision({ value }, { held })[1] else value)
 	end,
 
 	default = function(): NumberSequence
@@ -1369,15 +1445,21 @@ registerCodec("NumberSequence", {
 
 registerCodec("ColorSequence", {
 	format = function(value: ColorSequence): string
-		const points = value.Keypoints
 		const function hex(color: Color3): string
 			return "#" .. string.upper(color:ToHex())
 		end
-		return ends(hex(points[1].Value), hex(points[#points].Value))
+		const constant = constantColor(value)
+		if constant ~= nil then
+			return hex(constant)
+		end
+		return formatPoints(value.Keypoints, function(point: ColorSequenceKeypoint): string
+			return hex(point.Value)
+		end)
 	end,
 	typed = true,
-	parse = function(text: string): (boolean, (ColorSequence | string)?)
-		const color, why = colorParse(text)
+	parse = function(text: string, _valueType: ValueType, current: Value): (boolean, (ColorSequence | string)?)
+		const held = if Codecs.typeTag(current) == "ColorSequence" then constantColor(current :: ColorSequence) else nil
+		const color, why = colorParse(text, held)
 		if color == nil then
 			return false, why
 		end

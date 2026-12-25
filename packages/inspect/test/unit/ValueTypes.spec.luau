@@ -1017,6 +1017,99 @@ test(
 
 		const okZeroNonEmpty, errZeroNonEmpty = ValueTypes.parse("a", { kind = "string", maxLength = 0 })
 		expect.eq(okZeroNonEmpty, false, "maxLength = 0 rejects non-empty string")
-		expect.eq(errZeroNonEmpty, "String exceeds 0 character limit")
+		expect.eq(errZeroNonEmpty, "String is longer than 0 bytes")
 	end
 )
+
+const function numberSequence(...: { number }): any
+	const points = {}
+	for _, point in { ... } do
+		table.insert(points, Compat.NumberSequenceKeypoint.new(point[1], point[2], point[3] or 0))
+	end
+	return NumberSequence.new(points)
+end
+
+const function colorSequence(...: any): any
+	const colors = { ... }
+	const points = {}
+	for index, color in colors do
+		table.insert(points, Compat.ColorSequenceKeypoint.new((index - 1) / (#colors - 1), color))
+	end
+	return ColorSequence.new(points)
+end
+
+test("value types · a sequence reads as one value only when every keypoint matches", function()
+	const numbers, colors = { kind = "NumberSequence" }, { kind = "ColorSequence" }
+	const red, green = Color3.new(1, 0, 0), Color3.new(0, 1, 0)
+	expect.eq(ValueTypes.format(numberSequence({ 0, 2 }, { 0.5, 2 }, { 1, 2 })), "2")
+	expect.eq(ValueTypes.format(numberSequence({ 0, 0 }, { 0.5, 1 }, { 1, 0 })), "0 → 1 → 0")
+	expect.eq(ValueTypes.format(numberSequence({ 0, 1, 0.5 }, { 1, 1 })), "1 ± 0.5 → 1", "an envelope shows")
+	expect.eq(
+		ValueTypes.format(numberSequence({ 0, 0.1231 }, { 1, 0.1232 })),
+		"0.123 → 0.123",
+		"values that only look alike stay apart"
+	)
+	expect.eq(ValueTypes.format(colorSequence(red, red, red)), "#FF0000")
+	expect.eq(ValueTypes.format(colorSequence(red, green, red)), "#FF0000 → #00FF00 → #FF0000")
+
+	-- Text that stands for several keypoints must not parse into a constant sequence.
+	for _, value in { numberSequence({ 0, 0 }, { 0.5, 1 }, { 1, 0 }), numberSequence({ 0, 1, 0.5 }, { 1, 1, 0.5 }) } do
+		expect.eq(ValueTypes.parse(ValueTypes.format(value), numbers, value), false)
+	end
+	const colored = colorSequence(red, green, red)
+	expect.eq(ValueTypes.parse(ValueTypes.format(colored), colors, colored), false)
+end)
+
+test("value types · whole-number types show every digit up to 2^53", function()
+	const int64 = ValueTypes.typeFor("int64")
+	for _, value in { 1234567890123456, -1234567890123456, 1e15, 2 ^ 53, 0, -7 } do
+		const text = ValueTypes.format(value, int64)
+		expect.eq(select(2, ValueTypes.parse(text, int64)), value, text)
+	end
+	expect.eq(ValueTypes.format(1234567890123456, int64), "1234567890123456")
+	expect.eq(ValueTypes.format(1e15), "1e+15", "a number with no type stays short")
+end)
+
+test("value types · numbers typed back as shown keep the current value's precision", function()
+	const function near(kind: string, text: string, current: any, expected: any, options: { [string]: any }?)
+		const valueType = ValueTypes.typeFor(kind, options)
+		const ok, value = ValueTypes.parse(text, valueType, current)
+		expect.eq(ok, true, `{kind} "{text}": {tostring(value)}`)
+		expect(ValueTypes.equal(value, expected), `{kind} "{text}": {tostring(value)} vs {tostring(expected)}`)
+	end
+	const a, b = 1.23456, 9.87654
+	near("float", "1.235", a, a)
+	near("float", "1.236", a, 1.236)
+	near("double", "1.23457e+15", 1234567890123456, 1234567890123456)
+	near("Vector2", "5, 9.877", Vector2.new(a, b), Vector2.new(5, b))
+	near("Vector3", "5, 9.877, 1.235", Vector3.new(a, b, a), Vector3.new(5, b, a))
+	near("CFrame", "5, 9.877, 1.235", CFrame.new(a, b, a), CFrame.new(5, b, a))
+	near("UDim", "1.235, 7", UDim.new(a, 3), UDim.new(a, 7))
+	near("UDim2", "{1.235, 7}, {9.877, 0}", UDim2.new(a, 3, b, 0), UDim2.new(a, 7, b, 0))
+	near("Rect", "0, 1.235, 20, 9.877", Rect.new(0, a, 10, b), Rect.new(0, a, 20, b))
+	near("NumberRange", "1.235, 20", NumberRange.new(a, b), NumberRange.new(a, 20))
+	near("NumberSequence", "1.235", NumberSequence.new(a), NumberSequence.new(a))
+
+	const fine = Color3.new(0.5, 0.25, 0.1)
+	near("Color3", "128, 64, 200", fine, Color3.new(0.5, 0.25, 200 / 255))
+	near("Color3", "#80401A", fine, fine)
+	near("ColorSequence", "#80401A", ColorSequence.new(fine), ColorSequence.new(fine))
+	near("Color3", "0, 255, 0", Color3.new(0 / 0, 2, -1), Color3.new(0, 1, 0))
+
+	-- A kept value must still satisfy the type.
+	near("float", "1", 1.0001, 1, { max = 1 })
+	near("double", "5", 5.0001, 5, { integer = true })
+	-- A current value of another kind has nothing to keep.
+	near("Vector2", "1.235, 0", Vector3.new(a, 0, 0), Vector2.new(1.235, 0))
+	near("float", "1.235", nil, 1.235)
+end)
+
+test("value types · dates and physical properties typed back as shown keep their precision", function()
+	const stamp = DateTime.fromUnixTimestampMillis(1500)
+	const dateType = { kind = "DateTime" }
+	same(select(2, ValueTypes.parse(ValueTypes.format(stamp), dateType, stamp)), stamp)
+	const physics = PhysicalProperties.new(1.23456, 0.3, 0.5, 1, 1)
+	const okPhysics, parsed = ValueTypes.parse(ValueTypes.format(physics), { kind = "PhysicalProperties" }, physics)
+	expect.eq(okPhysics, true)
+	same(parsed, physics)
+end)

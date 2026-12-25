@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Explorer and property panel data contracts and helpers: `ExplorerNode` and `ExplorerAdapter` for trees,
 `PropertyInfo` and `PropertyAdapter` for property lists (`InstanceProperties.adapter` builds one over live
@@ -518,11 +519,10 @@ Callbacks that error are ignored safely without dropping items or throwing.
 function ExplorerTypes.arrange(list: { ExplorerNode }, options: ArrangeOptions?): { ExplorerNode }
 	const opts: ArrangeOptions = options or {}
 	const hide = if opts.showHidden == true then nil else opts.hidden
-	local out: { ExplorerNode }
-	if hide == nil then
-		out = table.clone(list)
-	else
-		out = {}
+	local shown = list
+	if hide ~= nil then
+		const out: { ExplorerNode } = {}
+		shown = out
 		local n = 0
 		const okAll = pcall(function()
 			for i = 1, #list do
@@ -548,15 +548,15 @@ function ExplorerTypes.arrange(list: { ExplorerNode }, options: ArrangeOptions?)
 	end
 	const order = opts.sort
 	if order ~= nil then
-		const sorted = table.clone(out)
+		const sorted = table.clone(shown)
 		const ok = pcall(function()
 			table.sort(sorted, order)
 		end)
 		if ok then
-			out = sorted
+			return sorted
 		end
 	end
-	return out
+	return if shown == list then table.clone(list) else shown
 end
 
 const function enumsMatch(a: ValueTypes.ValueType, b: ValueTypes.ValueType): boolean

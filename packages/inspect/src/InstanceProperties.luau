@@ -641,6 +641,11 @@ const SILENT: { [string]: boolean } = {
 	AbsoluteRotation = true,
 }
 
+const function readValue(instance: Instance, name: string): ValueTypes.Value
+	const ok, value = pcall(readProp, instance, name)
+	return if ok then value else nil
+end
+
 const function sameTags(a: { string }, b: { string }): boolean
 	const n = #a
 	if n ~= #b then
@@ -791,11 +796,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 
 		const function get(id: string, name: string): ValueTypes.Value
 			const instance = resolveOne(id)
-			if instance == nil then
-				return nil
-			end
-			const ok, value = pcall(readProp, instance, name)
-			return if ok then value else nil
+			return if instance ~= nil then readValue(instance, name) else nil
 		end
 
 		--- @ignore
@@ -874,8 +875,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 						break
 					end
 					const name = pollNames[j]
-					const okRead, val = pcall(readProp, target, name)
-					const now = if okRead then val else nil
+					const now = readValue(target, name)
 					const before = decodePoll(entry.last[name])
 					if not ValueTypes.equal(now, before) then
 						entry.last[name] = encodePoll(now)
@@ -963,7 +963,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 					return
 				end
 				if pollEntry ~= nil and pollEntry.pollSet[propName] then
-					pollEntry.last[propName] = encodePoll(get(id, propName))
+					pollEntry.last[propName] = encodePoll(readValue(instance, propName))
 				end
 				changed(propName)
 			end
@@ -1041,7 +1041,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 					if SILENT[info.name] then
 						table.insert(pollNames, info.name)
 						pollSet[info.name] = true
-						last[info.name] = encodePoll(get(id, info.name))
+						last[info.name] = encodePoll(readValue(instance, info.name))
 					end
 				end
 				const okTags, initialTags = pcall(readTags, instance)
