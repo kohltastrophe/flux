@@ -5218,7 +5218,7 @@ test("conditional · forValue dense & dict reconciliation, forKey dict/iter, and
 	expect.eq(sr1[1], "1", "forIndex sparse key 1")
 	expect.eq(sr1[3], "3", "forIndex sparse key 3")
 	expect.eq(seenThree, "three", "forIndex sparse tracked value")
-	-- Update slot 1 (no subscriber -> setSignalSilent) and slot 3 (subscriber -> signalSet)
+	-- Nothing subscribes to slot 1, and an effect subscribes to slot 3.
 	sparseSrc:set({ [1] = "ONE", [3] = "THREE" })
 	sparseMap()
 	flush()
@@ -5495,3 +5495,199 @@ do
 		expectCleared(list, parent, scope)
 	end)
 end
+
+test("for* · a row's cleanup can still read its item and index", function()
+	const makers: { [string]: (list: any, map: (any, any) -> any) -> any } = {
+		forValue = Flux.forValue,
+		forIndex = Flux.forIndex,
+		forKey = function(list, map)
+			return Flux.forKey(list, function(item)
+				return item
+			end, map)
+		end,
+	}
+	for name, make in makers do
+		const list, seen = Flux.signal({ "a", "b" }), {}
+		const rows = make(list, function(first, second)
+			Flux.cleanup(function()
+				table.insert(seen, `{Flux.read(first)}{Flux.read(second)}`)
+			end)
+			return true
+		end)
+		rows:peek()
+		list:set({ "a" })
+		rows:peek()
+		expect.eq(#seen, 1, `{name}: a removed row`)
+		expect(string.find(seen[1], "b", 1, true) ~= nil and string.find(seen[1], "2", 1, true) ~= nil, seen[1])
+		rows:Destroy()
+		expect.eq(#seen, 2, name)
+		expect(string.find(seen[2], "a", 1, true) ~= nil and string.find(seen[2], "1", 1, true) ~= nil, seen[2])
+	end
+end)
+
+test("presence · a branch's cleanup can still read its value and exiting", function()
+	for _, how in { "done", "Destroy" } do
+		const source, seen = Flux.signal("item" :: string?), {}
+		local finish: any
+		const node = Flux.presence(source, function(exiting, done, value: any)
+			finish = done
+			Flux.cleanup(function()
+				table.insert(seen, { value(), exiting() })
+			end)
+			return true
+		end)
+		node:peek()
+		if how == "done" then
+			source:set(nil)
+			flush()
+			finish()
+			flush()
+		else
+			node:Destroy()
+		end
+		expect.eq(seen, { { "item", how == "done" } }, how)
+		node:Destroy()
+	end
+end)
+
+test("forIndex · a computed nothing observes follows its row's item", function()
+	const source = Flux.signal({ 1, 2 })
+	const list = Flux.forIndex(source, function(_index, item)
+		return Flux.computed(function()
+			return item() * 10
+		end)
+	end)
+	const rows: any = list:peek()
+	expect.eq({ rows[1]:peek(), rows[2]:peek() }, { 10, 20 })
+	source:set({ 3, 2 })
+	list:peek()
+	expect.eq({ rows[1]:peek(), rows[2]:peek() }, { 30, 20 })
+	list:Destroy()
+end)
+
+test("forKey / forValue / forIndex · a callback that runs its own list again leaves the newest list shown", function()
+	const source: any = Flux.signal({ 7 })
+	local list: any, runsAgain, cleansAgain, mounted = nil, false, false, 0
+	const function runAgain()
+		if runsAgain then
+			runsAgain = false
+			source:set({ 9, 1, 5, 2 })
+			list:peek()
+		end
+	end
+	const function row(_index: any, item: any): any
+		mounted += 1
+		Flux.cleanup(function()
+			mounted -= 1
+			if cleansAgain then
+				cleansAgain, runsAgain = false, true
+				runAgain()
+			end
+		end)
+		runAgain()
+		return Flux.computed(function()
+			return Flux.read(item)
+		end)
+	end
+	const kinds: { [string]: () -> any } = {
+		forKey = function()
+			return Flux.forKey(source, function(item: any)
+				return item
+			end, row)
+		end,
+		["forKey from keyOf"] = function()
+			return Flux.forKey(source, function(item: any)
+				runAgain()
+				return item
+			end, row)
+		end,
+		forValue = function()
+			return Flux.forValue(source, row)
+		end,
+		forIndex = function()
+			return Flux.forIndex(source, row)
+		end,
+	}
+	const function check(name: string, items: { number })
+		const shown = {}
+		for index, node in list:peek() do
+			shown[index] = node:peek()
+		end
+		expect.eq(shown, items, name)
+		expect.eq(mounted, #items, `{name}: every mounted row is shown`)
+	end
+	for name, make in kinds do
+		source:set({ 7 })
+		list = make()
+		check(name, { 7 })
+		runsAgain = true
+		source:set({ 6, 4, 3 })
+		check(name, { 9, 1, 5, 2 })
+		for _, items in { { 6 }, { 9 }, { 9, 8 } } do
+			source:set(items)
+			check(name, items)
+		end
+		cleansAgain = true
+		source:set({ 9 })
+		check(name, { 9, 1, 5, 2 })
+		cleansAgain = true
+		source:set(nil)
+		check(name, { 9, 1, 5, 2 })
+		list:Destroy()
+		expect.eq(mounted, 0, name)
+	end
+end)
+
+test("forKey / forValue / forIndex · an overtaken run takes the newest run's list or error", function()
+	const makers: { (source: any, row: (item: any) -> any) -> any } = {
+		function(source, row)
+			return Flux.forKey(source, function(item: any)
+				return item
+			end, function(_index, item: any)
+				return row(item:peek())
+			end)
+		end,
+		function(source, row)
+			return Flux.forValue(source, function(_index, value: any)
+				return row(value)
+			end)
+		end,
+		function(source, row)
+			return Flux.forIndex(source, function(_index, item: any)
+				return row(item:peek())
+			end)
+		end,
+	}
+	const function shown(make: any, nextItems: any): (boolean, any)
+		const source: any = Flux.signal({ 1 })
+		local list: any = nil
+		list = make(source, function(item: any): any
+			if item == 3 then
+				source:set(nextItems)
+				pcall(list.peek, list)
+			elseif item == 6 then
+				error("row failed", 0)
+			end
+			return item
+		end)
+		list:peek()
+		source:set({ 1, 3 })
+		const ok, items = pcall(list.peek, list)
+		source:set({ 1, 2 })
+		expect.eq(#list:peek(), 2, "the next change shows")
+		list:Destroy()
+		return ok, items
+	end
+	for _, make in makers do
+		const hasGap: any = { 1 }
+		hasGap[3] = 5
+		for _, items in { { 1, 5, 5 }, hasGap } do
+			env.warnings(function()
+				const _, got = shown(make, items)
+				expect.eq(got, items, "a list with a repeated or missing item shows")
+			end)
+		end
+		const ok, err = shown(make, { 1, 6 })
+		expect(not ok and string.find(tostring(err), "row failed", 1, true) ~= nil, "the newest run's error surfaces")
+	end
+end)

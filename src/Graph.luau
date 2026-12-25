@@ -65,7 +65,6 @@ local weak: {
 	failed: { [any]: any },
 	-- The epoch when the last try of each of those began.
 	triedAt: { [any]: number },
-	hasNews: (node: any) -> boolean,
 	eqSigs: { [any]: any },
 	eqComps: { [any]: any },
 	propTag: any,
@@ -81,6 +80,34 @@ local weak: {
 	dropFrames: (depth: number) -> any,
 	failNode: (node: any, err: any) -> (),
 	versionOf: (node: any) -> number,
+	-- The epoch when a list last moved its rows.
+	movedAt: number,
+	-- How often each list moved its rows during the outermost read or the flush, and each move's epoch with the list's
+	-- `born`.
+	moveCounts: { [any]: number },
+	moveLog: { number },
+	hasMoved: (since: number) -> boolean,
+	isReading: () -> boolean,
+	logMove: (key: any, ep: number, born: number) -> (),
+	-- When each computed that was destroyed during a read went.
+	goneAt: { [any]: number },
+	changedAt: (s: any) -> number,
+	-- While `isOutdated` settles what a reader read, the epoch from before the first of it moved.
+	checkingFrom: number,
+	hasNews: (node: any, orUnsettled: boolean?) -> boolean,
+	-- For each reader, the moves that happened inside its reads. `due` lists the live ones, which `checkDue` checks once
+	-- after they ran.
+	moves: { [any]: { number } },
+	due: { any },
+	sawOldPosition: (r: any) -> boolean,
+	checkDue: () -> (),
+	noteMove: (r: any, idx: number, new: any, node: any, since: number) -> (),
+	-- Failed computeds that nothing observes, kept from trying again while `guarded` retries what reads them, each with the
+	-- epoch from then. `held[node]` has the lists whose moves already let `node` try again.
+	held: { [any]: any },
+	isOutdated: (r: any, idx: number, new: any, moves: { number }, total: number) -> boolean,
+	-- The last computed, or effect on its first run, that a list marked to run again.
+	outdated: any,
 	-- How often each observed computed ran in this flush.
 	compRuns: { [any]: number },
 	callOutside: (node: any, fn: any, arg: any) -> (boolean, any),
@@ -117,7 +144,6 @@ do
 		destroyNodes = setmetatable({}, wk) :: any,
 		failed = setmetatable({}, wk) :: any,
 		triedAt = setmetatable({}, wk) :: any,
-		hasNews = nil :: any,
 		eqSigs = setmetatable({}, wk) :: any,
 		eqComps = setmetatable({}, wk) :: any,
 		propTag = table.freeze({}),
@@ -132,6 +158,24 @@ do
 		dropFrames = nil :: any,
 		failNode = nil :: any,
 		versionOf = nil :: any,
+		movedAt = 0,
+		moveCounts = setmetatable({}, wk) :: any,
+		moveLog = {},
+		hasMoved = nil :: any,
+		isReading = nil :: any,
+		logMove = nil :: any,
+		goneAt = setmetatable({}, wk) :: any,
+		changedAt = nil :: any,
+		checkingFrom = INF,
+		hasNews = nil :: any,
+		moves = setmetatable({}, wk) :: any,
+		due = {},
+		sawOldPosition = nil :: any,
+		checkDue = nil :: any,
+		noteMove = nil :: any,
+		held = {},
+		isOutdated = nil :: any,
+		outdated = nil :: any,
 		compRuns = {} :: any,
 		callOutside = nil :: any,
 		bindOnError = nil :: ((any, any) -> ())?,
@@ -1788,11 +1832,17 @@ do
 		const h = node[HEIGHT]
 		local value: any, destroys: { any }?, unobs: (() -> ())? = nil, nil, nil
 		if h == nil then
+			const owned = node.owned
+			if owned then
+				-- What a list row set up goes first, so its cleanups can still read the row's item.
+				node.owned = nil
+				disposeDeferred(owned, node[VALUE], true)
+			end
 			const n = node[OBSERVERS]
 			if n == nil then
 				return
 			end
-			const hooks, owned = node.hooks, node.owned
+			const hooks = node.hooks
 			destroys, value = node.destroys, node[VALUE]
 			if hooks then
 				weak.dropHook(node)
@@ -1811,9 +1861,8 @@ do
 				removeSource(node[i], node)
 			end
 			table.clear(node)
-			if owned then
-				disposeDeferred(owned, value, true)
-			end
+			-- Without a version, it counts as changed for what still reads it. `weak.changedAt` needs to know when it went.
+			node[SIG_OBS1] = epoch + 1
 			if unobs then
 				runHookNow(unobs, "onUnobserved")
 			end
@@ -1885,6 +1934,9 @@ do
 				-- Cleanup can queue the node again before its sources are unlinked.
 				invalidateQueued(node)
 				node[VALUE], node[OBSERVERS] = nil, nil
+				if weak.isReading() then
+					weak.goneAt[node] = epoch + 1
+				end
 			end
 			if hooked then
 				endHooks()
@@ -1969,13 +2021,25 @@ function unfail(node: any): boolean
 	end
 	return at == node[CHANGED]
 end
--- Whether anything a failed `node` reads changed since its last try began.
-weak.hasNews = function(node: any): boolean
+-- The epoch when `s` last changed or was destroyed.
+weak.changedAt = function(s: any): number
+	if s[HEIGHT] then
+		return weak.goneAt[s] or s[CHANGED]
+	end
+	return s[SIG_CHANGED] or s[SIG_OBS1] or INF
+end
+-- Whether anything a failed `node` reads changed since `node` last did, or can have if `orUnsettled`.
+weak.hasNews = function(node: any, orUnsettled: boolean?): boolean
 	const triedAt = weak.triedAt[node] or 0
 	for i = SRC1, node[NSRC] - 2, 2 do
 		const s = node[i]
-		const c = if not s then nil elseif s[HEIGHT] then s[CHANGED] else s[SIG_CHANGED]
-		if c == nil or c > triedAt then
+		if not s then
+			return true
+		elseif s[HEIGHT] == nil then
+			if weak.changedAt(s) > triedAt then
+				return true
+			end
+		elseif s[CHANGED] > triedAt or (orUnsettled and s[STAMP] > liveMax and s[STAMP] ~= epoch) then
 			return true
 		end
 	end
@@ -2010,15 +2074,22 @@ const function finishErrored(node: any, idx: number, newList: any, err: any, isS
 		return
 	end
 	recheckWave()
-	-- One that nothing observes tries again on every read, so a reader can catch the same failure twice. The same error is
-	-- no change, like an equal value, and neither is another one made from the same sources.
+	-- The same error is no change, like an equal value, and neither is another one made from the same sources.
 	const isSame = weak.failed[node] == node[CHANGED]
 		and not node[OBSERVERS]
 		and (rawequal(node.err, err) or (newList == nil and not weak.hasNews(node)))
 	-- It can change what it reads, so that counts from when the try began.
 	weak.triedAt[node] = since or 0
-	node.err, node[STAMP] = err, if node[OBSERVERS] then ERRORED else STALE
+	-- One that a list marked to run again may only have failed because of an old position.
+	const isDue = weak.outdated == node and node[STAMP] == 0 and node[NEXT]
+	if isDue then
+		weak.outdated = nil
+	end
+	-- One that nothing observes tries again on every read, except while `guarded` holds what failed.
+	const isStale = not node[OBSERVERS] and not weak.held[node]
+	node.err, node[STAMP] = err, if isStale then STALE elseif isDue then 0 else ERRORED
 	if isSame then
+		-- A reader can catch the same failure twice.
 		return
 	end
 	markChanged(node, isSelfPull)
@@ -2077,6 +2148,9 @@ const function failComputed(
 	end
 	finishErrored(node, idx, newList, err, isSelfPull, since)
 	if rLivePull ~= nil then
+		if since ~= nil then
+			weak.noteMove(curNode or evalNode, curIdx, curNew, node, since)
+		end
 		maybeFlushPrunes()
 	else
 		weak.erroredNode = node
@@ -2090,6 +2164,17 @@ end
 -- Has every computed that a yield left half-evaluated run again: dormant ones when next read, live ones in the next flush,
 -- unless `err` is given to fail them with. `depth` counts the open reads that go on, or is -1 if none do.
 weak.dropReads = function(depth: number, err: any)
+	table.clear(weak.moves)
+	table.clear(weak.due)
+	const held = weak.held
+	for i = 1, #held, 2 do
+		-- Nothing is left to let these try again.
+		if held[i][STAMP] == ERRORED and not held[i][OBSERVERS] then
+			held[i][STAMP] = STALE
+		end
+	end
+	table.clear(held)
+	weak.outdated, weak.checkingFrom = nil, INF
 	lostEpoch, epoch = epoch, epoch + 1
 	const last = openN + 1
 	openReads[last], openN = evalNode, math.max(depth, 0)
@@ -2220,6 +2305,8 @@ const function compareComputed(
 	failComputed(node, node[NSRC], nil, res, isSelfPull, pPullSelf, rPullSelf, rLivePull)
 	return false
 end
+local pullGraph: (root: any) -> ()
+local pullPoolBusy = false
 const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 	if node[NEXT] then
 		checkHeap = true
@@ -2268,7 +2355,7 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 		const mark, opened = abandoned, openN
 		openN = opened + 1
 		openReads[openN] = pEval or pNode
-		const ok, new = pcall(node[FN], node[VALUE])
+		local ok, new = pcall(node[FN], node[VALUE])
 		if curNode ~= node or abandoned ~= mark then
 			-- This yielded, and the graph moved on while it waited. Leave the graph's state alone and fail its reader.
 			if abandoned == mark then
@@ -2292,6 +2379,24 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 		end
 		if effFrame ~= nil and popOuterEffect(pRunning, effFrame) then
 			selfWritten = pRunning
+		end
+		if startEp ~= epoch and weak.movedAt > startEp then
+			const moves = weak.moves[node]
+			if moves ~= nil then
+				weak.moves[node] = nil
+				const total = ((if newList then newList[1] else idx) - SRC1) // 2
+					+ (if newList then newList[2] - 2 else 0)
+				if node[FN] and weak.isOutdated(node, idx, newList, moves, total) then
+					node[STAMP] = 0
+					if not ok then
+						-- It may only have failed because of the old position.
+						ok, new = true, node[VALUE]
+					end
+				end
+			elseif not ok and weak.outdated == node and node[STAMP] == 0 and not node[OBSERVERS] then
+				-- The list marked it already.
+				ok, new, weak.outdated = true, node[VALUE], nil
+			end
 		end
 		if not ok then
 			evalNode = pEval
@@ -2394,6 +2499,9 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 			end
 		end
 		if not selfDirty then
+			if since ~= epoch and rLivePull ~= nil then
+				weak.noteMove(pNode or pEval, pIdx, pNew, node, since)
+			end
 			break
 		end
 		deferred, rerunsCount = false, rerunsCount + 1
@@ -2419,8 +2527,6 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 end
 
 const pullPoolNode: { any } = {}
-local pullPoolBusy = false
-local pullGraph: (root: any) -> ()
 do
 	const pullPoolI: { number } = {}
 	-- Where to start on a computed: 0 runs it now, and SRC1 checks its sources first.
@@ -2448,6 +2554,10 @@ do
 		const stNode: { any }, stI = if wasBusy then {} else pullPoolNode, if wasBusy then {} else pullPoolI
 		orderedReader, curNode, pullPoolBusy = NO_READER, nil, true
 		local node, i: number?, sp, checkAt = root, firstStep(root[STAMP], root[OBSERVERS]), 0, 64
+		-- Settling one source can run a list that moves its rows, and a source checked before it can be a position in that
+		-- list. `rescans` has the epoch when a computed's sources were checked again because of that.
+		const startEp = epoch
+		local hasRun, rescans: { [any]: number }? = false, nil
 		while true do
 			const isLive = node[OBSERVERS]
 			local dirty, source = i == 0, nil
@@ -2489,7 +2599,11 @@ do
 								break
 							end
 						end
-						const c = if sh then s[CHANGED] else st
+						local c = if sh then s[CHANGED] else st
+						if c == nil and stamp > math.min(startEp, weak.checkingFrom) then
+							-- `node` was already checked in here, so it only has to run if the signal was destroyed since.
+							c = weak.changedAt(s)
+						end
 						if c == nil or c > stamp then
 							dirty = true
 							break
@@ -2517,6 +2631,17 @@ do
 						checkAt *= 2
 					end
 				end
+			elseif
+				hasRun
+				and not dirty
+				and i
+				and weak.movedAt > startEp
+				and node[STAMP] ~= ERRORED
+				and node[FN]
+				and weak.hasMoved(rescans and rescans[node] or startEp)
+			then
+				rescans = rescans or {}
+				rescans[node], i = epoch, SRC1
 			else
 				if sp == 0 then
 					curNode = pNode
@@ -2525,6 +2650,7 @@ do
 					const st = node[STAMP]
 					if dirty or (isLive and st <= 0 and st >= STALE) then
 						runComputed(node)
+						hasRun = true
 					elseif st ~= ERRORED then
 						node[STAMP] = if isLive and node[HEIGHT] <= heapMin then node[HEIGHT] + LIVE_BASE else epoch
 					end
@@ -2534,7 +2660,7 @@ do
 				end
 				node, i = stNode[sp], stI[sp]
 				stNode[sp], sp = nil, sp - 1
-				if i > 0 and not node[OBSERVERS] then
+				if hasRun and i > 0 and not node[OBSERVERS] then
 					-- That source's run took this computed's last reader away, so nothing marks it dirty anymore. Start over.
 					i = firstStep(node[STAMP], false)
 				end
@@ -2558,8 +2684,12 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 		curOwner,
 		ownerSet,
 		pullPoolBusy
+	const startEp = epoch
 	local ok, err = pcall(f, node)
 	if ok then
+		if startEp ~= epoch then
+			weak.noteMove(pNode or pEval, pIdx, pNew, node, startEp)
+		end
 		return
 	elseif err == weak.yielded then
 		error(err, 0)
@@ -2593,9 +2723,10 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 	end
 	const st = e and e[STAMP]
 	if check and check < 64 and e ~= node and (st == STALE or st == ERRORED) and node[FN] then
-		const held = st == STALE
-		if held then
-			e[STAMP] = ERRORED
+		const held, isHeld = weak.held, st == STALE
+		const n = #held
+		if isHeld then
+			e[STAMP], held[n + 1], held[n + 2] = ERRORED, e, epoch
 		end
 		if check == 63 and not node[OBSERVERS] then
 			-- Too many sources failed one after another. `node` can catch them, so it runs without checking the rest.
@@ -2603,12 +2734,21 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 		end
 		pullSelfNode, livePull = curPullSelf, curLivePull
 		ok, err = pcall(guarded, f, node, check + 1, rPullSelf, rLivePull)
-		if held and e[STAMP] == ERRORED then
-			e[STAMP] = STALE
+		if n == 0 then
+			table.clear(held)
+		else
+			clearRange(held, n + 1, #held)
 		end
-		if ok then
-			return
+		if isHeld then
+			held[e] = nil
+			if e[STAMP] == ERRORED then
+				e[STAMP] = STALE
+			end
 		end
+	end
+	weak.noteMove(pNode or pEval, pIdx, pNew, node, startEp)
+	if ok then
+		return
 	end
 	pullSelfNode, livePull =
 		if check ~= nil then rPullSelf else curPullSelf, if check ~= nil then rLivePull == true else curLivePull
@@ -2707,6 +2847,183 @@ const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 	end
 end
 
+-- Whether something can be partway through its reads.
+weak.isReading = function(): boolean
+	return openN > 1 or pullPoolBusy or openReads[openN] ~= nil
+end
+-- Notes that a list made at epoch `born` moved or removed rows at `ep`. `key` stands for the list.
+weak.logMove = function(key: any, ep: number, born: number)
+	const counts, held = weak.moveCounts, weak.held
+	const count = (counts[key] or 0) + 1
+	counts[key] = count
+	anyReruns = anyReruns or flushing
+	-- Two lists can keep moving each other's rows. After a while nothing looks for what they moved.
+	if count > RERUN_LIMIT then
+		return
+	end
+	const log = weak.moveLog
+	const n = #log
+	weak.movedAt, log[n + 1], log[n + 2] = ep, ep, born
+	-- Their failures can come from an old position. Once per list is enough, since a list that fails too can move its
+	-- rows on every try.
+	for i = 1, #held, 2 do
+		const node = held[i]
+		if born <= held[i + 1] and node[STAMP] == ERRORED and not node[OBSERVERS] then
+			const triedFor = held[node] or {}
+			if not triedFor[key] then
+				held[node], triedFor[key], node[STAMP] = triedFor, true, STALE
+			end
+		end
+	end
+end
+-- Whether a list that existed at epoch `since` moved its rows after it. Nothing can have read a newer list by then.
+weak.hasMoved = function(since: number): boolean
+	const log = weak.moveLog
+	for i = #log - 1, 1, -2 do
+		if log[i] <= since then
+			break
+		elseif log[i + 1] <= since then
+			return true
+		end
+	end
+	return false
+end
+-- Notes whether a list moved its rows while `r` was reading `node`, which began at epoch `since`. What `r` read before that
+-- can be a position in the list, or a computed over one. `idx` and `new` say where `r` has read to.
+weak.noteMove = function(r: any, idx: number, new: any, node: any, since: number)
+	const hasMoved = weak.movedAt > since and weak.hasMoved(since)
+	if openN == 0 and not pullPoolBusy and not flushing then
+		table.clear(weak.moveCounts)
+		table.clear(weak.moveLog)
+	end
+	if not hasMoved or r == nil or r[HEIGHT] == SCOPE then
+		return
+	elseif r[STAMP] == 0 or r == selfWritten then
+		-- It runs again anyway.
+		weak.outdated = r
+		return
+	end
+	const isDiverged = idx == DIVERGED
+	const last = if isDiverged then new[1] else idx
+	const isEff = r[HEIGHT] == INF
+	local count = (last - (if isEff then E_SRC1 else SRC1)) // 2 + (if isDiverged then new[2] - 2 else 0)
+	-- The last one is `node` itself, unless `r` had read it before.
+	if count > 0 and (if isDiverged then new[new[2]] else r[idx - 2]) == node then
+		count -= 1
+	end
+	if count <= 0 then
+		return
+	elseif isEff and r[E_NSRC] == E_SRC1 then
+		-- A first run can still hand what it read to another effect, so this can't wait. Checking everything again at each
+		-- list adds up, so one that read a lot runs once more instead.
+		if count > 64 or weak.isOutdated(r, idx, new, { count, since }, count) then
+			selfWritten, weak.outdated = r, r
+		end
+		return
+	end
+	const moves = weak.moves[r]
+	if moves == nil and (isEff or r[STAMP] < 0) then
+		table.insert(weak.due, r)
+		anyReruns = true
+		recheckWave()
+	end
+	if moves == nil then
+		weak.moves[r] = { count, since }
+	elseif count > moves[#moves - 1] then
+		table.insert(moves, count)
+		table.insert(moves, since)
+	else
+		-- `guarded` notes a retry before the whole read, which began earlier.
+		moves[#moves] = math.min(moves[#moves], since)
+	end
+end
+do
+	const CHECKING: any = { [HEIGHT] = SCOPE }
+	-- Whether anything `r` read before a move changed after it. `moves` holds how much `r` had read by each move
+	-- and the epoch from before it. `total` is how much of it to check if that moves more rows.
+	weak.isOutdated = function(r: any, idx: number, new: any, moves: { number }, total: number): boolean
+		const pNode, pEval, pFrom = curNode, evalNode, weak.checkingFrom
+		weak.checkingFrom = math.min(pFrom, moves[2])
+		const first = if r[HEIGHT] == INF then E_SRC1 else SRC1
+		const prefix = ((if idx == DIVERGED then new[1] else idx) - first) // 2
+		local outdated, started, passes = false, 0, 0
+		-- Not nil, because a failed computed tries again for a read from outside the graph.
+		curNode, evalNode, openN = nil, CHECKING, openN + 1
+		openReads[openN] = r
+		repeat
+			if started > 0 and moves[#moves - 1] < total then
+				-- Settling what `r` read moved more rows, and `r` can have read their positions at any point.
+				table.insert(moves, total)
+				table.insert(moves, started)
+			end
+			started, passes = epoch, passes + 1
+			local k = 1
+			for i = 1, moves[#moves - 1] do
+				if i > moves[k] then
+					k += 2
+				end
+				const s = if i <= prefix then r[first + 2 * i - 2] else new[i - prefix + 2]
+				if s then
+					const h, st, seen = s[HEIGHT], s[STAMP], moves[k + 1]
+					const failure = if st == STALE or st == ERRORED then s.err else nil
+					if
+						h ~= nil
+						and st > liveMax
+						and st ~= epoch
+						and s[CHANGED] <= seen
+						-- Trying a failed list again can move its rows every time.
+						and (failure == nil or weak.hasNews(s, passes <= 2))
+					then
+						const ok, err = pcall(pull, s, false, true)
+						if err == weak.yielded then
+							curNode, evalNode, openN, weak.checkingFrom = pNode, pEval, openN - 1, pFrom
+							error(err, 0)
+						elseif not ok and failure ~= nil and rawequal(err, failure) then
+							-- `r` saw this same failure.
+							continue
+						end
+					end
+					if weak.changedAt(s) > seen then
+						outdated = true
+						break
+					end
+				end
+			end
+		until outdated or not weak.hasMoved(started)
+		curNode, evalNode, openN, weak.checkingFrom = pNode, pEval, openN - 1, pFrom
+		return outdated
+	end
+	-- Whether `r`, which finished a run, has to run again because it read an old position.
+	weak.sawOldPosition = function(r: any): boolean
+		const moves = weak.moves[r]
+		weak.moves[r] = nil
+		const isEff = r[HEIGHT] == INF
+		const last = r[if isEff then E_NSRC else NSRC]
+		const total = (last - (if isEff then E_SRC1 else SRC1)) // 2
+		-- One that is marked already runs again anyway.
+		if moves == nil or r[STAMP] == 0 or not r[if isEff then E_FN else FN] or total <= 0 then
+			return false
+		end
+		for i = 1, #moves, 2 do
+			moves[i] = math.min(moves[i], total)
+		end
+		const ok, outdated = pcall(weak.isOutdated, r, last, nil, moves, total)
+		const count = (weak.moveCounts[r] or 0) + 1
+		weak.moveCounts[r] = count
+		return (outdated or not ok) and count <= RERUN_LIMIT and r[if isEff then E_FN else FN] ~= nil
+	end
+	-- Runs the live readers again that saw an old position.
+	weak.checkDue = function()
+		const due = weak.due
+		weak.due = {}
+		for _, r in due do
+			if weak.sawOldPosition(r) then
+				markOne(r)
+			end
+		end
+	end
+end
+
 -- Effects, stabilization & flush --------------------------------------------------------------------------------------
 
 const function runaway(e: any, ran: string)
@@ -2748,7 +3065,7 @@ const function restoreExec(
 		n, idx, new, run, ev, ow, set, sameList(ow, ch)
 	pullSelfNode, livePull, ownExtra = ps, lp, set or ctx ~= nil
 end
-const function execEffect(e: any, isSync: boolean): (boolean, any)
+const function execEffect(e: any, isSync: boolean, isRetry: boolean?): (boolean, any)
 	if not isSync then
 		for i = E_SRC1, e[E_NSRC] - 2, 2 do
 			const s = e[i]
@@ -2829,9 +3146,16 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 			clearRange(newList, 3, newList[2])
 			freeNew = newList
 		end
+		const fn = e[E_FN]
 		e[E_FN] = nil
 		if e[E_CHILDREN] then
 			disposeChildren(e, E_CHILDREN, nil, true)
+		end
+		if weak.outdated == e and fn and not isRetry then
+			-- It may only have failed because of an old position.
+			weak.outdated, e[E_FN] = nil, fn
+			clearRange(e, E_SRC1, idx - 1)
+			return execEffect(e, true, true)
 		end
 		return false, err
 	end
@@ -3076,6 +3400,10 @@ do
 						node[STAMP], curRun, curNode, curIdx, orderedReader = lMax, -1, node, SRC1, node
 						if checkHeap then
 							orderedReader = NO_READER
+							if anyReruns then
+								-- What it read in an earlier run no longer matters.
+								weak.moves[node] = nil
+							end
 						end
 						const old = node[VALUE]
 						const new = node[FN](old)
@@ -3190,6 +3518,13 @@ do
 		end
 		orderedReader, curNode, curIdx, heapMin, liveMax, heapMax = NO_READER, nil, IDLE_IDX, INF, LIVE_MAX_IDLE, 0
 		if checkHeap or slowPost then
+			if anyReruns and weak.due[1] ~= nil then
+				weak.checkDue()
+				if heapMin ~= INF then
+					stabilize(inDrain)
+					return
+				end
+			end
 			weak.relaxLate = false
 			if not slowPost and nFailed == 0 and deferredN == 1 and deferredCap <= 256 then
 				const d = deferredList[1]
@@ -3545,10 +3880,14 @@ do
 					table.clear(q)
 				end
 				queueHead, queueTail, counted = 1, 0, 0
-				if heapMin == INF then
+				if anyReruns and weak.due[1] ~= nil then
+					weak.checkDue()
+				end
+				if heapMin ~= INF then
+					stabilize(true)
+				elseif queueTail == 0 then
 					break
 				end
-				stabilize(true)
 			elseif heapMin ~= INF then
 				stabilize(true)
 			end
@@ -3656,7 +3995,11 @@ do
 				finishErrored(e, idx, curNew, rawErr)
 				curNew = nil
 				const h = e[HEIGHT]
-				if (h == INF and e[E_FN]) or (h and h ~= SCOPE and e[FN] and not e[OBSERVERS]) then
+				-- An effect may only have failed because of an old position, so it runs again before anything hears of it.
+				const isOld = h == INF and e[E_FN] and ((wasSelf and weak.outdated == e) or weak.sawOldPosition(e))
+				if isOld then
+					weak.outdated = nil
+				elseif (h == INF and e[E_FN]) or (h and h ~= SCOPE and e[FN] and not e[OBSERVERS]) then
 					const isCaught = if hasEffContext and e.ctx
 						then dispatchContext(e.ctx, safeErrorCtx, Context._internal.untraced(rawErr))
 						else false
@@ -3670,7 +4013,7 @@ do
 					warn(`[Flux] {outcome}:\n{err}`)
 				end
 				-- What it changed before it failed still asks for another run, as when an effect finishes.
-				if wasSelf and h == INF and e[E_FN] then
+				if (wasSelf or isOld) and h == INF and e[E_FN] then
 					requeue(e)
 				end
 			end
@@ -3681,7 +4024,10 @@ do
 	const function clearReruns()
 		table.clear(reruns)
 		table.clear(cycles)
-		anyReruns = false
+		table.clear(weak.moveCounts)
+		table.clear(weak.moveLog)
+		table.clear(weak.due)
+		anyReruns, weak.outdated = false, nil
 		if compRunActive then
 			table.clear(compRuns)
 			compRunActive = false
@@ -6248,7 +6594,6 @@ return table.freeze({
 			return type(n) == "table" and getmetatable(n) == ComputedMT
 		end,
 		signalGet = SignalMT.get,
-		signalSet = SignalMT.set,
 		rawSignal = function(init: any): any
 			return { init, nil, 0, 0, 0, nil }
 		end,
@@ -6290,7 +6635,22 @@ return table.freeze({
 			end
 			return true
 		end,
-		setRowSignals = function(buf: { any }, count: number)
+		-- What a new list passes to `setRowSignals` as `born`. One made during a run is newer than that run, even
+		-- in the same epoch.
+		bornAt = function(): number
+			return if evalNode ~= nil or curNode ~= nil then epoch + 0.5 else epoch
+		end,
+		-- The positions of removed rows changed too: they are gone.
+		noteRemovedRows = function(buf: { any }, born: number)
+			if weak.isReading() then
+				epoch += 1
+				if flushing then
+					recheckWave()
+				end
+				weak.logMove(buf, epoch, born)
+			end
+		end,
+		setRowSignals = function(buf: { any }, count: number, born: number)
 			if count <= 0 then
 				return
 			end
@@ -6301,6 +6661,9 @@ return table.freeze({
 				checkHeap, orderedReader = true, NO_READER
 			end
 			const direct = curNode == nil and runningEffect == noEffect and nestedRunning == 0
+			if weak.isReading() then
+				weak.logMove(buf, ep, born)
+			end
 			const ev = evalNode
 			const checkSelf = not direct
 				or (ev ~= nil and (curIdx ~= SRC1 + 2 or curNew ~= nil or ev[HEIGHT] == INF or ev[HEIGHT] == SCOPE))
@@ -6550,7 +6913,8 @@ return table.freeze({
 			weak.pruneDefer = depth + 1
 			for k, row in rows do
 				if keepGen ~= nil then
-					if row[4] == keepGen then
+					-- A cleanup below can run the list again, which gives the rows it keeps a higher number.
+					if row[4] >= keepGen then
 						liveN += 1
 						continue
 					end
@@ -6604,7 +6968,7 @@ return table.freeze({
 								end
 							end
 						end
-						s[VALUE], s[OBSERVERS] = nil, nil
+						s[VALUE], s[OBSERVERS], s[SIG_CHANGED], s[SIG_OBS1] = nil, nil, nil, epoch + 1
 					else
 						disposeOne(s)
 					end
@@ -6690,48 +7054,59 @@ return table.freeze({
 			const pNode, pIdx, pNew, pRun, pEval = curNode, curIdx, curNew, curRun, evalNode
 			const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
 			const mark, pRunning, pSelf = abandoned, runningEffect, selfWritten
-			curOwner, ownerSet, evalNode = nil, false, probe
-			orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
-				NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
-			local ok: boolean, nextVal: any
-			if pEval == nil and pOwner == nil and not flushing then
-				ok, nextVal = weak.callOutside(probe, fn, nil)
-			else
-				ok, nextVal = pcall(fn, nil)
-				checkKept(mark)
-			end
-			const idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
-			runningEffect, selfWritten = pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
-			curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
-				pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, sameList(pOwner, pCh)
-			pullSelfNode, livePull, ownExtra = pPullSelf, pLivePull, pSet or pCtx ~= nil
-			const probeChildren = probe[E_CHILDREN]
-			if not ok then
-				if weak.hasPrunes and idx > E_SRC1 then
-					for i = E_SRC1, idx - 2, 2 do
-						const s = probe[i]
-						if s and s[OBSERVERS] == 0 and s.prune ~= nil then
-							weak.firePrune(s)
+			local ok: boolean, nextVal: any, idx: number, newList: any, wasSelf: boolean, probeChildren: any =
+				false, nil, 0, nil, false, nil
+			local isRetry = false
+			while not ok do
+				curOwner, ownerSet, evalNode = nil, false, probe
+				orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
+					NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
+				if pEval == nil and pOwner == nil and not flushing then
+					ok, nextVal = weak.callOutside(probe, fn, nil)
+				else
+					ok, nextVal = pcall(fn, nil)
+					checkKept(mark)
+				end
+				idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
+				runningEffect, selfWritten = pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
+				curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
+					pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, sameList(pOwner, pCh)
+				pullSelfNode, livePull, ownExtra = pPullSelf, pLivePull, pSet or pCtx ~= nil
+				probeChildren = probe[E_CHILDREN]
+				if not ok then
+					if weak.hasPrunes and idx > E_SRC1 then
+						for i = E_SRC1, idx - 2, 2 do
+							const s = probe[i]
+							if s and s[OBSERVERS] == 0 and s.prune ~= nil then
+								weak.firePrune(s)
+							end
 						end
 					end
+					if newList then
+						clearRange(newList, 3, newList[2])
+						freeNew = newList
+					end
+					for i = E_SRC1, idx - 2, 2 do
+						probe[i] = nil
+					end
+					probe[E_FN], probe[E_CHILDREN] = if useProbe then fnTag else nil, false
+					if useProbe then
+						weak.fnProbeBusy = false
+					end
+					if probeChildren then
+						disposeDeferred(probeChildren, nil, true)
+					elseif pendingPrunes ~= nil then
+						maybeFlushPrunes()
+					end
+					if weak.outdated ~= probe or isRetry then
+						return false, nextVal, false
+					end
+					-- It may only have failed because of an old position.
+					weak.outdated, isRetry, probe[E_FN] = nil, true, fnTag
+					if useProbe then
+						weak.fnProbeBusy = pEval or pRunning or true
+					end
 				end
-				if newList then
-					clearRange(newList, 3, newList[2])
-					freeNew = newList
-				end
-				for i = E_SRC1, idx - 2, 2 do
-					probe[i] = nil
-				end
-				probe[E_FN], probe[E_CHILDREN] = if useProbe then fnTag else nil, false
-				if useProbe then
-					weak.fnProbeBusy = false
-				end
-				if probeChildren then
-					disposeDeferred(probeChildren, nil, true)
-				elseif pendingPrunes ~= nil then
-					maybeFlushPrunes()
-				end
-				return false, nextVal, false
 			end
 			const target = if isDirect then instRef else resolveTarget(instRef)
 			if idx == E_SRC1 and newList == nil and probeChildren == false then
@@ -6894,14 +7269,6 @@ return table.freeze({
 		lastScopedInst = weak.lastScopedInst,
 		setInstCleanHook = function(tag: any, fn: (any) -> (), map: any, fallback: (any) -> ())
 			weak.instCleanTag, weak.instCleanFn, weak.instCleanMap, weak.disposeFallbackFn = tag, fn, map, fallback
-		end,
-		setSignalSilent = function(nodeObj: any, val: any): boolean
-			const s = rawget(nodeObj, 1)
-			if s ~= nil and s[OBSERVERS] == 0 then
-				s[VALUE] = val
-				return true
-			end
-			return false
 		end,
 		versionOf = weak.versionOf,
 		isObserved = isObserved,

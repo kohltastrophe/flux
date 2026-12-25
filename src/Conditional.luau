@@ -26,17 +26,15 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, isTracking
 	Graph.untrack,
 	Graph.scope,
 	Graph.isTracking
-const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawSignal =
+const set, nodePeek, destroyNode, signalGet, isRawStale, isolate, kindOf, isStale, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, noteRemovedRows, bornAt, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawSignal =
 	gi.rawSet,
 	gi.Node.peek,
 	gi.Node.Destroy,
 	gi.signalGet,
-	gi.signalSet,
 	gi.isRawStale,
 	gi.isolate,
 	gi.kindOf,
 	gi.isStale,
-	gi.setSignalSilent,
 	gi.destroyRowsBatch,
 	gi.disposePlainSignals,
 	gi.createSelectorNode,
@@ -46,6 +44,8 @@ const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kin
 	gi.pruneRawSignal,
 	gi.flatArrays,
 	gi.setRowSignals,
+	gi.noteRemovedRows,
+	gi.bornAt,
 	gi.mountKeyedRow,
 	gi.fastSelectorGet,
 	gi.wrapReadOnlySignal,
@@ -618,9 +618,10 @@ const function presence<C, T>(
 				handled = finishes
 				set(leaving, true)
 			elseif finishes ~= handled then
-				branch, exiting, lastValid = nil, nil, nil
+				branch, exiting = nil, nil
 				destroyNode(current)
 				destroyNode(leaving)
+				lastValid = nil
 				set(output, nil)
 			end
 		end
@@ -637,7 +638,7 @@ const function presence<C, T>(
 		isolate(stepPresence)
 	end)
 	return wireDriver(output, driver, function()
-		destroyed, lastValid, exiting, branch = true, nil, dropNode(exiting), dropNode(branch)
+		destroyed, lastValid, branch, exiting = true, nil, dropNode(branch), dropNode(exiting)
 		destroyNode(finished)
 	end, "presence")
 end
@@ -665,6 +666,61 @@ const function fallback<V, D>(value: V, default: D): Node<Type.NonNil<Graph.Unwr
 		return if c == nil then read(default) else c
 	end)
 end
+-- A row in several slots is set once for each. Keeps the last value of each node in `buf`, and only if it is new, so
+-- building the same list again changes nothing. Returns how much of `buf` is left.
+const function keepChanged(buf: { any }, count: number): number
+	const last: { [any]: any } = {}
+	for i = 1, count, 2 do
+		last[buf[i]] = buf[i + 1]
+	end
+	local n = 0
+	for i = 1, count, 2 do
+		const node = buf[i]
+		const value = last[node]
+		last[node] = nil
+		if value ~= nil and not rawequal(nodePeek(node), value) then
+			buf[n + 1], buf[n + 2] = node, value
+			n += 2
+		end
+	end
+	return n
+end
+
+-- Whether the value in a slot changed. Like `~=`, except that two NaNs count as the same value.
+const function differs(prev: any, value: any): boolean
+	return prev ~= value and (type(value) ~= "number" or value == value or not gi.sameValue(prev, value))
+end
+const function warnNil(label: string)
+	warn(`[Flux] {label}: nil item skipped; use Flux.forIndex for sparse lists`)
+end
+-- The row key for an item whose `keyOf` result is nil or doesn't equal itself.
+const function itemKey(rk: any, value: any): any
+	local key = rk
+	if rk == nil then
+		key = value
+	elseif rk ~= rk and type(rk) == "number" then
+		warn("[Flux] forKey: NaN key fell back to item identity; keys must not be NaN")
+		key = value
+	end
+	return if key ~= key and not rawequal(key, key) then NAN_KEY else key
+end
+const function trackFlat(
+	out: { any },
+	len: number,
+	pureReorder: boolean,
+	matchedPrefix: number,
+	prevId: number?
+): number
+	nextFlatId += 1
+	flatArrays[out] = {
+		len = len,
+		pureReorder = pureReorder,
+		id = nextFlatId,
+		prevId = prevId,
+		matchedPrefix = matchedPrefix,
+	}
+	return nextFlatId
+end
 const function createMapper(
 	list: any,
 	mapFn: any,
@@ -681,24 +737,32 @@ const function createMapper(
 		error(`Flux.{label}: fallback must be a function, got {compatTypeof(fallbackFn)}`, 3)
 	end
 	const emptyFn: (() -> any)?, hasItems, rows: { [any]: MapperRow } = fallbackFn, keyOf ~= nil, {}
+	-- `gen` goes up with every run. A run that finds it changed by a callback was overtaken by a newer one (a row can run
+	-- its own list again, and `keyOf` can wait), so it stops there and leaves the rows alone.
 	local gen, cacheN, rebuildAborted, destroyed = 0, 0, false, false
 	local fallbackOwner: Node<any>?, fallbackItem: any, fallbackOut: { any }? = nil, nil, nil
+	-- What the newest run returned or threw, which is also the result of every run it overtook.
+	local latest: { any }?, failure: any = nil, nil
 	-- `lastSlots` says what each slot last held: its row, or its value where that is also the row's key. Checking a value
-	-- there spots an unchanged slot without visiting the row.
+	-- there spots an unchanged slot without visiting the row. It is nil after a run that skipped a slot, had a
+	-- duplicate, or was cut short.
 	local lastOut: { any }?, lastOutCount, lastSlots: { any }?, lastFlatId: number? = nil, -1, nil, nil
-	-- The current list as a plain array, and the store it came from. Both stay nil unless `patchRows` can read it.
-	local curRaw: { any }?, curStore: any, curIsArray = nil, nil, false
-	local curList: any, curOut: { any }?, curSlots: { any }?, curMatched, curSeen, curAdded, curLen, curAllInst, curDense =
-		nil, nil, nil, 0, 0, 0, 0, true, true
-	const dirtyBuf: { any } = {}
-	local dirtyN = 0
+	const dirtyBuf: { any }, born = {}, bornAt()
+	local dirtyN, hasDuplicate = 0, false
 	const function flushDirty()
 		if dirtyN > 0 then
-			const n = dirtyN
+			local n = dirtyN
 			dirtyN = 0
-			setRowSignals(dirtyBuf, n)
+			if hasDuplicate then
+				n, hasDuplicate = keepChanged(dirtyBuf, n), false
+			end
+			setRowSignals(dirtyBuf, n, born)
 			table.clear(dirtyBuf)
 		end
+	end
+	const function markDirty(node: any, value: any)
+		const n = dirtyN + 2
+		dirtyN, dirtyBuf[n - 1], dirtyBuf[n] = n, node, value
 	end
 	const function clearFallback()
 		if fallbackOwner ~= nil then
@@ -708,200 +772,169 @@ const function createMapper(
 			disposeExtra(it)
 		end
 	end
+	const function newest(): { any }
+		if failure ~= nil then
+			error(failure, 0)
+		end
+		return latest or {}
+	end
+	const function fail(err: any): never
+		lastOut, lastOutCount, lastSlots, lastFlatId, rebuildAborted, failure = nil, -1, nil, nil, true, err
+		error(err, 0)
+	end
 	const function renderFallback(): { any }
 		lastOut, lastOutCount, lastFlatId = nil, -1, nil
 		if fallbackOwner == nil then
+			const run = gen
 			const ok, branch, mapped = isolate(mountBranch, emptyFn)
-			if destroyed then
-				if ok then
-					dropNode(branch)
-					disposeExtra(mapped)
-				end
+			if ok and (destroyed or gen ~= run) then
+				dropNode(branch)
+				disposeExtra(mapped)
+				return newest()
+			elseif destroyed then
 				return {}
 			elseif not ok then
-				error(branch, 0)
+				fail(branch)
 			end
 			fallbackOwner, fallbackItem, fallbackOut = branch, mapped, if mapped == nil then {} else { mapped }
 		end
 		return fallbackOut :: { any }
 	end
-	const function mountNewRow(key: any, index: any, value: any, held: any, curGen: number): (boolean, any, MapperRow?)
+	-- Returns nil when mounting the row destroyed the list or ran it again.
+	const function mountNewRow(key: any, index: any, value: any, held: any, curGen: number): MapperRow?
+		if dirtyN > 0 then
+			flushDirty()
+		end
 		const ok, mapped, node, itemNode, owned = mountKeyedRow(held, value, hasItems, keyedByValue, index, map)
-		if destroyed or not ok then
+		if destroyed or not ok or gen ~= curGen then
 			destroyNode(node)
 			dropNode(itemNode)
-			if destroyed then
-				if ok then
-					disposeExtra(mapped)
-				end
-				return true, nil, nil
+			if ok then
+				disposeExtra(mapped)
+			elseif not destroyed then
+				error(mapped, 0)
 			end
-			error(mapped, 0)
+			return nil
 		end
 		const flags = if owned then 2 elseif mapped ~= nil and kindOf(mapped) == "Instance" then 1 else 0
 		const createdRow: MapperRow = { node, itemNode, mapped, curGen, held, value, key, flags }
-		rows[key], curAdded = createdRow, curAdded + 1
-		return false, mapped, createdRow
+		rows[key] = createdRow
+		return createdRow
 	end
-	const function changeItem(row: MapperRow, value: any)
-		-- Callers already know the two aren't the same object, so a plain table always differs.
-		if (type(value) == "table" and getmetatable(value) == nil) or not gi.sameValue(row[R_VAL], value) then
-			dirtyN += 2
-			dirtyBuf[dirtyN - 1], dirtyBuf[dirtyN] = row[R_ITEM], value
-		end
-		row[R_VAL] = value
-	end
-	const function warnNil()
-		warn(`[Flux] {label}: nil item skipped; use Flux.forIndex for sparse lists`)
-	end
-	const function warnDuplicate()
-		warn(
-			if keyOf ~= nil
-				then "[Flux] forKey: duplicate keys share one mapped instance; keys must be unique"
-				else "[Flux] forValue: duplicate values share one mapped instance (the value is the cache key); use Flux.forIndex"
-		)
-	end
-	const function resolveForKey(rk: any, value: any): any
-		local key: any
-		if rk == nil then
-			key = value
-		elseif rk ~= rk and type(rk) == "number" then
-			warn("[Flux] forKey: NaN key fell back to item identity; keys must not be NaN")
-			key = value
-		else
-			key = rk
-		end
-		if key ~= key and not rawequal(key, key) then
-			return NAN_KEY
-		end
-		return key
-	end
-	const function saveBuild(
-		matched: number,
-		seen: number,
-		out: { any }?,
-		outSlots: { any }?,
-		allInst: boolean,
-		dense: boolean,
-		aborted: boolean
-	): boolean
-		curMatched, curSeen, curOut, curSlots, curAllInst, curDense = matched, seen, out, outSlots, allInst, dense
-		return aborted
-	end
-	const function buildLoop(): boolean
-		const current, curGen, prev, prevCount, len = curList :: { [any]: any }, gen, lastOut, lastOutCount, curLen
-		local matchedPrefix, seen, out, allInst, dense = 0, 0, nil :: { any }?, true, true
-		const outSlots: { any }? = if keyedByValue then table.create(len) :: { any } else nil
-		const keyFn = keyOf
+	-- Returns nil when the list was destroyed or ran again on the way, else how many rows it saw and added, the new
+	-- output, how many leading results stayed the same, whether every result is an instance, and whether no slot was
+	-- skipped.
+	const function buildLoop(
+		current: { [any]: any },
+		len: number,
+		isArray: boolean
+	): (number?, number, { any }?, number, boolean, boolean)
+		const curGen, prev, prevCount = gen, lastOut, lastOutCount
+		local matchedPrefix, seen, added, out, allInst, dense = 0, 0, 0, nil :: { any }?, true, true
+		const keyFn, slots = keyOf, lastSlots
 		for index, value in current do
 			local key: any, held: any = index, value
 			if keyedByValue then
 				if value == nil then
-					warnNil()
+					warnNil(label)
 					dense = false
 					continue
 				end
 				key, held = value, index
 				if keyFn ~= nil then
-					key = resolveForKey(keyFn(value), value)
-					if destroyed then
-						return saveBuild(matchedPrefix, seen, out, outSlots, allInst, dense, true)
+					key = keyFn(value)
+					if key == nil or key ~= key then
+						key = itemKey(key, value)
+					end
+					if destroyed or gen ~= curGen then
+						return nil, 0, nil, 0, false, false
 					end
 				elseif value ~= value and not rawequal(value, value) then
 					key = NAN_KEY
 				end
 			end
 			local row: MapperRow? = rows[key]
-			local mapped: any
-			if row ~= nil then
-				if keyedByValue and row[R_GEN] == curGen then
-					warnDuplicate()
-					dense = false
+			if row == nil then
+				row = mountNewRow(key, index, value, held, curGen)
+				if row == nil then
+					return nil, 0, nil, 0, false, false
+				end
+				seen, added = seen + 1, added + 1
+				if slots ~= nil then
+					slots[index] = if hasItems then row else value
+				end
+			elseif keyedByValue then
+				if row[R_GEN] == curGen then
+					warn(
+						if keyFn ~= nil
+							then "[Flux] forKey: duplicate keys share one mapped instance; keys must be unique"
+							else "[Flux] forValue: duplicate values share one mapped instance (the value is the cache key); use Flux.forIndex"
+					)
+					dense, hasDuplicate = false, true
 				else
 					row[R_GEN], seen = curGen, seen + 1
 				end
-				if keyedByValue then
-					if row[R_HELD] ~= held then
-						row[R_HELD] = held
-						dirtyN += 2
-						dirtyBuf[dirtyN - 1], dirtyBuf[dirtyN] = row[R_NODE], held
-					end
-					if hasItems and not rawequal(row[R_VAL], value) then
-						changeItem(row, value)
-					end
-				elseif row[R_HELD] ~= held and not gi.sameValue(row[R_HELD], held) then
+				-- A row still held at `index` is already in its slot.
+				if row[R_HELD] ~= held then
 					row[R_HELD] = held
-					if not setSignalSilent(row[R_NODE], held) then
-						signalSet(row[R_NODE], held)
+					markDirty(row[R_NODE], held)
+					if slots ~= nil then
+						slots[index] = if hasItems then row else value
 					end
 				end
-				mapped = row[R_MAPPED]
+				if hasItems and not rawequal(row[R_VAL], value) then
+					if differs(row[R_VAL], value) then
+						markDirty(row[R_ITEM], value)
+					end
+					row[R_VAL] = value
+				end
 			else
-				if dirtyN > 0 then
-					flushDirty()
+				row[R_GEN], seen = curGen, seen + 1
+				if differs(row[R_HELD], held) then
+					row[R_HELD] = held
+					markDirty(row[R_NODE], held)
 				end
-				seen += 1
-				const aborted, built, createdRow = mountNewRow(key, index, value, held, curGen)
-				if aborted then
-					return saveBuild(matchedPrefix, seen, out, outSlots, allInst, dense, true)
-				end
-				mapped, row = built, createdRow
 			end
 			const rowObj = row :: MapperRow
-			if outSlots ~= nil then
-				outSlots[index] = if keyFn ~= nil then rowObj else value
-			end
+			const mapped = rowObj[R_MAPPED]
 			if rowObj[R_FLAGS] == 0 then
 				allInst = false
 			end
 			if index ~= seen then
 				dense = false
 			end
-			if out == nil then
-				if prev ~= nil and index == matchedPrefix + 1 and index <= prevCount and prev[index] == mapped then
-					matchedPrefix = index
-				else
-					const created: { any } = table.create(len)
-					if matchedPrefix > 0 and prev ~= nil then
-						table.move(prev, 1, matchedPrefix, 1, created)
-					end
-					created[index], out = mapped, created
-				end
+			if out ~= nil then
+				out[index] = mapped
+			elseif prev ~= nil and index == matchedPrefix + 1 and index <= prevCount and prev[index] == mapped then
+				matchedPrefix = index
 			else
-				(out :: { any })[index] = mapped
+				const created: { any } = table.create(len)
+				if matchedPrefix > 0 and prev ~= nil then
+					table.move(prev, 1, matchedPrefix, 1, created)
+				end
+				created[index], out = mapped, created
 			end
 		end
-		if curIsArray and seen < curLen then
-			for index = 1, curLen do
+		if isArray and seen < len then
+			for index = 1, len do
 				if current[index] == nil then
-					warnNil()
+					warnNil(label)
 				end
 			end
 		end
-		return saveBuild(matchedPrefix, seen, out, outSlots, allInst, dense, false)
-	end
-	const function trackFlat(out: { any }, len: number, pureReorder: boolean, matchedPrefix: number)
-		nextFlatId += 1
-		flatArrays[out] = {
-			len = len,
-			pureReorder = pureReorder,
-			id = nextFlatId,
-			prevId = lastFlatId,
-			matchedPrefix = matchedPrefix,
-		}
-		lastFlatId = nextFlatId
+		return seen, added, out, matchedPrefix, allInst, dense
 	end
 	const changed: { number }, vacated: { MapperRow }, newRows: { any }, newKeys: { any }, newVals: { any } =
 		{}, {}, {}, {}, {}
 	-- Updates only the slots whose value or key differs from what their row holds. Returns nil, before touching any row
-	-- signal, when a changed value is missing or used twice, which leaves the list to `buildLoop`.
-	const function patchRows(): { any }?
-		const raw, prev, prevSlots, prevLen, len, keyFn, curGen =
-			curRaw, lastOut, lastSlots, lastOutCount, curLen, keyOf, gen
-		if raw == nil or prev == nil or prevSlots == nil or cacheN ~= prevLen then
+	-- signal, when a changed value is missing or used twice, which leaves the list to `buildLoop`. Also returns nil when
+	-- a callback destroyed the list or ran it again.
+	const function patchRows(raw: { any }, store: any, len: number): { any }?
+		const prev, prevSlots, prevLen, keyFn, curGen = lastOut, lastSlots, lastOutCount, keyOf, gen
+		if prev == nil or prevSlots == nil or cacheN ~= prevLen then
 			return nil
 		end
-		const proxies = if curStore ~= nil then proxyOf else nil
+		const proxies = if store ~= nil then proxyOf else nil
 		-- Past this many changes the bookkeeping costs more than rebuilding every row.
 		const limit = len // 8 + 8
 		local n = 0
@@ -924,7 +957,7 @@ const function createMapper(
 			end
 			changed[n] = index
 		end
-		if math.abs(len - prevLen) > limit then
+		if math.abs(len - prevLen) > limit or gen ~= curGen then
 			return nil
 		end
 		-- Rows are only looked up now, since most lists that change a lot stop above.
@@ -933,7 +966,6 @@ const function createMapper(
 			const slot = prevSlots[if k <= n then changed[k] else len + k - n]
 			const row = if keyFn == nil then rows[slot] else slot
 			if row == nil then
-				gen += 1
 				return nil
 			end
 			vacated[k], row[R_GEN] = row, VACATED
@@ -948,7 +980,7 @@ const function createMapper(
 		local fresh: { [any]: boolean }?, claimed = nil, 0
 		for k = 1, n do
 			const item = raw[changed[k]]
-			const value = if curStore ~= nil then readRow(curStore, item) else item
+			const value = if store ~= nil then readRow(store, item) else item
 			local key = value
 			if keyFn ~= nil and value ~= nil then
 				key = keyFn(value)
@@ -958,13 +990,15 @@ const function createMapper(
 			if row ~= nil and row[R_GEN] == VACATED then
 				row[R_GEN], newRows[k], claimed = curGen, row, claimed + 1
 			elseif destroyed or row ~= nil or key == nil or key ~= key or (fresh ~= nil and fresh[key]) then
-				gen += 1
 				return nil
 			else
 				fresh = fresh or {}
 				(fresh :: { [any]: boolean })[key], newRows[k], newKeys[k] = true, false, key
 			end
 			newVals[k] = value
+		end
+		if gen ~= curGen then
+			return nil
 		end
 		-- Stays `prev` while every slot maps to the same result, so readers of the output don't re-run.
 		local out, matched, allInst =
@@ -978,22 +1012,20 @@ const function createMapper(
 			const index, value = changed[k], newVals[k]
 			local row: MapperRow? = newRows[k] or nil
 			if row == nil then
-				if dirtyN > 0 then
-					flushDirty()
+				row = mountNewRow(newKeys[k], index, value, index, curGen)
+				if row == nil then
+					return nil
 				end
-				const aborted, _, createdRow = mountNewRow(newKeys[k], index, value, index, curGen)
-				if aborted then
-					return {}
-				end
-				row = createdRow
 			else
 				if row[R_HELD] ~= index then
 					row[R_HELD] = index
-					dirtyN += 2
-					dirtyBuf[dirtyN - 1], dirtyBuf[dirtyN] = row[R_NODE], index
+					markDirty(row[R_NODE], index)
 				end
 				if hasItems and not rawequal(row[R_VAL], value) then
-					changeItem(row, value)
+					if differs(row[R_VAL], value) then
+						markDirty(row[R_ITEM], value)
+					end
+					row[R_VAL] = value
 				end
 			end
 			const rowObj = row :: MapperRow
@@ -1024,66 +1056,96 @@ const function createMapper(
 				end
 			end
 			destroyRowsBatch(gone, disposeExtra)
+			noteRemovedRows(dirtyBuf, born)
+			if gen ~= curGen then
+				return nil
+			end
 		end
 		cacheN = len
 		if out == prev then
 			return prev
 		elseif allInst then
-			trackFlat(out, len, claimed == nVacated and len == prevLen, matched)
+			lastFlatId = trackFlat(out, len, claimed == nVacated and len == prevLen, matched, lastFlatId)
 		else
 			lastFlatId = nil
 		end
 		lastOut, lastOutCount = out, len
 		return out
 	end
-	const function runRebuild(): { any }
-		const mustScan = rebuildAborted
-		rebuildAborted, curAdded = true, 0
-		if curRaw ~= nil and not mustScan then
-			const ok, patched = pcall(patchRows)
+	-- `raw` is the list as a plain array, or nil if `patchRows` can't read it, and `store` is the store it came from.
+	const function runRebuild(current: any, len: number, raw: { any }?, store: any): { any }
+		const mustScan, run = rebuildAborted, gen
+		rebuildAborted = true
+		if mustScan then
+			-- The run that was cut short may have changed some of the slots.
+			lastSlots = nil
+		elseif raw ~= nil then
+			const ok, patched = pcall(patchRows, raw, store, len)
 			table.clear(changed)
 			table.clear(vacated)
 			table.clear(newRows)
 			table.clear(newKeys)
 			table.clear(newVals)
 			if not ok then
-				lastOut, lastOutCount, lastSlots, lastFlatId, curList, curRaw, curStore =
-					nil, -1, nil, nil, nil, nil, nil
-				error(patched, 0)
-			elseif destroyed then
-				return {}
+				fail(patched)
+			elseif destroyed or gen ~= run then
+				return newest()
 			elseif patched ~= nil then
-				rebuildAborted, curList, curRaw, curStore = false, nil, nil, nil
+				rebuildAborted = false
 				return patched
 			end
+			-- `patchRows` can leave some rows marked as this run's.
+			gen += 1
 		end
-		curOut, curSlots, curMatched, curSeen, curAdded, curAllInst, curDense = nil, nil, 0, 0, 0, true, true
-		const okLoop, abortedOrErr = pcall(buildLoop)
+		const curGen = gen
+		const okLoop, seen: any, added, out, matchedPrefix, allInst, dense =
+			pcall(buildLoop, current, len, raw ~= nil and store == nil)
 		if dirtyN > 0 then
 			flushDirty()
 		end
-		const out, outSlots, matchedPrefix, seen, added, prev, prevCount, allInst, dense =
-			curOut, curSlots, curMatched, curSeen, curAdded, lastOut, lastOutCount, curAllInst, curDense
-		curList, curRaw, curStore, curOut, curSlots = nil, nil, nil, nil, nil
 		if not okLoop then
-			lastOut, lastOutCount, lastSlots, lastFlatId = nil, -1, nil, nil
-			error(abortedOrErr, 0)
-		elseif abortedOrErr then
-			return {}
+			fail(seen)
+		elseif seen == nil or gen ~= curGen then
+			return newest()
 		end
-		rebuildAborted = false
+		-- The loop edits the slots in place, so an error from here on must not leave them behind.
+		const prev, prevCount, slots = lastOut, lastOutCount, lastSlots
+		lastSlots = nil
 		local removed = 0
 		if mustScan or seen ~= cacheN + added then
-			cacheN, removed = destroyRowsBatch(rows, disposeExtra, gen)
+			const live, gone = destroyRowsBatch(rows, disposeExtra, curGen)
+			if gone > 0 then
+				noteRemovedRows(dirtyBuf, born)
+			end
+			if gen ~= curGen then
+				return newest()
+			end
+			cacheN, removed = live, gone
 		else
 			cacheN += added
 		end
+		rebuildAborted = false
 		if seen == 0 and emptyFn ~= nil then
-			lastSlots = nil
 			return renderFallback()
 		end
 		clearFallback()
-		lastSlots = if dense then outSlots else nil
+		if gen ~= curGen then
+			return newest()
+		end
+		if dense and keyedByValue then
+			if slots ~= nil then
+				for index = seen + 1, prevCount do
+					slots[index] = nil
+				end
+				lastSlots = slots
+			else
+				const built: { any } = table.create(seen)
+				for _, row in rows do
+					built[row[R_HELD]] = if hasItems then row else row[R_VAL]
+				end
+				lastSlots = built
+			end
+		end
 		if out == nil then
 			if dense and prev ~= nil and matchedPrefix == prevCount and seen == prevCount then
 				return prev
@@ -1093,7 +1155,7 @@ const function createMapper(
 				table.move(prev, 1, matchedPrefix, 1, shrunk)
 			end
 			if allInst and dense and matchedPrefix > 0 then
-				trackFlat(shrunk, matchedPrefix, false, matchedPrefix)
+				lastFlatId = trackFlat(shrunk, matchedPrefix, false, matchedPrefix, lastFlatId)
 			else
 				lastFlatId = nil
 			end
@@ -1105,7 +1167,8 @@ const function createMapper(
 			return shrunk
 		end
 		if allInst and dense and seen > 0 then
-			trackFlat(out, seen, removed == 0 and added == 0 and seen == prevCount, matchedPrefix)
+			lastFlatId =
+				trackFlat(out, seen, removed == 0 and added == 0 and seen == prevCount, matchedPrefix, lastFlatId)
 		else
 			lastFlatId = nil
 		end
@@ -1116,44 +1179,45 @@ const function createMapper(
 		end
 		return out
 	end
-	const function clearRowsUntracked()
-		destroyRowsBatch(rows, disposeExtra)
-		cacheN, rebuildAborted, lastSlots = 0, false, nil
+	const function clearRowsUntracked(keepGen: number?)
+		cacheN, rebuildAborted, lastSlots = 0, true, nil
+		destroyRowsBatch(rows, disposeExtra, keepGen)
 	end
 	const rawList = resolveRawSignal(list)
 	const self = computed(function()
 		const current = (if rawList ~= nil then getRawSignal(rawList) else read(list)) :: { any }
+		gen, failure = gen + 1, nil
 		if type(current) ~= "table" then
 			lastOut, lastOutCount, lastFlatId = nil, -1, nil
 			if cacheN > 0 or rebuildAborted or next(rows) ~= nil then
-				untrack(clearRowsUntracked)
+				const run = gen
+				untrack(clearRowsUntracked, run)
+				noteRemovedRows(dirtyBuf, born)
+				if gen ~= run then
+					return newest()
+				end
+				rebuildAborted = false
 			end
-			if emptyFn ~= nil then
-				return untrack(renderFallback)
-			elseif fallbackOwner ~= nil then
-				untrack(clearFallback)
-			end
-			return {}
+			latest = if emptyFn ~= nil then untrack(renderFallback) else {}
+			return latest :: { any }
 		end
-		gen += 1
-		curLen = #current
+		const len = #current
+		local items: any, plain: any, store: any = current, current, nil
 		const mt: any = getmetatable(current)
 		const iterFn: any = if type(mt) == "table" then mt.__iter else nil
 		if type(iterFn) == "function" then
-			curList = setmetatable({ (iterFn :: (any) -> (any, any, any))(current) }, ITER_PROXY_MT)
-			curRaw = rawOf[current]
-			curStore = if curRaw ~= nil then current else nil
-		else
-			curList, curRaw, curStore = current, current, nil
+			items = setmetatable({ (iterFn :: (any) -> (any, any, any))(current) }, ITER_PROXY_MT)
+			plain = rawOf[current]
+			store = if plain ~= nil then current else nil
 		end
-		if not keyedByValue or curLen == 0 or curRaw == nil or curRaw[curLen] == nil or next(curRaw, curLen) ~= nil then
-			curRaw, curStore = nil, nil
+		if not keyedByValue or len == 0 or plain == nil or plain[len] == nil or next(plain, len) ~= nil then
+			plain, store = nil, nil
 		end
-		curIsArray = curRaw ~= nil and curStore == nil
-		return untrack(runRebuild)
+		latest = untrack(runRebuild, items, len, plain, store)
+		return latest :: { any }
 	end)
 	self:onDestroy(function()
-		destroyed, lastOut, lastOutCount, lastFlatId, curList = true, nil, -1, nil, nil
+		destroyed, lastOut, lastOutCount, lastFlatId, latest, failure = true, nil, -1, nil, nil, nil
 		clearFallback()
 		clearRowsUntracked()
 	end)
@@ -1317,7 +1381,6 @@ Destroys the selector and disposes its internal watcher and per-key nodes.
 [Open Documentation](https://flux.kohl.gg/guide/concepts/selectors#cleaning-up)
 ]]
 function SelectorMT.Destroy(self: SelectorData)
-	self._destroyed = true
 	dropNode(self._watcher)
 end
 
@@ -1361,13 +1424,12 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 		_equals = equals,
 		_active = UNSET,
 		_isSignal = sourceIsSignal,
-		_destroyed = false,
 		_evictSlot = nil,
 		_watcher = nil,
 		_watcherInner = nil,
 	}, if equals == nil and sourceIsSignal then FastSelectorMT else SelectorMT)
 	const function evictSlot(slot: any)
-		if selDestroyed or self._destroyed then
+		if selDestroyed then
 			return
 		end
 		const node = nodes[slot]
