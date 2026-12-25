@@ -353,22 +353,18 @@ const function releaseFastBindInList(list: { any }, inst: Instance, prop: string
 		end
 	end
 end
-const function releaseInstClean(inst: Instance, prop: string, isAttr: boolean)
-	local found: { any }? = instClean[inst]
-	if found == nil then
-		local cur: Instance? = inst.Parent
-		while cur ~= nil do
-			found = instClean[cur]
-			if found ~= nil then
-				break
-			end
-			cur = cur.Parent
+-- `inst`'s own binding list, or its nearest ancestor's, because a template keeps its children's bindings in the root's
+-- list. An unrelated ancestor can own it, so callers still match on `inst`.
+const function findBindList(inst: Instance): { any } | false
+	local cur: Instance? = inst
+	while cur ~= nil do
+		const list = instClean[cur]
+		if list ~= nil then
+			return list
 		end
+		cur = cur.Parent
 	end
-	if found == nil then
-		return
-	end
-	releaseFastBindInList(found :: { any }, inst, prop, isAttr)
+	return false
 end
 const function undoClaim(claim: any)
 	if type(claim) == "function" then
@@ -383,10 +379,11 @@ const function undoClaim(claim: any)
 		end
 	end
 end
-const function release(inst: Instance, prop: string, isAttr: boolean?)
-	const attr = isAttr == true
-	releaseInstClean(inst, prop, attr)
-	const owned, key = claims[inst], claimKey(prop, attr)
+const function release(inst: Instance, prop: string, isAttr: boolean, list: { any } | false)
+	if list then
+		releaseFastBindInList(list, inst, prop, isAttr)
+	end
+	const owned, key = claims[inst], claimKey(prop, isAttr)
 	const claim = owned and owned[key]
 	if owned == nil or claim == nil then
 		return
@@ -1203,7 +1200,8 @@ const function ensureBindData<T>(node: Graph.Node<T>): BindData
 		return existing
 	end
 	const promotedList = takeFastBinds(node)
-	const data: BindData = { flushed = false }
+	-- Lists the fields a listener needs, so adding them later doesn't make the table grow.
+	const data: BindData = { flushed = false, eff = nil, fn = nil, destroyCleanup = nil }
 	setBindData(node, data)
 	const function onNodeDestroy()
 		if getBindData(node) ~= data then
@@ -1305,6 +1303,8 @@ const Bind = {
 	bindDestroy = bindDestroy,
 	--- @ignore
 	release = release,
+	--- @ignore
+	findBindList = findBindList,
 	--- @ignore
 	isPortal = isPortal,
 	--- @ignore
@@ -1498,7 +1498,14 @@ function Bind.listen<S>(source: S, fn: (value: Graph.Unwrap<S>, previous: Graph.
 	const data = ensureBindData(node)
 	const eff = data.eff or startBindEffect(node, data)
 	data.eff = eff
-	const entry: ListenerEntry = { fn = if hooksFlag.hasContexts then (bindContext :: any)(fn) else fn :: any }
+	-- Lists every field, so the table never grows.
+	const entry: ListenerEntry = {
+		fn = if hooksFlag.hasContexts then (bindContext :: any)(fn) else fn :: any,
+		last = nil,
+		skipVer = nil,
+		prev = nil,
+		next = nil,
+	}
 	local ok: boolean, err: any
 	if not data.flushed and not (data.binds ~= nil and #data.binds > 0) then
 		ok, err = pcall(nodePeek, eff)
@@ -2058,7 +2065,10 @@ Bind.on = on :: (<D, R>(
 const function reserveClaim(inst: Instance, key: string, pending: number, skipRelease: boolean?): { [string]: Claim }?
 	if not skipRelease then
 		const isAttr = string.byte(key, 1) == 36
-		releaseInstClean(inst, if isAttr then string.sub(key, 2) else key, isAttr)
+		const list = findBindList(inst)
+		if list then
+			releaseFastBindInList(list, inst, if isAttr then string.sub(key, 2) else key, isAttr)
+		end
 	end
 	const owned: { [string]: Claim } = claims[inst] or {}
 	const prev: any = owned[key]

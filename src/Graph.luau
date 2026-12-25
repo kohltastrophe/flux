@@ -71,6 +71,7 @@ local weak: {
 	-- What was running when the shared probe was taken, `true` for nothing, or false when it is free.
 	fnProbeBusy: any,
 	resetProbe: () -> any,
+	stopJob: (string, boolean, thread, number, number, any, any, number, number, any, number, any) -> (string, any),
 	nextSource: (node: any, from: number) -> number,
 	yielded: string,
 	dropReads: (depth: number, err: any) -> (),
@@ -84,7 +85,7 @@ local weak: {
 	dropHook: (any) -> (),
 	dropDestroy: (any) -> (),
 	runDisposer: (any, boolean) -> (),
-	finishScope: (any, any, any, any, boolean, number, any, any, boolean, ...any) -> (any, ...any),
+	finishScope: (any, any, any, any, boolean, number, any, any, any, boolean, ...any) -> (any, ...any),
 	hasPrunes: boolean,
 	hasHooks: boolean,
 	hasContexts: boolean,
@@ -117,6 +118,7 @@ do
 		fnProbe = { fnPropTag, INF, INF, E_SRC1, false, nil, nil } :: any,
 		fnProbeBusy = false :: any,
 		resetProbe = nil :: any,
+		stopJob = nil :: any,
 		nextSource = nil :: any,
 		yielded = "effects and computeds can't yield; move the waiting work into task.spawn, Flux.listen, or Flux.async",
 		dropReads = nil :: any,
@@ -548,17 +550,16 @@ const function pushOuterEffect(
 	end
 	return frame
 end
--- vararg prevents Luau -O2 from inlining cold path into hot loop
-const function popOuterEffect(eff: any, frame: RunningFrame, ...: any): boolean
+const function popOuterEffect(eff: any, frame: RunningFrame): boolean
 	const wasWritten = frame[5]
 	outerEpoch, nestedRunning = frame[6], nestedRunning - 1
 	if frame == outerSlot then
-		if outerSlot[7] ~= nil then
-			outerSlot[7] = nil
+		if frame[7] ~= nil then
+			frame[7] = nil
 		else
 			activeEffects[eff] = nil
 		end
-		outerSlot[2], outerSlot[4], outerSlot[5] = nil, true, false
+		frame[2], frame[4], frame[5] = nil, true, false
 	else
 		activeEffects[eff] = nil
 	end
@@ -592,24 +593,18 @@ end
 -- error. With `goesOn`, whatever called this may handle the error and keep running, so its reads are kept.
 const function newRunner(message: string, addTrace: boolean, goesOn: boolean): (fn: any, arg: any) -> (boolean?, ...any)
 	const DONE = {}
-	local idleThread: thread?, idleJob: { any }? = nil, nil
-	-- Emptying the slot first keeps a waiting thread from holding on to the scope it last built.
-	const function runJob(job: { any }): ...any
-		const fn, arg = job[1], job[2]
-		job[1], job[2] = nil, nil
-		if arg == nil then
-			return fn()
-		end
-		return fn(arg)
-	end
-	const function work(job: { any })
+	local idleThread: thread?, nextFn: any, nextArg: any = nil, nil, nil
+	const function work()
 		while true do
-			coroutine.yield(DONE, runJob(job))
+			if nextArg == nil then
+				coroutine.yield(DONE, nextFn())
+			else
+				coroutine.yield(DONE, nextFn(nextArg))
+			end
 		end
 	end
 	const function finish(
 		thread: thread,
-		job: { any },
 		pPrune: number,
 		pHook: number,
 		pProbe: any,
@@ -623,33 +618,17 @@ const function newRunner(message: string, addTrace: boolean, goesOn: boolean): (
 		result: any,
 		...: any
 	): (boolean?, ...any)
+		-- A waiting thread must not hold on to the last job.
+		nextFn, nextArg = nil, nil
 		if hasContexts then
 			Context._internal.setCurrent(nil, thread)
 		end
 		if ok and result == DONE then
-			idleThread, idleJob = thread, job
+			idleThread = thread
 			return true, ...
 		elseif ok then
-			const err = debug.traceback(thread, message)
-			coroutine.close(thread)
-			if goesOn then
-				if evalNode ~= pEval then
-					weak.dropReads(pOpen, nil)
-					evalNode = pEval
-					if nestedRunning > pNested then
-						-- An effect called this, and its first read in here saved which one.
-						runningEffect = weak.dropFrames(pNested)
-					end
-				end
-				if pNode ~= nil then
-					-- Forget what it read in here, and count reading it again as new.
-					const from = math.max(pIdx, pNode[if pNode[HEIGHT] == INF then E_NSRC else NSRC])
-					clearRange(pNode, from, weak.nextSource(pNode, from))
-				end
-				curIdx, curNew, curRun = pIdx, pNew, -1
-			end
-			weak.pruneDefer, hookDepth = pPrune, pHook
-			return nil, err, if pProbe then nil else weak.resetProbe()
+			return nil,
+				weak.stopJob(message, goesOn, thread, pPrune, pHook, pProbe, pEval, pOpen, pNested, pNode, pIdx, pNew)
 		end
 		return false,
 			if addTrace and type(result) == "string"
@@ -660,15 +639,13 @@ const function newRunner(message: string, addTrace: boolean, goesOn: boolean): (
 		if type(fn) ~= "function" then
 			return false, `Flux scope setup expects a function, got {compatTypeof(fn)}`
 		end
-		const thread, job = idleThread or coroutine.create(work), idleJob or {}
-		idleThread, idleJob = nil, nil
-		job[1], job[2] = fn, arg
+		const thread = idleThread or coroutine.create(work)
+		idleThread, nextFn, nextArg = nil, fn, arg
 		if hasContexts then
 			Context._internal.setCurrent(currentContext(), thread)
 		end
 		return finish(
 			thread,
-			job,
 			weak.pruneDefer,
 			hookDepth,
 			weak.fnProbeBusy,
@@ -678,9 +655,45 @@ const function newRunner(message: string, addTrace: boolean, goesOn: boolean): (
 			curNode,
 			curIdx,
 			curNew,
-			coroutine.resume(thread, job)
+			coroutine.resume(thread)
 		)
 	end
+end
+-- Closes a runner's thread after a yield and puts back the state it was given. Returns the error and what `resetProbe` returns.
+weak.stopJob = function(
+	message: string,
+	goesOn: boolean,
+	thread: thread,
+	pPrune: number,
+	pHook: number,
+	pProbe: any,
+	pEval: any,
+	pOpen: number,
+	pNested: number,
+	pNode: any,
+	pIdx: number,
+	pNew: any
+): (string, any)
+	const err = debug.traceback(thread, message)
+	coroutine.close(thread)
+	if goesOn then
+		if evalNode ~= pEval then
+			weak.dropReads(pOpen, nil)
+			evalNode = pEval
+			if nestedRunning > pNested then
+				-- An effect called this, and its first read in here saved which one.
+				runningEffect = weak.dropFrames(pNested)
+			end
+		end
+		if pNode ~= nil then
+			-- Forget what it read in here, and count reading it again as new.
+			const from = math.max(pIdx, pNode[if pNode[HEIGHT] == INF then E_NSRC else NSRC])
+			clearRange(pNode, from, weak.nextSource(pNode, from))
+		end
+		curIdx, curNew, curRun = pIdx, pNew, -1
+	end
+	weak.pruneDefer, hookDepth = pPrune, pHook
+	return err, if pProbe then nil else weak.resetProbe()
 end
 
 -- Heights & hooks -----------------------------------------------------------------------------------------------------
@@ -1530,15 +1543,7 @@ local spareChildren: { any }? = nil
 local unfail: (node: any) -> boolean
 
 do
-	const function detachChild(child: any)
-		const list = parents[child]
-		if not list then
-			return
-		end
-		parents[child] = nil
-		if list.disposing then
-			return
-		end
+	const function detachChild(child: any, list: any)
 		const last = list[1]
 		if list[last] == child then
 			if list.indexed then
@@ -1625,8 +1630,12 @@ do
 			end
 			return
 		end
-		curChildren, c.disposing = nil, true
+		curChildren = nil
 		local last = c[1]
+		if last >= 2 then
+			-- Only a list with children needs this: it stops them from leaving the list one by one.
+			c.disposing = true
+		end
 		if last >= 2 and not c.hasNested and canDisposeInBulk() then
 			const hasCtx, hasHoles, checkPrunes = c.hasContext, c.holes ~= nil and c.holes > 0, weak.hasPrunes
 			-- Single reverse pass: effects/consumers created after their producers unlink them in L1 cache.
@@ -1735,7 +1744,7 @@ do
 		-- A scope can own thousands of cleanups, and clearing a table that once held them stays slow.
 		if c[1] == 1 and c.fns ~= nil and c.fns[17] == nil and not c.hasNested and not c.indexed then
 			table.clear(c.fns)
-			c.disposing, spareChildren = nil, c
+			spareChildren = c
 		end
 	end
 	const function runDestroys(node: any, destroys: { any }?, value: any)
@@ -1756,7 +1765,13 @@ do
 		end
 	end
 	function disposeOne(node: any)
-		detachChild(node)
+		const list = parents[node]
+		if list then
+			parents[node] = nil
+			if not list.disposing then
+				detachChild(node, list)
+			end
+		end
 		if node.ctx and node ~= curOwner and node ~= curNode then
 			node.ctx = nil
 		end
@@ -2122,7 +2137,8 @@ const function compareComputed(
 	if not slowCommit then
 		if rawequal(new, prevVal) then
 			return false
-		elseif type(new) ~= type(prevVal) then
+		elseif getmetatable(new) == nil or type(new) ~= type(prevVal) then
+			-- Only a metatable can make two different tables equal.
 			return true
 		end
 	end
@@ -2178,6 +2194,9 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 			disposeChildren(node, CHILDREN, node[VALUE], false)
 			if not node[FN] then
 				break
+			elseif node[NEXT] then
+				-- A cleanup can flush and then write a source, which queues this again.
+				checkHeap = true
 			end
 		end
 		const pNode, pIdx, pNew, pRun, pEval, pOwner, pRunning =
@@ -2355,35 +2374,36 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 	end
 end
 
--- stI: 0 = run now (dirty/DEFERRED), <0 = waiting on source at -i, >=SRC1 = scanning from i.
 const pullPoolNode: { any } = {}
 local pullPoolBusy = false
 local pullGraph: (root: any) -> ()
 do
 	const pullPoolI: { number } = {}
-	const function initSlot(n: any): number
-		const st, live = n[STAMP], isLiveNode(n)
-		return if (live and st == DEFERRED) or (not live and st <= lostEpoch) then 0 else SRC1
+	-- Where to start on a computed: 0 runs it now, and SRC1 checks its sources first.
+	const function firstStep(st: number, live: any): number
+		return if st == DEFERRED or (not live and st <= lostEpoch) then 0 else SRC1
 	end
 	function pullGraph(root: any)
 		const pNode, wasBusy = curNode, pullPoolBusy
+		-- Computeds waiting for a source to settle, with that source's slot (negative when dormant), 0 to run after it, or
+		-- the next slot to check. `i` is nil for one whose source is gone by then.
 		const stNode: { any }, stI = if wasBusy then {} else pullPoolNode, if wasBusy then {} else pullPoolI
-		orderedReader, curNode, pullPoolBusy, stNode[1], stI[1] = NO_READER, nil, true, root, initSlot(root)
-		local sp = 1
-		while sp > 0 do
-			const node = stNode[sp]
-			local i, dirty, pushed = stI[sp], false, false
-			const isLive = isLiveNode(node)
-			if i < 0 then
-				i = -i
-				const s = node[i]
-				if not s then
-					stNode[sp], sp = nil, sp - 1
-					continue
+		orderedReader, curNode, pullPoolBusy = NO_READER, nil, true
+		local node, i: number?, sp = root, firstStep(root[STAMP], root[OBSERVERS]), 0
+		while true do
+			const isLive = node[OBSERVERS]
+			local dirty, source = i == 0, nil
+			if i and i < 0 then
+				const s = node[-i]
+				if s then
+					const c = s[CHANGED]
+					dirty = c == nil or c > node[STAMP]
+					i = 2 - i
+				else
+					i = nil
 				end
-				i = if s[CHANGED] == nil or s[CHANGED] > node[STAMP] then 0 else i + 2
 			end
-			if node[FN] and i > 0 then
+			if i and not dirty and node[FN] then
 				const stamp, last = node[STAMP], node[NSRC] - 2
 				while i <= last do
 					const s = node[i]
@@ -2395,16 +2415,14 @@ do
 					if isLive then
 						i += 2
 						if stale and sh >= heapMin and (st ~= ERRORED or sh > heapMin) then
-							stI[sp], sp = i, sp + 1
-							stNode[sp], stI[sp], pushed = s, if st == DEFERRED then 0 else SRC1, true
+							source = s
 							break
 						end
 					else
 						if st == STALE or (stale and (st ~= ERRORED or (s[OBSERVERS] and sh > heapMin))) then
-							const sLive = isLiveNode(s)
+							const sLive = s[OBSERVERS]
 							if (sLive and (st == DEFERRED or st >= STALE or sh > heapMin)) or (not sLive and s[FN]) then
-								stI[sp], sp = if st == STALE then 0 else -i, sp + 1
-								stNode[sp], stI[sp], pushed = s, initSlot(s), true
+								source, i = s, if st == STALE then 0 else -i
 								break
 							elseif sLive and st ~= ERRORED then
 								s[STAMP] = sh + LIVE_BASE
@@ -2422,19 +2440,27 @@ do
 					end
 				end
 			end
-			if not pushed then
-				stNode[sp], sp = nil, sp - 1
+			if source then
+				sp += 1
+				stNode[sp], stI[sp] = node, i :: number
+				node, i = source, firstStep(source[STAMP], source[OBSERVERS])
+			else
 				if sp == 0 then
 					curNode = pNode
 				end
-				if node[FN] then
+				if i and node[FN] then
 					const st = node[STAMP]
-					if i == 0 or (isLive and st <= 0 and st >= STALE) or (not isLive and dirty) then
+					if dirty or (isLive and st <= 0 and st >= STALE) then
 						runComputed(node)
 					elseif st ~= ERRORED then
 						node[STAMP] = if isLive and node[HEIGHT] <= heapMin then node[HEIGHT] + LIVE_BASE else epoch
 					end
 				end
+				if sp == 0 then
+					break
+				end
+				node, i = stNode[sp], stI[sp]
+				stNode[sp], sp = nil, sp - 1
 			end
 		end
 		pullPoolBusy, curNode = wasBusy, pNode
@@ -2509,13 +2535,16 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 	error(err, 0)
 end
 
-const function pull(node: any, forSelf: boolean?)
+-- `mustSettle` skips the check for a computed source that has to settle first, when the caller already found one.
+const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 	const st, pLivePull, pPullSelf, live = node[STAMP], livePull, pullSelfNode, node[OBSERVERS]
 	livePull = forSelf == true
 		and (pLivePull or (curNode ~= nil and (curNode[HEIGHT] == INF or curNode[OBSERVERS] ~= false)))
 	pullSelfNode = if forSelf then node else nil
 	local fn: ((any) -> ())? = nil
-	if st == ERRORED and node[FN] then
+	if mustSettle then
+		fn = pullGraph
+	elseif st == ERRORED and node[FN] then
 		if live and not flushing and curNode == nil and evalNode == nil then
 			node[STAMP], fn = 0, pullGraph
 		else
@@ -2884,15 +2913,13 @@ do
 		return isLiveNode(node)
 	end
 
-	-- vararg prevents Luau -O2 from inlining cold path into hot loop
-	const function stabilizeEqSlow(node: any, new: any, old: any, ...: any): boolean
+	const function stabilizeEqSlow(node: any, new: any, old: any): boolean
 		curNode, evalNode = nil, node
 		const same = new == old
 		evalNode = nil
 		return not same and node[FN] ~= nil
 	end
-	-- vararg prevents Luau -O2 from inlining cold path into hot loop
-	const function stabilizeChangedSlow(node: any, new: any, old: any, ...: any): boolean
+	const function stabilizeChangedSlow(node: any, new: any, old: any): boolean
 		curNode, evalNode = nil, node
 		const changed = changedSlow(node, new, old, false)
 		evalNode = nil
@@ -3304,7 +3331,7 @@ do
 					continue
 				end
 			end
-			if hasFastBinds and type(fn) ~= "function" then
+			if fn == propTag or fn == fnPropTag then
 				if runFastBind(e, fn) then
 					break
 				end
@@ -3927,10 +3954,10 @@ const function memoMiss(node: any): any
 	end
 	const st = node[STAMP]
 	if st > liveMax and st ~= epoch then
+		local needGraph = false
 		if node[OBSERVERS] == false and node[FN] then
 			local dirty = st >= 0 and st <= lostEpoch
 			if st > 0 and not dirty then
-				local needGraph = false
 				const nsrc = node[NSRC]
 				if nsrc == SRC1 + 2 then
 					const s = node[SRC1]
@@ -3992,7 +4019,7 @@ const function memoMiss(node: any): any
 				return node[VALUE]
 			end
 		end
-		pull(node, forSelf)
+		pull(node, forSelf, needGraph)
 	end
 	return node[VALUE]
 end
@@ -4027,9 +4054,13 @@ const function getMemo(node: any): any
 	if orderedReader[i] == node then
 		curIdx = i + 2
 		return node[VALUE]
-	elseif i == IDLE_IDX or node[SEEN] == curRun then
-		const st = node[STAMP]
-		if st <= liveMax or st == epoch then
+	end
+	const st = node[STAMP]
+	if st <= liveMax or st == epoch then
+		if i == IDLE_IDX or node[SEEN] == curRun then
+			return node[VALUE]
+		elseif curNode and curNode[i] == node then
+			curIdx = i + 2
 			return node[VALUE]
 		end
 	end
@@ -4077,29 +4108,34 @@ do
 				return eq ~= false and checkEquals(eq, prev, value)
 			end
 		end
-		if curNode == nil or (type(value) ~= "table" and type(value) ~= "userdata") then
-			return prev == value or (not rawequal(value, value) and bothNaN(value, prev))
+		const kind = type(value)
+		if kind ~= "table" and kind ~= "userdata" then
+			return prev == value or (value ~= value and bothNaN(value, prev))
+		elseif curNode == nil then
+			return prev == value
 		end
-		return rawequal(prev, value) or checkEquals(sameVal, prev, value)
+		return rawequal(prev, value) or (getmetatable(value) ~= nil and checkEquals(sameVal, prev, value))
 	end
 	const function setSignalSlow(node: any, n: number)
-		if flushing then
-			checkHeap, orderedReader = true, NO_READER
-			if curNode == nil and n == 1 and runningEffect == noEffect and nestedRunning == 0 then
-				enqueueDirect(node[SIG_OBS1])
-				if evalNode ~= nil and (curIdx ~= SRC1 + 2 or evalNode[SRC1] == node or curNew ~= nil) then
-					markSelf(node)
+		orderedReader = NO_READER
+		if flushing and curNode == nil and n == 1 and runningEffect == noEffect and nestedRunning == 0 then
+			enqueueDirect(node[SIG_OBS1])
+			if evalNode ~= nil and (curIdx ~= SRC1 + 2 or evalNode[SRC1] == node or curNew ~= nil) then
+				markSelf(node)
+			end
+		else
+			if n > 0 then
+				markObservers(node, n)
+				if wakeHook ~= nil and not flushing then
+					(wakeHook :: () -> ())()
 				end
-				return
 			end
+			markSelf(node)
 		end
-		if n > 0 then
-			markObservers(node, n)
-			if wakeHook ~= nil and not flushing then
-				(wakeHook :: () -> ())()
-			end
+		-- Without a queued computed, nothing the flush runs next can be out of order.
+		if flushing and heapMin ~= INF then
+			checkHeap = true
 		end
-		markSelf(node)
 	end
 	function setSignal(node: any, value: any, force: boolean?): any
 		const idx = curIdx
@@ -4389,7 +4425,7 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		]]
 		Destroy = function(self: any)
 			const mt: any = getmetatable(self)
-			if type(mt) == "table" and type(mt.Destroy) == "function" and mt.Destroy ~= Node.Destroy then
+			if mt ~= Node and type(mt) == "table" and type(mt.Destroy) == "function" and mt.Destroy ~= Node.Destroy then
 				(mt.Destroy :: (...any) -> ...any)(self)
 				return
 			end
@@ -4511,9 +4547,13 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		if orderedReader[i] == node then
 			curIdx = i + 2
 			return node[VALUE]
-		elseif i == IDLE_IDX or node[SEEN] == curRun then
-			const st = node[STAMP]
-			if st <= liveMax or st == epoch then
+		end
+		const st = node[STAMP]
+		if st <= liveMax or st == epoch then
+			if i == IDLE_IDX or node[SEEN] == curRun then
+				return node[VALUE]
+			elseif curNode and curNode[i] == node then
+				curIdx = i + 2
 				return node[VALUE]
 			end
 		end
@@ -4528,9 +4568,13 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		if orderedReader[i] == node then
 			curIdx = i + 2
 			return node[VALUE]
-		elseif i == IDLE_IDX or node[SEEN] == curRun then
-			const st = node[STAMP]
-			if st <= liveMax or st == epoch then
+		end
+		const st = node[STAMP]
+		if st <= liveMax or st == epoch then
+			if i == IDLE_IDX or node[SEEN] == curRun then
+				return node[VALUE]
+			elseif curNode and curNode[i] == node then
+				curIdx = i + 2
 				return node[VALUE]
 			end
 		end
@@ -5495,11 +5539,12 @@ weak.finishScope = function(
 	pIdx: number,
 	pNew: any,
 	pEval: any,
+	pCh: any,
 	ok: boolean,
 	...: any
 ): (any, ...any)
 	curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren, ownExtra =
-		pNode, pOwner, pSet, pIdx, pNew, pEval, nil, pSet or (hasContexts and currentContext() ~= nil)
+		pNode, pOwner, pSet, pIdx, pNew, pEval, sameList(pOwner, pCh), pSet or (hasContexts and currentContext() ~= nil)
 	if inner[FN] == false then
 		reap(inner)
 	end
@@ -5520,12 +5565,13 @@ const function scopeImpl(fn: (scope: Scope) -> ...any): (Scope, ...any)
 	const inner = { nil, SCOPE, INF, true, false, false, true, false, false, false }
 	attachChild(inner, true)
 	const node: any = setmetatable({ inner }, Node)
-	const pNode, pOwner, pSet, pIdx, pNew, pEval = curNode, curOwner, ownerSet, curIdx, curNew, evalNode
+	const pNode, pOwner, pSet, pIdx, pNew, pEval, pCh =
+		curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren
 	if pEval == nil and pNode ~= nil and pNode ~= runningEffect then
 		evalNode = pNode
 	end
 	orderedReader, curNode, curOwner, ownerSet, curChildren = NO_READER, nil, inner, false, nil
-	return weak.finishScope(node, inner, pNode, pOwner, pSet, pIdx, pNew, pEval, runSetup(fn, node))
+	return weak.finishScope(node, inner, pNode, pOwner, pSet, pIdx, pNew, pEval, pCh, runSetup(fn, node))
 end
 const function signalImpl(init: any, eq: any): any
 	-- 6-slot signal layout keeps SEEN (5) and first observer SIG_OBS1 (6) in a 96B array with zero rehash on subscribe.
@@ -5607,29 +5653,36 @@ const safeBoundary: any = require("./Safe").create({
 		end
 	end,
 	warn = warn,
-	runProtected = function(tryFn: () -> any, onEffectError: (unknown) -> boolean): (boolean, any, any)
-		const mark, self, pOwner, pSet, pCtx, pEval = abandoned, curNode, curOwner, ownerSet, currentContext(), evalNode
-		local caught, message: unknown = false, nil
-		const ok, result = pcall(safeErrorCtx.provide, safeErrorCtx, onEffectError, function(): any
-			const _, value = xpcall(tryFn, function(err: unknown): unknown
-				caught, message = true, Context._internal.untraced(err)
-				return traceback(err)
-			end)
-			return value
-		end)
-		checkKept(mark)
-		if ok and not caught then
-			return true, result, self
-		elseif caught and type(result) == "string" then
-			-- A fallback gets the plain error to show or act on, so the trace goes to the output for debugging.
-			warn(`[Flux] Flux.safe caught an error:\n{result}`)
+	runProtected = (function()
+		-- The plain error of the call that just failed.
+		local caught: unknown = nil
+		const function onError(err: unknown): unknown
+			caught = Context._internal.untraced(err)
+			return traceback(err)
 		end
-		restore(true, self, pOwner, pSet, pCtx, pEval, nil)
-		if self and self[CHILDREN] then
-			disposeChildren(self, CHILDREN, self[VALUE], false)
+		return function(tryFn: () -> any, onEffectError: (unknown) -> boolean): (boolean, any, any)
+			const mark, self, pOwner, pSet, pEval = abandoned, curNode, curOwner, ownerSet, evalNode
+			const pCtx = if hasContexts then currentContext() else nil
+			setCtx({ parent = pCtx, key = safeErrorCtx, value = onEffectError })
+			const ok, result = xpcall(tryFn, onError)
+			const message = caught
+			caught = nil
+			setCtx(pCtx)
+			checkKept(mark)
+			if ok then
+				return true, result, self
+			elseif type(result) == "string" then
+				-- A fallback gets the plain error to show or act on, so the trace goes to the output for debugging.
+				warn(`[Flux] Flux.safe caught an error:\n{result}`)
+			end
+			restore(true, self, pOwner, pSet, pCtx, pEval, nil)
+			if self and self[CHILDREN] then
+				disposeChildren(self, CHILDREN, self[VALUE], false)
+			end
+			-- At the stack limit the handler above can't run, and only `result` says what happened.
+			return false, if message == nil then result else message, if self and self[FN] ~= nil then self else nil
 		end
-		return false, if caught then message else result, if self and self[FN] ~= nil then self else nil
-	end,
+	end)(),
 	recover = function(owner: any, handler: (unknown, () -> ()) -> any, err: unknown, reset: () -> ()): any
 		const mark, n, pOwner, pSet, pEval = abandoned, curNode, curOwner, ownerSet, evalNode
 		if pEval == nil and n ~= nil and n ~= runningEffect then
@@ -6237,7 +6290,7 @@ return table.freeze({
 							end
 						else
 							self._pending[ns] = key
-							setSignal(self._sweepSignal[1], true, true)
+							setSignal(self._sweepSignal, true, true)
 						end
 						return val
 					end

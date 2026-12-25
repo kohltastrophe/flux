@@ -1588,6 +1588,57 @@ test("edit · a later edit replaces a property's binding instead of stacking it"
 	s:Destroy()
 end)
 
+test("edit · CornerRadius with an explicit side replaces a bound CornerRadius", function()
+	const radius = Flux.signal(UDim.new(0, 8))
+	local corner: any
+	const s = Flux.scope(function()
+		corner = Flux.new("UICorner")({ CornerRadius = radius })
+	end)
+	flush()
+	expect.eq(corner.CornerRadius, UDim.new(0, 8), "binding applied")
+
+	Flux.edit(corner)({ CornerRadius = UDim.new(0, 4), TopLeftRadius = UDim.new(0, 2) })
+	const after = corner.CornerRadius
+	radius:set(UDim.new(0, 20))
+	flush()
+	expect.eq(corner.CornerRadius, after, "the old source no longer writes CornerRadius")
+	expect.eq(corner.TopLeftRadius, UDim.new(0, 2), "explicit side stays")
+	expect.eq(corner.BottomRightRadius, UDim.new(0, 4), "other sides keep the edited radius")
+	s:Destroy()
+end)
+
+test("edit · one that waits in a ref and then fails leaves an edit in progress alone", function()
+	const waiting = Instance.new("Frame")
+	const frame = Instance.new("Frame")
+	const label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.Parent = frame
+	const thread = coroutine.create(function()
+		Flux.edit(waiting)({
+			Flux.ref(function()
+				coroutine.yield()
+				error("late")
+			end),
+		})
+	end)
+	coroutine.resume(thread)
+
+	-- Headless property listeners run at once, so the failing ref resumes while `frame` is being edited.
+	frame:GetPropertyChangedSignal("ZIndex"):Once(function()
+		coroutine.resume(thread)
+	end)
+	Flux.edit(frame)({
+		ZIndex = 5,
+		{ Name = "Edited", LayoutOrder = 3 },
+		Flux.Find.Child "Label" { Name = "Found", LayoutOrder = 8 },
+	})
+	expect.eq(frame.Name, "Edited", "outer edit keeps its properties")
+	expect.eq(label.Name, "Found", "nested edit keeps Name")
+	expect.eq(label.LayoutOrder, 8, "nested edit keeps LayoutOrder")
+	frame:Destroy()
+	waiting:Destroy()
+end)
+
 test("edit · attribute and Parent overrides replace their bindings", function()
 	const score = Flux.signal(1)
 	const p1 = Instance.new("Folder")

@@ -3638,3 +3638,21 @@ test("store · a row held by its own Flux.store call keeps its other place", fun
 	expect(root.b.x == row, "the other place gives the same row")
 	Store.Destroy(root)
 end)
+
+test("store · a removed row edited as a plain table keeps what it shares when a snapshot adds it back", function()
+	const user = { name = "u" }
+	const store: any = Flux.store({ a = { user = user }, rows = { { id = 1 }, { id = 2 } } })
+	const row: any = Flux.Store.remove(store.rows, 1)
+	row.user = user
+	const function apply(second: any)
+		Flux.Store.reconcile(store, { a = Flux.Store.unwrap(store.a), rows = { row, second } }, "id")
+	end
+	apply({ id = 2 })
+	const held = store.a.user
+	apply({ id = 2, v = 1 })
+	store.a = nil
+	Flux.flush()
+	-- Nothing reads the rows before this, because a read would link the user again.
+	expect(getmetatable(held) ~= nil, "the user is still in the first row, so its proxy stays alive")
+	expect.eq(Flux.Store.unwrap(store).rows[1].user, user)
+end)

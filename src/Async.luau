@@ -19,6 +19,7 @@ const Type = require("./Type")
 
 const gi = Graph._internal
 const effect, isolate, raw, read, signal = Graph.effect, gi.isolate, Graph.raw, Graph.read, Graph.signal
+const isSelfWritten, isStale = gi.isSelfWritten, gi.isStale
 const task = Compat.task
 const MUTATE = table.freeze({})
 
@@ -123,21 +124,20 @@ end
 -- Settles source writes that haven't been flushed. One that really changed the source starts a newer fetch.
 const function isSuperseded(self: Data, currentId: number): boolean
 	const watcher = self._effect
-	if not isCancelled(self, currentId) then
-		if gi.isSelfWritten(watcher) then
-			return true
-		elseif gi.isStale(watcher) then
-			-- A source that fails here fails in a flush too, and neither one replaces the running fetch.
-			const ok, err = pcall(raw, watcher)
-			if not ok then
-				Compat.warn(`[Flux] suppressed effect error:\n{err}`)
-			end
-		end
+	if isCancelled(self, currentId) or isSelfWritten(watcher) then
+		return true
+	elseif not isStale(watcher) then
+		return false
+	end
+	-- A source that fails here fails in a flush too, and neither one replaces the running fetch.
+	const ok, err = pcall(raw, watcher)
+	if not ok then
+		Compat.warn(`[Flux] suppressed effect error:\n{err}`)
 	end
 	return isCancelled(self, currentId)
 end
 const function runFetcher(self: Data, input: any, currentId: number, refetching: any)
-	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching, function(): boolean
+	const ok, result = pcall(self._fetcher, input, self.data:peek(), refetching, function(): boolean
 		return isSuperseded(self, currentId)
 	end)
 	if isSuperseded(self, currentId) then
@@ -233,7 +233,7 @@ end
 -- Pull a queued source change now so a manual request runs exactly once,
 -- including before the first flush and for getters returning fresh tables.
 const function consumePending(self: Data, watcher: Graph.Node<any>, request: any): boolean
-	if not gi.isStale(watcher) then
+	if not isStale(watcher) then
 		return false
 	end
 	self._refetching = request

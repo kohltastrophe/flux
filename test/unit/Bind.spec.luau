@@ -47,7 +47,7 @@ test("bind · reentrant binding during init preserves newer ownership without le
 	Bind.to(outer, host, "Text")
 	flush()
 	expect(host.Text == "new", "reentrant inner binding wins over outer init value")
-	Bind.release(host, "Text")
+	Bind.release(host, "Text", false, Bind.findBindList(host))
 	newer:set("new2")
 	flush()
 	expect(host.Text == "new", "releasing host disconnects reentrant binding cleanly")
@@ -62,7 +62,7 @@ test("bind · reentrant binding during init preserves newer ownership without le
 	end, host2, "Text")
 	flush()
 	expect(host2.Text == "fnNew", "reentrant Bind.to inside Bind.toFn is not overwritten")
-	Bind.release(host2, "Text")
+	Bind.release(host2, "Text", false, Bind.findBindList(host2))
 	newerFn:set("fnNew2")
 	flush()
 	expect(host2.Text == "fnNew", "releasing host2 disconnects inner binding cleanly")
@@ -912,7 +912,7 @@ test("property & Bind.from · owning scope teardown disconnects property, attrib
 	const sig1 = Flux.signal("One")
 	const rel1 = Bind.to(sig1, frame, "Name", false)
 	Bind.attach(frame, "Name", false, rel1)
-	Bind.release(frame, "Name", false)
+	Bind.release(frame, "Name", false, Bind.findBindList(frame))
 	sig1:set("Two")
 	const rel2 = Bind.to(sig1, frame, "Name", false)
 	Bind.attach(frame, "Name", false, rel2)
@@ -920,7 +920,7 @@ test("property & Bind.from · owning scope teardown disconnects property, attrib
 	sig1:set("Three")
 	flush()
 	expect(frame.Name == "Three", "second claim on same signal survived stale release")
-	Bind.release(frame, "Name", false)
+	Bind.release(frame, "Name", false, Bind.findBindList(frame))
 	sig1:set("IgnoredAfterRelease")
 	flush()
 	expect(frame.Name == "Three", "cleanly released by Bind.release")
@@ -2452,12 +2452,12 @@ test("bind.release & attach · releases function and cleanable releasers once an
 	})
 	Bind.attach(label, "Text", false, auxNode)
 
-	Bind.release(label, "Text", false)
+	Bind.release(label, "Text", false, Bind.findBindList(label))
 	expect.eq(fnReleases, 1, "attached function releaser runs once on release")
 	expect.eq(tableReleases, 1, "attached cleanable table releaser is disposed on release")
 	expect.eq(nodeReleases, 1, "attached node releaser is destroyed on release")
 
-	Bind.release(label, "Text", false)
+	Bind.release(label, "Text", false, Bind.findBindList(label))
 	expect.eq(fnReleases, 1, "re-releasing cleared key does not re-run function releaser")
 	expect.eq(tableReleases, 1, "re-releasing cleared key does not re-run cleanable releaser")
 
@@ -2466,8 +2466,8 @@ test("bind.release & attach · releases function and cleanable releasers once an
 	expect.eq(label.Text, "t1", "released Text binding no longer writes")
 
 	-- Sibling claims on the same instance stay intact until individually released
-	Bind.release(label, "Name", false)
-	Bind.release(label, "Score", true)
+	Bind.release(label, "Name", false, Bind.findBindList(label))
+	Bind.release(label, "Score", true, Bind.findBindList(label))
 	sigName:set("n2")
 	sigAttr:set(20)
 	flush()
@@ -3172,9 +3172,9 @@ test("bind.to · init errors, re-entrant handoff, promoted unbind, and idle effe
 	Bind.attach(holder, "Value", false, function()
 		ghostCalls += 1
 	end)
-	Bind.release(holder, "Value", false)
+	Bind.release(holder, "Value", false, Bind.findBindList(holder))
 	expect.eq(ghostCalls, 0, "failed initial Bind.to leaves no pendingClaim behind")
-	Bind.release(holder, "Name", false)
+	Bind.release(holder, "Name", false, Bind.findBindList(holder))
 	nameSig:set("changed")
 	flush()
 	expect.eq(holder.Name, "orig", "failed Bind.to preserves sibling claims on the same instance")
@@ -3221,7 +3221,7 @@ test("bind.to · init errors, re-entrant handoff, promoted unbind, and idle effe
 	Bind.attach(destroyStub, "Val", false, function()
 		leakedC += 1
 	end)
-	Bind.release(destroyStub, "Val", false)
+	Bind.release(destroyStub, "Val", false, Bind.findBindList(destroyStub))
 	expect.eq(leakedC, 0, "destroyed-mid-init Bind.to clears pendingClaim")
 
 	-- 3. Promoted-single unbind paths (nil instSkip, nil skipBucket, sibling prop/attr retention, stale unbind)
@@ -4624,7 +4624,7 @@ test("bind · read-only producers reject writes and Flux.model rejects read-only
 end)
 
 test(
-	"bind · releaseInstClean clears deferred/adopted fast-binds across prop/attr/fn1/fnMulti and Bind.toFn lifecycle",
+	"bind · a later edit clears deferred/adopted fast-binds across prop/attr/fn1/fnMulti and Bind.toFn lifecycle",
 	function()
 		const s1 = Flux.signal("V1")
 		const s2 = Flux.signal("W1")
@@ -4644,7 +4644,7 @@ test(
 					return `{s1()}:{s2()}`
 				end),
 			})
-			-- Overwrite BEFORE flushing so releaseInstClean clears instClean[child] directly
+			-- Overwrite BEFORE flushing so the edit clears instClean[child] directly
 			Flux.edit(deferredChild)({
 				Text = "StaticText",
 				Name = "StaticName",

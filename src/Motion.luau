@@ -29,8 +29,8 @@ const clock, effect, isNode, isTracking, raw, read, untrack, gi =
 	Graph.read,
 	Graph.untrack,
 	Graph._internal
-const isolate, isDynamic, resolveGetter, graphRegister, SignalMT: any =
-	gi.isolate, gi.isDynamic, gi.resolveGetter, gi.register, gi.SignalMT
+const isolate, isDynamic, resolveGetter, graphRegister, rawOwner, commitInstClean, SignalMT: any =
+	gi.isolate, gi.isDynamic, gi.resolveGetter, gi.register, gi.rawOwner, gi.commitInstClean, gi.SignalMT
 const setNode = gi.rawSet
 
 --- @ignore
@@ -543,12 +543,7 @@ const function onActivate(first: boolean)
 	end
 end
 const function activateSpring(s: EngineSpring, node: any?)
-	const existing = activeSpringIdx[s]
-	if existing ~= nil then
-		spFreq[existing], spDamp[existing], spCnt[existing] = s.frequency, s.damping, s.count
-		if node ~= nil then
-			spNode[existing] = node
-		end
+	if activeSpringIdx[s] ~= nil then
 		return
 	end
 	activeSpringN += 1
@@ -575,11 +570,7 @@ const function deactivateSpring(s: EngineSpring)
 	releaseRmWatcherIfIdle()
 end
 const function activateTween(tw: EngineTween, node: any?)
-	const existing = activeTweenIdx[tw]
-	if existing ~= nil then
-		if node ~= nil then
-			twNode[existing] = node
-		end
+	if activeTweenIdx[tw] ~= nil then
 		return
 	end
 	const idx = #activeTweens + 1
@@ -659,6 +650,8 @@ const function newBase(kindType: number, count: number, ts: string, node: any): 
 		unpack = getUnpacker(ts),
 		target = table.create(count, 0),
 		value = table.create(count, 0),
+		-- A ninth field doubles the table's room, so the fields each kind adds next don't make it grow.
+		lastGoal = nil,
 	}
 end
 const function normalizeTweenInfo(info: any): any
@@ -744,10 +737,16 @@ function Engine.snap(m: Motion, arr: { number })
 	const n = #arr
 	copyArr(m.target, arr, n)
 	copyArr(m.value, arr, n)
-	m.q1, m.q2, m.q3, m.q4, m.count = nil, nil, nil, nil, n
+	m.count = n
+	if m.q1 ~= nil then
+		m.q1, m.q2, m.q3, m.q4 = nil, nil, nil, nil
+	end
 	if m.type == TYPE_TWEEN then
 		copyArr(m.start, arr, n)
-		m.reversing, m.repeatsLeft, m.startHdr, m.elapsed = false, 0, m.hdr, 0
+		m.reversing, m.repeatsLeft, m.elapsed = false, 0, 0
+		if m.kind == KIND_COLOR3 then
+			m.startHdr = m.hdr
+		end
 		deactivateTween(m)
 	else
 		table.clear(m.vel)
@@ -1382,8 +1381,9 @@ const function createMotion(target: any, spec: PendingSpec): any
 	else
 		initMotion(stateNode, initialVal, ts, spec, false, nil, 5)
 	end
-	if Graph.getOwner() then
-		Graph.cleanup(stateNode)
+	const owner = rawOwner()
+	if owner ~= nil then
+		commitInstClean(owner, stateNode, false)
 	end
 	if isDynamic(target) then
 		const targetIsSingle = isNode(target)

@@ -27,7 +27,7 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, isTracking
 	Graph.scope,
 	Graph.isTracking
 const set, nodePeek, destroyNode, signalGet, signalSet, isRawStale, isolate, kindOf, isStale, setSignalSilent, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawSignal =
-	gi.Node.set,
+	gi.rawSet,
 	gi.Node.peek,
 	gi.Node.Destroy,
 	gi.signalGet,
@@ -261,8 +261,9 @@ const function disposeExtra(item: any)
 		dispose(item)
 	end
 end
+-- Call it inside `isolate`, or whatever is running then owns the branch.
 const function mountBranch(fn: any, a: any?, b: any?, c: any?): (boolean, any, any)
-	const ok, branch, res = (pcall :: (...any) -> (boolean, any, any))(isolate, scope, function(): any
+	const ok, branch, res = (pcall :: (...any) -> (boolean, any, any))(scope, function(): any
 		return fn(a, b, c)
 	end)
 	return ok, branch, if ok then res else nil
@@ -316,6 +317,9 @@ const function mount(
 		end
 		return lastValid
 	end
+	const function buildBranch(): any
+		return pendingFactory(valueOf, nil, nil)
+	end
 	const function switchBranch()
 		activeBranch = dropNode(activeBranch)
 		if destroyed then
@@ -326,7 +330,7 @@ const function mount(
 			set(output, nil)
 			return
 		end
-		const ok, branch, res = mountBranch(pendingFactory, valueOf)
+		const ok, branch, res = (pcall :: (...any) -> (boolean, any, any))(scope, buildBranch)
 		if destroyed then
 			if ok then
 				dropNode(branch)
@@ -348,7 +352,7 @@ const function mount(
 			return
 		end
 		pendingKey, pendingValue, pendingFactory = key, value, factory
-		untrack(switchBranch)
+		isolate(switchBranch)
 	end)
 	return wireDriver(output, driver, function()
 		destroyed, activeBranch = true, dropNode(activeBranch)
@@ -630,7 +634,7 @@ const function presence<C, T>(
 			return
 		end
 		pendingPresent, pendingFinishes = present, finishes
-		untrack(stepPresence)
+		isolate(stepPresence)
 	end)
 	return wireDriver(output, driver, function()
 		destroyed, lastValid, exiting, branch = true, nil, dropNode(exiting), dropNode(branch)
@@ -707,7 +711,7 @@ const function createMapper(
 	const function renderFallback(): { any }
 		lastOut, lastOutCount, lastFlatId = nil, -1, nil
 		if fallbackOwner == nil then
-			const ok, branch, mapped = mountBranch(emptyFn)
+			const ok, branch, mapped = isolate(mountBranch, emptyFn)
 			if destroyed then
 				if ok then
 					dropNode(branch)
@@ -1302,7 +1306,7 @@ function SelectorMT.get(self: SelectorData, key: any): boolean
 		-- Let a cold computed keep its cached key until the next flush.
 		const pending = self._pending
 		pending[created] = slot
-		signalSet(self._sweepSignal, true, true)
+		setRawSignal(self._sweepSignal, true, true)
 	end
 	return value
 end
@@ -1340,9 +1344,15 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 	const rawSource = resolveRawSignal(source)
 	const sourceIsSignal = rawSource ~= nil
 	const nodes: { [any]: any } = {}
-	const pending: { [any]: any }, sweepSignal = {}, newValue(false)
+	const pending: { [any]: any }, sweepSignal = {}, gi.rawSignal(false)
 	local selDestroyed = false
+	-- Lists every field so the table never has to grow. `Graph` reads the numbered ones: watcher, nodes, active, evict, count.
 	const self: any = setmetatable({
+		nil,
+		nodes,
+		UNSET,
+		nil,
+		0,
 		_nodes = nodes,
 		_pending = pending,
 		_sweepSignal = sweepSignal,
@@ -1352,6 +1362,9 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 		_active = UNSET,
 		_isSignal = sourceIsSignal,
 		_destroyed = false,
+		_evictSlot = nil,
+		_watcher = nil,
+		_watcherInner = nil,
 	}, if equals == nil and sourceIsSignal then FastSelectorMT else SelectorMT)
 	const function evictSlot(slot: any)
 		if selDestroyed or self._destroyed then
@@ -1370,11 +1383,8 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 			evictRawSignal(node)
 		end
 	end
-	self._evictSlot = evictSlot
-	self[2], self[3], self[4], self[5] = nodes, UNSET, evictSlot, 0
-	local pendingPrev: any, pendingVal: any = nil, nil
-	const function notifyKeys()
-		const prev, value = pendingPrev, pendingVal
+	self._evictSlot, self[4] = evictSlot, evictSlot
+	const function notifyKeys(prev: any, value: any)
 		if equals == nil then
 			if self._eqCount == 0 and not usesValueEq(prev) and not usesValueEq(value) then
 				const pn = if prev ~= UNSET and rawequal(prev, prev) then nodes[keyToSlot(prev)] else nil
@@ -1414,15 +1424,14 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 				or not isPlainKey(value)
 				or not gi.setKeyPair(nodes[prev], nodes[value])
 			then
-				pendingPrev, pendingVal = prev, value
-				untrack(notifyKeys)
+				untrack(notifyKeys, prev, value)
 			end
 		end
 	end)
 	const watcherInner = rawget(watcher :: any, 1)
 	self._watcher, self._watcherInner, self[1] = watcher, watcherInner, watcherInner
 	const sweeper = effect(function()
-		signalGet(sweepSignal)
+		getRawSignal(sweepSignal)
 		for node, slot in pending do
 			if nodes[slot] == node then
 				pruneRawSignal(node, evictSlot, slot)
@@ -1433,7 +1442,6 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 	watcher:onDestroy(function()
 		selDestroyed = true
 		sweeper:Destroy()
-		destroyNode(sweepSignal)
 		disposePlainSignals(nodes)
 		table.clear(self)
 	end)

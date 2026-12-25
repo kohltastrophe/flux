@@ -39,7 +39,8 @@ const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindLis
 	gi.hooksFlag,
 	gi.isComputed
 const newNode: (init: any) -> Graph.Node<any> = gi.new
-const bindFrom, bindTo, bindToNew, bindToFn, releaseBinding = Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.release
+const bindFrom, bindTo, bindToNew, bindToFn, releaseBinding, findBindList =
+	Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.release, Bind.findBindList
 const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeChildOrder =
 	Bind.disposeFast,
 	Bind.isFastBind,
@@ -146,11 +147,11 @@ const function resolveFind(
 	const q, res, props = applied[4], applied[2](inst, applied[4]), applied[3]
 	const kind, who = kindOf(res), if q == nil then "a Find selector" else `query "{q}"`
 	if kind == "Instance" then
-		apply(res, props, nil, setRefs)
+		apply(res, props, setRefs)
 	elseif kind == "table" then
 		for _, item in res do
 			if kindOf(item) == "Instance" then
-				apply(item, props, nil, setRefs)
+				apply(item, props, setRefs)
 			else
 				warn(`[Flux] Instance expected for {who}, got {compatTypeof(item)}`)
 			end
@@ -290,19 +291,24 @@ const schemasWithDefaults: { [any]: boolean } = setmetatable({}, { __mode = "k" 
 const takenOrderFrom: { [any]: number } = setmetatable({}, { __mode = "k" })
 
 const function merge(...: any): any
-	const merged = {}
+	local merged: { [any]: any }? = nil
 	for i = 1, select("#", ...) do
 		const src = select(i, ...)
 		if src ~= nil then
 			if type(src) ~= "table" then
 				error(`Flux.merge expects tables or nil, got {compatTypeof(src)}`, 2)
+			elseif merged == nil and getmetatable(src) == nil then
+				merged = table.clone(src)
+				continue
 			end
+			const out = merged or {}
 			for k, v in src do
-				merged[k] = v
+				out[k] = v
 			end
+			merged = out
 		end
 	end
-	return table.freeze(merged)
+	return table.freeze(merged or {})
 end
 const function prop(...: any): any
 	const d = if select("#", ...) > 0 then select(1, ...) else nil
@@ -1046,11 +1052,28 @@ type EditState = {
 	needsDestroy: boolean?,
 	hasCornerRadius: boolean?,
 	cornerRadius: any,
+	bindList: ({ any } | false)?,
 }
 --- @ignore
 type ConstructorMap = { [any]: (properties: Type.Map<any>) -> Instance }
 
-const pooledState: EditState = { parent = nil, clean = {} }
+-- Lists every field, so the table has room for all of them and never grows during an edit.
+const pooledState: EditState = {
+	parent = nil,
+	seenProps = nil,
+	seenAttrs = nil,
+	seenTags = nil,
+	clean = {},
+	actions = nil,
+	refs = nil,
+	isNew = nil,
+	scoped = nil,
+	className = nil,
+	needsDestroy = nil,
+	hasCornerRadius = nil,
+	cornerRadius = nil,
+	bindList = nil,
+}
 const freeCleans: { { any } } = {}
 local stateInUse, freeCleanN = false, 0
 local freePlan: EditPlan?, freeKeys: { number }?, freeSigs: { any }?, freeDyn: { any }? = nil, nil, nil, nil
@@ -1139,6 +1162,17 @@ const function writeCornerDefaults(rawInst: any, val: any, seen: { [any]: any },
 		end
 	end
 end
+-- Finding the list walks up through every ancestor, so the plain values and attributes in one edit share one lookup.
+const function bindListOf(inst: Instance, state: EditState?): { any } | false
+	local list = if state ~= nil then state.bindList else nil
+	if list == nil then
+		list = findBindList(inst)
+		if state ~= nil then
+			state.bindList = list
+		end
+	end
+	return list :: { any } | false
+end
 const function applyVal(
 	inst: Instance,
 	name: any,
@@ -1193,7 +1227,7 @@ const function applyVal(
 		end
 	else
 		if not isNew then
-			releaseBinding(inst, name, isAttr)
+			releaseBinding(inst, name, isAttr, bindListOf(inst, state))
 			const sa, s1, s2, s3, s4, s5, s6 = suspend()
 			if isAttr then
 				setAttribute(inst, name, val)
@@ -1222,14 +1256,14 @@ const function applyCornerRadius(
 	if not hasCornerSide(seen) then
 		if not isNew then
 			for i = 1, 4 do
-				releaseBinding(inst, CORNER_KEYS[i], false)
+				releaseBinding(inst, CORNER_KEYS[i], false, bindListOf(inst, state))
 			end
 		end
 		applyVal(inst, "CornerRadius", val, false, nil, clean, isNew, state)
 		return
 	end
 	if not isNew then
-		releaseBinding(inst, "CornerRadius", false)
+		releaseBinding(inst, "CornerRadius", false, bindListOf(inst, state))
 	end
 	local targets: { string }? = nil
 	for i = 1, 4 do
@@ -1488,7 +1522,7 @@ const function collectProps(
 					seenProps[key] = true
 				end
 				if not isNew then
-					releaseBinding(inst, key, false)
+					releaseBinding(inst, key, false, bindListOf(inst, state))
 					if not isSusp then
 						sa, s1, s2, s3, s4, s5, s6 = suspend()
 						isSusp = true
@@ -1518,7 +1552,7 @@ const function collectProps(
 						seenProps[key] = true
 					end
 					if not isNew then
-						releaseBinding(inst, key, false)
+						releaseBinding(inst, key, false, bindListOf(inst, state))
 					end
 					const bound = bindContext(val)
 					sa, s1, s2, s3, s4, s5, s6 = suspend()
@@ -1597,12 +1631,7 @@ const function collectProps(
 	}
 end
 
-local editInstance: (
-	instance: Instance,
-	properties: Type.Map<any>,
-	defaults: { [string]: unknown }?,
-	setRefs: { any }?
-) -> Instance
+local editInstance: (instance: Instance, properties: Type.Map<any>, setRefs: { any }?) -> Instance
 
 const function attachChild(inst: Instance, child: any, isNew: boolean?)
 	placeChildOrder(inst, child, isNew)
@@ -1694,17 +1723,12 @@ const function applyClassDefaults(
 	inst: Instance,
 	defaults: { [string]: any },
 	seen: { [any]: any },
-	isNew: boolean?,
 	state: EditState?
 )
 	const expandDefaultCorner = state ~= nil
 		and defaults.CornerRadius ~= nil
 		and isUICorner(inst, state)
 		and (hasCornerSide(seen) or hasCornerSide(defaults))
-	local sa, s3, s1: any, s2: any, s4: any, s5: any, s6: any = false, false, nil, nil, nil, nil, nil
-	if not isNew then
-		sa, s1, s2, s3, s4, s5, s6 = suspend()
-	end
 	for k, v in defaults do
 		if
 			seen[k] == nil
@@ -1717,9 +1741,6 @@ const function applyClassDefaults(
 				rawInst[k] = v
 			end
 		end
-	end
-	if not isNew then
-		restore(sa, s1, s2, s3, s4, s5, s6)
 	end
 end
 const function attachDestroyingClean(inst: Instance, clean: { any }, owner: any, isNew: boolean): { boolean }
@@ -1771,7 +1792,7 @@ const function applyParent(inst: Instance, parent: any, clean: { any }, isNew: b
 		end
 	else
 		if not isNew then
-			releaseBinding(inst, "Parent", false)
+			releaseBinding(inst, "Parent", false, findBindList(inst))
 		end
 		const sa, s1, s2, s3, s4, s5, s6 = suspend()
 		const ok, err = (pcall :: any)(setRawProp, inst, "Parent", parent)
@@ -1797,8 +1818,7 @@ const function runEdit(
 		else { parent = nil, clean = clean, isNew = isNew, scoped = scoped, className = cls } :: EditState
 	if usingPool then
 		stateInUse = true
-		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.scoped, state.className, state.needsDestroy, state.hasCornerRadius, state.cornerRadius =
-			nil, nil, nil, nil, clean, nil, nil, isNew, scoped, cls, nil, nil, nil
+		state.clean, state.isNew, state.scoped, state.className = clean, isNew, scoped, cls
 	end
 	const plan = collectProps(inst, props, state)
 	const seenAfter = state.seenProps or props
@@ -1812,8 +1832,8 @@ const function runEdit(
 		instClean[inst] = clean
 		registeredClean = true
 	end
-	if defaults ~= nil and type(props) == "table" then
-		applyClassDefaults(inst, inst, defaults, seenAfter, isNew, state)
+	if defaults ~= nil then
+		applyClassDefaults(inst, inst, defaults, seenAfter, state)
 	end
 	applyChildren(inst, plan, state)
 	if plan ~= nil then
@@ -1826,15 +1846,14 @@ const function runEdit(
 			freeSigs = plan.signals
 		end
 		if freePlan == nil then
-			plan.props, plan.keys, plan.signals, plan.changed, plan.refs, plan.nested =
-				nil :: any, nil, nil, nil, nil, nil
+			table.clear(plan)
 			freePlan = plan
 		end
 	end
 	const refs, parent, actions, needsDestroy = state.refs, state.parent, state.actions, state.needsDestroy == true
 	if usingPool then
-		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.scoped, state.className, state.needsDestroy, state.hasCornerRadius, state.cornerRadius =
-			nil, nil, nil, nil, nil :: any, nil, nil, nil, nil, nil, nil, nil, nil
+		-- Fields set to nil would make the table rehash on every edit. Clearing it keeps its size.
+		table.clear(state)
 		stateInUse = false
 	end
 	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
@@ -1872,7 +1891,7 @@ const function runEdit(
 		end
 	end
 	const hasActions = actions ~= nil and #actions > 0
-	const parentIsDyn = type(parent) == "function" or isModel(parent) or isNode(parent)
+	const parentIsDyn = parent ~= nil and (type(parent) == "function" or isModel(parent) or isNode(parent))
 	if cleanedFlag == nil and (parentIsDyn or clean[3] ~= nil or hasActions) then
 		if isNew and not registeredClean then
 			instClean[inst] = clean
@@ -1908,17 +1927,18 @@ const function tryEdit(
 	isNew: boolean,
 	cls: string?
 ): (boolean, any, { any }?)
-	const prevPool, prevRefs = stateInUse, pendingRefRollback
+	const prevRefs = pendingRefRollback
 	pendingRefRollback = nil
 	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
 	const ok, res = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, isNew, cls)
 	const setRefs = pendingRefRollback
 	pendingRefRollback = prevRefs
 	if not ok then
-		if not prevPool then
+		-- An edit whose ref waits has already given the pooled state back, and another edit may hold it now.
+		if pooledState.clean == clean then
 			table.clear(pooledState)
+			stateInUse = false
 		end
-		stateInUse = prevPool
 		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
 		rollbackRefs(setRefs)
 	end
@@ -2241,7 +2261,7 @@ const function runNew(
 		end
 	end
 	if defaults ~= nil then
-		applyClassDefaults(rawInst, inst, defaults, props, true, nil)
+		applyClassDefaults(rawInst, inst, defaults, props, nil)
 	end
 	if dynKind1 ~= 0 then
 		local nd: boolean
@@ -2479,16 +2499,11 @@ const function recordProps(inst: Instance, props: any): any
 	return fixed
 end
 
-function editInstance(
-	instance: Instance,
-	properties: Type.Map<any>,
-	defaults: { [string]: unknown }?,
-	setRefs: { any }?
-): Instance
+function editInstance(instance: Instance, properties: Type.Map<any>, setRefs: { any }?): Instance
 	Compat.requireRoblox("Flux.edit", 4)
 	const props = if recording ~= nil then recordProps(instance, properties) else properties
 	const clean = allocClean()
-	const ok, err, refs = tryEdit(instance, props, clean, defaults, false, nil)
+	const ok, err, refs = tryEdit(instance, props, clean, nil, false, nil)
 	if not ok then
 		disposeCleanList(clean)
 		if type(props) ~= "table" then
@@ -2905,7 +2920,7 @@ const createTemplate: (build: any) -> any = (function()
 		if setRefs ~= nil then
 			for k, target in targets do
 				if target.extra ~= nil then
-					editInstance(if found ~= nil then found[k] else inst, fillExtra(target, props), nil, setRefs)
+					editInstance(if found ~= nil then found[k] else inst, fillExtra(target, props), setRefs)
 				end
 			end
 			for k, target in targets do

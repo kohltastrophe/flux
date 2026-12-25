@@ -79,17 +79,18 @@ const function addTrace(err: unknown): unknown
 	const full = Compat.traceback(err)
 	return if type(err) == "string" then traced(err, full :: any) else full
 end
-const function finishContext(prevCtx: ContextFrame?, ok: boolean, ...: any): ...any
-	setCurrent(prevCtx)
+const function finishContext(thread: thread, prevCtx: ContextFrame?, ok: boolean, ...: any): ...any
+	setCurrent(prevCtx, thread)
 	if not ok then
 		error((...), 0)
 	end
 	return ...
 end
 const function runInContext(nextCtx: ContextFrame?, fn: (...any) -> ...any, ...: any): ...any
-	const prevCtx = current()
-	setCurrent(nextCtx)
-	return finishContext(prevCtx, xpcall(fn, addTrace, ...))
+	const thread = coroutine.running()
+	const prevCtx = frames[thread]
+	setCurrent(nextCtx, thread)
+	return finishContext(thread, prevCtx, xpcall(fn, addTrace, ...))
 end
 
 --[[
@@ -127,7 +128,10 @@ function Context.provide<T, R...>(self: ContextData<T>, value: T, fn: () -> R...
 	if type(fn) ~= "function" then
 		error(`Context:provide() expects a function as its second argument, got {Compat.typeof(fn)}`, 2)
 	end
-	return runInContext({ parent = current(), key = self, value = value }, fn :: any)
+	const thread = coroutine.running()
+	const prevCtx = frames[thread]
+	setCurrent({ parent = prevCtx, key = self, value = value }, thread)
+	return finishContext(thread, prevCtx, xpcall(fn :: any, addTrace))
 end
 --[[
 Creates a [context](https://flux.kohl.gg/guide/concepts/context) with the given `default` value for passing data down a

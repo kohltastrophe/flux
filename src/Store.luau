@@ -26,6 +26,7 @@ const isObserved, isLiveTracking, isObservedOrTracking, pruneWhenUnobserved, reg
 	gi.isObserved, gi.isLiveTracking, gi.isObservedOrTracking, gi.pruneWhenUnobserved, gi.register
 const rawSignal, getRawSignal, wrapSignal, disposeRawSignal =
 	gi.rawSignal, gi.getRawSignal, gi.wrapSignal, gi.disposeRawSignal
+const sameValue = gi.sameValue
 
 type Meta = { [string]: any }
 -- Where a teardown looks for other references to a removed table. `parents` maps each raw table reachable from the live
@@ -46,6 +47,14 @@ const function toRaw(v: any): any
 end
 const function isPlainMutable(v: any): boolean
 	return type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v)
+end
+-- The plain mutable table behind the table `value`, which can be that table itself or its proxy.
+const function plainRaw(value: any): any
+	if getmetatable(value) == nil then
+		return if table.isfrozen(value) then nil else value
+	end
+	const raw = proxyToRaw[value]
+	return if isPlainMutable(raw) then raw else nil
 end
 const function clearScratch(sc: any)
 	table.clear(sc.oldElems)
@@ -321,21 +330,15 @@ const function createProxy<T>(target: T, parentProxy: any?): T
 	end
 	return proxy
 end
-const function materializeLink(
-	current: any,
-	targetProxy: any,
-	parents: { [any]: any },
-	path: { any },
-	stopRaw: any?,
-	stopProxy: any?
-)
-	local ancestor: any = current
+const function materializeLink(current: any, targetProxy: any, parents: { [any]: any }, stopRaw: any?, stopProxy: any?)
+	local ancestor: any, path: { any }? = current, nil
 	while ancestor ~= stopRaw and not proxyCache[ancestor] do
+		path = path or {}
 		table.insert(path, ancestor)
 		ancestor = parents[ancestor]
 	end
 	local parent = if stopRaw ~= nil and ancestor == stopRaw then stopProxy else proxyCache[ancestor]
-	while #path > 0 do
+	while path ~= nil and #path > 0 do
 		parent = createProxy(table.remove(path), parent)
 	end
 	linkParent(targetProxy, parent)
@@ -356,31 +359,26 @@ const function linkNestedProxies(root: any, pp: any, rootProxied: boolean)
 	seenPool[seenDepth] = parents
 	table.clear(parents)
 	const stopRaw = if rootProxied then root else proxyToRaw[pp]
-	parents[root] = stopRaw or root
-	const stack, path = { root }, {}
+	-- The numbered slots are the stack of tables left to visit.
+	parents[root], parents[1] = stopRaw or root, root
 	local top = 1
 	while top > 0 do
-		const current = stack[top]
+		const current = parents[top]
 		top -= 1
 		for _, value in current do
-			if type(value) ~= "table" then
-				continue
-			end
-			-- Only a proxy has a raw table behind it, and proxies always carry a metatable.
-			const child = if getmetatable(value) == nil then value else proxyToRaw[value]
-			if child == nil or not isPlainMutable(child) then
+			const child = if type(value) == "table" then plainRaw(value) else nil
+			if child == nil then
 				continue
 			end
 			placements[child] = (placements[child] or 0) + 1
+			const existing = proxyCache[child]
 			if parents[child] then
 				continue
-			end
-			const existing = proxyCache[child]
-			if existing ~= nil then
-				materializeLink(current, existing, parents, path, stopRaw, pp)
+			elseif existing ~= nil then
+				materializeLink(current, existing, parents, stopRaw, pp)
 			else
 				top += 1
-				parents[child], stack[top] = current, child
+				parents[child], parents[top] = current, child
 			end
 		end
 	end
@@ -431,7 +429,7 @@ function relinkShared(reach: Reach, targetRaw: any, targetProxy: any): boolean
 	if container == nil then
 		return false
 	end
-	materializeLink(container, targetProxy, parents :: { [any]: any }, {}, nil, nil)
+	materializeLink(container, targetProxy, parents :: { [any]: any }, nil, nil)
 	return true
 end
 -- Rows taken out of a table, and the proxies of the tables they left. They stay usable until the next flush, so
@@ -561,15 +559,15 @@ const function readValue(meta: Meta, value: any): any
 end
 
 function index(proxy: any, key: any): any
-	if key == nil or not rawequal(key, key) then
-		return nil
-	end
 	const meta: Meta = getmetatable(proxy)
 	const value = rawget(meta.target, key)
 	if isTracking() then
 		const nodes = meta.nodes
 		local node: any = nodes[key]
 		if node == nil then
+			if key == nil or not rawequal(key, key) then
+				return nil
+			end
 			const absent = meta.absent
 			if value == nil and not isLiveTracking() then
 				const map: { [any]: any } = absent or setmetatable({}, WEAK_V) :: any
@@ -600,7 +598,7 @@ function newindex(proxy: any, key: any, newVal: any)
 	const meta: Meta = getmetatable(proxy)
 	const target, isNewTable = meta.target, type(newVal) == "table"
 	const rawValue, oldValue = if isNewTable then proxyToRaw[newVal] or newVal else newVal, rawget(target, key)
-	if gi.sameValue(oldValue, rawValue) then
+	if sameValue(oldValue, rawValue) then
 		return
 	end
 	const checkLen = meta.lenTracker ~= nil
@@ -749,23 +747,20 @@ const MAX_SCRATCH_KEYS = 512
 -- Reserve the snapshot's tables before any writes. A later row can be an
 -- earlier row's live proxy, including through an unobserved nested table.
 const function reserveSnapshot(snapshot: any, seen: { [any]: any }): number
+	-- The numbered slots list the tables found so far, in the order they are visited.
 	seen[snapshot], seen[1] = snapshot, snapshot
-	local top, count = 1, 1
-	local live = seen[DISPLACED] ~= nil
-	while top > 0 do
-		const current = seen[top]
-		seen[top] = nil
-		top -= 1
-		for _, value in current do
+	local visited, count, live = 0, 1, false
+	while visited < count do
+		visited += 1
+		for _, value in seen[visited] do
 			if type(value) == "table" then
-				const child = toRaw(value)
-				if not seen[child] and getmetatable(child) == nil then
+				const child = if getmetatable(value) == nil then value else proxyToRaw[value]
+				if child ~= nil and not seen[child] and (child == value or getmetatable(child) == nil) then
 					if not live and proxyCache[child] then
 						live, seen[DISPLACED] = true, {}
 					end
-					top += 1
 					count += 1
-					seen[child], seen[top] = child, child
+					seen[child], seen[count] = child, child
 				end
 			end
 		end
@@ -776,9 +771,10 @@ end
 -- A shared target can only represent one incoming snapshot. Replace the
 -- second edge when its snapshot diverges, even in an unproxied subtree.
 const function canReuse(target: any, incoming: any, seen: { [any]: any }): boolean
-	return isPlainMutable(target) and (seen[target] == nil or seen[target] == incoming)
+	const reserved = seen[target]
+	return (reserved == nil or reserved == incoming) and isPlainMutable(target)
 end
-local reconcileTable: (any?, { [any]: any }, { [any]: any }, string?, { [any]: any }) -> ()
+local reconcileTable: (any?, { [any]: any }, { [any]: any }, string?, { [any]: any }) -> boolean
 const function keySlot(k: any): any
 	return if rawequal(k, k) then k else NAN_KEY
 end
@@ -805,7 +801,7 @@ const function reconcileLeaf(
 ): boolean
 	const rawOld = rawget(target, key)
 	if type(rawOld) ~= "table" and type(rawNew) ~= "table" then
-		if gi.sameValue(rawOld, rawNew) then
+		if sameValue(rawOld, rawNew) then
 			return false
 		end
 		rawset(target, key, rawNew)
@@ -815,12 +811,12 @@ const function reconcileLeaf(
 		return true
 	end
 	const oldValue = toRaw(rawOld)
-	if gi.sameValue(oldValue, rawNew) then
+	const merged = not rawequal(oldValue, rawNew)
+		and isPlainMutable(oldValue)
+		and isPlainMutable(rawNew)
+		and reconcileTable(proxyCache[oldValue], oldValue, rawNew, rk, seen)
+	if merged or sameValue(oldValue, rawNew) then
 		unwrapStored(target, key, rawOld, oldValue)
-		return false
-	elseif canReuse(oldValue, rawNew, seen) and isPlainMutable(rawNew) then
-		unwrapStored(target, key, rawOld, oldValue)
-		reconcileTable(proxyCache[oldValue], oldValue, rawNew, rk, seen)
 		return false
 	end
 	rawset(target, key, rawNew)
@@ -847,22 +843,20 @@ const function reconcilePrefixInPlace(
 	for i = 1, span do
 		const rawOld = rawget(target, i)
 		const oldEl, rawNew = toRaw(rawOld), toRaw(rawget(newData, i))
-		const sameRef = oldEl == rawNew
-		const canInPlace = not sameRef and canReuse(oldEl, rawNew, seen) and isPlainMutable(rawNew)
 		const ko = if type(oldEl) == "table" then rawget(oldEl, rk) else nil
-		if not sameRef and not (canInPlace and ko ~= nil and ko == rawget(rawNew, rk)) then
+		const ks = keySlot(ko)
+		if ks ~= nil and seenKeys[ks] then
 			return i
-		end
-		unwrapStored(target, i, rawOld, oldEl)
-		if ko ~= nil then
-			const ks = keySlot(ko)
-			if seenKeys[ks] then
+		elseif oldEl ~= rawNew then
+			if ko == nil or not isPlainMutable(oldEl) or not isPlainMutable(rawNew) or ko ~= rawget(rawNew, rk) then
+				return i
+			elseif not reconcileTable(proxyCache[oldEl], oldEl, rawNew, rk, seen) then
 				return i
 			end
-			seenKeys[ks] = true
 		end
-		if canInPlace then
-			reconcileTable(proxyCache[oldEl], oldEl, rawNew, rk, seen)
+		unwrapStored(target, i, rawOld, oldEl)
+		if ks ~= nil then
+			seenKeys[ks] = true
 		end
 	end
 	return span + 1
@@ -973,9 +967,10 @@ const function reconcileArrayKeyed(
 			elseif isPlainMutable(oldElems[i]) and rawget(oldElems[i], rk) == nil then
 				reuse = oldElems[i]
 			end
-			if reuse ~= nil and ((k ~= nil and matched[reuse]) or canReuse(reuse, rawNew, seen)) then
+			const again = reuse ~= nil and matched[reuse] == true
+			if reuse ~= nil and ((k ~= nil and again) or canReuse(reuse, rawNew, seen)) then
 				-- A duplicate key places the same row a second time.
-				isAdded = matched[reuse] == true
+				isAdded = again
 				matched[reuse], placed = true, reuse
 				if reuse ~= rawNew then
 					reconcileTable(proxyCache[reuse], reuse, rawNew, rk, seen)
@@ -983,8 +978,9 @@ const function reconcileArrayKeyed(
 			end
 		end
 		const rawOld = rawget(target, i)
-		const oldVal = toRaw(rawOld)
-		if not gi.sameValue(oldVal, placed) then
+		if rawequal(rawOld, placed) then
+			continue
+		elseif not sameValue(toRaw(rawOld), placed) then
 			structural = true
 			rawset(target, i, placed)
 			if isAdded then
@@ -1004,9 +1000,17 @@ const function reconcileArrayKeyed(
 	releaseKeyScratch(span > MAX_SCRATCH_KEYS)
 	return span, structural
 end
-function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: any }, rk: string?, seen: { [any]: any })
-	if seen[target] then
-		return
+-- Returns false when `target` already stands for a different table of the snapshot, so the caller can't reuse it.
+function reconcileTable(
+	proxy: any?,
+	target: { [any]: any },
+	newData: { [any]: any },
+	rk: string?,
+	seen: { [any]: any }
+): boolean
+	const reserved = seen[target]
+	if reserved ~= nil then
+		return reserved == newData
 	end
 	seen[target] = newData
 	const meta: Meta? = if proxy ~= nil then metaOf(proxy) else nil
@@ -1024,7 +1028,7 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 		end
 	end
 	for key, newVal in newData do
-		if not isIntInRange(key, 1, arrayLen) then
+		if arrayLen == 0 or not isIntInRange(key, 1, arrayLen) then
 			const rawOld = rawget(target, key)
 			if rawOld ~= newVal then
 				structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
@@ -1034,7 +1038,7 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 		end
 	end
 	for key in target do
-		if not isIntInRange(key, 1, arrayLen) and rawget(newData, key) == nil then
+		if rawget(newData, key) == nil and not isIntInRange(key, 1, arrayLen) then
 			structural = true
 			reconcileLeaf(proxy, meta, target, key, nil, rk, seen)
 		end
@@ -1042,6 +1046,7 @@ function reconcileTable(proxy: any?, target: { [any]: any }, newData: { [any]: a
 	if structural and meta ~= nil then
 		notifyTrackers(meta, lenTracker ~= nil and #target ~= oldLen)
 	end
+	return true
 end
 -- A destination can be an unread list. Only materialize paths leading
 -- to existing proxies, so moving a row does not eagerly proxy its siblings.
@@ -1050,22 +1055,26 @@ const function relinkRows(root: any, parents: { [any]: any })
 		return
 	end
 	table.clear(parents)
-	parents[root] = root
-	const stack, path = { root }, {}
-	while #stack > 0 do
-		const current = table.remove(stack)
+	-- The numbered slots are the stack of tables left to visit.
+	parents[root], parents[1] = root, root
+	local top = 1
+	while top > 0 do
+		const current = parents[top]
+		const currentMeta = metaOf(proxyCache[current])
+		const linked: any = if currentMeta ~= nil then currentMeta.children else nil
+		top -= 1
 		for _, value in current do
-			const child = toRaw(value)
-			if not isPlainMutable(child) then
+			const child = if type(value) == "table" then plainRaw(value) else nil
+			if child == nil then
 				continue
 			end
 			if not parents[child] then
-				parents[child] = current
-				table.insert(stack, child)
+				top += 1
+				parents[child], parents[top] = current, child
 			end
 			const existing = proxyCache[child]
-			if existing then
-				materializeLink(current, existing, parents, path, nil, nil)
+			if existing and not (linked ~= nil and linked[existing]) then
+				materializeLink(current, existing, parents, nil, nil)
 			end
 		end
 	end
@@ -1094,7 +1103,7 @@ const function tryShallowReconcile(proxy: any, target: { [any]: any }, snapshot:
 			end
 		else
 			const oldVal = rawget(target, key)
-			if not gi.sameValue(oldVal, newVal) then
+			if not rawequal(oldVal, newVal) and not sameValue(oldVal, newVal) then
 				structural = true
 				rawset(target, key, newVal)
 				if meta ~= nil then
