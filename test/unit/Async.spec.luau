@@ -1156,9 +1156,10 @@ test("async · isStale detects pre-flush source changes and eager fetcher valida
 	expect(staleFn ~= nil and not (staleFn :: () -> boolean)(), "isStale() is false before source write")
 
 	-- Write source WITHOUT flushing yet
+	const first = th :: thread
 	src:set(2)
 	expect((staleFn :: () -> boolean)(), "isStale() immediately returns true after signal write before flush")
-	coroutine.resume(th :: thread)
+	coroutine.resume(first)
 	flush()
 	expect(res.data() == nil, "stale fetch #1 result was dropped")
 	-- Finish fetch #2 cleanly
@@ -1169,7 +1170,7 @@ test("async · isStale detects pre-flush source changes and eager fetcher valida
 	res:Destroy()
 	src:Destroy()
 
-	-- 2. Computed source write before next flush makes in-flight isStale() immediately true without side effects
+	-- 2. Computed source write before next flush makes in-flight isStale() immediately true
 	const base = new(1)
 	local compEvalCount = 0
 	const derived = Flux.computed(function()
@@ -1186,14 +1187,15 @@ test("async · isStale detects pre-flush source changes and eager fetcher valida
 	end)
 	flush()
 	expect(compStale ~= nil and not (compStale :: () -> boolean)(), "computed source isStale() starts false")
-	const evalsBefore = compEvalCount
+	const evalsBefore, firstComp = compEvalCount, compTh :: thread
 	base:set(2)
 	expect(
 		(compStale :: () -> boolean)(),
-		"isStale() returns true immediately when computed source is dirty before flush"
+		"isStale() returns true immediately when computed source changed before flush"
 	)
-	expect.eq(compEvalCount, evalsBefore, "isStale() check has zero side effects (does not evaluate computed)")
-	coroutine.resume(compTh :: thread)
+	flush()
+	expect.eq(compEvalCount, evalsBefore + 1, "the source runs once for the check and the flush")
+	coroutine.resume(firstComp)
 	resComp:Destroy()
 	derived:Destroy()
 	base:Destroy()
@@ -1207,4 +1209,89 @@ test("async · isStale detects pre-flush source changes and eager fetcher valida
 		Async(s, "not-a-fn" :: any)
 	end, "expects a fetcher function", "2-arg Async rejects non-function fetcher eagerly")
 	s:Destroy()
+end)
+
+test("async · a source write that changes nothing keeps the running fetch", function()
+	const count = new(0)
+	const region = Flux.computed(function()
+		return count() // 10
+	end)
+	local pending: any = nil
+	local runs = 0
+	const a = Async(function()
+		return { region = region() }
+	end, function(query: any)
+		runs += 1
+		pending = coroutine.running()
+		coroutine.yield()
+		return `region {query.region}`
+	end)
+	flush()
+	count:set(1)
+	coroutine.resume(pending)
+	flush()
+	expect.eq(`{a.state()} {a.loading()} {a.data()} {runs}`, "ready false region 0 1")
+	a:Destroy()
+end)
+
+test("async · isStale stays false when a write leaves the source as it was", function()
+	const count = new(0)
+	const region = Flux.computed(function()
+		return count() // 10
+	end)
+	const threads: { thread } = {}
+	const a = Async(region, function(value, _previous, _refetching, isStale): any
+		table.insert(threads, coroutine.running())
+		coroutine.yield()
+		return if isStale() then nil else `region {value}`
+	end)
+	flush()
+	count:set(1)
+	coroutine.resume(threads[1])
+	flush()
+	expect.eq(`{a.state()} {a.data()} {#threads}`, "ready region 0 1", "the result is kept")
+	a:refetch()
+	count:set(10)
+	coroutine.resume(threads[2])
+	flush()
+	expect.eq(`{a.state()} {a.data()} {#threads}`, "refreshing region 0 3", "a real change starts one newer fetch")
+	coroutine.resume(threads[3])
+	expect.eq(`{a.state()} {a.data()}`, "ready region 1")
+	a:Destroy()
+end)
+
+test("async · a source that fails partway leaves the running fetch alone", function()
+	const id = new(0)
+	for _, asks in { false, true } do
+		id:set(0)
+		local pending: any = nil
+		const a = Async(function()
+			if id() == 1 then
+				error("no id", 0)
+			end
+			return id()
+		end, function(value, _previous, _refetching, isStale): any
+			pending = coroutine.running()
+			coroutine.yield()
+			return if asks and isStale() then nil else `user {value}`
+		end)
+		flush()
+		id:set(1)
+		local ok, err
+		const warnings = env.warnings(function()
+			ok, err = coroutine.resume(pending)
+			flush()
+		end)
+		expect(ok, err)
+		expect.eq(`{a.state()} {a.data()}`, "ready user 0", "the result is kept")
+		expect(
+			#warnings == 1 and string.find(warnings[1], "no id", 1, true) ~= nil,
+			"the source's error is reported once"
+		)
+		id:set(2)
+		flush()
+		coroutine.resume(pending)
+		expect.eq(`{a.state()} {a.data()}`, "ready user 2", "it follows the source again")
+		a:Destroy()
+	end
 end)

@@ -117,41 +117,30 @@ const function setStatus(self: Data, loading: boolean, err: string?, state: Asyn
 	self.error:set(err)
 	self.state:set(state)
 end
-const function isSrcNodeStale(self: Data): boolean
-	return self._hasSrc and Graph.isNode(self._src) and gi.isStale(self._src)
-end
 const function isCancelled(self: Data, currentId: number): boolean
 	return currentId ~= self._fetchId or self._effect == nil
 end
-const function runFetcher(self: Data, input: any, currentId: number, refetching: any)
-	const function isStale(): boolean
-		const watcher = self._effect
-		if currentId ~= self._fetchId or watcher == nil then
-			return true
-		elseif gi.isSelfWritten(watcher) or gi.isStale(watcher) then
-			return true
-		end
-		return isSrcNodeStale(self)
-	end
-	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching, isStale)
-	-- A source write queues the effect before it can invalidate this fetch.
+-- Settles source writes that haven't been flushed. One that really changed the source starts a newer fetch.
+const function isSuperseded(self: Data, currentId: number): boolean
 	const watcher = self._effect
-	if currentId == self._fetchId and watcher then
+	if not isCancelled(self, currentId) then
 		if gi.isSelfWritten(watcher) then
-			return
-		end
-		const watcherStale = gi.isStale(watcher)
-		if watcherStale then
-			raw(watcher)
-		end
-		if currentId == self._fetchId and self._hasSrc and (watcherStale or isSrcNodeStale(self)) then
-			const okLatest, latest = (pcall :: any)(raw, self._src)
-			if not okLatest or gatedOff(self._hasSrc, latest) or not gi.sameValue(latest, input) then
-				return
+			return true
+		elseif gi.isStale(watcher) then
+			-- A source that fails here fails in a flush too, and neither one replaces the running fetch.
+			const ok, err = pcall(raw, watcher)
+			if not ok then
+				Compat.warn(`[Flux] suppressed effect error:\n{err}`)
 			end
 		end
 	end
-	if isCancelled(self, currentId) then
+	return isCancelled(self, currentId)
+end
+const function runFetcher(self: Data, input: any, currentId: number, refetching: any)
+	const ok, result = pcall(self._fetcher, input, raw(self.data), refetching, function(): boolean
+		return isSuperseded(self, currentId)
+	end)
+	if isSuperseded(self, currentId) then
 		return
 	end
 	if ok then
