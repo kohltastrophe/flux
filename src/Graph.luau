@@ -63,6 +63,9 @@ local weak: {
 	hookNodes: { [any]: boolean },
 	destroyNodes: { [any]: boolean },
 	failed: { [any]: any },
+	-- The epoch when the last try of each of those began.
+	triedAt: { [any]: number },
+	hasNews: (node: any) -> boolean,
 	eqSigs: { [any]: any },
 	eqComps: { [any]: any },
 	propTag: any,
@@ -78,6 +81,8 @@ local weak: {
 	dropFrames: (depth: number) -> any,
 	failNode: (node: any, err: any) -> (),
 	versionOf: (node: any) -> number,
+	-- How often each observed computed ran in this flush.
+	compRuns: { [any]: number },
 	callOutside: (node: any, fn: any, arg: any) -> (boolean, any),
 	bindOnError: ((any, any) -> ())?,
 	firePrune: (any) -> (),
@@ -111,6 +116,8 @@ do
 		hookNodes = setmetatable({}, wk) :: any,
 		destroyNodes = setmetatable({}, wk) :: any,
 		failed = setmetatable({}, wk) :: any,
+		triedAt = setmetatable({}, wk) :: any,
+		hasNews = nil :: any,
 		eqSigs = setmetatable({}, wk) :: any,
 		eqComps = setmetatable({}, wk) :: any,
 		propTag = table.freeze({}),
@@ -125,6 +132,7 @@ do
 		dropFrames = nil :: any,
 		failNode = nil :: any,
 		versionOf = nil :: any,
+		compRuns = {} :: any,
 		callOutside = nil :: any,
 		bindOnError = nil :: ((any, any) -> ())?,
 		firePrune = nil :: any,
@@ -1961,7 +1969,19 @@ function unfail(node: any): boolean
 	end
 	return at == node[CHANGED]
 end
-const function finishErrored(node: any, idx: number, newList: any, err: any, isSelfPull: boolean?)
+-- Whether anything a failed `node` reads changed since its last try began.
+weak.hasNews = function(node: any): boolean
+	const triedAt = weak.triedAt[node] or 0
+	for i = SRC1, node[NSRC] - 2, 2 do
+		const s = node[i]
+		const c = if not s then nil elseif s[HEIGHT] then s[CHANGED] else s[SIG_CHANGED]
+		if c == nil or c > triedAt then
+			return true
+		end
+	end
+	return false
+end
+const function finishErrored(node: any, idx: number, newList: any, err: any, isSelfPull: boolean?, since: number?)
 	const targetIdx, isEff = if newList then newList[1] else idx, node[HEIGHT] == INF
 	if not node[if isEff then E_FN else FN] then
 		reap(node, targetIdx)
@@ -1990,7 +2010,17 @@ const function finishErrored(node: any, idx: number, newList: any, err: any, isS
 		return
 	end
 	recheckWave()
+	-- One that nothing observes tries again on every read, so a reader can catch the same failure twice. The same error is
+	-- no change, like an equal value, and neither is another one made from the same sources.
+	const isSame = weak.failed[node] == node[CHANGED]
+		and not node[OBSERVERS]
+		and (rawequal(node.err, err) or (newList == nil and not weak.hasNews(node)))
+	-- It can change what it reads, so that counts from when the try began.
+	weak.triedAt[node] = since or 0
 	node.err, node[STAMP] = err, if node[OBSERVERS] then ERRORED else STALE
+	if isSame then
+		return
+	end
 	markChanged(node, isSelfPull)
 	if not weak.failed[node] then
 		nFailed, slowCommit = nFailed + 1, true
@@ -2036,6 +2066,7 @@ const function failComputed(
 	pPullSelf: any,
 	rPullSelf: any,
 	rLivePull: boolean?,
+	since: number?,
 	-- vararg prevents Luau -O2 from inlining cold path into hot loop
 	...: any
 )
@@ -2044,7 +2075,7 @@ const function failComputed(
 	else
 		pullSelfNode = pPullSelf
 	end
-	finishErrored(node, idx, newList, err, isSelfPull)
+	finishErrored(node, idx, newList, err, isSelfPull, since)
 	if rLivePull ~= nil then
 		maybeFlushPrunes()
 	else
@@ -2196,7 +2227,7 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 	const pPullSelf = pullSelfNode
 	const isSelfPull = pPullSelf == node
 	pullSelfNode = nil
-	local deferred, rerunsCount = node[STAMP] == DEFERRED, 0
+	local deferred, rerunsCount, since = node[STAMP] == DEFERRED, 0, epoch
 	if deferred and node[CHILDREN] == nil then
 		node[CHILDREN] = false
 	end
@@ -2264,7 +2295,7 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 		end
 		if not ok then
 			evalNode = pEval
-			failComputed(node, idx, newList, new, isSelfPull, pPullSelf, rPullSelf, rLivePull)
+			failComputed(node, idx, newList, new, isSelfPull, pPullSelf, rPullSelf, rLivePull, since)
 		end
 		local obs, last = node[OBSERVERS], node[NSRC]
 		if idx ~= last then
@@ -2279,7 +2310,7 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 				end
 				if reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, obs ~= false, true) then
 					curIdx, curNew, evalNode = pIdx, pNew, pEval
-					failComputed(node, node[NSRC], nil, CYCLE_ERR, isSelfPull, pPullSelf, rPullSelf, rLivePull)
+					failComputed(node, node[NSRC], nil, CYCLE_ERR, isSelfPull, pPullSelf, rPullSelf, rLivePull, since)
 				end
 				if not node[FN] then
 					evalNode = pEval
@@ -2375,7 +2406,8 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 				isSelfPull,
 				pPullSelf,
 				rPullSelf,
-				rLivePull
+				rLivePull,
+				since
 			)
 		end
 	end
@@ -2565,6 +2597,10 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 		if held then
 			e[STAMP] = ERRORED
 		end
+		if check == 63 and not node[OBSERVERS] then
+			-- Too many sources failed one after another. `node` can catch them, so it runs without checking the rest.
+			node[STAMP] = 0
+		end
 		pullSelfNode, livePull = curPullSelf, curLivePull
 		ok, err = pcall(guarded, f, node, check + 1, rPullSelf, rLivePull)
 		if held and e[STAMP] == ERRORED then
@@ -2727,9 +2763,15 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 				and (sst ~= ERRORED or sh > heapMin)
 				and (s[OBSERVERS] or s[FN])
 			then
-				pullGraph(s)
+				const settled, err = pcall(guarded, pullGraph, s)
 				if not e[E_FN] then
 					return true, nil
+				elseif not settled then
+					if err == weak.yielded then
+						error(err, 0)
+					end
+					-- `e` can catch the failure, so its own read gets it.
+					break
 				end
 			end
 		end
@@ -2833,7 +2875,7 @@ local flush: () -> (), flushFrame: () -> ()
 do
 	const GUARD_PASSES, dispatchContext = 32, Context._internal.dispatchFrom
 	local passes, counted, compRunActive, hasDeferred = 0, 0, false, false
-	const cycles: { [any]: number }, compRuns: { [any]: number } = {}, {}
+	const cycles: { [any]: number }, compRuns = {}, weak.compRuns
 	-- vararg prevents Luau -O2 from inlining cold path into hot loop
 	const function checkCompRun(node: any, ...: any)
 		compRunActive, anyReruns = true, true
@@ -3576,10 +3618,8 @@ do
 	end
 	-- `isInRead` says a read outside this flush is still using the shared pull stack.
 	const function recover(err: any, isInRead: boolean?)
-		local recoverCount = 0
 		local ok = false
 		repeat
-			recoverCount += 1
 			-- A failure in the last callback bypasses the normal end-of-batch clear.
 			if queueHead > queueTail and queueTail > 0 then
 				queue, queueCap, queueHead, queueTail, counted = {}, 0, 1, 0, 0
@@ -3617,11 +3657,17 @@ do
 				curNew = nil
 				const h = e[HEIGHT]
 				if (h == INF and e[E_FN]) or (h and h ~= SCOPE and e[FN] and not e[OBSERVERS]) then
-					const isCaught = recoverCount <= RERUN_LIMIT
-						and hasEffContext
-						and e.ctx
-						and dispatchContext(e.ctx, safeErrorCtx, Context._internal.untraced(rawErr))
-					warn(`[Flux] {if isCaught then "Flux.safe caught an error" else "suppressed effect error"}:\n{err}`)
+					const isCaught = if hasEffContext and e.ctx
+						then dispatchContext(e.ctx, safeErrorCtx, Context._internal.untraced(rawErr))
+						else false
+					local outcome = "suppressed effect error"
+					if isCaught then
+						outcome = "Flux.safe caught an error"
+					elseif isCaught == nil then
+						outcome =
+							`Flux.safe gave up after {RERUN_LIMIT} tries in one flush (does its fallback write what it reads?)`
+					end
+					warn(`[Flux] {outcome}:\n{err}`)
 				end
 				-- What it changed before it failed still asks for another run, as when an effect finishes.
 				if wasSelf and h == INF and e[E_FN] then
@@ -5709,6 +5755,27 @@ const safeBoundary: any = require("./Safe").create({
 		end
 	end,
 	warn = warn,
+	-- `reruns` empties after every flush. Its `safeErrorCtx` entry counts the tries: 1 for the first failure of all, and 1 for
+	-- each boundary that fails again. A boundary made after a failure counts as failing again, because a restart can replace
+	-- the one that failed.
+	startCount = function(boundary: any)
+		if reruns[safeErrorCtx] ~= nil then
+			reruns[boundary] = 1
+		end
+	end,
+	countError = function(boundary: any): boolean
+		local tries = reruns[safeErrorCtx] or 1
+		if reruns[boundary] == nil then
+			-- Boundaries that each fail once can all write what one computed reads, which isn't a cycle.
+			table.clear(weak.compRuns)
+		elseif tries >= RERUN_LIMIT then
+			return false
+		else
+			tries += 1
+		end
+		reruns[boundary], reruns[safeErrorCtx], anyReruns = 1, tries, true
+		return true
+	end,
 	runProtected = (function()
 		-- The plain error of the call that just failed.
 		local caught: unknown = nil
@@ -5716,7 +5783,7 @@ const safeBoundary: any = require("./Safe").create({
 			caught = Context._internal.untraced(err)
 			return traceback(err)
 		end
-		return function(tryFn: () -> any, onEffectError: (unknown) -> boolean): (boolean, any, any)
+		return function(tryFn: () -> any, onEffectError: (unknown) -> boolean?): (boolean, any, any)
 			const mark, self, pOwner, pSet, pEval = abandoned, curNode, curOwner, ownerSet, evalNode
 			const pCtx = if hasContexts then currentContext() else nil
 			setCtx({ parent = pCtx, key = safeErrorCtx, value = onEffectError })

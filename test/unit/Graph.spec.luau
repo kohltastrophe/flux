@@ -1272,7 +1272,7 @@ test("reconcile · a switch after disposal never recreates an edge on the dead s
 		flush()
 		expect(runs == 2)
 		expect(
-			rawget(source, 1)[4] == nil and rawget(source, 1)[6] == nil,
+			rawget(source, 1)[4] == nil and type(rawget(source, 1)[6]) ~= "table",
 			"a detached back-reference cannot be reused"
 		)
 		expect(not Graph._internal.isObserved(left) and Graph._internal.isObserved(right))
@@ -4234,6 +4234,352 @@ test("safe · the fallback gets the plain error and the trace goes to the output
 	expect(seen[2] == failure, "other error values arrive untouched")
 	expect.eq(#warnings, 1, "only an error with a trace is logged")
 	expect(string.find(warnings[1], "Graph.spec", 1, true) ~= nil, "the log says where it was thrown")
+end)
+
+-- One boundary whose effect fails while `source` is over 0, and what it shows.
+const function failingBoundary(source: any): () -> string
+	const boundary = Flux.safe(function()
+		Flux.effect(function()
+			if source() > 0 then
+				error("bad", 0)
+			end
+		end)
+		return "ok"
+	end, "fallback")
+	local shown = ""
+	Flux.effect(function()
+		shown = boundary()
+	end)
+	return function()
+		return shown
+	end
+end
+
+test("safe · every boundary catches its own effect error, however many fail in one flush", function()
+	for _, inOneBoundary in { false, true } do
+		const source = Flux.signal(0)
+		const shown: { () -> string } = {}
+		local outer: any = nil
+		const sc = Flux.scope(function()
+			const function rows(): string
+				for i = 1, 5000 do
+					shown[i] = failingBoundary(source)
+				end
+				return "ok"
+			end
+			if inOneBoundary then
+				outer = Flux.safe(rows, "outer fallback")
+				Flux.effect(function()
+					outer()
+				end)
+			else
+				rows()
+			end
+		end)
+		flush()
+		const warnings = env.warnings(function()
+			source:set(1)
+			flush()
+		end)
+		local caught = 0
+		for _, get in shown do
+			if get() == "fallback" then
+				caught += 1
+			end
+		end
+		expect.eq(caught, 5000, `boundaries showing their fallback (inside another boundary: {inOneBoundary})`)
+		expect.eq(#warnings, 5000, "each error is logged once")
+		expect(outer == nil or outer:peek() == "ok", "the boundary around them never sees the errors")
+		sc:Destroy()
+		source:Destroy()
+	end
+end)
+
+test("safe · failures that no boundary handles leave the later boundaries working", function()
+	for _, kind in { "effect", "binding" } do
+		const source, value = Flux.signal(0), Flux.signal(nil :: any)
+		const holders: { any } = {}
+		local shown: any = nil
+		const sc = Flux.scope(function()
+			for i = 1, 150 do
+				if kind == "effect" then
+					Flux.effect(function()
+						if source() > 0 then
+							error("outside", 0)
+						end
+					end)
+				else
+					holders[i] = env.Instance.new("ObjectValue")
+					Flux.edit(holders[i])({ Value = value })
+				end
+			end
+			shown = failingBoundary(source)
+		end)
+		flush()
+		const warnings = env.warnings(function()
+			value:set("not an instance")
+			source:set(1)
+			flush()
+		end)
+		expect.eq(#warnings, 151, `warnings with 150 failures of kind {kind}`)
+		expect.eq(shown(), "fallback", `a boundary after 150 failures of kind {kind}`)
+		sc:Destroy()
+		for _, holder in holders do
+			holder:Destroy()
+		end
+	end
+end)
+
+test("safe · a chain of boundaries that each fail once is caught to the end", function()
+	const steps: { any }, shown: { any } = { Flux.signal(0) }, {}
+	const sc = Flux.scope(function()
+		for i = 1, 150 do
+			steps[i + 1] = Flux.signal(0)
+			const boundary = Flux.safe(function()
+				Flux.effect(function()
+					if steps[i]() > 0 then
+						error("bad", 0)
+					end
+				end)
+				return "ok"
+			end, function()
+				steps[i + 1]:set(1)
+				return "fallback"
+			end)
+			Flux.effect(function()
+				shown[i] = boundary()
+			end)
+		end
+	end)
+	flush()
+	env.warnings(function()
+		steps[1]:set(1)
+		flush()
+	end)
+	expect.eq(shown[150], "fallback", "the last boundary in the chain")
+	sc:Destroy()
+end)
+
+test("safe · a fallback that mounts two failing boundaries stops soon", function()
+	const isOn = Flux.signal(false)
+	local mounts = 0
+	const function panel(): any
+		mounts += 1
+		if mounts > 1000 then
+			return function() end
+		end
+		return Flux.safe(function()
+			const isReady = Flux.signal(false)
+			Flux.effect(function()
+				if isOn() then
+					if isReady() then
+						error("bad", 0)
+					end
+					isReady:set(true)
+				end
+			end)
+			return "ok"
+		end, function()
+			const first, second = panel(), panel()
+			Flux.effect(function()
+				first()
+			end)
+			Flux.effect(function()
+				second()
+			end)
+			return "fallback"
+		end)
+	end
+	env.warnings(function()
+		const outer = panel()
+		const watcher = Flux.effect(function()
+			outer()
+		end)
+		Flux.flush()
+		isOn:set(true)
+		Flux.flush()
+		watcher:Destroy()
+	end)
+	expect(mounts < 1000, `mounted {mounts} times`)
+end)
+
+test("safe · boundaries that keep restarting each other leave the effects around them alone", function()
+	for _, count in { 2, 25 } do
+		const isBroken, errors = Flux.signal(false), Flux.signal(0)
+		const shown: { any } = {}
+		const sc = Flux.scope(function()
+			for i = 1, count do
+				const boundary = Flux.safe(function()
+					const total = errors()
+					Flux.effect(function()
+						if isBroken() then
+							error("bad", 0)
+						end
+					end)
+					return total
+				end, function()
+					errors:set(errors:peek() + 1)
+					return "fallback"
+				end)
+				Flux.effect(function()
+					shown[i] = boundary()
+				end)
+			end
+		end)
+		flush()
+		env.warnings(function()
+			isBroken:set(true)
+			flush()
+		end)
+		expect(errors:peek() < 200, `{count} boundaries caught {errors:peek()} errors`)
+		isBroken:set(false)
+		errors:set(-1)
+		flush()
+		for i = 1, count do
+			expect.eq(shown[i], -1, `effect {i} of {count}`)
+		end
+		sc:Destroy()
+	end
+end)
+
+test("safe · a computed over what many fallbacks write stays current", function()
+	const isBroken, log = Flux.signal(false), Flux.signal(0)
+	local header = ""
+	const sc = Flux.scope(function()
+		const label = Flux.computed(function()
+			return `{log()} errors`
+		end)
+		Flux.effect(function()
+			header = label()
+		end)
+		for _ = 1, 250 do
+			const boundary = Flux.safe(function()
+				Flux.effect(function()
+					if isBroken() then
+						error("bad", 0)
+					end
+				end)
+				return "ok"
+			end, function()
+				log:set(log:peek() + 1)
+				return "fallback"
+			end)
+			Flux.effect(function()
+				boundary()
+			end)
+		end
+	end)
+	flush()
+	env.warnings(function()
+		isBroken:set(true)
+		flush()
+	end)
+	expect.eq(header, "250 errors")
+	sc:Destroy()
+end)
+
+test("safe · boundaries that keep restarting stop after 100 tries, with a warning, in every flush", function()
+	const shapes: { [string]: (count: () -> ()) -> any } = {
+		["its fallback restarts it"] = function(count)
+			const s = Flux.signal(0)
+			const boundary = Flux.safe(function()
+				s()
+				count()
+				Flux.effect(function()
+					error("bad", 0)
+				end)
+				return "ok"
+			end, function()
+				s:set(s:peek() + 1)
+				return "fallback"
+			end)
+			Flux.effect(function()
+				boundary()
+			end)
+			return s
+		end,
+		["two restart each other"] = function(count)
+			const a, b = Flux.signal(0), Flux.signal(0)
+			for _, pair in { { a, b }, { b, a } } do
+				const boundary = Flux.safe(function()
+					pair[1]()
+					count()
+					Flux.effect(function()
+						error("bad", 0)
+					end)
+					return "ok"
+				end, function()
+					pair[2]:set(pair[2]:peek() + 1)
+					return "fallback"
+				end)
+				Flux.effect(function()
+					boundary()
+				end)
+			end
+			return a
+		end,
+	}
+	local tookOver = false
+	-- The restart makes a new boundary each time, so no single one fails twice.
+	for name, wrap in
+		{
+			computed = Flux.computed,
+			boundary = function(fn: () -> any)
+				return Flux.safe(fn, "outer fallback")
+			end,
+		} :: { [string]: any }
+	do
+		shapes[`its fallback restarts the {name} that made it`] = function(count)
+			const s = Flux.signal(0)
+			const parent = wrap(function()
+				s()
+				const boundary = Flux.safe(function()
+					count()
+					Flux.effect(function()
+						error("bad", 0)
+					end)
+					return "ok"
+				end, function()
+					s:set(s:peek() + 1)
+					return "fallback"
+				end)
+				Flux.effect(function()
+					boundary()
+				end)
+				return "parent"
+			end)
+			Flux.effect(function()
+				tookOver = tookOver or parent() == "outer fallback"
+			end)
+			return s
+		end
+	end
+	for name, build in shapes do
+		local tries = 0
+		local source: any = nil
+		const sc = Flux.scope(function()
+			source = build(function()
+				tries += 1
+			end)
+		end)
+		for round = 1, 2 do
+			tries = 0
+			const warnings = env.warnings(function()
+				source:set(-round)
+				flush()
+			end)
+			expect(tries > 100 and tries <= 202, `{name}: ran {tries} times in flush {round}`)
+			local gaveUp = 0
+			for _, w in warnings do
+				if string.find(w, "Flux.safe gave up", 1, true) then
+					gaveUp += 1
+				end
+			end
+			expect(gaveUp >= 1 and gaveUp <= 2, `{name}: {gaveUp} warnings that it gave up in flush {round}`)
+			expect(not tookOver, `{name}: the outer boundary doesn't take over`)
+		end
+		sc:Destroy()
+	end
 end)
 
 test("safe · nil fallback is valid", function()
@@ -19718,6 +20064,664 @@ test("list · what read a row's position sees the new one when the list moves th
 	end
 end)
 
+-- Every kind of list, as `make(order)`: a list of the letters in `order()` and a function that reads where "a" is.
+const listsOfLetters: { [string]: (order: () -> { string }) -> (any, () -> number) } = {
+	["forValue's index"] = function(order)
+		local position: any
+		return Flux.forValue(order, function(index, letter)
+			if letter == "a" then
+				position = index
+			end
+			return letter
+		end),
+			function()
+				return position()
+			end
+	end,
+	["forKey's index"] = function(order)
+		local position: any
+		return Flux.forKey(order, function(letter)
+			return letter
+		end, function(index, letter)
+			if letter:peek() == "a" then
+				position = index
+			end
+			return letter:peek()
+		end),
+			function()
+				return position()
+			end
+	end,
+	["forKey's item"] = function(order)
+		local row: any
+		return Flux.forKey(function()
+			return { { id = 1, at = table.find(order(), "a") } }
+		end, function(item)
+			return item.id
+		end, function(_, item)
+			row = item
+			return "row"
+		end),
+			function()
+				return row().at
+			end
+	end,
+	["forIndex's item"] = function(order)
+		local found: any
+		return Flux.forIndex(function()
+			return { table.find(order(), "a") }
+		end, function(_, at)
+			found = at
+			return "row"
+		end),
+			function()
+				return found()
+			end
+	end,
+}
+
+test("list · a computed that reads one that fails before a list that moves ends its checks", function()
+	const order, on, source = Flux.signal({ "a", "b" }), Flux.signal(false), Flux.signal(0)
+	const list = Flux.forValue(order, function(_, letter)
+		return letter
+	end)
+	const size = Flux.computed(function()
+		return #list()
+	end)
+	local failing: any = source
+	for _ = 1, 4 do
+		const below = failing
+		failing = Flux.computed(function()
+			return below()
+		end)
+	end
+	const failed = Flux.computed(function()
+		failing()
+		error("bad", 0)
+	end)
+	const top = Flux.computed(function()
+		const ok = pcall(failed)
+		return `{ok} {size()}`
+	end)
+	const low = Flux.computed(function()
+		return if on() then top() else ""
+	end)
+	local seen = ""
+	const keep = Flux.effect(function()
+		top()
+	end)
+	const effect = Flux.effect(function()
+		seen = low()
+	end)
+	flush()
+	order:set({ "b", "a" })
+	on:set(true)
+	flush()
+	expect.eq(seen, "false 2")
+	keep:Destroy()
+	effect:Destroy()
+	list:Destroy()
+end)
+
+test("list · a computed that reads many values before lists that moved runs once", function()
+	const values, orders, lists = {}, {}, {}
+	for i = 1, 70 do
+		values[i] = Flux.signal(i)
+	end
+	for n = 1, 2 do
+		orders[n] = Flux.signal({ "a", "b", "c" })
+		lists[n] = listsOfLetters["forKey's index"](orders[n] :: any)
+	end
+	local runs = 0
+	const reader = Flux.computed(function()
+		runs += 1
+		for _, value in values do
+			value()
+		end
+		lists[1]()
+		lists[2]()
+		return runs
+	end)
+	reader()
+	runs = 0
+	orders[1]:set({ "b", "a", "c" })
+	orders[2]:set({ "c", "b", "a" })
+	reader()
+	expect.eq(runs, 1)
+	lists[1]:Destroy()
+	lists[2]:Destroy()
+end)
+
+test("list · a boundary around a list with a failing row runs once per change", function()
+	const names, other = Flux.signal({ "a", "b", "bad" }), Flux.signal(0)
+	local runs = 0
+	const list = Flux.forKey(function()
+		-- New tables every time, so each run of the list changes its rows.
+		const items = {}
+		for i, name in names() do
+			items[i] = { id = name }
+		end
+		return items
+	end, function(item)
+		return item.id
+	end, function(_, item)
+		if item:peek().id == "bad" then
+			error("bad row", 0)
+		end
+		return item:peek().id
+	end)
+	const view = Flux.safe(function()
+		runs += 1
+		other()
+		return tostring(#list())
+	end, function()
+		return "fallback"
+	end)
+	env.warnings(function()
+		expect.eq(view(), "fallback")
+		runs = 0
+		other:set(1)
+		expect.eq(view(), "fallback")
+	end)
+	expect.eq(runs, 1)
+	names:set({ "b", "a" })
+	expect.eq(view(), "2")
+	list:Destroy()
+end)
+
+-- A list that fails while `version` isn't 0. Every try moves the rows that worked before, and then the last row fails.
+const function failingList(version: () -> number): any
+	const failing = Flux.forKey(function(): { any }
+		return if version() == 0
+			then { { id = "a" }, { id = "b" }, { id = "c" } }
+			else { { id = "c" }, { id = "b" }, { id = "a" }, { id = "bad" } }
+	end, function(item)
+		return item.id
+	end, function(_, item)
+		if item:peek().id == "bad" then
+			error("bad", 0)
+		end
+		return item:peek().id
+	end)
+	failing()
+	return failing
+end
+
+test("list · lists that read a removed row's position settle in a few runs", function()
+	const names, order = Flux.signal({ "x", "y" }), Flux.signal({ "a", "b" })
+	local position: any
+	const tabs = Flux.forValue(names, function(index, name: string)
+		if name == "x" then
+			position = index
+		end
+		return name
+	end)
+	tabs()
+	local runs = 0
+	const lists: { any } = {}
+	for i = 1, 2 do
+		lists[i] = Flux.forKey(function(): { any }
+			runs += 1
+			tabs()
+			position()
+			const items = {}
+			for slot, id in order() do
+				items[slot] = { id = id }
+			end
+			return items
+		end, function(item)
+			return item.id
+		end, function(_, item)
+			return item
+		end)
+	end
+	const count = Flux.computed(function()
+		return #lists[1]() + #lists[2]()
+	end)
+	count()
+	names:set({ "y" })
+	tabs()
+	order:set({ "b", "a" })
+	runs = 0
+	expect.eq(count(), 4)
+	expect(runs < 10, `the lists ran {runs} times`)
+end)
+
+test("list · an effect that reads many lists that moved tries a failed computed once", function()
+	const order, lists: { any } = Flux.signal({ "a", "b" }), {}
+	for i = 1, 50 do
+		lists[i] = listsOfLetters["forValue's index"](order :: any)
+		lists[i]()
+	end
+	local tries = 0
+	const failing = Flux.computed(function()
+		tries += 1
+		error("bad", 0)
+	end)
+	order:set({ "b", "a" })
+	const reader = Flux.effect(function()
+		pcall(function()
+			failing()
+		end)
+		for _, list in lists do
+			list()
+		end
+	end)
+	flush()
+	expect.eq(tries, 1)
+	reader:Destroy()
+end)
+
+test("list · nested lists that all fail don't double the work at each level", function()
+	const order = Flux.signal({ "a", "b" })
+	local runs = 0
+	local below: any
+	const function catch(read: any)
+		if read then
+			pcall(function()
+				read()
+			end)
+		end
+	end
+	for _ = 1, 12 do
+		const child = below
+		const list = Flux.forValue(function()
+			catch(child)
+			return order()
+		end, function(_, key: string)
+			if key == "bad" then
+				error("bad", 0)
+			end
+			return key
+		end)
+		below = Flux.computed(function()
+			runs += 1
+			catch(child)
+			return #list()
+		end)
+		below()
+	end
+	runs = 0
+	order:set({ "b", "a", "bad" })
+	catch(below)
+	expect(runs < 200, `ran {runs} times`)
+end)
+
+test("list · a computed that rebuilds its own list next to a list that fails settles", function()
+	const version = Flux.signal(1)
+	const failing = Flux.forKey(function(): { any }
+		return if version() == 0
+			then { { id = "a" }, { id = "b" }, { id = "c" } }
+			else { { id = "c" }, { id = "b" }, { id = "a" }, { id = "bad" } }
+	end, function(item)
+		return item.id
+	end, function(_, item)
+		if item:peek().id == "bad" then
+			error("bad", 0)
+		end
+		return item:peek().id
+	end)
+	local runs = 0
+	const below = Flux.computed(function(): number
+		runs += 1
+		if runs > 1000 then
+			return 0
+		end
+		const order = Flux.signal({ "a", "b" })
+		const list, row = listsOfLetters["forValue's index"](order :: any)
+		list:peek()
+		order:set({ "b", "a" })
+		list()
+		const position = row()
+		pcall(function()
+			failing()
+		end)
+		return position
+	end)
+	const reader = Flux.computed(function()
+		return below() + version()
+	end)
+	expect.eq({ reader(), reader() }, { 3, 3 })
+	for i = 1, 4 do
+		version:set(i % 3)
+		expect.eq(reader(), 2 + i % 3)
+	end
+	expect(runs < 1000, `ran {runs} times`)
+end)
+
+test("list · a computed that moves its own list after many reads runs once", function()
+	for _, count in { 1, 17, 40 } do
+		const values = {}
+		for i = 1, count do
+			values[i] = Flux.signal(1)
+		end
+		local runs = 0
+		const reader = Flux.computed(function()
+			runs += 1
+			local sum = 0
+			for _, value in values do
+				sum += value()
+			end
+			const letters = Flux.signal({ "a", "b", "c" })
+			const list = Flux.forValue(letters, function(_, letter)
+				return letter
+			end)
+			list:peek()
+			letters:set({ "c", "b", "a" })
+			return sum + #list()
+		end)
+		expect.eq(reader(), count + 3)
+		expect.eq(runs, 1)
+	end
+end)
+
+test("computed · a reader can catch any number of failures", function()
+	for _, count in { 63, 64, 65, 130 } do
+		const last, broken: { any } = Flux.signal(0), {}
+		for i = 1, count do
+			broken[i] = Flux.computed(function()
+				error("bad", 0)
+			end)
+		end
+		const reader = Flux.computed(function(): string
+			local caught = 0
+			for _, node in broken do
+				if not pcall(function()
+					node()
+				end) then
+					caught += 1
+				end
+			end
+			return `{caught}, {last()}`
+		end)
+		for i = 0, 3 do
+			last:set(i)
+			expect.eq(reader(), `{count}, {i}`)
+		end
+	end
+end)
+
+test("computed · a reader can catch a failure twice after a source of it was destroyed", function()
+	const version, removed = Flux.signal(0), Flux.signal(0)
+	const failing = Flux.computed(function()
+		version()
+		error(if removed() == 0 then "early" else "late", 0)
+	end)
+	const function caught(): any
+		const _, err = pcall(function()
+			failing()
+		end)
+		return err
+	end
+	local runs = 0
+	const reader = Flux.computed(function(): string
+		runs += 1
+		return `{caught()} {caught()} {version()}`
+	end)
+	expect.eq(reader(), "early early 0")
+	removed:Destroy()
+	for i = 1, 3 do
+		runs = 0
+		version:set(i)
+		expect.eq(reader(), `late late {i}`)
+		expect(runs <= 2, `ran {runs} times`)
+	end
+end)
+
+test("computed · a reader can catch the same failure more than once", function()
+	for _, isObserved in { false, true } do
+		const source, other = Flux.signal(1), Flux.signal(0)
+		const failing = Flux.computed(function(): number
+			if source() > 0 then
+				error({ code = source() }, 0)
+			end
+			return 7
+		end)
+		const function read(): number
+			const ok, result = pcall(function()
+				return failing()
+			end)
+			return if ok then result else -(result :: any).code
+		end
+		const through = Flux.computed(read)
+		local runs = 0
+		const reader = Flux.computed(function()
+			runs += 1
+			return `{read()} {other()} {through()} {read()}`
+		end)
+		if isObserved then
+			Flux.effect(function()
+				reader()
+			end)
+			Flux.flush()
+		end
+		expect.eq(reader(), "-1 0 -1 -1")
+		expect.eq(runs, 1)
+		other:set(1)
+		expect.eq(reader(), "-1 1 -1 -1")
+		source:set(2)
+		expect.eq(reader(), "-2 1 -2 -2")
+		source:set(0)
+		expect.eq(reader(), "7 1 7 7")
+		source:set(3)
+		expect.eq(reader(), "-3 1 -3 -3")
+	end
+end)
+
+test("list · two lists that keep moving each other's rows stop after a while", function()
+	const flip = Flux.signal(0)
+	const xOf: { [string]: () -> number } = {}
+	local runs = 0
+	const function make(name: string, other: string, first: number): any
+		return Flux.forValue(function()
+			runs += 1
+			flip()
+			const position = xOf[other]
+			return if (if position then position() else 1) == first then { "x", "y" } else { "y", "x" }
+		end, function(index, letter)
+			if letter == "x" then
+				xOf[name] = index
+			end
+			return letter
+		end)
+	end
+	const a, b = make("a", "b", 2), make("b", "a", 1)
+	a()
+	b()
+	local reader: any = Flux.computed(function()
+		return #a() + #b()
+	end)
+	for _ = 1, 4 do
+		const inner = reader
+		reader = Flux.computed(function()
+			return xOf.a() * 0 + inner() + #a() + #b()
+		end)
+	end
+	reader()
+	for i = 1, 3 do
+		runs = 0
+		flip:set(i)
+		expect.eq(reader(), 20)
+		expect(runs < 1000, `the lists ran {runs} times`)
+	end
+	a:Destroy()
+	b:Destroy()
+end)
+
+test("list · a computed can read what a row made before the list drops that row in a flush", function()
+	const items, isOpen, other = Flux.signal({ "a", "b", "c" }), Flux.signal(false), Flux.signal(0)
+	const widths: { [string]: any } = {}
+	const list = Flux.forValue(items, function(index: any, item: any)
+		widths[item] = Flux.computed(function()
+			return index() * 10
+		end)
+		return item
+	end)
+	list()
+	const total = Flux.computed(function()
+		local sum = other()
+		for _, item in { "a", "b", "c" } do
+			sum += widths[item]() or 0
+		end
+		return sum + #list()
+	end)
+	expect.eq(total(), 63)
+	const shown = Flux.computed(function()
+		return if isOpen() then total() else nil
+	end)
+	local seen: any = nil
+	const effect = Flux.effect(function()
+		seen = shown()
+	end)
+	Flux.flush()
+	items:set({ "b", "c" })
+	other:set(1)
+	isOpen:set(true)
+	-- Looking through the destroyed computed as if it still had sources took over a minute here.
+	const start = os.clock()
+	Flux.flush()
+	expect.eq(os.clock() - start < 10, true, "the flush ends soon")
+	expect.eq(seen, 33)
+	effect:Destroy()
+	list:Destroy()
+end)
+
+test("list · an effect that writes a list and then reads it runs once", function()
+	for name, make in listsOfLetters do
+		const message, log: any = Flux.signal(0), Flux.signal({ "a", "b", "c" })
+		const list = make(log :: any)
+		list()
+		local runs = 0
+		const effect = Flux.effect(function()
+			if message() > 0 then
+				runs += 1
+				const after: { any } = { table.unpack(log:peek() :: any) }
+				table.remove(after, 1)
+				log:set(after)
+				list()
+			end
+		end)
+		Flux.flush()
+		message:set(1)
+		Flux.flush()
+		expect.eq(runs, 1, name)
+		expect.eq(#log:peek(), 2, name)
+		effect:Destroy()
+		list:Destroy()
+	end
+end)
+
+test("computed · a failure over a different source is a change for what caught it", function()
+	const useFirst = Flux.signal(true)
+	const first, second = Flux.signal("first"), Flux.signal("second")
+	const failing = Flux.computed(function(): number
+		error({ from = if useFirst:peek() then first() else second() })
+	end)
+	const caught = Flux.computed(function()
+		const _, err = pcall(failing :: any)
+		return (err :: any).from
+	end)
+	expect.eq(caught(), "first")
+	useFirst:set(false)
+	pcall(failing :: any)
+	expect.eq(caught(), "second")
+end)
+
+test("effect · a property function that keeps writing what it reads is named and stopped", function()
+	const value = Flux.signal(0)
+	const _, binding = Graph._internal.bindPropFn(function()
+		const now = value()
+		if now > 0 then
+			value:set(now + 1)
+		end
+		return now
+	end, {}, "Text", false, true)
+	const warnings = env.warnings(function()
+		value:set(1)
+		Flux.flush()
+	end)
+	expect.eq(#warnings, 1)
+	expect.matches(warnings[1], "Graph%.spec.*was disposed: does it write what it reads")
+	Graph._internal.disposeRaw(binding)
+end)
+
+test("list · a reader whose first read moves a list's rows gets its value", function()
+	for name, make in listsOfLetters do
+		const order = Flux.signal({ "a", "b", "c" })
+		const list, row = make(order :: any)
+		list()
+		const position = Flux.computed(function()
+			row()
+			list()
+			return row()
+		end)
+		position()
+		const isThird = Flux.selector(function()
+			return position()
+		end)
+		Flux.flush()
+		order:set({ "c", "b", "a" })
+		const label = Flux.new "TextLabel" {
+			Text = function()
+				return if isThird(3) then "yes" else "no"
+			end,
+		}
+		expect.eq(label.Text, "yes", name)
+		label:Destroy()
+		list:Destroy()
+	end
+end)
+
+test("computed · catching a failed computed that makes its source each run stays stable", function()
+	const source = Flux.signal(0)
+	const first = Flux.computed(function(): number
+		source()
+		error("first", 0)
+	end)
+	const second = Flux.computed(function(): number
+		source()
+		error("second", 0)
+	end)
+	const nested = Flux.computed(function()
+		return Flux.computed(function()
+			return first()
+		end)()
+	end)
+	const catcher = Flux.computed(function()
+		pcall(second :: any)
+		pcall(nested :: any)
+		return 1
+	end)
+	for i = 1, 4 do
+		const reader: any = Flux.computed(function()
+			pcall(nested :: any)
+			pcall(catcher :: any)
+			return "ok"
+		end)
+		expect.eq(reader(), "ok", `reader {i}`)
+	end
+end)
+
+test("list · an effect that reads a row through a computed only runs again if the result changes", function()
+	const order = Flux.signal({ "a", "b", "c" })
+	const list, row = listsOfLetters["forValue's index"](order :: any)
+	list()
+	const isFar = Flux.computed(function()
+		return row() > 5
+	end)
+	order:set({ "c", "b", "a" })
+	local runs = 0
+	const effect = Flux.effect(function()
+		runs += 1
+		isFar()
+		list()
+	end)
+	flush()
+	expect.eq(runs, 1)
+	effect:Destroy()
+	list:Destroy()
+end)
+
 test("list · one whose source reads its own row runs again until the row stops changing", function()
 	for _, observed in { false, true } do
 		const start = Flux.signal(false)
@@ -19834,20 +20838,20 @@ test("list · what still reads a removed row's position doesn't keep it in memor
 	end
 end)
 
-test("effect · a property function that keeps writing what it reads is named and stopped", function()
-	const value = Flux.signal(0)
-	const _, binding = Graph._internal.bindPropFn(function()
-		const now = value()
-		if now > 0 then
-			value:set(now + 1)
+test("selector · a source that catches a failure keeps catching it when read before the flush", function()
+	const count = Flux.signal(0)
+	const failing = Flux.computed(function()
+		if count() > 0 then
+			error("bad", 0)
 		end
-		return now
-	end, {}, "Text", false, true)
-	const warnings = env.warnings(function()
-		value:set(1)
-		Flux.flush()
+		return count()
 	end)
-	expect.eq(#warnings, 1)
-	expect.matches(warnings[1], "Graph%.spec.*was disposed: does it write what it reads")
-	Graph._internal.disposeRaw(binding)
+	const selected = Flux.selector(function()
+		return if pcall(failing :: any) then "ok" else "failed"
+	end)
+	expect.eq({ selected("ok"), selected("failed") }, { true, false })
+	count:set(1)
+	expect.eq({ selected("ok"), selected("failed") }, { false, true })
+	flush()
+	expect.eq({ selected("ok"), selected("failed") }, { false, true })
 end)

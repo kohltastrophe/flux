@@ -11,9 +11,13 @@ type GraphHooks = {
 	read isDisposed: (any) -> boolean,
 	read currentOwner: () -> any,
 	read retainSources: (any) -> (),
-	read runProtected: (() -> any, (unknown) -> boolean) -> (boolean, any, any),
+	read runProtected: (() -> any, (unknown) -> boolean?) -> (boolean, any, any),
 	read recover: (any, (unknown, () -> ()) -> any, unknown, () -> ()) -> any,
 	read warn: (...any) -> (),
+	-- Starts a new boundary's count of caught effect errors.
+	read startCount: (any) -> (),
+	-- Counts an effect error against a boundary, and returns false once it has caught too many in this flush.
+	read countError: (any) -> boolean,
 }
 
 type Boundary = {
@@ -84,9 +88,13 @@ const function create(hooks: GraphHooks)
 			hasEffectErr = false,
 			effectErr = nil,
 		}
-		const function onEffectError(err: unknown): boolean
+		hooks.startCount(self)
+		-- Returns false to leave the error to an outer boundary, or nil to stop there because this one never settles.
+		const function onEffectError(err: unknown): boolean?
 			if checkDisposed(self) or self.recovering then
 				return false
+			elseif not hooks.countError(self) then
+				return nil
 			end
 			self.hasEffectErr, self.effectErr = true, err
 			rerun(self)

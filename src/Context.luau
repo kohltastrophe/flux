@@ -180,11 +180,15 @@ return table.freeze({
 		addTrace = addTrace,
 		traced = traced,
 		untraced = untraced,
-		dispatchFrom = function(frame: ContextFrame?, key: any, arg: any): boolean
+		-- Offers `arg` to each handler from the inside out, and returns the first answer that isn't false.
+		dispatchFrom = function(frame: ContextFrame?, key: any, arg: any): boolean?
 			local cur = frame
 			while cur do
-				if cur.key == key and (cur.value :: (any) -> boolean)(arg) then
-					return true
+				if cur.key == key then
+					const answer = (cur.value :: (any) -> boolean?)(arg)
+					if answer ~= false then
+						return answer
+					end
 				end
 				cur = cur.parent
 			end
