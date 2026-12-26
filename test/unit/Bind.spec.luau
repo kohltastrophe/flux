@@ -5256,3 +5256,66 @@ test("children · a list whose children set their own LayoutOrder puts back one 
 	expect(x.Parent == parent, "the kept child is back")
 	expect.eq(#parent:GetChildren(), 3)
 end)
+
+test("bind · a property function that destroys its instance or scope still runs to its end", function()
+	for _, route in { "instance", "scope" } do
+		for before = 1, 3 do
+			for after = 1, 3 do
+				for _, hooked in { false, true } do
+					const sources = {}
+					for i = 1, 6 do
+						sources[i] = Flux.signal(i)
+						if hooked then
+							sources[i]:onUnobserved(function() end)
+						end
+					end
+					local stopping, finished, sum = false, 0, 0
+					local frame: any
+					local scope: any
+					const function build()
+						frame = Flux.new("Frame")({
+							LayoutOrder = function()
+								for i = 1, before do
+									sources[i]()
+								end
+								if stopping then
+									if route == "instance" then
+										frame:Destroy()
+									else
+										scope:Destroy()
+									end
+									for i = before + 1, before + after do
+										sum += sources[i]()
+									end
+									finished += 1
+								end
+								return 0
+							end,
+						})
+					end
+					if route == "instance" then
+						build()
+					else
+						scope = Flux.scope(build)
+					end
+					flush()
+					stopping = true
+					const warnings = env.warnings(function()
+						sources[1]:set(0)
+						flush()
+					end)
+					const name = `{route}, {before} + {after} reads, hooks = {hooked}`
+					expect.eq(warnings, {}, name)
+					expect.eq({ finished, sum }, { 1, after * before + after * (after + 1) / 2 }, name)
+					for i, source in sources do
+						expect(rawget(source, 1)[4] == 0, `{name}: source {i} has no observer`)
+						source:set(-1)
+					end
+					flush()
+					expect.eq(finished, 1, `{name}: it never runs again`)
+					frame:Destroy()
+				end
+			end
+		end
+	end
+end)

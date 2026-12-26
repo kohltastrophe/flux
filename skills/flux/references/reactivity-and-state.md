@@ -33,7 +33,7 @@ Reactive graph, event bridges, proxy stores, scopes, contexts, async resources, 
 
 ## Computeds (`Flux.computed`, `Flux(fn)`)
 
-- **`Flux.computed<T>(fn: (prev: NoInfer<T>?) -> T, equals?: false | (old: T, new: T) -> boolean): Node<T>`** (`Flux(fn)`): `fn` receives `prev: T?` (`nil` on first run). Dormant when unobserved; stabilizes by height during `Flux.flush()` before `effect`s. Live self-cycles error; a dormant self-read returns cached value. Default equality is SameValueZero (`NaN == NaN`); pass `false` to always propagate; custom `equals` skips initial run and runs untracked.
+- **`Flux.computed<T>(fn: (prev: NoInfer<T>?) -> T, equals?: false | (old: T, new: T) -> boolean): Node<T>`** (`Flux(fn)`): `fn` receives `prev: T?` (`nil` on first run). Dormant when unobserved; stabilizes by height during `Flux.flush()` before `effect`s. Live cycles error; a dormant self-read returns its cached value. A dormant cycle between computeds returns cached values when it runs and errors when only checked for changes. Default equality is SameValueZero (`NaN == NaN`); pass `false` to always propagate; custom `equals` skips initial run and runs untracked.
 
 ## Effects (`Flux.effect`), `batch`, `watch`, `flush` and Cleanup
 

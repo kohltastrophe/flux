@@ -1058,9 +1058,11 @@ const function writeTarget(target: any, prop: string, val: any, isAttr: boolean?
 end
 const function finishGoDead(node: any, hooked: boolean)
 	const st = node[STAMP]
-	if st <= liveMax or (st > 0 and heapMin == INF) then
+	const running = curNode or evalNode
+	if (st <= liveMax or (st > 0 and heapMin == INF)) and (running == nil or running[HEIGHT] == INF) then
 		node[STAMP] = epoch
 	elseif st <= LIVE_MAX_IDLE then
+		-- A source can still change in this epoch: one is queued, or a computed is running.
 		epoch += 1
 		node[STAMP] = epoch - 1
 	elseif st == DEFERRED then
@@ -1888,9 +1890,19 @@ do
 	end
 end
 
-const function reap(o: any)
+-- Disposes what a node was given after it was destroyed. For one that was running, `idx` is where its reads ended: those
+-- it made since are just below that, and nothing subscribed to them.
+const function reap(o: any, idx: number?)
 	o.ctx = nil
 	const h = o[HEIGHT]
+	if idx ~= nil then
+		for i = idx - 2, if h == INF then E_SRC1 else SRC1, -2 do
+			if o[i] == nil then
+				break
+			end
+			o[i], o[i + 1] = nil, nil
+		end
+	end
 	if h == nil then
 		const owned = o.owned
 		if owned then
@@ -1952,7 +1964,7 @@ end
 const function finishErrored(node: any, idx: number, newList: any, err: any, isSelfPull: boolean?)
 	const targetIdx, isEff = if newList then newList[1] else idx, node[HEIGHT] == INF
 	if not node[if isEff then E_FN else FN] then
-		reap(node)
+		reap(node, targetIdx)
 		return
 	end
 	const nslot = if isEff then E_NSRC else NSRC
@@ -2261,7 +2273,7 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 			else
 				if not node[FN] then
 					node[VALUE] = nil
-					reap(node)
+					reap(node, idx)
 					evalNode = pEval
 					break
 				end
@@ -2383,13 +2395,27 @@ do
 	const function firstStep(st: number, live: any): number
 		return if st == DEFERRED or (not live and st <= lostEpoch) then 0 else SRC1
 	end
+	-- Where a cycle starts on the stack, or 0. Computeds in one push each other over and over, so once the stack is long
+	-- enough, the entry halfway up comes up again.
+	const function cycleStart(stNode: { any }, sp: number): number
+		local at = sp // 2
+		const again = table.find(stNode, stNode[at], at + 1)
+		if not again then
+			return 0
+		end
+		const length = again - at
+		while at > 1 and stNode[at - 1] == stNode[at - 1 + length] do
+			at -= 1
+		end
+		return at
+	end
 	function pullGraph(root: any)
 		const pNode, wasBusy = curNode, pullPoolBusy
 		-- Computeds waiting for a source to settle, with that source's slot (negative when dormant), 0 to run after it, or
 		-- the next slot to check. `i` is nil for one whose source is gone by then.
 		const stNode: { any }, stI = if wasBusy then {} else pullPoolNode, if wasBusy then {} else pullPoolI
 		orderedReader, curNode, pullPoolBusy = NO_READER, nil, true
-		local node, i: number?, sp = root, firstStep(root[STAMP], root[OBSERVERS]), 0
+		local node, i: number?, sp, checkAt = root, firstStep(root[STAMP], root[OBSERVERS]), 0, 64
 		while true do
 			const isLive = node[OBSERVERS]
 			local dirty, source = i == 0, nil
@@ -2444,6 +2470,21 @@ do
 				sp += 1
 				stNode[sp], stI[sp] = node, i :: number
 				node, i = source, firstStep(source[STAMP], source[OBSERVERS])
+				if sp == checkAt then
+					const start = cycleStart(stNode, sp)
+					if start == 1 then
+						-- What catches this has to run again once the cycle is gone.
+						root[CHANGED] = epoch + 1
+						error(CYCLE_ERR, 0)
+					elseif start > 1 then
+						-- What reads the cycle from outside runs again, so its own function gets the error.
+						node, i = stNode[start - 1], 0
+						clearRange(stNode, start - 1, sp)
+						sp = start - 2
+					else
+						checkAt *= 2
+					end
+				end
 			else
 				if sp == 0 then
 					curNode = pNode
@@ -2461,6 +2502,10 @@ do
 				end
 				node, i = stNode[sp], stI[sp]
 				stNode[sp], sp = nil, sp - 1
+				if i > 0 and not node[OBSERVERS] then
+					-- That source's run took this computed's last reader away, so nothing marks it dirty anymore. Start over.
+					i = firstStep(node[STAMP], false)
+				end
 			end
 		end
 		pullPoolBusy, curNode = wasBusy, pNode
@@ -2629,8 +2674,11 @@ end
 -- Effects, stabilization & flush --------------------------------------------------------------------------------------
 
 const function runaway(e: any, ran: string)
-	const fn = e[E_FN]
+	local fn = e[E_FN]
 	if fn ~= nil then
+		if fn == weak.fnPropTag then
+			fn = e.fn or e[8]
+		end
 		const s, l = (debug.info :: (any, string) -> (string, number))(fn, "sl")
 		warn(`[Flux] an effect ({s}:{l}) {ran} in one flush and was disposed: does it write what it reads?`)
 		disposeOne(e)
@@ -2774,7 +2822,7 @@ const function execEffect(e: any, isSync: boolean): (boolean, any)
 	else
 		restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, nil, pPullSelf, pLivePull, pCtx)
 		if not e[E_FN] then
-			reap(e)
+			reap(e, idx)
 		end
 	end
 	maybeFlushPrunes()
@@ -2799,7 +2847,7 @@ do
 	const function reconcileComputed(node: any, idx: number, last: number, newList: any): boolean
 		if not node[FN] then
 			node[VALUE] = nil
-			reap(node)
+			reap(node, idx)
 			return false
 		end
 		reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
@@ -3166,7 +3214,7 @@ do
 		end
 		evalNode = nil
 		if not e[E_FN] then
-			reap(e)
+			reap(e, idx)
 		end
 	end
 	const function settleFnBind(
@@ -3526,7 +3574,8 @@ do
 		end
 		rawError = err
 	end
-	const function recover(err: any)
+	-- `isInRead` says a read outside this flush is still using the shared pull stack.
+	const function recover(err: any, isInRead: boolean?)
 		local recoverCount = 0
 		local ok = false
 		repeat
@@ -3535,7 +3584,7 @@ do
 			if queueHead > queueTail and queueTail > 0 then
 				queue, queueCap, queueHead, queueTail, counted = {}, 0, 1, 0, 0
 			end
-			if pullPoolBusy then
+			if pullPoolBusy and not isInRead then
 				pullPoolBusy = false
 				table.clear(pullPoolNode)
 			end
@@ -3607,6 +3656,7 @@ do
 		const outerFrame = if pRunning ~= noEffect
 			then pushOuterEffect(pRunning, pIdx, pNew, pRun, pEval == nil or pEval == pRunning, pEffEpoch, false)
 			else nil
+		const isInRead = pullPoolBusy
 		curNode, evalNode, curOwner, ownerSet, curChildren, pullSelfNode, livePull, effEpoch, runningEffect, selfWritten, ownExtra =
 			nil, nil, nil, false, nil, nil, false, -1, noEffect, nil, false
 		if baseCtx ~= nil then
@@ -3615,7 +3665,7 @@ do
 		const ok, err = (xpcall :: (any, any) -> (boolean, any))(drain, drainTraceback)
 		local okFlush, flushErr: any = true, nil
 		if not ok then
-			okFlush, flushErr = pcall(recover, err)
+			okFlush, flushErr = pcall(recover, err, isInRead)
 		end
 		if anyReruns then
 			clearReruns()
@@ -3636,9 +3686,9 @@ do
 		end
 	end
 	local flushThread: thread? = nil
-	const function flushRecoverFast(err: any)
+	const function flushRecoverFast(err: any, isInRead: boolean?)
 		flushThread = coroutine.running()
-		const okRec, recErr = pcall(recover, err)
+		const okRec, recErr = pcall(recover, err, isInRead)
 		curNew, curIdx, passes = nil, IDLE_IDX, 0
 		if anyReruns then
 			clearReruns()
@@ -3731,6 +3781,7 @@ do
 		-- A tracked pull always owns an active cursor (> IDLE_IDX), even while tracking is suspended.
 		if curIdx == IDLE_IDX and evalNode == nil and curOwner == nil and not ownExtra and not hasContexts then
 			flushing, flushThread = true, coroutine.running()
+			const isInRead = pullPoolBusy
 			const ok, err = (xpcall :: (any, any) -> (boolean, any))(
 				if hMin ~= INF then stabilize else drainEffects,
 				drainTraceback
@@ -3746,7 +3797,7 @@ do
 				end
 				return
 			end
-			flushRecoverFast(err)
+			flushRecoverFast(err, isInRead)
 			return
 		end
 		if (evalNode ~= nil and evalNode[HEIGHT] ~= INF) or (curNode ~= nil and curNode[HEIGHT] ~= INF) then
@@ -3843,13 +3894,18 @@ end
 
 local track: (node: any) -> boolean
 do
+	-- A reader destroyed partway through its run has lost the sources it started with, up to its last committed one. There
+	-- is nothing to stamp then, so the loops below check the first slot.
 	local stampedRun, stampedTo = 0, 0
 	const function trackSlow(node: any, r: any, run: number, new: any, idx: number): boolean
 		if new then
 			if stampedRun ~= run then
 				stampedRun = run
-				for i = if r[HEIGHT] == INF then E_SRC1 else SRC1, new[1] - 2, 2 do
-					r[i][SEEN] = run
+				const first = if r[HEIGHT] == INF then E_SRC1 else SRC1
+				if r[first] ~= nil then
+					for i = first, new[1] - 2, 2 do
+						r[i][SEEN] = run
+					end
 				end
 				for i = 3, new[2] do
 					new[i][SEEN] = run
@@ -3867,7 +3923,7 @@ do
 		if stampedRun ~= run then
 			stampedRun, st = run, if idx < SRC1 or r[HEIGHT] == INF then E_SRC1 else SRC1
 		end
-		if st < idx then
+		if st < idx and r[st] ~= nil then
 			for i = st, idx - 2, 2 do
 				r[i][SEEN] = run
 			end
@@ -3917,7 +3973,7 @@ do
 			if stampedRun ~= run then
 				stampedRun, st = run, if idx < SRC1 or r[HEIGHT] == INF then E_SRC1 else SRC1
 			end
-			if st < idx then
+			if st < idx and r[st] ~= nil then
 				for i = st, idx - 2, 2 do
 					r[i][SEEN] = run
 				end

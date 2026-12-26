@@ -50,7 +50,7 @@ A Computed changes how it evaluates based on whether an [Effect](/guide/concepts
 2. **Stabilized in order when observed:** While watched by an Effect or UI property, the Computed subscribes to its sources. When a signal changes, Flux updates dirty observed Computeds in **dependency height order** (shallowest to deepest) during the frame flush before any Effect runs. No node runs twice in the same flush or sees a half-updated state.
 3. **Early cutoff:** If a Computed produces the same value (`==` with SameValueZero `NaN == NaN`, or a custom `equals`), propagation stops there and downstream Computeds and UI bindings don't re-run.
 4. **Error isolation:** Reading a throwing Computed on demand re-throws the error to the caller (wrap fallible derivations in [`Flux.safe`](/guide/tips/errors)). During an observed frame flush, a throwing Computed enters an errored state, and any Effect reading it catches the failure and logs `[Flux] suppressed effect error:` so sibling reactions keep running until an upstream change heals the Computed.
-5. **Cycle handling:** Live self-cycles and circular dependencies between Computeds throw a cycle error. When a dormant, unobserved Computed reads itself, it returns its cached value until something observes it.
+5. **Cycle handling:** Live self-cycles and circular dependencies between Computeds throw a cycle error. When a dormant, unobserved Computed reads itself, it returns its cached value until something observes it. When dormant Computeds depend on each other, a read that runs them gets a cached value where the cycle closes, and a read that only checks them for changes throws the cycle error.
 
 ```luau
 const count = Flux.signal(1)
