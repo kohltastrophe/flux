@@ -7,31 +7,33 @@ sidebar_position: 1
 
 # Signals
 
-A **Signal** is a writable reactive node that holds a value and notifies the graph whenever that value changes.
+A **Signal** holds a value you can read and change. When it changes, Flux updates everything that read it.
+
+Signals, [Computeds](/guide/concepts/computeds), and [Springs](/guide/motion/spring) are all **nodes**: values Flux can track. Code that runs again when a node it read changes (a Computed, an [Effect](/guide/concepts/effects), or a property function) is called a **reaction**.
 
 ```luau
 const count = Flux.signal(0)
 const name = Flux.signal("Roblox")
 
 print(count()) --> 0
-count(count() + 1)
+count:set(count() + 1)
 print(count()) --> 1
 ```
 
 ## Creating a Signal
 
-Use `Flux.signal(initial, equals?)` to create a strictly typed writable `Signal<T>` (`State<T>`) node whose `:set` method checks the value type. For terse read-only shorthand (typed as `Node<T>`), call `Flux(initial)` directly.
+Use `Flux.signal(initial, equals?)` (or the terse shorthand `Flux(initial)`) to create a strictly typed writable `Signal<T>` (`State<T>`) node whose `:set` method checks the value type. Pass `equals = false` to notify dependents on every write.
 
 ```luau
--- Strictly typed writable Signal<T> / State<T> (recommended)
+-- Strictly typed writable Signal<T> / State<T>
 const count = Flux.signal(0)
 const isVisible = Flux.signal(true)
 
--- Terse shorthand (typed as read-only Node<number>)
+-- Terse shorthand (also typed as writable State<number>)
 const score = Flux(0)
 ```
 
-In hot code where you don't need node methods or operator overloading, `const count, setCount = Flux.createSignal(0)` returns a plain `(getter, setter)` function pair with no table wrapper overhead (or extract `Flux.getter(node)` and `Flux.setter(node)` from an existing signal). See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
+For large graphs that don't touch UI, `const count, setCount = Flux.createSignal(0)` returns a plain `(getter, setter)` function pair instead of a node. See [Optimization](/guide/tips/optimization#zero-wrapper-primitives).
 
 ## Reading a Signal
 
@@ -47,36 +49,38 @@ print(count:peek()) --> 5 (untracked read)
 
 ## Updating a Signal
 
-Call a node with a new value (`count(10)`) or use `count:set(10)` to write to it. If the new value equals the current value (`==`, plus SameValueZero `NaN == NaN` so writing `NaN` over `NaN` does not re-fire endlessly, or a [custom `equals` comparator](#custom-equality)), propagation stops right there.
+Write with `count:set(10)`. Flux skips notifications when the new value equals the current value. By default it uses `==` and treats two `NaN` values as equal. You can also supply a [custom comparator](#custom-equality).
 
 ```luau
 const count = Flux.signal(0)
 
-count(10)        -- write 10
-count:set(5)     -- explicit write (type-checked on State<T>)
-count(count + 1) -- read via operator overloading, then write 6
+count:set(5)
+count:update(function(value: number)
+	return value + 1
+end)
+print(count()) -- 6
 ```
 
 | Operation | Call Shorthand | Explicit Method | Subscribes / Notifies? |
 | :--- | :--- | :--- | :--- |
 | **Tracked read** | `node()` | `node:get()` | Subscribes the running reaction |
 | **Untracked read** | `Flux.raw(node)` | `node:peek()` | Does not subscribe |
-| **Write value** | `node(value)` | `node:set(value)` | Notifies if `value ~= old` |
+| **Write value** | - | `node:set(value)` | Notifies if `value ~= old` |
 | **Clear to `nil`** | - | `node:set(nil)` | Notifies if old value was non-`nil` (requires `State<T?>` in `--!strict`) |
-| **Force write (incl. `nil`)** | `node(value, true)` / `node(nil, true)` | `node:set(value, true)` | Always notifies dependents, even when unchanged |
+| **Force write (incl. `nil`)** | - | `node:set(value, true)` | Always notifies dependents, even when unchanged |
 | **Transform value** | - | `node:update(fn)` | Computes `fn(current)` untracked and writes if changed |
 | **In-place update** | - | `node:update()` | Re-fires dependents without writing |
 
 > [!NOTE] Writing nil
-> Calling `node(nil)` is indistinguishable from `node()` and performs a **read**. To clear a signal to `nil`, call `node:set(nil)` (suppresses notifications if already `nil`) or pass `force = true` via `node(nil, true)` (always notifies dependents).
+> Calling a node with any arguments, including `nil`, raises an error. Use `node:set(nil)` to clear nullable state or `node:set(nil, true)` to notify subscribers even if the state was already `nil`.
 
 ### Transforming or Forcing an Update
 
-Pass an updater function `node:update(fn)` to derive the next value from the current one without subscribing an active reaction, returning `node` for chaining. When you mutate a table in place instead, call `node:update()` with no arguments to push the same reference through the graph:
+Pass an updater function `node:update(fn)` to derive the next value from the current one without subscribing an active reaction. It returns `node` for chaining. When you mutate a table in place instead, call `node:update()` with no arguments to push the same reference through the graph:
 
 ```luau
 const count = Flux.signal(0)
-count:update(function(current)
+count:update(function(current: number)
 	return current + 1
 end)
 
@@ -103,7 +107,7 @@ print(count == 5)   --> false (compares table identity, not value) [!code warnin
 ```
 
 > [!WARNING] Comparisons Require Reading First
-> Luau only invokes `__lt` and `__le` when **both** operands share the same metatable (such as two signals or two computeds; signals and computeds use distinct metatables), and never invokes `__eq` across different types. Always read the node when comparing against a plain value: `count() > 3` or `count() == 5`.
+> `<`, `<=`, `>`, and `>=` work between two nodes, but Luau throws when only one side is a node, and `==` always compares identity. Read the node when comparing against a plain value: `count() > 3` or `count() == 5`.
 
 ## Custom Equality
 
@@ -111,7 +115,7 @@ Pass an `equals(old, new)` function as the second argument to `Flux.signal` (or 
 
 ```luau
 -- Only propagate when the position moves beyond 1e-3 studs
-const position = Flux.signal(Vector3.zero, function(a, b)
+const position = Flux.signal(Vector3.zero, function(a: Vector3, b: Vector3)
 	return a:FuzzyEq(b, 1e-3)
 end)
 ```
@@ -129,7 +133,7 @@ const button = Flux.new "TextButton" {
 		return `Count: {count()}`
 	end,
 	Activated = function()
-		count(count() + 1)
+		count:set(count() + 1)
 	end,
 }
 ```
@@ -140,7 +144,9 @@ If Roblox rejects a bound property or attribute assignment (such as assigning th
 
 ## Binding from an Instance Property
 
-Use `Flux.property(instance, property)` (or the shorthand `Flux(instance, property)`) to mirror a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property into a reactive `Node<PropertyType>`. Use `Flux.attr(instance, name)` to mirror an attribute into a `Node<any>`, and `Flux.tag(instance, tag)` to mirror a [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag into a `Node<boolean>`:
+Use `Flux.property(instance, property)` to mirror a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) property into a read-only reactive `Node<PropertyType>`. For a known property name, `Flux(instance, "Name")` is shorthand; for a dynamic `string`, call `Flux.property(instance, key)` and narrow the `unknown` value. To store the instance itself, use `Flux.signal(instance)`.
+
+Use `Flux.attr(instance, name)` to mirror an attribute into a read-only `Node<unknown>` (narrow before use). Use `Flux.tag(instance, tag)` to mirror a [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService) tag into a read-only `Node<boolean>`.
 
 ```luau
 -- Typed Node<string> mirroring TextBox.Text
@@ -149,7 +155,7 @@ const text = Flux.property(textBox, "Text")
 -- Typed Node<boolean> mirroring character:HasTag("Enemy")
 const isEnemy = Flux.tag(character, "Enemy")
 
--- Reactive Node<any> mirroring character:GetAttribute("Health")
+-- Reactive Node<unknown> mirroring character:GetAttribute("Health")
 const health = Flux.attr(character, "Health")
 
 Flux.effect(function()
@@ -157,11 +163,52 @@ Flux.effect(function()
 end)
 ```
 
-The underlying `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or `CollectionService` tag connections clean up automatically when `instance`, the node, or its owning [Scope](/guide/concepts/scopes) is destroyed.
+Read-only nodes returned by `Flux.property`, `Flux.attr`, `Flux.tag`, `Flux.fromSignal`, and `Flux.collection` reject writes (`:set` / `:update`) at runtime as well as in `--!strict` types. The underlying `GetPropertyChangedSignal`, `GetAttributeChangedSignal`, or `CollectionService` tag connections clean up automatically when `instance`, the node, or its owning [Scope](/guide/concepts/scopes) is destroyed.
+
+### Example: Health and Coins HUD {#example-health-and-coins-hud}
+
+A signal holds what an event tells you, and `Flux.property` follows a value that already lives on an instance:
+
+```luau
+const player = Players.LocalPlayer
+const health = Flux.signal(1) -- from 0 to 1
+const coins = Flux.property(player:WaitForChild("leaderstats"):WaitForChild("Coins") :: IntValue, "Value")
+
+const function onCharacter(character: Model)
+	const humanoid = character:WaitForChild("Humanoid") :: Humanoid
+	const function update()
+		health:set(humanoid.Health / humanoid.MaxHealth)
+	end
+	humanoid.HealthChanged:Connect(update)
+	update()
+end
+
+player.CharacterAdded:Connect(onCharacter) -- runs again on every respawn
+if player.Character then
+	onCharacter(player.Character)
+end
+
+Flux.new "ScreenGui" {
+	Parent = player:WaitForChild("PlayerGui"),
+
+	Flux.new "Frame" {
+		Size = function()
+			return UDim2.new(health(), 0, 0, 12)
+		end,
+	},
+	Flux.new "TextLabel" {
+		Size = UDim2.fromOffset(200, 24),
+		Position = UDim2.fromOffset(0, 16),
+		Text = function()
+			return `{coins()} coins`
+		end,
+	},
+}
+```
 
 ## Bridging Signals {#bridging-signals}
 
-Use `Flux.fromSignal(signal, initial?)` (or the shorthand `Flux(signal, initial?)`) to turn an event source into a read-only reactive node. Both bridge [`RBXScriptSignal`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal)s as well as custom table or userdata signals exposing `:Connect()` or `:connect()` (plain tables without `:Connect()`/`:connect()` wrap as a read-only `Node<T>` under `Flux(table)`; use `Flux.signal(table)` for mutable state). Without `initial`, the node starts at `nil` (`Node<Payload?>`); pass `initial` to seed it with a non-`nil` value (`Node<Payload | Initial>`):
+Use `Flux.fromSignal(signal, initial?)` (or the shorthand `Flux(signal, initial?)`) to turn an event source into a read-only reactive node. Both bridge [`RBXScriptSignal`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal)s as well as custom table or userdata signals exposing `:Connect()` or `:connect()` (plain tables without `:Connect()`/`:connect()` wrap as a writable `State<T>` under `Flux(table)`). Without `initial`, the node starts at `nil` (`Node<Payload?>`); pass `initial` to seed it with a non-`nil` value (`Node<Payload | Initial>`):
 
 ```luau
 const lastPress = Flux.fromSignal(button.Activated)
@@ -192,7 +239,7 @@ local connection: RBXScriptConnection?
 
 clock:onObserved(function()
 	connection = RunService.Heartbeat:Connect(function()
-		clock(os.clock())
+		clock:set(os.clock())
 	end)
 end)
 

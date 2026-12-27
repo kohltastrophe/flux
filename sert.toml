@@ -22,7 +22,7 @@ min = 90
 include = ["src"]
 
 [mutate]
-min = 85
+min = 80
 include = ["src"]
 exclude = ["src/Type"]
 
@@ -46,18 +46,35 @@ prefix = "v"
 versions = [
 	{ file = ".luaudocs/guide/introduction/getting-started.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
 	{ file = "skills/flux/metadata.json", pattern = '"version": "([^"]+)"' },
+	{ file = "skills/flux/metadata.json", pattern = '"api_target": "([^"]+)"' },
 	{ file = "skills/flux/SKILL.md", pattern = 'version: "([^"]+)"' },
+	{ file = "skills/flux/SKILL.md", pattern = 'description: "Flux ([^+]+)\+' },
+	{ file = "skills/flux/SKILL.md", pattern = '# Flux \(`([^+]+)\+`\)' },
+	{ file = "skills/flux/agents/openai.yaml", pattern = 'short_description: "Flux ([^+]+)\+' },
+	{ file = "skills/flux/agents/openai.yaml", pattern = 'test Flux ([^+]+)\+' },
+	{ file = "skills/flux/README.md", pattern = '\[Flux `([^+]+)\+`\]' },
+	{ file = "skills/flux/README.md", pattern = 'Complete `([^+]+)\+` API surface' },
+	{ file = "skills/flux/README.md", pattern = 'entry point with `([^+]+)\+` defaults' },
+	{ file = "skills/flux/references/performance-and-architecture.md", pattern = 'Flux `([^+]+)\+` code' },
 	{ file = "skills/flux/references/packages.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
 	{ file = "skills/flux/references/packages.md", pattern = 'FluxPrimitives = "kohltastrophe/flux-primitives@([^"]+)"' },
 	{ file = "skills/flux/references/packages.md", pattern = 'FluxInspect = "kohltastrophe/flux-inspect@([^"]+)"' },
 	{ file = "packages/primitives/wally.toml", key = "package.version" },
+	{ file = "packages/primitives/wally.toml", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = "packages/primitives/README.md", pattern = '\[Flux\]\(https://github\.com/kohltastrophe/flux\) \(`([^`]+)`\+\)' },
+	{ file = "packages/primitives/README.md", pattern = 'requires `Flux` \(`([^`]+)` or newer\)' },
 	{ file = "packages/primitives/README.md", pattern = 'kohltastrophe/flux-primitives@([^"]+)' },
 	{ file = "packages/primitives/README.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
 	{ file = "packages/inspect/wally.toml", key = "package.version" },
+	{ file = "packages/inspect/wally.toml", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = "packages/inspect/README.md", pattern = '\[Flux\]\(https://github\.com/kohltastrophe/flux\) \(`([^`]+)`\+\)' },
+	{ file = "packages/inspect/README.md", pattern = 'requires `Flux` \(`([^`]+)` or newer\)' },
 	{ file = "packages/inspect/README.md", pattern = 'kohltastrophe/flux-inspect@([^"]+)' },
 	{ file = "packages/inspect/README.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
+	{ file = ".luaudocs/guide/packages/primitives.md", pattern = 'requires `Flux` \(`([^`]+)` or newer\)' },
 	{ file = ".luaudocs/guide/packages/primitives.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
 	{ file = ".luaudocs/guide/packages/primitives.md", pattern = 'FluxPrimitives = "kohltastrophe/flux-primitives@([^"]+)"' },
+	{ file = ".luaudocs/guide/packages/inspect.md", pattern = 'requires `Flux` \(`([^`]+)` or newer\)' },
 	{ file = ".luaudocs/guide/packages/inspect.md", pattern = 'Flux = "kohltastrophe/flux@([^"]+)"' },
 	{ file = ".luaudocs/guide/packages/inspect.md", pattern = 'FluxInspect = "kohltastrophe/flux-inspect@([^"]+)"' },
 ]

@@ -240,6 +240,8 @@ function env.installHooks()
 		Flux.Responsive.reducedMotion:set(false)
 		if engine ~= nil then
 			engine:setViewport(env.Vector2.new(1920, 1080))
+			-- Refresh the lazy camera snapshot before the next test writes its own viewport.
+			Flux.Responsive.viewport:peek()
 		end
 		env.reset()
 		assert(not leak, leak)

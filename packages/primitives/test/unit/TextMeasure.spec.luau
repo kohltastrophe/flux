@@ -335,7 +335,7 @@ test(
 )
 
 test(
-	"text measure · skips caching fallback guesses, concurrent OnceResult fallback, empty->non-empty, and clear",
+	"text measure · shares failed measurements without caching guesses, handles empty text transitions and clear",
 	function()
 		const seam = Testing.seam("TextMeasure")
 		seam.reset()
@@ -348,10 +348,12 @@ test(
 		expect.eq(guessed, TextMeasure.guess("TransientFail", { size = 16 }))
 		expect.eq(TextMeasure.peek("TransientFail", { size = 16 }), nil, "fallback guess is never cached in LRU")
 
-		-- Concurrent cache.once callers share fellBack via OnceResult so neither caches fallback.
+		-- Both callers receive a guess after one failed measurement.
 		seam.setParamsFactory(nil)
 		local parked: thread? = nil
+		local attempts = 0
 		seam.setMeasure(function()
+			attempts += 1
 			parked = coroutine.running()
 			return coroutine.yield()
 		end)
@@ -376,14 +378,23 @@ test(
 			error(errR)
 		end
 		const expectedGuess = TextMeasure.guess("ConcurrentFail", { size = 16 })
+		expect.eq(attempts, 1, "concurrent callers share one measurement")
 		expect.eq(resA, expectedGuess, "first concurrent caller receives guess on fallback")
 		expect.eq(resB, expectedGuess, "second concurrent caller receives guess on fallback")
 		expect.eq(TextMeasure.peek("ConcurrentFail", { size = 16 }), nil, "concurrent fallback never cached in LRU")
 
+		const stale = coroutine.create(function()
+			TextMeasure.bounds("Race")
+		end)
+		assert(coroutine.resume(stale))
+		TextMeasure.clear()
 		local measuredSize = Compat.Vector2.new(111, 16)
 		seam.setMeasure(function()
 			return measuredSize
 		end)
+		expect.eq(TextMeasure.bounds("Race"), measuredSize)
+		assert(coroutine.resume(stale, Compat.Vector2.new(99, 16)))
+		expect.eq(TextMeasure.peek("Race"), measuredSize, "a pre-clear result cannot overwrite a fresh measurement")
 		expect.eq(TextMeasure.bounds("TransientFail", { size = 16 }), Compat.Vector2.new(111, 16))
 		expect.eq(TextMeasure.peek("TransientFail", { size = 16 }), Compat.Vector2.new(111, 16))
 
@@ -492,5 +503,58 @@ test("text measure · multiline guess, empty rich tags, and params pool reuse", 
 	expect.eq(b1, Compat.Vector2.new(24, 16))
 	expect.eq(b2, Compat.Vector2.new(80, 16))
 
+	seam.reset()
+end)
+
+test("text measure · rich guess strips tags linearly even with unmatched '<' characters", function()
+	TextMeasure.clear()
+
+	const trailing = TextMeasure.guess("<b>hi</b> < trailing", { size = 14, rich = true })
+	expect.eq(
+		trailing,
+		TextMeasure.guess("hi < trailing", { size = 14 }),
+		"rich guess preserves text after unmatched '<'"
+	)
+
+	const unmatched = TextMeasure.guess("a < b < c", { size = 14, rich = true })
+	expect.eq(unmatched, TextMeasure.guess("a < b < c", { size = 14 }), "rich guess preserves unmatched '<' text")
+
+	const manyLt = string.rep("<", 4000) .. "ok"
+	const linear = TextMeasure.guess(manyLt, { size = 14, rich = true })
+	expect.eq(linear, TextMeasure.guess(manyLt, { size = 14 }), "many unmatched '<' strip linearly without ReDoS")
+
+	TextMeasure.clear()
+end)
+
+test("text measure · maxWidth merges per-entry options over shared options", function()
+	const seam = Testing.seam("TextMeasure")
+	seam.reset()
+
+	const sharedFont = { Family = "SharedFont", Weight = { Name = "Regular" }, Style = { Name = "Normal" } } :: any
+	const seen: { [string]: any } = {}
+	seam.setMeasure(function(text: string, opts: any)
+		seen[text] = opts
+		return Compat.Vector2.new(#text * (if opts and opts.size then opts.size else 14), 20)
+	end)
+
+	const mixed = Flux.signal({
+		"Plain",
+		{ text = "<b>Rich</b>", options = { rich = true } },
+		{ text = "CustomSize", options = { size = 40 } },
+	} :: { any })
+	const widest = TextMeasure.maxWidth(mixed, { font = sharedFont, size = 28 })
+	Flux.flush()
+
+	expect.eq(seen["Plain"].font, sharedFont, "plain string inherits shared font")
+	expect.eq(seen["Plain"].size, 28, "plain string inherits shared size")
+	expect.eq(seen["<b>Rich</b>"].font, sharedFont, "entry with rich = true preserves shared font")
+	expect.eq(seen["<b>Rich</b>"].size, 28, "entry with rich = true preserves shared size")
+	expect.eq(seen["<b>Rich</b>"].rich, true, "entry applies per-item rich = true")
+	expect.eq(seen["CustomSize"].font, sharedFont, "entry with size override preserves shared font")
+	expect.eq(seen["CustomSize"].size, 40, "entry applies per-item size override")
+	expect.eq(widest:get(), #"CustomSize" * 40, "widest reflects merged measurement results")
+
+	widest:Destroy()
+	mixed:Destroy()
 	seam.reset()
 end)

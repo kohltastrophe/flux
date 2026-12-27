@@ -93,6 +93,23 @@ ctest("geometry · measure reacts to runtime UIScale.Scale, ChildAdded/ChildRemo
 	gui:Destroy()
 end)
 
+test("geometry · console scale follows the safe viewport and never shrinks below one", function()
+	const prevPlatform = Flux.Responsive.platform:peek()
+	const prevViewport = Flux.Responsive.viewport:peek()
+	const ok, err = pcall(function()
+		Flux.Responsive.platform:set("console")
+		for _, target in { 0.5, 1, 2, 1.35, 1.1, 1.7 } do
+			Flux.Responsive.viewport:set(Compat.Vector2.new(1280 * target / 0.9, 720 * target / 0.9))
+			expect.near(LayerHost.scale:get(), math.max(1, target), 0.00001, "scale follows the console safe area")
+		end
+	end)
+	Flux.Responsive.platform:set(prevPlatform)
+	Flux.Responsive.viewport:set(prevViewport)
+	if not ok then
+		error(err, 0)
+	end
+end)
+
 ctest("geometry · committed native units refresh unchanged hosts and retire with their measures", function()
 	const gui = Helpers.screen("FluxPrimitives.NativeUnitSpec")
 	const root = Instance.new("Frame")
@@ -141,12 +158,10 @@ ctest("geometry · committed native units refresh unchanged hosts and retire wit
 			)
 		end
 	end
+	-- Camera events can replace Responsive.viewport while the engine commits layout.
 	const prevPlatform = Flux.Responsive.platform:peek()
-	const prevViewport = Flux.Responsive.viewport:peek()
-	const function setHostScale(targetScale: number)
-		Flux.Responsive.platform:set("console")
-		Flux.Responsive.viewport:set(Vector2.new(1280 * targetScale / 0.9, 720 * targetScale / 0.9))
-	end
+	Flux.Responsive.platform:set("console")
+	const setHostScale = Helpers.Testing.seam("LayerHost").setScale
 	setHostScale(1)
 	Helpers.frames(2)
 	Geometry.sync()
@@ -224,9 +239,330 @@ ctest("geometry · committed native units refresh unchanged hosts and retire wit
 		expect.eq(probe:get(), nil)
 		expect.eq(calls, retiredCalls, "repeated measurement teardown retains no observer")
 	end
+	setHostScale(nil)
 	Flux.Responsive.platform:set(prevPlatform)
-	Flux.Responsive.viewport:set(prevViewport)
 	firstScope:Destroy()
 	secondScope:Destroy()
+	gui:Destroy()
+end)
+
+test("geometry · measure hooks Handles.onDestroying and cleans up on object Destroy or measured:Destroy()", function()
+	const function makeFakeGui()
+		const propSigs: { [string]: any } = {}
+		return setmetatable({
+			AbsoluteSize = Compat.Vector2.new(120, 60),
+			Destroying = Helpers.fakeSignal(),
+			AncestryChanged = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject"
+			end,
+			GetPropertyChangedSignal = function(_, prop: string)
+				if propSigs[prop] == nil then
+					propSigs[prop] = Helpers.fakeSignal()
+				end
+				return propSigs[prop]
+			end,
+		}, { __type = "Instance" })
+	end
+
+	const live = makeFakeGui()
+	const orphaned = makeFakeGui()
+	const propOnly = makeFakeGui()
+
+	-- Verify Geometry.measure registers its own Handles.onDestroying watcher in addition to Flux.property.
+	const baseline = Flux.property(propOnly :: any, "AbsoluteSize")
+	expect.eq(propOnly.Destroying:listeners(), 1)
+	baseline:Destroy()
+	expect.eq(propOnly.Destroying:listeners(), 0)
+
+	-- Handles.onDestroying multiplexes Geometry.measure and Flux.property onto one Destroying listener.
+	const measuredLive = Geometry.measure(live :: any)
+	expect.eq(measuredLive:get(), Compat.Vector2.new(120, 60))
+	expect.eq(
+		live.Destroying:listeners(),
+		1,
+		"Geometry.measure multiplexes onto a single Handles.onDestroying listener"
+	)
+	measuredLive:Destroy()
+	expect.eq(live.Destroying:listeners(), 0, "measured:Destroy() disconnects Destroying watchers")
+
+	-- Firing object.Destroying cleans up watchers even if measured:Destroy() was not called yet.
+	const measuredOrphan = Geometry.measure(orphaned :: any)
+	expect.eq(orphaned.Destroying:listeners(), 1)
+	orphaned.Destroying:Fire()
+	expect.eq(orphaned.Destroying:listeners(), 0, "object.Destroying clears watchers without measured:Destroy()")
+	measuredOrphan:Destroy()
+end)
+
+ctest("geometry · destroying measured object cleans up ancestor UIScale and AncestryChanged watchers", function()
+	const gui = Helpers.screen("FluxPrimitives.GeometryDestroySpec")
+	const parent = Instance.new("Frame")
+	parent.Size = UDim2.fromOffset(300, 200)
+	parent.Parent = gui
+	const scale = Instance.new("UIScale")
+	scale.Scale = 2
+	scale.Parent = parent
+	const child = Instance.new("Frame")
+	child.Size = UDim2.fromOffset(100, 50)
+	child.Parent = parent
+	Helpers.frames(1)
+
+	local runs = 0
+	const measured = Geometry.measure(child)
+	const watchScope = Flux.scope(function()
+		Flux.effect(function()
+			measured:get()
+			runs += 1
+		end)
+	end)
+	Flux.flush()
+	expect.eq(runs, 1)
+
+	-- Destroy child WITHOUT calling measured:Destroy(); ancestor UIScale mutations must not re-fire measured.
+	child:Destroy()
+	Helpers.frames(1)
+	const runsAfterDestroy = runs
+	scale.Scale = 0.5
+	const extraScale = Instance.new("UIScale")
+	extraScale.Scale = 1.5
+	extraScale.Parent = parent
+	Helpers.frames(1)
+	Flux.flush()
+	expect.eq(runs, runsAfterDestroy, "ancestor UIScale changes do not re-trigger after object:Destroy()")
+
+	watchScope:Destroy()
+	measured:Destroy()
+	gui:Destroy()
+end)
+
+test("geometry · viewport(target) reacts to AncestryChanged and disposes prior measure nodes on swap", function()
+	const prevVp = Flux.Responsive.viewport:peek()
+	Flux.Responsive.viewport:set(Compat.Vector2.new(1280, 720))
+
+	const function makeCollector(size: Vector2): any
+		local curSize = size
+		const sizeSig = Helpers.fakeSignal()
+		const col: any = {
+			Destroying = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "LayerCollector" or cls == "ScreenGui"
+			end,
+			GetPropertyChangedSignal = function(_, prop: string)
+				return if prop == "AbsoluteSize" then sizeSig else Helpers.fakeSignal()
+			end,
+			_sizeSig = sizeSig,
+			_setSize = function(nextSize: Vector2)
+				curSize = nextSize
+				sizeSig:Fire()
+			end,
+		}
+		return setmetatable(col, {
+			__type = "Instance",
+			__index = function(_self: any, key: string)
+				if key == "AbsoluteSize" then
+					return curSize
+				end
+				return nil
+			end,
+		})
+	end
+
+	const colA = makeCollector(Compat.Vector2.new(800, 600))
+	const colB = makeCollector(Compat.Vector2.new(1024, 512))
+	local currentCollector: any = nil
+	const ancestrySig = Helpers.fakeSignal()
+	const destroyingSig = Helpers.fakeSignal()
+	const target: any = {
+		AncestryChanged = ancestrySig,
+		Destroying = destroyingSig,
+		IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end,
+		FindFirstAncestorWhichIsA = function(_, cls: string)
+			return if cls == "LayerCollector" then currentCollector else nil
+		end,
+	}
+
+	const vp = Geometry.viewport(target)
+	const seen: { Vector2 } = {}
+	const scope = Flux.scope(function()
+		Flux.effect(function()
+			table.insert(seen, vp:get())
+		end)
+	end)
+	Flux.flush()
+	expect.eq(vp:get(), Compat.Vector2.new(1280, 720), "detached target falls back to Responsive.viewport")
+	expect.eq(colA._sizeSig:listeners(), 0)
+
+	-- Attach under colA: swaps reactively to Geometry.measure(colA).
+	currentCollector = colA
+	ancestrySig:Fire(target, colA)
+	Flux.flush()
+	expect.eq(vp:get(), Compat.Vector2.new(800, 600), "attaching to LayerCollector swaps viewport reactively")
+	expect.eq(colA._sizeSig:listeners(), 1, "measure subscribes to colA AbsoluteSize")
+
+	colA._setSize(Compat.Vector2.new(840, 620))
+	Flux.flush()
+	expect.eq(vp:get(), Compat.Vector2.new(840, 620), "tracks live resize on active LayerCollector")
+
+	-- Reparent to colB: swaps to colB and disposes colA measure node.
+	currentCollector = colB
+	ancestrySig:Fire(target, colB)
+	Flux.flush()
+	expect.eq(vp:get(), Compat.Vector2.new(1024, 512), "reparenting swaps to new LayerCollector")
+	expect.eq(colA._sizeSig:listeners(), 0, "prior LayerCollector measure node is disposed on swap")
+	expect.eq(colB._sizeSig:listeners(), 1, "new LayerCollector measure node is active")
+
+	-- Detach back to nil: disposes colB measure node and returns to Responsive.viewport.
+	currentCollector = nil
+	ancestrySig:Fire(target, nil)
+	Flux.flush()
+	expect.eq(vp:get(), Compat.Vector2.new(1280, 720), "detaching falls back to Responsive.viewport")
+	expect.eq(colB._sizeSig:listeners(), 0, "prior LayerCollector measure node is disposed on detach")
+
+	Flux.Responsive.viewport:set(Compat.Vector2.new(1600, 900))
+	Flux.flush()
+	expect.eq(vp:get(), Compat.Vector2.new(1600, 900), "follows Responsive.viewport after detach")
+
+	scope:Destroy()
+	vp:Destroy()
+	expect.eq(ancestrySig:listeners(), 0, "Destroy disconnects AncestryChanged")
+	expect.eq(destroyingSig:listeners(), 0, "Destroy disconnects Destroying watcher")
+	Flux.Responsive.viewport:set(prevVp)
+end)
+
+test("geometry · onSync refcounts duplicate callback registrations", function()
+	local calls = 0
+	const function cb()
+		calls += 1
+	end
+	const stop1 = Geometry.onSync(cb)
+	const stop2 = Geometry.onSync(cb)
+
+	Geometry.sync()
+	expect.eq(calls, 1, "callback runs once per sync while refcounted")
+
+	stop1()
+	stop1() -- idempotent extra call must not remove second registration
+	Geometry.sync()
+	expect.eq(calls, 2, "second registration stays active after first unregister")
+
+	stop2()
+	Geometry.sync()
+	expect.eq(calls, 2, "callback stops firing once final registration unregisters")
+end)
+
+test("geometry · sync updates Geometry.track and Geometry.measure nodes and keeps track read-only", function()
+	local curSize = Compat.Vector2.new(120, 60)
+	const sizeSig = Helpers.fakeSignal()
+	const destroyingSig = Helpers.fakeSignal()
+	const fake = setmetatable({
+		Destroying = destroyingSig,
+		AncestryChanged = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end,
+		GetPropertyChangedSignal = function(_, prop: string)
+			return if prop == "AbsoluteSize" then sizeSig else Helpers.fakeSignal()
+		end,
+	}, {
+		__type = "Instance",
+		__index = function(_self: any, key: string)
+			if key == "AbsoluteSize" then
+				return curSize
+			end
+			return nil
+		end,
+	})
+
+	-- Confirm Flux.property itself is read-only (why Geometry.sync cannot write to Flux.property directly).
+	const rawProp = Flux.property(fake :: any, "AbsoluteSize")
+	const okRawWrite = pcall((rawProp :: any).set, rawProp, Compat.Vector2.new(1, 1))
+	expect.eq(okRawWrite, false, "Flux.property node rejects :set()")
+	rawProp:Destroy()
+
+	const tracked = Geometry.track(fake :: any, "AbsoluteSize")
+	const measured = Geometry.measure(fake :: any)
+	expect.eq(tracked:get(), Compat.Vector2.new(120, 60))
+	expect.eq(measured:get(), Compat.Vector2.new(120, 60))
+
+	-- Exposed Geometry.track node remains read-only to callers.
+	const okTrackWrite = pcall((tracked :: any).set, tracked, Compat.Vector2.new(999, 999))
+	expect.eq(okTrackWrite, false, "Geometry.track exposes a read-only node")
+
+	const seenTrack: { Vector2 } = {}
+	const seenMeasure: { Vector2 } = {}
+	const watchScope = Flux.scope(function()
+		Flux.effect(function()
+			table.insert(seenTrack, tracked:get())
+		end)
+		Flux.effect(function()
+			table.insert(seenMeasure, measured:get())
+		end)
+	end)
+	Flux.flush()
+	expect.eq(#seenTrack, 1)
+	expect.eq(#seenMeasure, 1)
+
+	-- Mutate AbsoluteSize silently (no GetPropertyChangedSignal) and verify Geometry.sync() updates both nodes.
+	curSize = Compat.Vector2.new(240, 140)
+	Geometry.sync()
+	Flux.flush()
+	expect.eq(tracked:get(), Compat.Vector2.new(240, 140), "Geometry.sync updates Geometry.track")
+	expect.eq(measured:get(), Compat.Vector2.new(240, 140), "Geometry.sync updates Geometry.measure")
+	expect.eq(#seenTrack, 2, "Geometry.sync triggers Geometry.track observers")
+	expect.eq(#seenMeasure, 2, "Geometry.sync triggers Geometry.measure observers")
+
+	-- GetPropertyChangedSignal continues to push updates without Geometry.sync().
+	curSize = Compat.Vector2.new(300, 180)
+	sizeSig:Fire()
+	Flux.flush()
+	expect.eq(tracked:get(), Compat.Vector2.new(300, 180), "GetPropertyChangedSignal updates Geometry.track")
+	expect.eq(measured:get(), Compat.Vector2.new(300, 180), "GetPropertyChangedSignal updates Geometry.measure")
+
+	-- Scope disposal cleans up Geometry.track listeners and removes from Geometry.sync().
+	const scopedTrackScope, scopedTrack = Flux.scope(function()
+		return Geometry.track(fake :: any, "AbsoluteSize")
+	end)
+	expect.eq(sizeSig:listeners(), 3)
+	scopedTrackScope:Destroy()
+	expect.eq(sizeSig:listeners(), 2, "scope disposal disconnects Geometry.track GetPropertyChangedSignal")
+	expect.eq(scopedTrack:peek(), nil)
+
+	-- Firing object.Destroying detaches listeners and stops Geometry.sync() updates while preserving last value.
+	destroyingSig:Fire()
+	expect.eq(sizeSig:listeners(), 0, "Destroying disconnects tracked property listeners")
+	expect.eq(destroyingSig:listeners(), 0, "Destroying clears Destroying listeners")
+	curSize = Compat.Vector2.new(500, 500)
+	Geometry.sync()
+	Flux.flush()
+	expect.eq(tracked:get(), Compat.Vector2.new(300, 180), "Geometry.sync ignores destroyed instances")
+
+	watchScope:Destroy()
+	tracked:Destroy()
+	measured:Destroy()
+end)
+
+ctest("geometry · sync refreshes tracked and measured real Instances on Roblox", function()
+	const gui = Helpers.screen("FluxPrimitives.GeometrySyncSpec")
+	const frame = Instance.new("Frame")
+	frame.Size = UDim2.fromOffset(100, 50)
+	frame.Parent = gui
+	Helpers.frames(1)
+
+	const tracked = Geometry.track(frame, "AbsoluteSize")
+	const measured = Geometry.measure(frame)
+	expect.near(tracked:get().X, 100, 1)
+	expect.near(measured:get().X, 100, 1)
+
+	frame.Size = UDim2.fromOffset(220, 90)
+	Helpers.frames(1)
+	Geometry.sync()
+	Flux.flush()
+	expect.near(tracked:get().X, 220, 1, "Geometry.track reflects updated real Instance size after Geometry.sync")
+	expect.near(measured:get().X, 220, 1, "Geometry.measure reflects updated real Instance size after Geometry.sync")
+
+	tracked:Destroy()
+	measured:Destroy()
 	gui:Destroy()
 end)

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Deterministic grader for Flux 0.6.0 benchmark tasks (runtime via sert.env + --!strict luau-lsp + idioms)."""
+"""Deterministic grader for Flux 0.7.0 benchmark tasks (runtime via sert.env + --!strict luau-lsp + idioms)."""
 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -173,7 +174,7 @@ def grade_task(
     transcript_path: Path | None = None,
 ) -> dict[str, Any]:
     if FLUX_REPO is None or not (FLUX_REPO / "src" / "init.luau").is_file():
-        raise RuntimeError("Set FLUX_REPO to a Flux 0.6.0 checkout before running grade.py")
+        raise RuntimeError("Set FLUX_REPO to a Flux 0.7.0 checkout before running grade.py")
     sert_src = (FLUX_REPO / ".sert" / "sert" / "src").resolve()
     if not sert_src.is_dir():
         raise RuntimeError(f"sert runtime not found at {sert_src}; run `python3 tools/sert.py fetch` in FLUX_REPO")
@@ -239,7 +240,7 @@ def grade_task(
             cwd=tmp_dir,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=60,
             check=False,
         )
         lsp_lines = [
@@ -259,7 +260,7 @@ def grade_task(
         else:
             type_points = 0.0
 
-        # 3. 0.6.0 Idiom & Anti-Pattern checks (20 pts)
+        # 3. 0.7.0 Idiom & Anti-Pattern checks (20 pts)
         idiom_checks_total = len(task.required_patterns) + len(task.forbidden_patterns)
         idiom_checks_passed = 0
         idiom_failures: list[str] = []
@@ -541,19 +542,20 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 
 		state.taskNodes = Flux.forKey(tasks, function(item: TaskRecord)
 			return item.id
-		end, function(index: Flux.Node<number>, item: Flux.Node<TaskRecord>): GuiObject
+		end, function(index, item: () -> TaskRecord): GuiObject
 			state.taskMapCalls += 1
+			const id = Flux.raw(item).id
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
-				Name = `Task_{item().id}`,
+				Name = `Task_{id}`,
 				Text = function()
 					return item().name
 				end,
 				Flux.tag("Selected", function()
-					return isSelected(item().id)
+					return isSelected(id)
 				end),
 				Activated = function()
-					selectedId(item().id)
+					selectedId:set(id)
 				end,
 			}
 		end, function(): GuiObject
@@ -563,7 +565,7 @@ local function createBoard(initialTasks: { TaskRecord }, initialTags: { string }
 			}
 		end)
 
-		state.tagNodes = Flux.forIndex(tags, function(index: number, tagNode: Flux.Node<string>)
+		state.tagNodes = Flux.forIndex(tags, function(index: number, tagNode)
 			state.tagMapCalls += 1
 			return Flux.new "TextLabel" {
 				LayoutOrder = index,
@@ -678,11 +680,11 @@ local function createAnimator(initialPos: number, initialAlpha: number)
 				end)
 			end,
 			snapSpring = function(val: number)
-				targetPos(val)
+				targetPos:set(val)
 				posSpring:snap(val)
 			end,
 			snapTween = function(val: number)
-				targetAlpha(val)
+				targetAlpha:set(val)
 				alphaTween:snap(val)
 			end,
 			step = function(seconds: number)
@@ -773,7 +775,7 @@ local function createToolbar(config: {
 			gridFrame = gridFrame,
 			searchSlot = searchSlot,
 			scheduleSearch = function(query: string)
-				searchSlot.delay(0.1, function()
+				searchSlot:delay(0.1, function()
 					appliedQuery = query
 					searchRuns += 1
 				end)
@@ -827,7 +829,7 @@ local function createLegacyWidget(props: WidgetProps)
 		local hitFive = Flux.signal(false)
 		Flux.effect(function()
 			if count() == 5 then
-				hitFive(true)
+				hitFive:set(true)
 			end
 		end)
 
@@ -866,7 +868,7 @@ local function createLegacyWidget(props: WidgetProps)
 			Flux.ref(buttonRef),
 			Flux.clean(scope),
 			Activated = function()
-				count(count() + 1)
+				count:set(count() + 1)
 			end,
 		}
 		Flux.edit(root)(rest)
@@ -950,7 +952,7 @@ local function createSyncedState()
 		volume = volume,
 		timer = timer,
 		setRound = function(nextRound: string)
-			round(nextRound)
+			round:set(nextRound)
 		end,
 		awardCoins = function(player: Player, delta: number)
 			coins:of(player):update(function(cur: number): number
@@ -1030,18 +1032,16 @@ const function createFastHud(initialRows: { Row })
 		}
 
 		const rows = Flux.signal(initialRows)
-		const selectedId = Flux.signal(0)
-		const getSelectedId = Flux.getter(selectedId)
-		const setSelectedId = Flux.setter(selectedId)
-		const isSelected = Flux.selector(selectedId)
+		const getSelectedId, setSelectedId = Flux.createSignal(0)
+		const isSelected = Flux.selector(getSelectedId)
 
 		local tagChecks = 0
 		const listHost = Flux.new "Frame" {
 			Name = "ListHost",
 			Flux.forKey(rows, function(r: Row)
 				return r.id
-			end, function(index, row: Flux.Node<Row>)
-				const id = row:peek().id
+			end, function(index, row: () -> Row)
+				const id = Flux.raw(row).id
 				return Flux.new "TextButton" {
 					LayoutOrder = index,
 					Text = function()
@@ -1076,7 +1076,6 @@ const function createFastHud(initialRows: { Row })
 				return toneEvals
 			end,
 			rows = rows,
-			selectedId = selectedId,
 			getSelectedId = getSelectedId,
 			setSelectedId = setSelectedId,
 			isSelected = isSelected,
@@ -1103,8 +1102,9 @@ return {
 def run_self_test() -> int:
     print(f"Running self-test against gold solutions for T1-T{len(TASKS)}...")
     all_ok = True
-    for task in TASKS:
-        res = grade_task(task, GOLD_SOLUTIONS[task.task_id])
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda task: grade_task(task, GOLD_SOLUTIONS[task.task_id]), TASKS))
+    for task, res in zip(TASKS, results):
         print(
             f"  {task.task_id} ({task.title}): "
             f"total={res['total_points']}/100 "
@@ -1121,7 +1121,7 @@ def run_self_test() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Deterministic grader for Flux 0.6.0 benchmark tasks")
+    parser = argparse.ArgumentParser(description="Deterministic grader for Flux 0.7.0 benchmark tasks")
     parser.add_argument("--gold", "--self-test", action="store_true", dest="gold", help="Validate grader against gold solutions")
     parser.add_argument("--task", choices=list(TASK_BY_ID.keys()), help="Task ID (T1-T8)")
     parser.add_argument("--submission", type=Path, help="Path to subagent submission file")

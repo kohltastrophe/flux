@@ -88,6 +88,32 @@ test("layout ready · Testing reset clears registered gates and stops active wai
 	expect.eq(immediate, 1, "reset cleared previously registered global gates")
 end)
 
+test("layout ready · registerGate refcounts duplicate callback registrations", function()
+	Testing.seam("LayoutReady").reset()
+	const pending = true
+	const function gate(): boolean
+		return pending
+	end
+	const unreg1 = LayoutReady.registerGate(gate)
+	const unreg2 = LayoutReady.registerGate(gate)
+
+	unreg1()
+	unreg1() -- idempotent extra call must not decrement second registration
+	local fired = 0
+	const stop = LayoutReady.new(nil :: any, function()
+		fired += 1
+	end, { timeout = 0.2 })
+	expect.eq(fired, 0, "second registration keeps gate active after first unregister")
+	stop()
+
+	unreg2()
+	LayoutReady.new(nil :: any, function()
+		fired += 1
+	end)
+	expect.eq(fired, 1, "gate clears once final registration unregisters")
+	Testing.seam("LayoutReady").reset()
+end)
+
 ctest("layout ready · reveal closed in the frame it would show stays hidden, and shows once opened again", function()
 	const gui = Helpers.screen("FluxPrimitives.RevealSpec")
 	const frame = Instance.new("Frame")

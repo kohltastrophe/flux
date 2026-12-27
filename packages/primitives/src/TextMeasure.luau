@@ -4,13 +4,14 @@
 Cached text measurement via `TextService:GetTextBoundsAsync` with character-width estimation before the async result lands.
 
 ```luau
-local width = TextMeasure.width("Ctrl+Shift+K", { font = font, size = 14 })
+const width = TextMeasure.width("Ctrl+Shift+K", { font = Font.fromEnum(Enum.Font.Gotham), size = 14 })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const LookupCache = require("./LookupCache")
 const Testing = require("./Testing")
 
@@ -44,12 +45,6 @@ export type Entry = {
 	read options: Options?,
 }
 
---- @ignore
-type OnceResult = {
-	bounds: Vector2,
-	fellBack: boolean,
-}
-
 const IS_ROBLOX = game ~= nil
 const DEFAULT_SIZE = 14
 -- A guess before the measurement lands: most faces sit near this share of the text size per character.
@@ -58,7 +53,7 @@ const RETRY_DELAYS = { 0.5, 1.5 }
 const MAX_KEY_RETRIES = 2
 const CAPACITY = 512
 const MAX_PARAMS_POOL = 16
-const EMPTY_OPTIONS: Options = table.freeze({})
+const EMPTY_OPTIONS: Options = table.freeze({} :: Options)
 local warnedFallback = false
 
 const TextMeasure = {}
@@ -81,7 +76,6 @@ const function spawnAsync(fn: (...any) -> ...any, ...: any)
 	end
 end
 
-@native
 const function normalizeSize(raw: number?): number
 	if raw ~= nil and math.isfinite(raw) and raw > 0 then
 		return math.clamp(math.round(raw), 1, 100)
@@ -104,19 +98,44 @@ const function keyOf(text: string, options: Options?, textSize: any): string
 	return `{textSize}|{face}|{normalizeSize(opts.size)}|{widthKeyOf(opts.width)}|{opts.rich == true}|{text}`
 end
 
+const function stripRichTags(text: string): string
+	const firstLt = string.find(text, "<", 1, true)
+	if firstLt == nil then
+		return text
+	end
+	const out: { string } = {}
+	local pos = 1
+	local lt: number? = firstLt
+	while lt ~= nil do
+		const gt = string.find(text, ">", lt + 1, true)
+		if gt == nil then
+			table.insert(out, string.sub(text, pos))
+			return table.concat(out)
+		end
+		if lt > pos then
+			table.insert(out, string.sub(text, pos, lt - 1))
+		end
+		pos = gt + 1
+		lt = string.find(text, "<", pos, true)
+	end
+	if pos <= #text then
+		table.insert(out, string.sub(text, pos))
+	end
+	return table.concat(out)
+end
+
 --[[
 Estimates `text` bounds synchronously from UTF-8 character count and `options.size` (wrapping at `options.width`) before
 engine measurement completes.
 
 [Open Documentation](https://flux.kohl.gg/api/TextMeasure#guess)
 ]]
-@native
 function TextMeasure.guess(text: string, options: Options?): Vector2
 	if text == "" then
 		return Vector2.zero
 	end
 	const opts: Options = options or EMPTY_OPTIONS
-	const plain = if opts.rich == true then (string.gsub(text, "<[^>]->", "")) else text
+	const plain = if opts.rich == true then stripRichTags(text) else text
 	if plain == "" then
 		return Vector2.zero
 	end
@@ -217,7 +236,7 @@ const function releaseParams(params: GetTextBoundsParams, generation: number)
 			return
 		end
 	end
-	pcall(params.Destroy, params)
+	Internal.safeDestroy(params)
 end
 
 const function warnMeasureFallback(err: any)
@@ -241,19 +260,19 @@ const function configureBoundsParams(params: GetTextBoundsParams, text: string, 
 	return game:GetService("TextService")
 end
 
-const function measureNow(text: string, options: Options?): (Vector2, boolean)
+const function measureNow(text: string, options: Options?): Vector2?
 	const opts: Options = options or EMPTY_OPTIONS
 	const params, createErr = acquireParams()
 	if params == nil then
 		warnMeasureFallback(createErr)
-		return TextMeasure.guess(text, options), true
+		return nil
 	end
 	const generation = poolGeneration
 	const okSetup, serviceOrErr = pcall(configureBoundsParams, params, text, opts)
 	if not okSetup or serviceOrErr == nil then
-		pcall(params.Destroy, params)
+		Internal.safeDestroy(params)
 		warnMeasureFallback(serviceOrErr)
-		return TextMeasure.guess(text, options), true
+		return nil
 	end
 	const TextService = serviceOrErr :: TextService
 	local attempt = 0
@@ -261,14 +280,14 @@ const function measureNow(text: string, options: Options?): (Vector2, boolean)
 		const ok, bounds = pcall(TextService.GetTextBoundsAsync, TextService, params)
 		if ok then
 			releaseParams(params, generation)
-			return bounds, false
+			return bounds
 		end
 		attempt += 1
 		const waitSeconds = RETRY_DELAYS[attempt]
 		if waitSeconds == nil then
-			pcall(params.Destroy, params)
+			Internal.safeDestroy(params)
 			warnMeasureFallback(bounds)
-			return TextMeasure.guess(text, options), true
+			return nil
 		end
 		-- real time: backs off from the engine's text service, which answers on its own clock.
 		if (task :: any) ~= nil and (task :: any).wait ~= nil then
@@ -295,14 +314,9 @@ const function boundsForKey(
 			cache.set(currentKey, guessed)
 			return guessed
 		end
-		const result = cache.once(currentKey, function(): OnceResult?
-			local bounds: Vector2?
-			local isFallback = false
-			if measureOverride ~= nil then
-				bounds = measureOverride(text, options)
-			else
-				bounds, isFallback = measureNow(text, options)
-			end
+		const result = cache.once(currentKey, function(): Vector2?
+			const generation = poolGeneration
+			const bounds = if measureOverride ~= nil then measureOverride(text, options) else measureNow(text, options)
 			if bounds == nil then
 				return nil
 			end
@@ -310,16 +324,13 @@ const function boundsForKey(
 			if keyOf(text, options, Flux.Responsive.textSize:peek()) ~= currentKey then
 				return nil
 			end
-			if not isFallback then
+			if generation == poolGeneration then
 				cache.set(currentKey, bounds)
 			end
-			return { bounds = bounds, fellBack = isFallback }
+			return bounds
 		end)
 		if result ~= nil then
-			if result.fellBack and onFallback ~= nil then
-				onFallback(result.bounds)
-			end
-			return result.bounds
+			return result
 		end
 		const nextKey = keyOf(text, options, Flux.Responsive.textSize:peek())
 		if nextKey == currentKey then
@@ -492,6 +503,21 @@ function TextMeasure.width(text: Flux.Reactive<string>, options: Flux.Reactive<O
 	return width
 end
 
+const function mergeOptions(base: Options?, override: Options?): Options?
+	if override == nil then
+		return base
+	end
+	if base == nil then
+		return override
+	end
+	return {
+		font = if override.font ~= nil then override.font else base.font,
+		size = if override.size ~= nil then override.size else base.size,
+		width = if override.width ~= nil then override.width else base.width,
+		rich = if override.rich ~= nil then override.rich else base.rich,
+	}
+end
+
 --[[
 Creates a reactive `Flux.Node<number>` tracking the widest measured pixel width (`X`) across `items` (returns `0` when
 empty). Items may be strings (measured with the shared `options`) or `Entry` records with per-item `options`. Shares
@@ -500,7 +526,7 @@ one watcher and cache subscription set across the whole list instead of creating
 [Open Documentation](https://flux.kohl.gg/api/TextMeasure#maxwidth)
 ]]
 function TextMeasure.maxWidth(
-	items: Flux.Reactive<{ string } | { Entry }>,
+	items: Flux.Reactive<{ read [number]: string | Entry }>,
 	options: Flux.Reactive<Options>?
 ): Flux.Node<number>
 	const revision = Flux.signal(0)
@@ -542,7 +568,7 @@ function TextMeasure.maxWidth(
 					itemOpts = sharedOpts
 				else
 					text = item.text
-					itemOpts = item.options or sharedOpts
+					itemOpts = mergeOptions(sharedOpts, item.options)
 				end
 				const key = keyOf(text, itemOpts, pref)
 				if not seen[key] then
@@ -628,7 +654,7 @@ function TextMeasure.clear()
 	warnedFallback = false
 	poolGeneration += 1
 	for i = #paramsPool, 1, -1 do
-		pcall(paramsPool[i].Destroy, paramsPool[i])
+		Internal.safeDestroy(paramsPool[i])
 		paramsPool[i] = nil
 	end
 	cache.clear()

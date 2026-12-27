@@ -31,7 +31,7 @@ test("frame · effects auto-flush on the frame hookup", function()
 	e:Destroy()
 end)
 
-rtest("frame · the hookup flushes at PreRender on a client and at Heartbeat elsewhere", function()
+const function verifyFrameFlush()
 	const RunService = game:GetService("RunService")
 	const client = RunService:IsClient()
 	const frame = if client then RunService.PreRender else RunService.Heartbeat
@@ -60,6 +60,128 @@ rtest("frame · the hookup flushes at PreRender on a client and at Heartbeat els
 	)
 	expect.eq(atStep, 2, `the {if client then "PreRender" else "Heartbeat"} step itself flushed the effect`)
 	e:Destroy()
+end
+
+rtest("frame · the hookup flushes at Heartbeat on server", verifyFrameFlush)
+sert.test.client("frame · the hookup flushes at PreRender on client", verifyFrameFlush)
+
+rtest("frame · an effect that calls task.wait fails alone and never resumes", function()
+	const source = Flux.signal(0)
+	local seen, resumed = -1, false
+	const waits = Flux.effect(function()
+		if source() == 1 then
+			task.wait()
+			resumed = true
+		end
+	end)
+	const reads = Flux.effect(function()
+		seen = source()
+	end)
+	Flux.flush()
+	local warnings: { string } = {}
+	env.Compat.setWarnHook(function(message: string)
+		table.insert(warnings, message)
+	end)
+	const ok, err = pcall(function()
+		source:set(1)
+		expect(
+			env.frames(function()
+				return seen == 1
+			end),
+			"the other effect ran in the frame"
+		)
+		source:set(2)
+		expect(
+			env.frames(function()
+				return seen == 2
+			end),
+			"later frames still flush"
+		)
+		task.wait(0.1)
+	end)
+	env.Compat.setWarnHook(nil)
+	waits:Destroy()
+	reads:Destroy()
+	if not ok then
+		error(err, 0)
+	end
+	expect(#warnings == 1 and string.find(warnings[1], "can't yield", 1, true) ~= nil, "it says why")
+	expect(not resumed, "the engine doesn't resume the stopped effect")
+end)
+
+rtest("frame · a scope or batch cut off by task.wait leaves later updates working", function()
+	for name, host in { scope = Flux.scope :: any, batch = Flux.batch :: any } do
+		const source, other = Flux.signal(1), Flux.signal(0)
+		local waits, resumed = true, false
+		const slow = Flux.computed(function()
+			const value = source()
+			if waits then
+				task.wait()
+				resumed = true
+			end
+			return value
+		end)
+		const total = Flux.computed(function()
+			const ok = pcall(host, function()
+				return slow()
+			end)
+			return if ok then "ok" else `failed {other()}`
+		end)
+		expect.eq(total:peek(), "failed 0", `{name}: the caller can handle it`)
+		expect(not Flux.isTracking(), `{name}: nothing stays active`)
+		waits = false
+		local seen = ""
+		const reads = Flux.effect(function()
+			seen = `{total()} {source()}`
+		end)
+		Flux.flush()
+		other:set(1)
+		source:set(2)
+		expect(
+			env.frames(function()
+				return string.find(seen, "2", 1, true) ~= nil
+			end),
+			`{name}: later frames still flush, got {seen}`
+		)
+		task.wait(0.1)
+		expect(not resumed, `{name}: the engine doesn't resume what was cut off`)
+		reads:Destroy()
+		total:Destroy()
+		slow:Destroy()
+	end
+end)
+
+rtest("template · rows reach the right descendants of a real clone", function()
+	const Row = Flux.template(function(props: { first: any, second: any, deep: any })
+		return Flux.new "Frame" {
+			Flux.new "TextLabel" { Text = props.first },
+			Flux.new "UIListLayout" {},
+			Flux.new "TextLabel" { Text = props.second },
+			Flux.new "Folder" {
+				Flux.new "TextLabel" { Name = "Name", Text = props.deep },
+			},
+			Flux.new "UICorner" { CornerRadius = UDim.new(0, 8) },
+		}
+	end)
+	const second = Flux.signal("two")
+	const rows = {}
+	for i = 1, 20 do
+		rows[i] = Row({ first = `one {i}`, second = second, deep = `deep {i}` })
+	end
+	second:set("changed")
+	Flux.flush()
+	for i, row in rows do
+		const labels = {}
+		for _, child in row:GetChildren() do
+			if child:IsA("TextLabel") then
+				table.insert(labels, child.Text)
+			end
+		end
+		expect.eq(table.concat(labels, ","), `one {i},changed`, "children with the same name keep their order")
+		const deep: any = (row:FindFirstChildOfClass("Folder") :: Folder):GetChildren()[1]
+		expect.eq(deep.Text, `deep {i}`)
+		row:Destroy()
+	end
 end)
 
 test("init · Flux(plainTable) holds table; Flux(customSignal) bridges :Connect()", function()
@@ -124,8 +246,6 @@ test("init · exports every public API and namespace member", function()
 		"signal",
 		"computed",
 		"effect",
-		"getter",
-		"setter",
 		"createSignal",
 		"createMemo",
 		"createEffect",

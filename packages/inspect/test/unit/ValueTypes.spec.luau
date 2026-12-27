@@ -58,7 +58,6 @@ test("value types · numbers format cleanly and typed text parses by kind", func
 	expect.eq(select(2, ValueTypes.parse(" 2.5 ", number)), 2.5)
 	expect.eq(ValueTypes.parse("abc", number), false, "text that isn't a number")
 	expect.eq(ValueTypes.parse("nan", number), false, "nor NaN")
-	expect.eq(ValueTypes.parse("inf", number), false, "nor infinity")
 	const int = ValueTypes.typeFor("int")
 	expect.eq(int.integer, true)
 	expect.eq(int.name, "int", "Roblox's own name stays with it")
@@ -137,6 +136,9 @@ test("value types · codecs, NaN-safe equality, format type dispatch, and defaul
 	expect.eq(ValueTypes.default({ kind = "string" }), "")
 	expect.eq(ValueTypes.default({ kind = "number", min = 5 }), 5, "a number starts within its min bound")
 	expect.eq(ValueTypes.default({ kind = "number", max = -5 }), -5, "a number starts within its negative max bound")
+	expect.eq(ValueTypes.default({ kind = "number", min = 0.2, max = 1.8, integer = true }), 1)
+	expect.eq(ValueTypes.default({ kind = "number", max = -0.2, integer = true }), -1)
+	expect.eq(ValueTypes.default({ kind = "number", min = 0.2, max = 0.8, integer = true }), nil)
 	expect.eq(ValueTypes.default({ kind = "ProtectedString" }), nil)
 	expect.eq(ValueTypes.default({ kind = "Color3" }), Color3.new(1, 1, 1))
 	expect.eq(ValueTypes.default({ kind = "Vector2" }), Vector2.zero)
@@ -663,26 +665,23 @@ test(
 		expect.eq(ValueTypes.format(weirdColor, { kind = "Color3" }), "0, 255, 0")
 		expect.eq(ValueTypes.format(Color3.new(-0, 1e308, -1e308), { kind = "Color3" }), "0, 255, 0")
 
-		-- UDim and UDim2 enforce signed int32 bounds (±2147483647) on Offset while keeping float32 bounds on Scale.
+		-- UDim and UDim2 enforce signed int32 bounds ([-2147483648, 2147483647]) on Offset while keeping float32 bounds on Scale.
+		const minOffset = -2147483648
 		const maxOffset = 2147483647
 		const okMax, udimMax = ValueTypes.parse(`0.5, {maxOffset}`, { kind = "UDim" })
 		expect.eq(okMax, true, "UDim accepts +2147483647 offset")
 		expect.eq((udimMax :: UDim).Offset, maxOffset)
-		const okMin, udimMin = ValueTypes.parse(`-0.25, {-maxOffset}`, { kind = "UDim" })
-		expect.eq(okMin, true, "UDim accepts -2147483647 offset")
-		expect.eq((udimMin :: UDim).Offset, -maxOffset)
+		const okMin, udimMin = ValueTypes.parse(`-0.25, {minOffset}`, { kind = "UDim" })
+		expect.eq(okMin, true, "UDim accepts -2147483648 offset")
+		expect.eq((udimMin :: UDim).Offset, minOffset)
 		expect.eq(ValueTypes.parse(`0.5, {maxOffset + 1}`, { kind = "UDim" }), false, "UDim rejects +2147483648 offset")
-		expect.eq(
-			ValueTypes.parse(`0.5, {-(maxOffset + 1)}`, { kind = "UDim" }),
-			false,
-			"UDim rejects -2147483648 offset"
-		)
+		expect.eq(ValueTypes.parse(`0.5, {minOffset - 1}`, { kind = "UDim" }), false, "UDim rejects -2147483649 offset")
 		expect.eq(ValueTypes.parse("0.5, 1e20", { kind = "UDim" }), false, "UDim rejects 1e20 offset")
 		expect.eq(ValueTypes.parse("1e39, 0", { kind = "UDim" }), false, "UDim still rejects float32 overflow on Scale")
 
-		const okU2, udim2Edge = ValueTypes.parse(`\{0.5, {-maxOffset}}, \{1, {maxOffset}}`, { kind = "UDim2" })
-		expect.eq(okU2, true, "UDim2 accepts ±2147483647 offsets")
-		expect.eq((udim2Edge :: UDim2).X.Offset, -maxOffset)
+		const okU2, udim2Edge = ValueTypes.parse(`\{0.5, {minOffset}}, \{1, {maxOffset}}`, { kind = "UDim2" })
+		expect.eq(okU2, true, "UDim2 accepts [-2147483648, +2147483647] offsets")
+		expect.eq((udim2Edge :: UDim2).X.Offset, minOffset)
 		expect.eq((udim2Edge :: UDim2).Y.Offset, maxOffset)
 		expect.eq(
 			ValueTypes.parse(`\{0.5, {maxOffset + 1}}, \{0, 0}`, { kind = "UDim2" }),
@@ -690,9 +689,9 @@ test(
 			"UDim2 rejects X.Offset > 2147483647"
 		)
 		expect.eq(
-			ValueTypes.parse(`\{0.5, 0}, \{0, {-(maxOffset + 1)}}`, { kind = "UDim2" }),
+			ValueTypes.parse(`\{0.5, 0}, \{0, {minOffset - 1}}`, { kind = "UDim2" }),
 			false,
-			"UDim2 rejects Y.Offset < -2147483647"
+			"UDim2 rejects Y.Offset < -2147483648"
 		)
 		expect.eq(
 			ValueTypes.parse("{1e39, 0}, {0, 0}", { kind = "UDim2" }),
@@ -700,16 +699,16 @@ test(
 			"UDim2 still rejects float32 overflow on Scale"
 		)
 
-		-- parts.join clamps out-of-range offsets into int32 range safely.
+		-- parts.join clamps out-of-range offsets into signed int32 range safely.
 		const udimParts = ValueTypes.parts("UDim")
 		expect(udimParts ~= nil)
 		expect.eq((udimParts.join({ 0.5, 1e20 }) :: UDim).Offset, maxOffset)
-		expect.eq((udimParts.join({ 0.5, -1e20 }) :: UDim).Offset, -maxOffset)
+		expect.eq((udimParts.join({ 0.5, -1e20 }) :: UDim).Offset, minOffset)
 		const udim2Parts = ValueTypes.parts("UDim2")
 		expect(udim2Parts ~= nil)
 		const joinedU2 = udim2Parts.join({ 0, 1e20, 1, -1e20 }) :: UDim2
 		expect.eq(joinedU2.X.Offset, maxOffset)
-		expect.eq(joinedU2.Y.Offset, -maxOffset)
+		expect.eq(joinedU2.Y.Offset, minOffset)
 	end
 )
 
@@ -847,4 +846,314 @@ test("value types · PhysicalProperties AcousticAbsorption, EnumItem unavailabil
 		"rbxassetid://123456789",
 		"assetUri parses URLs with query string directly after numeric ID"
 	)
+
+	expect.eq(ValueTypes.number(42), "42", "ValueTypes.number formats valid number")
+	const okNumErr, numErr = pcall(ValueTypes.number :: any, "bad")
+	expect.eq(okNumErr, false, "ValueTypes.number errors on non-number")
+	expect(
+		string.find(tostring(numErr), "[FluxInspect] ValueTypes: Expected a number", 1, true) ~= nil,
+		"ValueTypes.number error includes [FluxInspect] ValueTypes prefix"
+	)
+
+	-- O(N) ASCII whitespace trim handles huge padded/whitespace-only inputs cleanly without quadratic backtracking.
+	const bigAsset = string.rep(" ", 25000) .. "123456" .. string.rep(" \t\r\n\v\f", 5000)
+	expect.eq(ValueTypes.assetUri(bigAsset), "rbxassetid://123456", "assetUri trims large padded strings in O(N)")
+	expect.eq(ValueTypes.assetUri(string.rep(" \t\r\n\v\f", 5000)), "", "assetUri returns empty for large blank input")
+	const bigColor = string.rep(" ", 25000) .. "#112233" .. string.rep(" ", 25000)
+	const parsedBigColor = ValueTypes.color(bigColor)
+	expect(parsedBigColor ~= nil, "color trims large padded hex strings in O(N)")
+	if parsedBigColor ~= nil then
+		expect.eq(math.round(parsedBigColor.R * 255), 0x11)
+		expect.eq(math.round(parsedBigColor.G * 255), 0x22)
+		expect.eq(math.round(parsedBigColor.B * 255), 0x33)
+	end
+	const okBigBool, bigBool =
+		ValueTypes.parse(string.rep(" ", 20000) .. "true" .. string.rep(" \t", 10000), ValueTypes.typeFor("bool"))
+	expect.eq(okBigBool, true)
+	expect.eq(bigBool, true)
+end)
+
+test(
+	"value types · fontName O(N) scan, Content Opaque equality, int64 bounds, NaN/float defaults, and string format guard",
+	function()
+		-- fontName O(N) suffix scan (no quadratic ReDoS on long non-matching strings) + edge stems.
+		const longNonMatching = string.rep("a", 20000)
+		const start = os.clock()
+		const longResult = ValueTypes.fontName({ Family = longNonMatching } :: any)
+		const elapsedMs = (os.clock() - start) * 1000
+		expect.eq(longResult, longNonMatching, "non-.json family passes through unchanged")
+		expect(elapsedMs < 50, `fontName completed in O(N) ({elapsedMs}ms < 50ms)`)
+		expect.eq(
+			ValueTypes.fontName({ Family = "rbxasset://fonts/families/SourceSansPro.json" } :: any),
+			"SourceSansPro"
+		)
+		expect.eq(ValueTypes.fontName({ Family = "CustomFont.json" } :: any), "CustomFont")
+		expect.eq(ValueTypes.fontName({ Family = ".json" } :: any), ".json", "empty stem falls back to full family")
+		expect.eq(
+			ValueTypes.fontName({ Family = "rbxasset://fonts/.json" } :: any),
+			"rbxasset://fonts/.json",
+			"empty stem after slash falls back to full family"
+		)
+
+		-- Content Opaque equality returns false for distinct opaque references and checks SourceType.
+		const opaqueEnum: any = if (Enum :: any) ~= nil and (Enum :: any).ContentSourceType ~= nil
+			then (Enum :: any).ContentSourceType.Opaque
+			else { Name = "Opaque", Value = 3 }
+		const noneEnum: any = if (Enum :: any) ~= nil and (Enum :: any).ContentSourceType ~= nil
+			then (Enum :: any).ContentSourceType.None
+			else { Name = "None", Value = 0 }
+		const uriEnum: any = if (Enum :: any) ~= nil and (Enum :: any).ContentSourceType ~= nil
+			then (Enum :: any).ContentSourceType.Uri
+			else { Name = "Uri", Value = 1 }
+		const opaqueA = setmetatable({ SourceType = opaqueEnum, Uri = nil, Object = nil }, { __type = "Content" })
+		const opaqueB = setmetatable({ SourceType = opaqueEnum, Uri = nil, Object = nil }, { __type = "Content" })
+		const noneContent = setmetatable({ SourceType = noneEnum, Uri = nil, Object = nil }, { __type = "Content" })
+		const uriContent = setmetatable({ SourceType = uriEnum, Uri = nil, Object = nil }, { __type = "Content" })
+		expect.eq(ValueTypes.equal(opaqueA, opaqueA), true, "identical Opaque Content reference equals itself")
+		expect.eq(ValueTypes.equal(opaqueA, opaqueB), false, "distinct Opaque Content references are not equal")
+		expect.eq(ValueTypes.equal(noneContent, uriContent), false, "mismatched SourceType compares unequal")
+
+		-- Int64 ±2^53 exact bound formatting in number.parse and Codecs.exactly while keeping format(1e15) == "1e+15".
+		const int64Type = ValueTypes.typeFor("int64")
+		expect.eq(ValueTypes.format(1e15), "1e+15", "ValueTypes.format(1e15) preserves scientific format")
+		const okHigh, errHigh = ValueTypes.parse("9007199254740994", int64Type)
+		expect.eq(okHigh, false)
+		expect.eq(errHigh, "Value must be at most 9007199254740992", "int64 upper bound formats exactly")
+		const okLow, errLow = ValueTypes.parse("-9007199254740994", int64Type)
+		expect.eq(okLow, false)
+		expect.eq(errLow, "Value must be at least -9007199254740992", "int64 lower bound formats exactly")
+		const okMaxExact, maxExact = ValueTypes.parse("9007199254740992", int64Type)
+		expect.eq(okMaxExact, true)
+		expect.eq(maxExact, 2 ^ 53, "int64 max bound round-trips cleanly")
+		const okMinExact, minExact = ValueTypes.parse("-9007199254740992", int64Type)
+		expect.eq(okMinExact, true)
+		expect.eq(minExact, -(2 ^ 53), "int64 min bound round-trips cleanly")
+		const exactNums, exactErr =
+			ValueTypes.exactly("9007199254740994", 1, { integer = true, min = -(2 ^ 53), max = 2 ^ 53 })
+		expect.eq(exactNums, nil)
+		expect.eq(exactErr, "Values must be between -9007199254740992 and 9007199254740992")
+
+		-- NaN bounds rejected in number.parse / Codecs.exactly, and number.default guards non-finite / float32 overflow.
+		const nan = 0 / 0
+		const okNanMin, errNanMin = ValueTypes.parse("5", { kind = "number", min = nan })
+		expect.eq(okNanMin, false)
+		expect.eq(errNanMin, "Invalid numeric bounds")
+		const okNanMax, errNanMax = ValueTypes.parse("5", { kind = "number", max = nan })
+		expect.eq(okNanMax, false)
+		expect.eq(errNanMax, "Invalid numeric bounds")
+		const exactNan, errExactNan = ValueTypes.exactly("5", 1, { min = nan, max = 10 })
+		expect.eq(exactNan, nil)
+		expect.eq(errExactNan, "Invalid numeric bounds")
+		expect.eq(ValueTypes.default({ kind = "number", min = nan }), nil, "NaN min default is nil")
+		expect.eq(ValueTypes.default({ kind = "number", max = nan }), nil, "NaN max default is nil")
+		expect.eq(ValueTypes.default({ kind = "number", min = math.huge }), nil, "+inf min default is nil")
+		expect.eq(ValueTypes.default({ kind = "number", max = -math.huge }), nil, "-inf max default is nil")
+		expect.eq(
+			ValueTypes.default({ kind = "number", name = "float", min = 1e40 }),
+			nil,
+			"float default exceeding FLOAT32_MAX is nil"
+		)
+		expect.eq(
+			ValueTypes.default({ kind = "number", name = "float", max = -1e40 }),
+			nil,
+			"negative float default exceeding FLOAT32_MAX is nil"
+		)
+		expect.eq(
+			ValueTypes.default({ kind = "number", name = "double", min = 1e40 }),
+			1e40,
+			"double allows > FLOAT32_MAX"
+		)
+
+		-- String codec format rejects non-strings so direct calls error and ValueTypes.format falls back cleanly.
+		const stringCodec = ValueTypes.codec("string")
+		expect(stringCodec ~= nil)
+		const okStrFmt, strFmtErr = pcall(function()
+			return (stringCodec :: any).format(123)
+		end)
+		expect.eq(okStrFmt, false, "string codec format rejects non-string")
+		expect(string.find(tostring(strFmtErr), "Expected a string", 1, true) ~= nil)
+		expect.eq(ValueTypes.format(123, { kind = "string" }), "123", "ValueTypes.format falls back on non-string")
+	end
+)
+
+test(
+	"value types · Opaque Content.format avoids Content.none wipe and string.parse rejects NaN/<0 maxLength",
+	function()
+		const opaqueEnum: any = if (Enum :: any) ~= nil and (Enum :: any).ContentSourceType ~= nil
+			then (Enum :: any).ContentSourceType.Opaque
+			else { Name = "Opaque", Value = 3 }
+		const noneEnum: any = if (Enum :: any) ~= nil and (Enum :: any).ContentSourceType ~= nil
+			then (Enum :: any).ContentSourceType.None
+			else { Name = "None", Value = 0 }
+
+		const opaqueContent = setmetatable({ SourceType = opaqueEnum, Uri = nil, Object = nil }, { __type = "Content" })
+		const noneContent = setmetatable({ SourceType = noneEnum, Uri = nil, Object = nil }, { __type = "Content" })
+
+		const opaqueText = ValueTypes.format(opaqueContent, { kind = "Content" })
+		const noneText = ValueTypes.format(noneContent, { kind = "Content" })
+		expect.eq(noneText, "", "Content.none formats as empty string")
+		expect.eq(opaqueText, "Opaque (in memory)", "Opaque Content formats distinctly from Content.none")
+		const okReparse, reparseErr = ValueTypes.parse(opaqueText, { kind = "Content" })
+		expect.eq(okReparse, false, "formatted Opaque Content does not round-trip to Content.none")
+		expect.eq(reparseErr, "Expected asset id, content URI, or asset URL")
+
+		const nan = 0 / 0
+		const okNanNonEmpty, errNanNonEmpty = ValueTypes.parse("abc", { kind = "string", maxLength = nan })
+		expect.eq(okNanNonEmpty, false, "string.parse rejects NaN maxLength on non-empty string")
+		expect.eq(errNanNonEmpty, "Invalid string length limit")
+
+		const okNanEmpty, errNanEmpty = ValueTypes.parse("", { kind = "string", maxLength = nan })
+		expect.eq(okNanEmpty, false, "string.parse rejects NaN maxLength on empty string")
+		expect.eq(errNanEmpty, "Invalid string length limit")
+
+		const okNegLimit, errNegLimit = ValueTypes.parse("", { kind = "string", maxLength = -1 })
+		expect.eq(okNegLimit, false, "string.parse rejects negative maxLength")
+		expect.eq(errNegLimit, "Invalid string length limit")
+
+		const okZeroEmpty, valZeroEmpty = ValueTypes.parse("", { kind = "string", maxLength = 0 })
+		expect.eq(okZeroEmpty, true, "maxLength = 0 accepts empty string")
+		expect.eq(valZeroEmpty, "")
+
+		const okZeroNonEmpty, errZeroNonEmpty = ValueTypes.parse("a", { kind = "string", maxLength = 0 })
+		expect.eq(okZeroNonEmpty, false, "maxLength = 0 rejects non-empty string")
+		expect.eq(errZeroNonEmpty, "String is longer than 0 bytes")
+	end
+)
+
+const function numberSequence(...: { number }): any
+	const points = {}
+	for _, point in { ... } do
+		table.insert(points, Compat.NumberSequenceKeypoint.new(point[1], point[2], point[3] or 0))
+	end
+	return NumberSequence.new(points)
+end
+
+const function colorSequence(...: any): any
+	const colors = { ... }
+	const points = {}
+	for index, color in colors do
+		table.insert(points, Compat.ColorSequenceKeypoint.new((index - 1) / (#colors - 1), color))
+	end
+	return ColorSequence.new(points)
+end
+
+test("value types · a sequence reads as one value only when every keypoint matches", function()
+	const numbers, colors = { kind = "NumberSequence" }, { kind = "ColorSequence" }
+	const red, green = Color3.new(1, 0, 0), Color3.new(0, 1, 0)
+	expect.eq(ValueTypes.format(numberSequence({ 0, 2 }, { 0.5, 2 }, { 1, 2 })), "2")
+	expect.eq(ValueTypes.format(numberSequence({ 0, 0 }, { 0.5, 1 }, { 1, 0 })), "0 → 1 → 0")
+	expect.eq(ValueTypes.format(numberSequence({ 0, 1, 0.5 }, { 1, 1 })), "1 ± 0.5 → 1", "an envelope shows")
+	expect.eq(
+		ValueTypes.format(numberSequence({ 0, 0.1231 }, { 1, 0.1232 })),
+		"0.123 → 0.123",
+		"values that only look alike stay apart"
+	)
+	expect.eq(ValueTypes.format(colorSequence(red, red, red)), "#FF0000")
+	expect.eq(ValueTypes.format(colorSequence(red, green, red)), "#FF0000 → #00FF00 → #FF0000")
+
+	-- Text that stands for several keypoints must not parse into a constant sequence.
+	for _, value in { numberSequence({ 0, 0 }, { 0.5, 1 }, { 1, 0 }), numberSequence({ 0, 1, 0.5 }, { 1, 1, 0.5 }) } do
+		expect.eq(ValueTypes.parse(ValueTypes.format(value), numbers, value), false)
+	end
+	const colored = colorSequence(red, green, red)
+	expect.eq(ValueTypes.parse(ValueTypes.format(colored), colors, colored), false)
+end)
+
+test("value types · whole-number types show every digit up to 2^53", function()
+	const int64 = ValueTypes.typeFor("int64")
+	for _, value in { 1234567890123456, -1234567890123456, 1e15, 2 ^ 53, 0, -7 } do
+		const text = ValueTypes.format(value, int64)
+		expect.eq(select(2, ValueTypes.parse(text, int64)), value, text)
+	end
+	expect.eq(ValueTypes.format(1234567890123456, int64), "1234567890123456")
+	expect.eq(ValueTypes.format(1e15), "1e+15", "a number with no type stays short")
+end)
+
+test("value types · numbers typed back as shown keep the current value's precision", function()
+	const function near(kind: string, text: string, current: any, expected: any, options: { [string]: any }?)
+		const valueType = ValueTypes.typeFor(kind, options)
+		const ok, value = ValueTypes.parse(text, valueType, current)
+		expect.eq(ok, true, `{kind} "{text}": {tostring(value)}`)
+		expect(ValueTypes.equal(value, expected), `{kind} "{text}": {tostring(value)} vs {tostring(expected)}`)
+	end
+	const a, b = 1.23456, 9.87654
+	near("float", "1.235", a, a)
+	near("float", "1.236", a, 1.236)
+	near("double", "1.23457e+15", 1234567890123456, 1234567890123456)
+	near("Vector2", "5, 9.877", Vector2.new(a, b), Vector2.new(5, b))
+	near("Vector3", "5, 9.877, 1.235", Vector3.new(a, b, a), Vector3.new(5, b, a))
+	near("CFrame", "5, 9.877, 1.235", CFrame.new(a, b, a), CFrame.new(5, b, a))
+	near("UDim", "1.235, 7", UDim.new(a, 3), UDim.new(a, 7))
+	near("UDim2", "{1.235, 7}, {9.877, 0}", UDim2.new(a, 3, b, 0), UDim2.new(a, 7, b, 0))
+	near("Rect", "0, 1.235, 20, 9.877", Rect.new(0, a, 10, b), Rect.new(0, a, 20, b))
+	near("NumberRange", "1.235, 20", NumberRange.new(a, b), NumberRange.new(a, 20))
+	near("NumberSequence", "1.235", NumberSequence.new(a), NumberSequence.new(a))
+
+	const fine = Color3.new(0.5, 0.25, 0.1)
+	near("Color3", "128, 64, 200", fine, Color3.new(0.5, 0.25, 200 / 255))
+	near("Color3", "#80401A", fine, fine)
+	near("ColorSequence", "#80401A", ColorSequence.new(fine), ColorSequence.new(fine))
+	near("Color3", "0, 255, 0", Color3.new(0 / 0, 2, -1), Color3.new(0, 1, 0))
+
+	-- A kept value must still satisfy the type.
+	near("float", "1", 1.0001, 1, { max = 1 })
+	near("double", "5", 5.0001, 5, { integer = true })
+	-- A current value of another kind has nothing to keep.
+	near("Vector2", "1.235, 0", Vector3.new(a, 0, 0), Vector2.new(1.235, 0))
+	near("float", "1.235", nil, 1.235)
+end)
+
+test("value types · dates and physical properties typed back as shown keep their precision", function()
+	const stamp = DateTime.fromUnixTimestampMillis(1500)
+	const dateType = { kind = "DateTime" }
+	same(select(2, ValueTypes.parse(ValueTypes.format(stamp), dateType, stamp)), stamp)
+	const physics = PhysicalProperties.new(1.23456, 0.3, 0.5, 1, 1)
+	const okPhysics, parsed = ValueTypes.parse(ValueTypes.format(physics), { kind = "PhysicalProperties" }, physics)
+	expect.eq(okPhysics, true)
+	same(parsed, physics)
+end)
+
+test("value types · unbounded floats accept infinity, and nothing accepts NaN", function()
+	const huge = math.huge
+	const float, double = ValueTypes.typeFor("float"), ValueTypes.typeFor("double")
+	const accepted: { { any } } = {
+		{ float, "inf", huge },
+		{ float, " -INF ", -huge },
+		{ double, "+inf", huge },
+		{ { kind = "number", min = 0 }, "inf", huge },
+		{ { kind = "Vector2" }, "300, inf", Vector2.new(300, huge) },
+		{ { kind = "Vector3" }, "inf, -inf, 1", Vector3.new(huge, -huge, 1) },
+	}
+	for _, case in accepted do
+		const ok, value = ValueTypes.parse(case[2], case[1])
+		expect.eq(ok, true, `{case[1].kind} "{case[2]}": {tostring(value)}`)
+		same(value, case[3])
+		const okAgain, again = ValueTypes.parse(ValueTypes.format(value, case[1]), case[1], value)
+		expect.eq(okAgain, true, "the shown text parses")
+		same(again, case[3])
+	end
+
+	const rejected: { { any } } = {
+		{ float, "nan" },
+		{ float, "1e400" },
+		{ double, "1e400" },
+		{ ValueTypes.typeFor("int"), "inf" },
+		{ { kind = "number", integer = true }, "inf" },
+		{ { kind = "number", min = 0 }, "-inf" },
+		{ { kind = "number", max = 10 }, "inf" },
+		{ { kind = "Vector2" }, "nan, 0" },
+		{ { kind = "Vector2" }, "1e400, 0" },
+		{ { kind = "Vector3" }, "0, 0, 1e39" },
+		{ { kind = "Vector2int16" }, "inf, 0" },
+		{ { kind = "Color3" }, "inf, 0, 0" },
+		{ { kind = "CFrame" }, "inf, 0, 0" },
+		{ { kind = "UDim" }, "0, inf" },
+		{ { kind = "Region3" }, "0, 0, 0; inf, 0, 0" },
+		{ { kind = "NumberSequence" }, "inf" },
+	}
+	for _, case in rejected do
+		expect.eq(ValueTypes.parse(case[2], case[1]), false, `{case[1].kind} rejects "{case[2]}"`)
+	end
+	expect.eq(ValueTypes.numbers("inf"), nil, "numbers stays finite")
+	expect.eq(ValueTypes.exactly("inf", 1), nil, "exactly stays finite")
 end)

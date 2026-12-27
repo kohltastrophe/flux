@@ -183,6 +183,37 @@ ptest("focus · scope picks and gives back only what can take selection", functi
 	gui:Destroy()
 end)
 
+ptest("focus · scope starts at the first item as laid out, whatever the orders inside other parents", function()
+	const GuiService = game:GetService("GuiService")
+	const gui = Helpers.screen("FluxPrimitives.FocusOrderSpec")
+	const function button(name: string, order: number): TextButton
+		return Flux.new "TextButton" {
+			Name = name,
+			LayoutOrder = order,
+			Size = UDim2.fromOffset(80, 30),
+		} :: TextButton
+	end
+	const save, cancel, body = button("Save", 1), button("Cancel", 2), button("Body", 5)
+	const panel = Flux.new "Frame" {
+		Size = UDim2.fromOffset(200, 200),
+		Parent = gui,
+		Flux.new "UIListLayout" { SortOrder = Enum.SortOrder.LayoutOrder },
+		Flux.new "Frame" { Name = "Footer", LayoutOrder = 3, Size = UDim2.fromOffset(200, 40), cancel, save },
+		Flux.new "Frame" { Name = "Content", LayoutOrder = 2, Size = UDim2.fromOffset(200, 40), body },
+	} :: Frame
+	settle()
+	Flux.Responsive.input:set("gamepad")
+	GuiService.SelectedObject = nil
+	local scope = Focus.scope(panel)
+	expect.eq(GuiService.SelectedObject, body, "the content comes before the footer")
+	scope:Destroy()
+	body:Destroy()
+	scope = Focus.scope(panel)
+	expect.eq(GuiService.SelectedObject, save, "siblings follow LayoutOrder, not creation order")
+	scope:Destroy()
+	gui:Destroy()
+end)
+
 ptest(
 	"focus · scope rejects clipped/collapsed/zero-size targets and defers until sliding or expanding panels enter view",
 	function()
@@ -728,6 +759,45 @@ ptest("focus · roving Space activation with followSelection and gamepad D-pad m
 	dpadRoving:Destroy()
 end)
 
+ptest("focus · typeahead leaves shortcuts alone", function()
+	const gui = Helpers.screen("FluxPrimitives.TypeaheadSpec")
+	const function button(name: string): TextButton
+		return Flux.new "TextButton" { Name = name, Size = UDim2.fromOffset(80, 30), Parent = gui } :: TextButton
+	end
+	const items = { button("Apple"), button("Kiwi") }
+	const roving = Focus.roving(nil, {
+		items = function()
+			return items
+		end,
+		typeahead = function(item)
+			return item.Name
+		end,
+	})
+	const InputSeam = Testing.seam("Input")
+	roving.setActive(items[1])
+	Flux.flush()
+	const function press(modifier: Enum.ModifierKey?)
+		InputSeam.dispatchBegan(
+			{
+				UserInputType = Enum.UserInputType.Keyboard,
+				KeyCode = Enum.KeyCode.K,
+				IsModifierKeyDown = function(_, key)
+					return key == modifier
+				end,
+			} :: any,
+			false
+		)
+	end
+	for _, modifier in { Enum.ModifierKey.Ctrl, Enum.ModifierKey.Alt, Enum.ModifierKey.Meta } do
+		press(modifier)
+		expect.eq(roving.active:get(), items[1], `{modifier.Name}+K belongs to a shortcut`)
+	end
+	press(Enum.ModifierKey.Shift)
+	expect.eq(roving.active:get(), items[2], "a capital letter still searches")
+	roving:Destroy()
+	gui:Destroy()
+end)
+
 ctest("focus · roving with unparented container ignores main-viewport keys until mounted", function()
 	const gui = Helpers.screen("FluxPrimitives.RovingUnparentedSpec")
 	const container = Instance.new("Frame")
@@ -954,4 +1024,110 @@ test("focus · roving 2D grid, gamepad D-pad, onKey, within gate, followSelectio
 	container.Destroying:Fire()
 	InputSeam.setTyping(nil)
 	Testing.reset()
+end)
+
+test(
+	"focus · within blurs press and manual focus when external selection moves outside even with SelectionChanged",
+	function()
+		const InputSeam = Testing.seam("Input")
+		const selSig = Helpers.fakeSignal()
+		const region: any = {
+			AbsolutePosition = Compat.Vector2.new(0, 0),
+			AbsoluteSize = Compat.Vector2.new(100, 100),
+			Visible = true,
+			Parent = { Name = "Host" },
+			SelectionChanged = selSig,
+			AncestryChanged = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject"
+			end,
+			IsDescendantOf = function()
+				return false
+			end,
+		}
+		const outside: any = {
+			Name = "OutsideButton",
+			IsDescendantOf = function()
+				return false
+			end,
+		}
+
+		const gate = Focus.within(region)
+
+		-- Focus via press inside region, then move gamepad selection externally (SelectionChanged on region does not fire).
+		Testing.seam("Focus").pressed(20, 20)
+		expect.eq(gate.focused:get(), true, "press inside root sets focused")
+		InputSeam.setSelected(outside, nil)
+		expect.eq(
+			gate.focused:get(),
+			false,
+			"external selection blurs press-acquired Focus.within even when SelectionChanged exists"
+		)
+
+		-- Focus via manual handle.set(true), then move gamepad selection externally.
+		gate.set(true)
+		expect.eq(gate.focused:get(), true, "handle.set(true) sets focused")
+		InputSeam.setSelected(outside, nil)
+		expect.eq(
+			gate.focused:get(),
+			false,
+			"external selection blurs manual Focus.within even when SelectionChanged exists"
+		)
+
+		-- Clearing selection to nil still preserves press and manual focus.
+		gate.set(true)
+		InputSeam.setSelected(nil, nil)
+		expect.eq(gate.focused:get(), true, "nil selection preserves manual Focus.within")
+
+		gate:Destroy()
+		Testing.reset()
+	end
+)
+
+ptest("focus · scope watchLayout retries pending focus when an ancestor ScrollingFrame window expands", function()
+	const GuiService = game:GetService("GuiService")
+	const Responsive = Flux.Responsive
+	const prevInput = Responsive.input:peek()
+	Responsive.input:set("gamepad")
+
+	const gui = Helpers.screen("FluxPrimitives.FocusScrollWatchSpec")
+	const outside = Instance.new("TextButton")
+	outside.Size = UDim2.fromOffset(80, 32)
+	outside.Position = UDim2.fromOffset(10, 10)
+	outside.Selectable = true
+	outside.Parent = gui
+
+	const scroller = Instance.new("ScrollingFrame")
+	scroller.ClipsDescendants = false
+	scroller.Size = UDim2.fromOffset(200, 0)
+	scroller.Position = UDim2.fromOffset(10, 60)
+	scroller.CanvasSize = UDim2.fromOffset(200, 300)
+	scroller.ScrollBarThickness = 0
+	scroller.Parent = gui
+
+	const panel = Instance.new("Frame")
+	panel.Size = UDim2.fromOffset(180, 120)
+	panel.Position = UDim2.fromOffset(0, 80)
+	panel.Parent = scroller
+
+	const btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(120, 36)
+	btn.Position = UDim2.fromOffset(10, 10)
+	btn.Selectable = true
+	btn.Parent = panel
+
+	settle()
+	GuiService.SelectedObject = outside
+	const scope = Focus.scope(panel)
+	expect.eq(GuiService.SelectedObject, outside, "clipped ScrollingFrame window defers initial focus")
+
+	scroller.Size = UDim2.fromOffset(200, 220)
+	settle()
+	expect.eq(GuiService.SelectedObject, btn, "expanding ancestor ScrollingFrame window retries pending focus")
+
+	scope:Destroy()
+	GuiService.SelectedObject = nil
+	Responsive.input:set(prevInput)
+	gui:Destroy()
 end)

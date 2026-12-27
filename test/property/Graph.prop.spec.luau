@@ -1348,3 +1348,120 @@ test("prop(clean): dispose cleans sparse numeric arrays while cleanup rejects pl
 		s:Destroy()
 	end, { trials = 40 })
 end)
+
+-- A scope, batch, or withOwner that yields must leave the graph exactly as one that throws at the same point
+test("prop(graph): a yield in a scope, batch, or withOwner ends in the same state as an error there", function()
+	const reads = Prop.array(Prop.int(1, 9), 1, 3)
+	const reader = Prop.record({
+		before = reads,
+		inside = reads,
+		after = reads,
+		host = Prop.int(1, 3),
+		catches = Prop.bool(),
+		fails = Prop.bool(),
+	})
+	const gen = Prop.record({
+		computeds = Prop.array(reader, 5, 5),
+		effects = Prop.array(reader, 3, 3),
+		startsFailing = Prop.bool(),
+		steps = Prop.array(
+			Prop.record({ index = Prop.int(1, 4), value = Prop.int(0, 50), fails = Prop.bool(), pulls = Prop.bool() }),
+			1,
+			8
+		),
+	})
+
+	const function play(case: { [string]: any }, stop: () -> ()): string
+		local failing: boolean = case.startsFailing
+		const log: { string } = {}
+		withCleanScope(function()
+			const owner = Flux.scope(function() end)
+			const hosts: { (fn: () -> any) -> ...any } = {
+				Flux.scope,
+				Flux.batch,
+				function(fn)
+					return Flux.withOwner(owner, fn)
+				end,
+			}
+			const signals: { any }, computeds: { any }, out: { any } = {}, {}, {}
+			for i = 1, 4 do
+				signals[i] = Flux.signal(i)
+			end
+			const function body(spec: any, count: number): () -> number
+				-- Only earlier computeds are read, so there is no cycle.
+				const function sum(list: { number }): number
+					local total = 0
+					for _, k in list do
+						const at = (k - 1) % (4 + count) + 1
+						total += if at <= 4 then signals[at]() else computeds[at - 4]()
+					end
+					return total
+				end
+				const function inside()
+					sum(spec.inside)
+					if failing and spec.fails then
+						stop()
+					end
+					return nil
+				end
+				return function(): number
+					local total = sum(spec.before)
+					if not spec.catches then
+						hosts[spec.host](inside)
+					elseif not pcall(hosts[spec.host], inside) then
+						total += 1000
+					end
+					return total + 3 * sum(spec.after)
+				end
+			end
+			for i, spec in case.computeds do
+				computeds[i] = Flux.computed(body(spec, i - 1))
+			end
+			for i, spec in case.effects do
+				const run = body(spec, #computeds)
+				Flux.effect(function()
+					out[i] = -1
+					out[i] = run()
+				end)
+			end
+			flush()
+			for _, step in case.steps do
+				signals[step.index]:set(step.value)
+				failing = step.fails
+				if step.pulls then
+					for _, node in computeds do
+						pcall(node.peek, node)
+					end
+				end
+				flush()
+				assertEq(Flux.isTracking(), false, "nothing stays active")
+			end
+			failing = false
+			for round = 1, 2 do
+				for i, s in signals do
+					s:set(100 * round + i)
+				end
+				flush()
+			end
+			for _, node in computeds do
+				table.insert(log, tostring((select(2, pcall(node.peek, node)))))
+			end
+			for i = 1, 3 do
+				table.insert(log, tostring(out[i]))
+			end
+			owner:Destroy()
+		end)
+		return table.concat(log, " ")
+	end
+
+	Prop.forAll("graph-yield-like-error", gen, function(case: { [string]: any })
+		local thrown, yielded
+		env.warnings(function()
+			thrown = play(case, function()
+				error("stop", 0)
+			end)
+			yielded = play(case, coroutine.yield :: any)
+		end)
+		assertEq(yielded, thrown, "same state")
+	end, { trials = 60 })
+end)

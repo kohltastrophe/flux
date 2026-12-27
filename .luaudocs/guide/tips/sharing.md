@@ -28,7 +28,7 @@ const function CounterControls(props: { count: Flux.State<number> })
 		Size = UDim2.fromOffset(200, 50),
 		Text = "Increment",
 		Activated = function()
-			props.count(props.count() + 1)
+			props.count:set(props.count() + 1)
 		end,
 	}
 end
@@ -64,6 +64,7 @@ Because Roblox caches [`ModuleScript`](https://create.roblox.com/docs/reference/
 
 **`State/PlayerSettings.luau`**
 ```luau
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 
 return Flux.store({
@@ -79,6 +80,7 @@ return Flux.store({
 
 **`UI/MuteButton.luau`**
 ```luau
+const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 const settings = require(ReplicatedStorage.State.PlayerSettings)
 
@@ -92,6 +94,8 @@ const function MuteButton()
 		end,
 	}
 end
+
+return MuteButton
 ```
 
 To sync server state into a client Store over a `RemoteEvent`, pass each incoming table snapshot to [`Flux.Store.reconcile(store, snapshot)`](/guide/concepts/stores#reconciling-snapshots) so only changed leaves fire. For reactive signals replicated directly between the server and clients (including per-player state and client-to-server validation), use [`Flux.Sync`](/guide/concepts/sync).
@@ -118,22 +122,17 @@ end
 
 ## 5. Subscribing Outside Flux (`Flux.listen` & `Flux.on`)
 
-To subscribe an imperative callback to a `Node` outside the reactive graph, pass a Signal or Computed node to [`Flux.listen`](/guide/concepts/effects#bridging-to-external-systems). Like [`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect), it fires on subsequent updates on its own [`task.spawn`](https://create.roblox.com/docs/reference/engine/libraries/task#spawn) thread:
+To run imperative code when shared state changes, pass a node or getter function to [`Flux.listen`](/guide/concepts/effects#listening-for-changes). It works like [`RBXScriptSignal:Connect`](https://create.roblox.com/docs/reference/engine/datatypes/RBXScriptSignal#Connect): it runs once per flush after a change, each call on its own [`task.spawn`](https://create.roblox.com/docs/reference/engine/libraries/task#spawn) thread, and also passes the previous value:
 
 ```luau
--- Derive a Node when listening to a Store field (or pass a Flux.signal directly)
-const masterVolume = Flux.computed(function()
+const disconnect = Flux.listen(function()
 	return settings.audio.masterVolume
-end)
-
-const disconnect = Flux.listen(masterVolume, function(volume)
+end, function(volume, previous)
 	masterSoundGroup.Volume = volume
 end)
-
--- Call disconnect() (and masterVolume:Destroy() if unowned) when done
 ```
 
-For synchronous, scope-owned reactions that also run on the initial flush (or receive `prevVolume`), pass a Node or getter function to [`Flux.on`](/guide/concepts/tracking#flux-on) inside [`Flux.effect`](/guide/concepts/effects):
+When you need the callback to run on the initial flush inside an explicit [`Flux.effect`](/guide/concepts/effects), pass a Node or getter function to [`Flux.on`](/guide/concepts/tracking#flux-on):
 
 ```luau
 const effectNode = Flux.effect(Flux.on(function()
@@ -152,4 +151,4 @@ end))
 | **`ModuleScript`s** | Client-wide singletons (player settings, session data, round state) |
 | **`Flux.Sync`** | Server-to-client synced state (shared, per-player, or validated writes) |
 | **`Flux.scope`** | Multi-component features with a bounded lifetime (windows, minigames) |
-| **`Flux.listen`** | Bridging reactive updates out to external or yielding systems |
+| **`Flux.listen`** | Running code outside Flux when a value changes |

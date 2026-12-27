@@ -279,6 +279,21 @@ test("ticker · auto-disconnects while all subscribers are paused and resets clo
 	stopEvery()
 end)
 
+test("ticker · every with no interval still counts from its own subscription", function()
+	Testing.seam("Ticker").reset()
+	const stopEarlier = Ticker.frame(nil, function() end)
+	tick(5)
+	const seen = {}
+	const stop = Ticker.every(nil, 0, function(now)
+		table.insert(seen, now)
+	end)
+	tick(0.25)
+	tick(0.5)
+	expect.eq(seen, { 0.25, 0.75 })
+	stop()
+	stopEarlier()
+end)
+
 test("ticker · every uses Clock.slot timers (no Heartbeat loop) and pauses/resumes remaining time", function()
 	Testing.seam("Ticker").reset()
 	const active = Flux.signal(true)

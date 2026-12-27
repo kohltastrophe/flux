@@ -68,6 +68,26 @@ test("explorer types · sentinels and sibling arrange", function()
 		error("no order", 0)
 	end
 	expect.eq(#ExplorerTypes.arrange(list, { sort = broken, hidden = broken }), 4, "a check that errors keeps it all")
+
+	-- The input is never reordered or handed back, and a sort that fails halfway leaves the given order.
+	local compared = 0
+	const failsLate = function(a, b)
+		compared += 1
+		if compared > 1 then
+			error("lost count", 0)
+		end
+		return a.name < b.name
+	end
+	for _, options in { { sort = failsLate }, { sort = failsLate, hidden = hidden }, { sort = byName }, {} } do
+		compared = 0
+		const out = ExplorerTypes.arrange(list, options)
+		expect(out ~= list, "a new list")
+		expect.eq(ids(list), { "W.Camera", "W.Map", "W.Base", "W.Assets" }, "the input keeps its order")
+		if options.sort == failsLate then
+			const kept = if options.hidden then { "W.Map", "W.Base", "W.Assets" } else ids(list)
+			expect.eq(ids(out), kept, "a failed sort keeps the given order")
+		end
+	end
 end)
 
 test("explorer types · merge intersects shared properties, enum forms, classNames, and numeric bounds", function()
@@ -75,6 +95,7 @@ test("explorer types · merge intersects shared properties, enum forms, classNam
 
 	const single = { info("Name", "string") }
 	expect.eq(ExplorerTypes.merge({ single, single }), single, "duplicate lists deduplicate")
+	expect(rawequal(ExplorerTypes.merge({ single }), single), "returns the original singleton")
 
 	const firstRange = { kind = "number", min = 0, max = 10 }
 	const firstOpacity = info("Opacity", "number", { type = firstRange })
@@ -113,6 +134,14 @@ test("explorer types · merge intersects shared properties, enum forms, classNam
 	expect.eq(firstRange.max, 10)
 	expect.eq(firstRange.integer, nil)
 	expect.eq(merged[5].deprecated, "Use NewProp", "what one deprecates hides with them")
+
+	const integers = info("Count", "number", { type = { kind = "number", integer = true } })
+	const narrow = info("Count", "number", { type = { kind = "number", min = 0.2, max = 0.8 } })
+	expect.eq(ExplorerTypes.merge({ { integers }, { narrow } }), {})
+	const one = info("Count", "number", { type = { kind = "number", min = 0.2, max = 1.8 } })
+	const valid = ExplorerTypes.merge({ { one }, { integers } })
+	expect.eq(valid[1].type.min, 1)
+	expect.eq(valid[1].type.max, 1)
 end)
 
 test("explorer types · merge intersects and preserves optional, asset, maxLength, step, and multiline", function()
@@ -346,6 +375,51 @@ test("explorer types · merge intersects numeric type.name independent of select
 		{ info("Mixed", "number", { type = intType }) },
 		{ info("Mixed", "number", { type = floatType }) },
 	})
-	expect.eq(mergedIntFloat[1].type.name, "float", "int + float tightens name to float")
+	const mergedFloatInt = ExplorerTypes.merge({
+		{ info("Mixed", "number", { type = floatType }) },
+		{ info("Mixed", "number", { type = intType }) },
+	})
+	expect.eq(mergedIntFloat[1].type.name, nil, "int + float clears name instead of producing integer+float")
 	expect.eq(mergedIntFloat[1].type.integer, true, "int + float preserves integer constraint")
+	expect.eq(mergedFloatInt[1].type.name, nil, "float + int clears name symmetrically")
+	expect.eq(mergedFloatInt[1].type.integer, true, "float + int preserves integer constraint")
+	expect.eq(
+		FluxInspect.ValueTypes.parse("1e39", mergedIntFloat[1].type),
+		false,
+		"merged int+float still enforces float32 bounds"
+	)
+end)
+
+test("explorer types · merge rejects NaN numeric and maxLength bounds commutatively", function()
+	const nan = 0 / 0
+
+	const nanMinProp = { name = "Speed", type = { kind = "number", min = nan, max = 10 } }
+	const validNumProp = { name = "Speed", type = { kind = "number", min = 0, max = 10 } }
+	expect.eq(ExplorerTypes.merge({ { nanMinProp }, { validNumProp } }), {}, "NaN min first rejects property")
+	expect.eq(ExplorerTypes.merge({ { validNumProp }, { nanMinProp } }), {}, "NaN min second rejects property")
+
+	const nanMaxProp = { name = "Speed", type = { kind = "number", min = 0, max = nan } }
+	expect.eq(ExplorerTypes.merge({ { nanMaxProp }, { validNumProp } }), {}, "NaN max first rejects property")
+	expect.eq(ExplorerTypes.merge({ { validNumProp }, { nanMaxProp } }), {}, "NaN max second rejects property")
+
+	const nanMinOnly = { name = "Speed", type = { kind = "number", min = nan } }
+	const unboundedNum = { name = "Speed", type = { kind = "number" } }
+	expect.eq(ExplorerTypes.merge({ { nanMinOnly }, { unboundedNum } }), {}, "NaN min vs unbounded rejects (A, B)")
+	expect.eq(ExplorerTypes.merge({ { unboundedNum }, { nanMinOnly } }), {}, "NaN min vs unbounded rejects (B, A)")
+
+	const nanMaxLen = { name = "Title", type = { kind = "string", maxLength = nan } }
+	const validStr = { name = "Title", type = { kind = "string", maxLength = 20 } }
+	const unboundedStr = { name = "Title", type = { kind = "string" } }
+	expect.eq(ExplorerTypes.merge({ { nanMaxLen }, { validStr } }), {}, "NaN maxLength rejects (A, B)")
+	expect.eq(ExplorerTypes.merge({ { validStr }, { nanMaxLen } }), {}, "NaN maxLength rejects (B, A)")
+	expect.eq(ExplorerTypes.merge({ { nanMaxLen }, { unboundedStr } }), {}, "NaN maxLength vs nil rejects (A, B)")
+	expect.eq(ExplorerTypes.merge({ { unboundedStr }, { nanMaxLen } }), {}, "NaN maxLength vs nil rejects (B, A)")
+
+	const shorterStr = { name = "Title", type = { kind = "string", maxLength = 10 } }
+	const mergedAB = ExplorerTypes.merge({ { shorterStr }, { validStr } })
+	const mergedBA = ExplorerTypes.merge({ { validStr }, { shorterStr } })
+	expect.eq(#mergedAB, 1)
+	expect.eq(#mergedBA, 1)
+	expect.eq(mergedAB[1].type.maxLength, 10, "valid maxLength keeps tighter bound (A, B)")
+	expect.eq(mergedBA[1].type.maxLength, 10, "valid maxLength keeps tighter bound (B, A)")
 end)

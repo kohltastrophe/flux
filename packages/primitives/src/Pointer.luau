@@ -11,6 +11,7 @@ object destroy, or owning scope teardown.
 const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 const Ticker = require("./Ticker")
@@ -49,6 +50,14 @@ export type FollowOptions = {
 
 const function noop() end
 
+const function readRelativeMousePosition(gui: any): Vector2?
+	const fn = gui.GetRelativeMousePosition
+	if type(fn) ~= "function" then
+		return nil
+	end
+	return (fn :: (any) -> Vector2?)(gui)
+end
+
 const scrollLeases = Handles.new<<ScrollingFrame, { count: number, enabled: boolean }>>()
 const activeMoves: { [(InputObject) -> ()]: true } = {}
 
@@ -75,15 +84,17 @@ function Pointer.isPrimary(input: InputObject): boolean
 end
 
 --[[
-Follows `input` until it ends or cancels, invoking `onMove(position, changed)` per move and `onEnd(cancelled)` once.
-Automatically cleans up on owning scope disposal, `MenuIsOpen`, `PluginGui` focus loss, or target destruction.
+Follows `input` until it ends or cancels, invoking `onMove(position, changed)` per move and `onEnd(canceled)` once.
+Automatically cleans up on owning scope disposal, `MenuIsOpen`, `PluginGui` focus loss, or target destruction. Inside a
+`PluginGui`, mouse movement passes a lightweight synthetic `changed` table with `UserInputType`, `UserInputState`,
+`Position`, and `Delta`.
 
 [Open Documentation](https://flux.kohl.gg/api/Pointer#follow)
 ]]
 function Pointer.follow(
 	input: InputObject,
 	onMove: (position: Vector2, changed: InputObject) -> (),
-	onEnd: ((cancelled: boolean) -> ())?,
+	onEnd: ((canceled: boolean) -> ())?,
 	options: FollowOptions?
 ): () -> ()
 	if game == nil then
@@ -93,16 +104,16 @@ function Pointer.follow(
 	const state = (input :: any).UserInputState
 	if Enum ~= nil and (state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel) then
 		if onEnd then
-			const cancelled = state == Enum.UserInputState.Cancel
+			const canceled = state == Enum.UserInputState.Cancel
 			const slot = Flux.withOwner(nil, Flux.Clock.slot)
 			const function stopEarly()
 				stopped = true
-				slot.cancel()
+				slot:cancel()
 			end
-			slot.defer(function()
+			slot:defer(function()
 				if not stopped then
 					stopped = true
-					onEnd(cancelled)
+					onEnd(canceled)
 				end
 			end)
 			if Flux.getOwner() ~= nil then
@@ -127,7 +138,7 @@ function Pointer.follow(
 	local stopRender: (() -> ())? = nil
 	local unwatchPlugin: (() -> ())? = nil
 	local focusReleased: (() -> ())? = nil
-	local targetDestroying: RBXScriptConnection? = nil
+	local targetDestroying: (() -> ())? = nil
 	local ended: RBXScriptConnection? = nil
 	local menuChanged: RBXScriptConnection? = nil
 
@@ -160,8 +171,9 @@ function Pointer.follow(
 			(stopUnwatch :: () -> ())()
 		end
 		if targetDestroying ~= nil then
-			targetDestroying:Disconnect()
+			const stopDestroy = targetDestroying
 			targetDestroying = nil
+			stopDestroy()
 		end
 		if ended ~= nil then
 			ended:Disconnect()
@@ -177,9 +189,7 @@ function Pointer.follow(
 				lease.count -= 1
 				if lease.count == 0 then
 					scrollLeases[frame] = nil
-					pcall(function()
-						frame.ScrollingEnabled = lease.enabled
-					end)
+					Internal.tryWriteProp(frame, "ScrollingEnabled", lease.enabled)
 				end
 			end
 		end
@@ -206,8 +216,11 @@ function Pointer.follow(
 						scrollLeases[current] = lease
 					end
 					lease.count += 1
-					current.ScrollingEnabled = false
 					table.insert(held, current)
+					current.ScrollingEnabled = false
+					if stopped then
+						return false
+					end
 				end
 			end
 			current = current.Parent
@@ -230,18 +243,27 @@ function Pointer.follow(
 		local lastPos = start
 		const synthetic: any = {
 			UserInputType = Enum.UserInputType.MouseMovement,
+			UserInputState = Enum.UserInputState.Change,
 			Position = Vector3.new(start.X, start.Y, 0),
+			Delta = Vector3.new(0, 0, 0),
 		}
 		stopRender = Flux.withOwner(nil, function()
 			return Ticker.render(nil, function()
 				if stopped then
 					return
 				end
-				const pos = pluginGui:GetRelativeMousePosition()
-				if pos.X ~= lastPos.X or pos.Y ~= lastPos.Y then
-					lastPos = pos
-					synthetic.Position = Vector3.new(pos.X, pos.Y, 0)
-					onMove(pos, synthetic)
+				const ok, pos = pcall(readRelativeMousePosition, pluginGui)
+				if not ok or pos == nil then
+					cancel()
+					return
+				end
+				const curPos: Vector2 = pos
+				if curPos.X ~= lastPos.X or curPos.Y ~= lastPos.Y then
+					const delta = Vector3.new(curPos.X - lastPos.X, curPos.Y - lastPos.Y, 0)
+					lastPos = curPos
+					synthetic.Position = Vector3.new(curPos.X, curPos.Y, 0)
+					synthetic.Delta = delta
+					onMove(curPos, synthetic)
 				end
 			end)
 		end)
@@ -254,6 +276,9 @@ function Pointer.follow(
 				const position = Vector2.new(changed.Position.X, changed.Position.Y)
 				if target ~= nil then
 					const claimed = claim(position)
+					if stopped then
+						return
+					end
 					if claimed == false then
 						cancel()
 						return
@@ -282,13 +307,7 @@ function Pointer.follow(
 		end)
 	end)
 	if optionTarget ~= nil then
-		const destroySig = (optionTarget :: any).Destroying
-		if destroySig ~= nil then
-			const onceFn: any = destroySig.Once
-			targetDestroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> RBXScriptConnection)(destroySig, cancel)
-				else destroySig:Connect(cancel) :: RBXScriptConnection
-		end
+		targetDestroying = Handles.onDestroying(optionTarget, cancel)
 	end
 	if
 		typeof(input) == "Instance"

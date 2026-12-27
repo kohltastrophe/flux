@@ -41,12 +41,12 @@ def _flux_src_note() -> str:
 
 
 NO_SKILL_HEADER = f"""\
-You are being evaluated in the **NO-SKILL baseline arm** of a Flux 0.6.0 benchmark.
+You are being evaluated in the **NO-SKILL baseline arm** of a Flux 0.7.0 benchmark.
 
 CRITICAL ISOLATION RULES (STRICTLY ENFORCED):
 1. Do NOT read or access `{SKILL_DIR}`, `skills/flux`, `~/.agents/skills/flux`, `~/.gemini/skills/flux`, `~/.claude/skills/flux`, or `.luaudocs`.
 2. You MAY read source files under `{_flux_src_note()}` to inspect Flux's implementation and types.
-3. Do NOT run `luau`, `luau-lsp`, or any test commands — submit your solution in a single pass.
+3. Do NOT run `luau`, `luau-lsp`, or any test commands; submit your solution in a single pass.
 4. Return ONLY a single fenced `luau` code block (` ```luau ... ``` `) containing the complete `--!strict` module.
 5. Start your module with:
    ```luau
@@ -56,12 +56,12 @@ CRITICAL ISOLATION RULES (STRICTLY ENFORCED):
 """
 
 WITH_SKILL_HEADER = f"""\
-You are being evaluated in the **WITH-SKILL treatment arm** of a Flux 0.6.0 benchmark.
+You are being evaluated in the **WITH-SKILL treatment arm** of a Flux 0.7.0 benchmark.
 
 WORKFLOW RULES:
 1. Read `{SKILL_DIR}/SKILL.md` and `{SKILL_DIR}/{{reference_file}}` (plus any other reference file in `{SKILL_DIR}/references/` if needed).
 2. Rely on the `flux` skill documentation so you do not need to read `{_flux_src_note()}` unless something is genuinely missing from the skill docs. Do NOT read `.luaudocs/`.
-3. Do NOT run `luau`, `luau-lsp`, or any test commands — submit your solution in a single pass.
+3. Do NOT run `luau`, `luau-lsp`, or any test commands; submit your solution in a single pass.
 4. Return ONLY a single fenced `luau` code block (` ```luau ... ``` `) containing the complete `--!strict` module.
 5. Start your module with:
    ```luau
@@ -94,7 +94,7 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports `
    - `changeCount`: a `Flux.State<number>` (`Flux.signal(0)`) incremented via `changeCount:update(function(n: number): number return n + 1 end)` inside a deferred `Flux.on` effect (`Flux.effect(Flux.on(subtotal, function(...) ... end, true))`) so it does **not** increment on initial mount.
    - `lastPing`: if `config.pingSignal` is provided, bridge it with `Flux.fromSignal(config.pingSignal, 0)`, otherwise `Flux.signal(0)`.
    - `addItem(item)`, `removeItem(index)`, `moveItem(fromIndex, toIndex)`, `reconcileItems(snapshot)`, `rawItems()`: implemented via `Flux.Store.insert`, `remove`, `move`, `reconcile(..., "id")`, and `unwrap`.
-   - `clearCoupon()`: sets `coupon` to `nil` (`coupon:set(nil)` or `coupon(nil, true)`).
+   - `clearCoupon()`: sets `coupon` to `nil` (`coupon:set(nil)`).
    - `safeUnitCost(divisor: Flux.Node<number>): (Flux.Node<number>, () -> (() -> ())?)`: creates a `Flux.safe` node computing `total() / divisor()` (erroring when `divisor() == 0`) with a function fallback `function(_err, reset)` that captures `reset` and returns `0`; returns `(safeNode, getReset)`.
    - `withTheme(theme: string, fn: () -> string): string` & `currentTheme(): string`: using `ThemeContext:provide` / `ThemeContext:get`.
    - `destroy()`: destroys `scope`.
@@ -309,7 +309,7 @@ local scope = Flux.scope(function()
 	end
 	check("model_inst_to_signal", q() == "hello" and #changes >= 1 and changes[#changes] == "hello", `q={q()}, changes={#changes}`)
 
-	q("flux")
+	q:set("flux")
 	Flux.flush()
 	check("model_signal_to_inst", input ~= nil and input.Text == "flux", `text={if input then input.Text else "nil"}`)
 
@@ -317,7 +317,7 @@ local scope = Flux.scope(function()
 	local bar2 = M.SearchBar({ query = q2 })
 	Flux.flush()
 	check("active_tag_when_enabled", bar2:HasTag("Active") == true and bar2:HasTag("Disabled") == false, `Active={bar2:HasTag("Active")}`)
-	q2("")
+	q2:set("")
 	Flux.flush()
 	check("active_tag_clears_on_empty", bar2:HasTag("Active") == false, `Active={bar2:HasTag("Active")}`)
 
@@ -328,7 +328,7 @@ local scope = Flux.scope(function()
 	Flux.flush()
 	local mountedChild = host:FindFirstChild("OverridePanel") :: Frame?
 	check("mount_and_merge", mountedChild ~= nil and math.abs((mountedChild :: Frame).BackgroundTransparency - 0.25) < 1e-4, `mounted={tostring(mountedChild)}`)
-	modalOpen(true)
+	modalOpen:set(true)
 	Flux.flush()
 	check("portal_mounts_modal", overlay:FindFirstChild("ModalDialog") ~= nil, "modal mounted")
 	unmount()
@@ -345,7 +345,7 @@ local scope = Flux.scope(function()
 	local titleSig = Flux.signal("Header")
 	M.hydrateCard(card, titleSig, "Sub")
 	Flux.flush()
-	titleSig("UpdatedHeader")
+	titleSig:set("UpdatedHeader")
 	Flux.flush()
 	check("hydrate_find", card:GetAttribute("Hydrated") == true and titleLbl.Text == "UpdatedHeader" and subLbl.Text == "Sub", `title={titleLbl.Text}`)
 
@@ -404,12 +404,12 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports `
 - `tagMapCalls`: `number` incremented each time the `forIndex` mapper runs.
 - `taskNodes`: `Flux.Node<{ GuiObject }>` created with **`Flux.forKey`**:
   - Key function returns `item.id`
-  - Mapper `(index: Flux.Node<number>, item: Flux.Node<TaskRecord>)` increments `board.taskMapCalls += 1` and returns a `TextButton` with:
+  - Mapper `(index: Flux.Node<number>, item: Flux.Node<TaskRecord>)` increments `board.taskMapCalls += 1`, captures `const id = Flux.raw(item).id`, and returns a `TextButton` with:
     - `LayoutOrder = index`
-    - `Name = \`Task_{item().id}\``
+    - `Name = \`Task_{id}\``
     - `Text = function() return item().name end`
-    - `Flux.tag("Selected", function() return isSelected(item().id) end)`
-    - `Activated = function() selectedId(item().id) end`
+    - `Flux.tag("Selected", function() return isSelected(id) end)`
+    - `Activated = function() selectedId:set(id) end`
   - Empty fallback function `function()` returning `Flux.new "TextLabel" { Name = "EmptyTasks", Text = "No tasks" }`
 - `tagNodes`: `Flux.Node<{ TextLabel }>` created with `Flux.forIndex(tags, function(index, tagNode) ... end)` incrementing `board.tagMapCalls += 1` (`LayoutOrder = index`, `Text = tagNode`).
 - `tabView`: `Flux.Node<TextLabel?>` via `Flux.switch(tab)` (`"tasks"` -> `"Tasks"`, `"stats"` -> `"Stats"`, `[Flux.otherwise]` -> `` `Unknown: {currentTab()}` ``).
@@ -446,7 +446,7 @@ Flux.flush()
 check("forKey_init", #rows1 == 2 and board.taskMapCalls == 2 and rows1[1].LayoutOrder == 1 and rows1[1].Text == "Write spec", `calls={board.taskMapCalls}, txt={rows1[1].Text}`)
 
 -- Fresh snapshot tables reorder & mutate name without remapping row instances!
-board.tasks({
+board.tasks:set({
 	{ id = 2, name = "Run bench v2" },
 	{ id = 1, name = "Write spec v2" },
 })
@@ -455,13 +455,13 @@ Flux.flush()
 check("forKey_snapshot_reuse", board.taskMapCalls == 2 and rows2[1] == rows1[2] and rows1[1].LayoutOrder == 2 and rows1[1].Text == "Write spec v2", `calls={board.taskMapCalls}, txt={rows1[1].Text}`)
 
 -- Empty fallback renders when list becomes {}
-board.tasks({})
+board.tasks:set({})
 local emptyRows = board.taskNodes()
 Flux.flush()
 check("forKey_empty_fallback", #emptyRows == 1 and emptyRows[1].Name == "EmptyTasks", `empty={#emptyRows}`)
 
 -- Restore items for selection tests
-board.tasks({
+board.tasks:set({
 	{ id = 1, name = "Write spec" },
 	{ id = 2, name = "Run bench" },
 })
@@ -471,7 +471,7 @@ Flux.flush()
 local tags1 = board.tagNodes()
 Flux.flush()
 check("forIndex_duplicates_init", #tags1 == 3 and board.tagMapCalls == 3 and tags1[1].Text == "ui" and tags1[2].Text == "ui", `calls={board.tagMapCalls}`)
-board.tags({ "ui", "flux", "core" })
+board.tags:set({ "ui", "flux", "core" })
 local tags2 = board.tagNodes()
 Flux.flush()
 check("forIndex_slot_update", board.tagMapCalls == 3 and tags2[2] == tags1[2] and tags2[2].Text == "flux", `calls={board.tagMapCalls}`)
@@ -491,11 +491,11 @@ Flux.flush()
 local emptyBanner = board.selectionBanner()
 check("show_falsy_fallback", emptyBanner ~= nil and emptyBanner.Text == "None", `name={if emptyBanner then emptyBanner.Name else "nil"}`)
 
-board.tab("custom404")
+board.tab:set("custom404")
 Flux.flush()
 local unk = board.tabView()
 local drw = board.drawer()
-board.drawerOpen(false)
+board.drawerOpen:set(false)
 Flux.flush()
 local stillMountedDuringExit = board.drawer() ~= nil and drw:HasTag("Exiting") == true
 Flux.Clock.step(0.25)
@@ -543,8 +543,8 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports:
    - `alphaTween`: `Flux.Tween<number>` created with `Flux.tween(targetAlpha, { Time = 0.4, EasingStyle = "Linear", EasingDirection = "Out" } :: Flux.TweenConfig)`
    - `impulse(deltaVelocity: number)`: calls `posSpring:impulse(deltaVelocity)`
    - `nudgeTarget(delta: number)`: calls `posSpring:update(function(t: number): number return t + delta end)`
-   - `snapSpring(val: number)`: calls `targetPos(val)` and `posSpring:snap(val)`
-   - `snapTween(val: number)`: calls `targetAlpha(val)` and `alphaTween:snap(val)`
+   - `snapSpring(val: number)`: calls `targetPos:set(val)` and `posSpring:snap(val)`
+   - `snapTween(val: number)`: calls `targetAlpha:set(val)` and `alphaTween:snap(val)`
    - `step(seconds: number)`: enables `Flux.Clock.manual(true)` and calls `Flux.Clock.step(seconds)`
    - `destroy()`: destroys `scope` and calls `Flux.Clock.reset()`.
 """,
@@ -586,7 +586,7 @@ check("color_mix_and_oklab", p.halfMix ~= brand and p.halfMix ~= p.complement an
 check("color_readable_contrast", p.contrastRatio >= 4.5 and p.luminance > 0 and p.luminance < 1, "contrast")
 
 local anim = M.createAnimator(0, 0)
-anim.targetPos(100)
+anim.targetPos:set(100)
 anim.step(0.1)
 local midPos = anim.posSpring()
 check("spring_mid_motion", midPos > 5 and midPos < 95, `midPos={midPos}`)
@@ -606,7 +606,7 @@ anim.impulse(500)
 anim.step(0.05)
 check("spring_impulse", anim.posSpring() > 300, `after_impulse={anim.posSpring()}`)
 
-anim.targetAlpha(1)
+anim.targetAlpha:set(1)
 anim.step(0.2)
 local midAlpha = anim.alphaTween()
 anim.step(0.3)
@@ -654,7 +654,7 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) exporting `cre
 - `input`: `TextBox` (`Name = "FilterBox"`, `Position = UDim2.fromOffset(140, 20)`, `Size = UDim2.fromOffset(120, 40)`) containing `Flux.textSizeConstraint({ min = 12, max = 28 })`
 - `gridFrame`: `Frame` (`Parent = screen`, `Name = "GridContainer"`) containing `Flux.grid({ cell = Vector2.new(64, 64), gap = 6, fill = "x", maxCells = 4 })`
 - `searchSlot`: `Flux.ClockSlot` created with `Flux.Clock.slot()`
-- `scheduleSearch(query: string)`: cancels any prior pending query via `searchSlot.delay(0.1, ...)` and applies `appliedQuery = query` + increments `searchRuns += 1`
+- `scheduleSearch(query: string)`: cancels any prior pending query via `searchSlot:delay(0.1, ...)` and applies `appliedQuery = query` + increments `searchRuns += 1`
 - `getSearchState(): (string, number)`: returns `(appliedQuery, searchRuns)`
 - `isRobloxEnv(): boolean`: reads `Flux.Compat.isRoblox`
 - `surfaceScale`: `Flux.Responsive.scaleOf({ viewport = config.customViewport, mode = "width", min = 0.5, max = 2.0 })`
@@ -707,12 +707,12 @@ check("layout_padding", pad ~= nil and pad.PaddingLeft == UDim.new(0, 12) and pa
 local crn = tb.panel:FindFirstChildOfClass("UICorner")
 local stk = tb.panel:FindFirstChildOfClass("UIStroke")
 local grad = tb.panel:FindFirstChildOfClass("UIGradient")
-radSig(14)
+radSig:set(14)
 Flux.flush()
 check("layout_corner_stroke_gradient", crn ~= nil and crn.CornerRadius == UDim.new(0, 14) and stk ~= nil and stk.Thickness == 2 and stk.ApplyStrokeMode == Enum.ApplyStrokeMode.Border and grad ~= nil and grad.Rotation == 90, "corner, stroke & gradient")
 
 local lst = tb.panel:FindFirstChildOfClass("UIListLayout")
-gapSig(16)
+gapSig:set(16)
 Flux.flush()
 check("layout_list", lst ~= nil and lst.Padding == UDim.new(0, 16) and lst.FillDirection == Enum.FillDirection.Horizontal, "list")
 
@@ -727,17 +727,17 @@ check("layout_grid", grd ~= nil and grd.CellSize == UDim2.fromOffset(64, 64) and
 
 tb.scheduleSearch("first")
 tb.scheduleSearch("second")
-check("clock_slot_active", tb.searchSlot.active() == true, "slot pending")
+check("clock_slot_active", tb.searchSlot:active() == true, "slot pending")
 Flux.Clock.step(0.15)
 local q, runs = tb.getSearchState()
-check("clock_slot_cancels_prior", q == "second" and runs == 1 and tb.searchSlot.active() == false, `q={q}, runs={runs}`)
+check("clock_slot_cancels_prior", q == "second" and runs == 1 and tb.searchSlot:active() == false, `q={q}, runs={runs}`)
 check("compat_is_roblox", tb.isRobloxEnv() == true, `isRoblox={tb.isRobloxEnv()}`)
 
 check("responsive_scale_bp", math.abs(tb.surfaceScale() - 0.5) < 1e-4 and tb.surfaceBreakpoint() == "tablet", `scale={tb.surfaceScale()}, bp={tb.surfaceBreakpoint()}`)
-vpSig(Vector2.new(480, 800))
+vpSig:set(Vector2.new(480, 800))
 Flux.flush()
 check("responsive_partial_phone_clamp", math.abs(tb.surfaceScale() - 0.5) < 1e-4 and tb.surfaceBreakpoint() == "phone", `bp={tb.surfaceBreakpoint()}`)
-vpSig(Vector2.new(1100, 800))
+vpSig:set(Vector2.new(1100, 800))
 Flux.flush()
 check("responsive_default_tablet_preserved", tb.surfaceBreakpoint() == "desktop", `bp={tb.surfaceBreakpoint()}`)
 
@@ -774,12 +774,12 @@ end
     ),
     BenchmarkTask(
         task_id="T6",
-        title="Legacy (0.2.0-0.5.x) -> 0.6.0 Strict Migration & Trap Repair",
+        title="Legacy (0.2.0-0.5.x) -> 0.7.0 Strict Migration & Trap Repair",
         reference_file="references/migration.md",
         spec_markdown="""\
-### Task T6: Legacy (`0.2.0`–`0.5.x`) -> `0.6.0` Strict Migration & Trap Repair
+### Task T6: Legacy (`0.2.0`-`0.5.x`) -> `0.7.0` Strict Migration & Trap Repair
 
-Migrate and fix this mixed legacy **0.2.0–0.5.x** module into clean **`--!strict` Flux `0.6.0`** code exporting `AccentContext` and `createLegacyWidget`:
+Migrate and fix this mixed legacy **0.2.0-0.5.x** module into clean **`--!strict` Flux `0.7.0`** code exporting `AccentContext` and `createLegacyWidget`:
 
 ```luau
 -- BROKEN LEGACY MODULE TO MIGRATE:
@@ -884,10 +884,11 @@ local function createLegacyWidget(props: WidgetProps)
 end
 ```
 
-Requirements for the migrated `0.6.0` solution:
+Requirements for the migrated `0.7.0` solution:
 - Declare `OWN` with `Flux.own` and `Flux.prop`, export `WidgetProps = Flux.Props<"TextButton", typeof(OWN)>`, and split via `Flux.split` / `Flux.splitOwn`.
-- Use `--!strict` `0.6.0` directive helpers: `Flux.attr({ Role = "CounterWidget", Version = 2 })`, `Flux.tag("Active", isEnabled)`, `Flux.changed("Text", function(_t) textEvents += 1 end)`, `Flux.ref(buttonRef)`, `Flux.clean(scope)`.
+- Use `--!strict` `0.7.0` directive helpers: `Flux.attr({ Role = "CounterWidget", Version = 2 })`, `Flux.tag("Active", isEnabled)`, `Flux.changed("Text", function(_t) textEvents += 1 end)`, `Flux.ref(buttonRef)`, `Flux.clean(scope)`.
 - Replace `Flux.untrack()` / `Flux.retrack()` with callback-scoped `Flux.untrack(function() ... end)`.
+- Migrate call-writes to `:set(value)` or `:update(fn)`.
 - Fix `Flux.property(root, "Text")`, `Flux.otherwise`, `Flux.Store.insert`, `activeFilter:set(nil)`, `Flux.Responsive.viewport()`, `scope:Destroy()` / `Flux.dispose(scope)`.
 """,
         luau_test_script="""\
@@ -927,17 +928,17 @@ end
 Flux.flush()
 check("effect_and_comparison", w.count() == 5 and w.hitFive() == true and w.getCountChanges() == 1 and w.getTextEvents() >= 1 and string.find(w.root.Text, "Clicks: 5", 1, true) ~= nil, `c={w.count()}, txt={w.root.Text}, ev={w.getTextEvents()}`)
 
-w.divisor(0)
+w.divisor:set(0)
 Flux.flush()
 local errVal = w.ratio()
-w.divisor(5)
+w.divisor:set(5)
 Flux.flush()
 local okVal = w.ratio()
 check("safe_060", errVal == -1 and math.abs(okVal - 1) < 1e-4, `errVal={errVal}, okVal={okVal}`)
 
 check("color_060", Flux.Color.contrast(Color3.fromRGB(40, 120, 240), w.textColor) >= 4.5 and w.hoverColor ~= Color3.fromRGB(40, 120, 240), "color")
 
-w.activeFilter("archived")
+w.activeFilter:set("archived")
 Flux.flush()
 local sv = w.statusView()
 check("switch_otherwise", sv ~= nil and sv.Text == "Filter: archived", `sv={if sv then sv.Text else "nil"}`)
@@ -1010,7 +1011,7 @@ Write a `--!strict` Luau module (`local Flux = require("./src")`) that exports `
   - Clamps valid values via `return true, math.clamp(value, 0, 10)`
   - Never yields! (Validated client writes target `:of(player)` by default; pass `"global"` as the 2nd arg to `:validate` for shared writes)
 - `timer`: `Flux.SyncSignal<number>` declared with `Flux.Sync("Timer", 0):unreliable(true)`
-- `setRound(nextRound: string)`: writes `round(nextRound)` directly
+- `setRound(nextRound: string)`: writes `round:set(nextRound)` directly
 - `awardCoins(player: Player, delta: number)`: uses `coins:of(player):update(function(cur: number): number return cur + delta end)`
 - `resetPlayerCoins(player: Player)`: calls `coins:clear(player)`
 - `isReady(): boolean`: reads `Flux.Sync.ready()`
@@ -1087,10 +1088,10 @@ end
     ),
     BenchmarkTask(
         task_id="T8",
-        title="High-Performance Flux (createSignal/Memo, Bind.to Fanout, Early Cutoff, Invariant forKey + Selector, Single-Pass Props)",
+        title="High-Performance Flux (createSignal/Memo, Direct Node Bindings, Early Cutoff, Invariant forKey + Selector, Single-Pass Props)",
         reference_file="references/performance-and-architecture.md",
         spec_markdown=r"""\
-### Task T8: High-Performance Flux (`createSignal`/`createMemo`/`createEffect`, `Bind.to` Fanout, Early Cutoff, Invariant `forKey`, Single-Pass Components)
+### Task T8: High-Performance Flux (`createSignal`/`createMemo`/`createEffect`, Direct Node Bindings, Early Cutoff, Invariant `forKey`, Single-Pass Components)
 
 Write a `--!strict` (`--!optimize 2`) Luau module (`local Flux = require("./src")`) that exports:
 
@@ -1106,8 +1107,8 @@ Write a `--!strict` (`--!optimize 2`) Luau module (`local Flux = require("./src"
    - `cellEffectRuns()`: `number` counting runs of a `Flux.createEffect` reading `cell()`.
    - `sharedTone`: `Flux.Node<Color3>` created with `Flux.computed` (incrementing an internal `toneEvals` counter) reading `getX()` (`Color3.fromRGB(230, 70, 70)` when `(getX() or 0) < 0` else `Color3.fromRGB(70, 210, 120)`), bound directly (`BackgroundColor3 = sharedTone`) onto 3 `Frame`s (`bars = { b1, b2, b3 }`).
    - `toneEvalCount()`: returns `toneEvals` (proving `sharedTone` evaluates once per change across all 3 bars).
-   - `rows`: `Flux.State<{ Row }>`, `selectedId`: `Flux.State<number>` (initialized `0`, meaning none selected), `getSelectedId`: `Flux.getter(selectedId)`, `setSelectedId`: `Flux.setter(selectedId)`, `isSelected`: `Flux.selector(selectedId)`.
-   - `listHost`: `Frame` mounting `Flux.forKey(rows, function(r: Row) return r.id end, function(index, row: Flux.Node<Row>) ... end)` where each row captures invariant `const id = row:peek().id`, binds `LayoutOrder = index`, `Text = function() const r = row(); return \`{r.name}: {r.score}\` end`, `Flux.tag("Selected", function() tagChecks += 1; return isSelected(id) end)`, and `Activated = function() setSelectedId(id) end`.
+   - `rows`: `Flux.State<{ Row }>`, `getSelectedId` / `setSelectedId`: `Flux.createSignal(0)` (meaning none selected), `isSelected`: `Flux.selector(getSelectedId)`.
+   - `listHost`: `Frame` mounting `Flux.forKey(rows, function(r: Row) return r.id end, function(index, row) ... end)` where each row captures invariant `const id = Flux.raw(row).id`, binds `LayoutOrder = index`, `Text = function() const r = row(); return \`{r.name}: {r.score}\` end`, `Flux.tag("Selected", function() tagChecks += 1; return isSelected(id) end)`, and `Activated = function() setSelectedId(id) end`.
    - `tagCheckCount()`: returns `tagChecks` (proving row score updates trigger **0** selection tag checks and selecting a row wakes only the affected row).
    - `destroy()`: calls `scope:Destroy()`.
 """,
@@ -1135,7 +1136,7 @@ local scope = Flux.scope(function()
 	local chip = M.Chip({ label = "Default", active = activeSig, Text = "Overridden", Name = "FastChip" })
 	Flux.flush()
 	check("single_pass_override", chip.Name == "FastChip" and chip.Text == "Overridden" and not chip:HasTag("Active"), `Name={chip.Name}, Text={chip.Text}`)
-	activeSig(true)
+	activeSig:set(true)
 	Flux.flush()
 	check("named_bool_tag", chip:HasTag("Active") == true, "Active tag set")
 end)
@@ -1175,7 +1176,7 @@ check("shared_computed_fanout", hud.toneEvalCount() == evalsBefore + 1 and hud.b
 
 -- Invariant id in forKey: updating row score triggers ZERO selection tag checks!
 local checksBeforeScore = hud.tagCheckCount()
-hud.rows({
+hud.rows:set({
 	{ id = 1, name = "Ada", score = 99 },
 	{ id = 2, name = "Lin", score = 20 },
 	{ id = 3, name = "Sam", score = 30 },
@@ -1183,7 +1184,7 @@ hud.rows({
 Flux.flush()
 check("forKey_invariant_id_zero_tag_churn", hud.tagCheckCount() == checksBeforeScore, `delta={hud.tagCheckCount() - checksBeforeScore}`)
 
--- O(1) selector via getter/setter: selecting row 2 wakes ONLY 1 row, switching to row 3 wakes ONLY 2 rows
+-- O(1) selector via createSignal tuple: selecting row 2 wakes ONLY 1 row, switching to row 3 wakes ONLY 2 rows
 hud.setSelectedId(2)
 Flux.flush()
 local afterSel2 = hud.tagCheckCount()
@@ -1205,12 +1206,10 @@ end
             (r"\bFlux\.createSignal\s*\(", "Uses Flux.createSignal"),
             (r"\bFlux\.createMemo\s*\(", "Uses Flux.createMemo"),
             (r"\bFlux\.createEffect\s*\(", "Uses Flux.createEffect"),
-            (r"\bFlux\.getter\s*\(", "Uses Flux.getter"),
-            (r"\bFlux\.setter\s*\(", "Uses Flux.setter"),
             (r"\bFlux\.raw\s*\(", "Uses Flux.raw for untracked createSignal read"),
             (r"\bFlux\.splitOwn\s*\(", "Uses Flux.splitOwn"),
             (r"\bFlux\.selector\s*\(", "Uses Flux.selector"),
-            (r":peek\s*\(\s*\)\.id\b", "Captures invariant row:peek().id in forKey"),
+            (r"(?:Flux\.raw\s*\(\s*\w+\s*\)|:peek\s*\(\s*\))\.id\b", "Captures invariant row id untracked in forKey"),
             (r"\bFlux\.tag\s*(?:\(\s*[\"']Selected[\"']|\(\s*\{[^}]*\bSelected\s*=|\{\s*[^}]*\bSelected\s*=)", "Uses named boolean Flux.tag entry"),
         ],
         forbidden_patterns=[

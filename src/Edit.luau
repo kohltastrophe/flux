@@ -1,14 +1,15 @@
 --!strict
 --!optimize 2
 --[[
-Declarative Roblox instance creation (`new`), hydration (`edit`), root mounting (`mount`), per-class `Defaults`,
-global `Flags`, `Find` selectors, and component prop helpers (`own`, `prop`, `split`, `splitOwn`, `takeChildren`,
-`merge`).
+Declarative Roblox instance creation (`new`), hydration (`edit`), templates (`template`), root mounting (`mount`),
+portals (`portal`), directives (`attr`, `tag`, `changed`, `ref`, `clean`), per-class `Defaults`, global `Flags`, `Find`
+selectors, and component prop helpers (`own`, `prop`, `split`, `splitOwn`, `takeChildren`, `merge`).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/creation)
 ]]
 
 const Bind = require("./Bind")
+const Clean = require("./Clean")
 const Compat = require("./Compat")
 const Flags = require("./Flags")
 const Graph = require("./Graph")
@@ -16,29 +17,52 @@ const Type = require("./Type")
 
 const IS_ROBLOX, Color3, Enum, Vector3 = Compat.isRoblox, Compat.Color3, Compat.Enum, Compat.Vector3
 const compatTypeof, task, warn = Compat.typeof, Compat.task, Compat.warn
-const dispose, effect, getOwner = Graph.dispose, Graph.effect, Graph.getOwner
+const dispose, effect = Graph.dispose, Graph.effect
+const destroyInstance = Clean.destroyInstance
 const cleanup, bindContext, isNode, untrack = Graph.cleanup, Graph.bindContext, Graph.isNode, Graph.untrack
 const gi = Graph._internal
-const get, isolate, suspend, snapshot, restore, kindOf =
-	gi.Node.get, gi.isolate, gi.suspend, gi.snapshot, gi.restore, gi.kindOf
-const newNode: (init: any, equals: any?) -> Graph.Node<any> = gi.new
-const bindFrom, bindTo, bindToFn, releaseBinding = Bind.from, Bind.to, Bind.toFn, Bind.release
+const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindList, lastScopedInst, bindPropFn, bindSignalProp, commitInstClean, SignalMT, Node, hooksFlag, isComputed =
+	gi.Node.get,
+	gi.isolate,
+	gi.suspend,
+	gi.snapshot,
+	gi.restore,
+	gi.kindOf,
+	gi.rawOwner,
+	gi.disposeBindList,
+	gi.lastScopedInst,
+	gi.bindPropFn,
+	gi.bindSignalProp,
+	gi.commitInstClean,
+	gi.SignalMT,
+	gi.Node,
+	gi.hooksFlag,
+	gi.isComputed
+const newNode: (init: any) -> Graph.Node<any> = gi.new
+const bindFrom, bindTo, bindToNew, bindToFn, releaseBinding, findBindList =
+	Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.release, Bind.findBindList
+const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeChildOrder =
+	Bind.disposeFast,
+	Bind.isFastBind,
+	Bind.instClean,
+	Bind.orderState,
+	Bind.hasFrozenBind,
+	Bind.MODEL_SYMBOL,
+	Bind.BIND_DATA_KEY,
+	Bind.getInstRef,
+	Bind.placeChildOrder
 const attachToBinding, isModel, onChanged, onTagChanged = Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged
-const setAttribute, setProperty = Bind.setAttribute, Bind.setProperty
+const setAttribute = Bind.setAttribute
 
 -- Defaults & Find -----------------------------------------------------------------------------------------------------
 
-const function buildDefaults(): { [string]: { [string]: unknown } }
-	if Color3 == nil or Enum == nil or Vector3 == nil then
-		return {}
-	end
+const Defaults: { [string]: { [string]: unknown } } = {}
+if Color3 ~= nil and Enum ~= nil and Vector3 ~= nil then
 	const WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
 	const gui: { [string]: unknown } = { BackgroundColor3 = WHITE, BorderColor3 = BLACK, BorderSizePixel = 0 }
 	const txt = table.clone(gui)
 	txt.Font, txt.Text, txt.TextColor3 = Enum.Font.SourceSans, "", BLACK
-	const out: { [string]: { [string]: unknown } } = {
-		Part = { Material = Enum.Material.SmoothPlastic, Size = Vector3.new(1, 1, 1), Anchored = true },
-	}
+	Defaults.Part = { Material = Enum.Material.SmoothPlastic, Size = Vector3.new(1, 1, 1), Anchored = true }
 	const groups: { { any } } = {
 		{
 			{ "BillboardGui", "ScreenGui", "SurfaceGui" },
@@ -53,22 +77,13 @@ const function buildDefaults(): { [string]: { [string]: unknown } }
 	}
 	for _, g in groups do
 		for _, n in g[1] do
-			out[n] = table.clone(g[2])
+			Defaults[n] = table.clone(g[2])
 		end
 	end
-	out.SurfaceGui.PixelsPerStud, out.SurfaceGui.SizingMode = 50, Enum.SurfaceGuiSizingMode.PixelsPerStud
-	out.ImageButton.AutoButtonColor, out.ScrollingFrame.ScrollBarImageColor3 = false, BLACK
-	out.TextBox.ClearTextOnFocus, out.TextButton.AutoButtonColor = false, false
-	return out
+	Defaults.SurfaceGui.PixelsPerStud, Defaults.SurfaceGui.SizingMode = 50, Enum.SurfaceGuiSizingMode.PixelsPerStud
+	Defaults.ImageButton.AutoButtonColor, Defaults.ScrollingFrame.ScrollBarImageColor3 = false, BLACK
+	Defaults.TextBox.ClearTextOnFocus, Defaults.TextButton.AutoButtonColor = false, false
 end
-
---[[
-Mutable table of per-class default properties applied by
-[`Flux.new`](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function).
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/defaults)
-]]
-const Defaults: { [string]: { [string]: unknown } } = buildDefaults()
 const FIND_SYMBOL: any, rawGame: any = table.freeze({ type = "Symbol" }), game
 const PROP_DEFAULT: any = table.freeze({ type = "PropDefault" })
 const DIRECTIVE_SYMBOL: any = table.freeze({ type = "Directive" })
@@ -113,47 +128,41 @@ const function isPlainTbl(v: any): boolean
 	return type(v) == "table" and getmetatable(v) == nil and not table.isfrozen(v)
 end
 --- @ignore
-type Fallback<Name> = index<Type.Editable & { [string]: Instance }, Name>
-
---[[
-Result type returned by `Flux.Find` selectors when placed as children inside `Flux.edit`.
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
-]]
-export type Selection = { read __fluxSelection: true }
-
---[[
-Class-matched `Flux.Find` selector accepting typed properties for `className`.
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
-]]
-export type ClassSelector = <T>(
+type Selection = Type.Selection
+-- A `string` that isn't a literal resolves to plain `Instance`. Any other name reaches `index` unchanged, so an unknown
+-- class fails there. Never pass `keyof` a class map to a type function, and keep this out of `Type`, whose lists
+-- it would convert: both cost time on every editor keystroke.
+--- @ignore
+type function classNameKey(name: type): type
+	return if name:is("string") or name:is("any") then types.singleton("Instance") else name
+end
+--- @ignore
+type Resolve<Name> = index<Type.Creatable & { Instance: Instance }, classNameKey<Name>>
+--- @ignore
+type ResolveEditable<Name> = index<Type.Editable, classNameKey<Name>>
+--- @ignore
+type ClassSelector = <T>(
 	className: T | keyof<Type.Editable>
-) -> (properties: Type.Properties<Fallback<T>>) -> Selection
+) -> (Type.ConstructorProperties<ResolveEditable<T>, Instance>) -> Selection
+--- @ignore
+type QuerySelector = (query: string) -> ({ read [string | number]: any }) -> Selection
+--- @ignore
+type ParentSelector = () -> ({ read [string | number]: any }) -> Selection
 
---[[
-Name, path, or query `Flux.Find` selector returning a property-table applier.
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
-]]
-export type QuerySelector = (query: string) -> ({ read [string | number]: any }) -> Selection
-
---[[
-Zero-argument parent `Flux.Find` selector (`Find.Parent() { ... }`).
-
-[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
-]]
-export type ParentSelector = () -> ({ read [string | number]: any }) -> Selection
-
-const function resolveFind(applied: { any }, inst: Instance, apply: (Instance, Type.Map<any>, ...any) -> ...any)
+const function resolveFind(
+	applied: { any },
+	inst: Instance,
+	apply: (Instance, Type.Map<any>, ...any) -> ...any,
+	setRefs: { any }
+)
 	const q, res, props = applied[4], applied[2](inst, applied[4]), applied[3]
 	const kind, who = kindOf(res), if q == nil then "a Find selector" else `query "{q}"`
 	if kind == "Instance" then
-		apply(res, props)
+		apply(res, props, setRefs)
 	elseif kind == "table" then
 		for _, item in res do
 			if kindOf(item) == "Instance" then
-				apply(item, props)
+				apply(item, props, setRefs)
 			else
 				warn(`[Flux] Instance expected for {who}, got {compatTypeof(item)}`)
 			end
@@ -164,7 +173,8 @@ const function resolveFind(applied: { any }, inst: Instance, apply: (Instance, T
 end
 
 --[[
-Instance selectors (`Child`, `Descendant`, `Ancestor`, `Path`, `Query`) for hydrating trees inside
+Instance selectors (`Child`, `Descendant`, `Ancestor`, `Parent`, `Path`, `Query`, and class/`IsA` variants) for
+hydrating trees inside [`Flux.new`](https://flux.kohl.gg/guide/roblox/creation) or
 [`Flux.edit`](https://flux.kohl.gg/guide/roblox/hydration).
 
 [Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
@@ -199,7 +209,7 @@ const Find = table.freeze({
 	[`Instance:FindFirstChild`](https://create.roblox.com/docs/reference/engine/classes/Instance#FindFirstChild)
 	and applies the property table to it.
 
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 	]]
 	Child = makeSelector("FindFirstChild") :: QuerySelector,
 	--[[
@@ -222,7 +232,7 @@ const Find = table.freeze({
 	Selects the first descendant named `name` via `Instance:FindFirstChild(name, true)` and applies the property table
 	to it.
 
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 	]]
 	Descendant = makeSelector(function(i: Instance, n: string): Instance?
 		return i:FindFirstChild(n, true)
@@ -231,7 +241,7 @@ const Find = table.freeze({
 	Selects the target's [`Instance.Parent`](https://create.roblox.com/docs/reference/engine/classes/Instance#Parent)
 	and applies the property table to it (`Find.Parent() { ... }`).
 
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 	]]
 	Parent = makeSelector(function(i: Instance): Instance?
 		return i.Parent
@@ -240,7 +250,7 @@ const Find = table.freeze({
 	Walks a `.`-separated child path from the target (`Parent` or `^` climbs to `Instance.Parent`) and applies the
 	property table to the final [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance).
 
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#instance-selectors-flux-find)
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#available-selectors)
 	]]
 	Path = makeSelector(function(inst: Instance, pathStr: string): Instance?
 		local cur: Instance? = inst
@@ -273,20 +283,8 @@ const Find = table.freeze({
 
 -- Split, Own, Prop, Merge, TakeChildren -------------------------------------------------------------------------------
 
---- @ignore
-export type Portal = Bind.Portal
---- @ignore
-export type DefaultProp<T> = Type.DefaultProp<T>
-
 --[[
-`T` with every property optional.
-
-[Open Documentation](https://flux.kohl.gg/guide/concepts/components#strict-types)
-]]
-export type Partial<T> = Type.Partial<T>
-
---[[
-Members of `T` that a `split` group named by `G` receives. Required members stay required; when key names are only
+Members of `T` that a `Flux.split` group named by `G` receives. Required members stay required; when key names are only
 known as `string` (an unannotated array), every member becomes optional.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
@@ -294,7 +292,7 @@ known as `string` (an unannotated array), every member becomes optional.
 export type Pick<T, G> = Type.Pick<T, G>
 
 --[[
-Members of `T` that no `split` group claimed: properties forwarded to the root instance.
+Members of `T` that no `Flux.split` group claimed: properties forwarded to the root instance.
 
 [Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 ]]
@@ -304,19 +302,24 @@ const schemasWithDefaults: { [any]: boolean } = setmetatable({}, { __mode = "k" 
 const takenOrderFrom: { [any]: number } = setmetatable({}, { __mode = "k" })
 
 const function merge(...: any): any
-	const merged = {}
+	local merged: { [any]: any }? = nil
 	for i = 1, select("#", ...) do
 		const src = select(i, ...)
 		if src ~= nil then
 			if type(src) ~= "table" then
 				error(`Flux.merge expects tables or nil, got {compatTypeof(src)}`, 2)
+			elseif merged == nil and getmetatable(src) == nil then
+				merged = table.clone(src)
+				continue
 			end
+			const out = merged or {}
 			for k, v in src do
-				merged[k] = v
+				out[k] = v
 			end
+			merged = out
 		end
 	end
-	return table.freeze(merged)
+	return table.freeze(merged or {})
 end
 const function prop(...: any): any
 	const d = if select("#", ...) > 0 then select(1, ...) else nil
@@ -329,7 +332,7 @@ const function own(...: { [string]: any }): any
 		const part: any = select(i, ...)
 		if part ~= nil then
 			if type(part) ~= "table" then
-				error(`Flux.own expected table at argument #{i}, got {compatTypeof(part)}`, 2)
+				error(`Flux.own expects table at argument #{i}, got {compatTypeof(part)}`, 2)
 			end
 			for k, v in part do
 				schema[k], hasDefaults = v, hasDefaults or isDefaultSpec(v)
@@ -435,7 +438,7 @@ const function split(props: any, keys: any, ...: any): ...any
 	end
 	return table.unpack(results, 1, count + 1)
 end
-const function isTakeableChild(v: any, seen: { [any]: boolean }?): boolean
+const function isTakeableChild(v: any, seen: { [any]: boolean? }?): boolean
 	if kindOf(v) == "Instance" then
 		return (v :: Instance):IsA("GuiObject")
 	elseif isNode(v) or Bind.isPortal(v) then
@@ -449,7 +452,7 @@ const function isTakeableChild(v: any, seen: { [any]: boolean }?): boolean
 	then
 		return false
 	end
-	const ns = seen or {}
+	const ns: { [any]: boolean? } = seen or {}
 	ns[v] = true
 	local ok = false
 	for k, sv in v do
@@ -478,7 +481,7 @@ const function sortedIntKeys(tbl: { [any]: any }, filter: boolean, rest: { [any]
 	end
 	return keys
 end
-const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen: { [any]: boolean }?)
+const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen: { [any]: boolean? }?)
 	if kindOf(child) == "Instance" then
 		const place = #taken + 1
 		Bind.setAutoOrder(child, orderFrom + place)
@@ -486,7 +489,7 @@ const function appendOrdered(taken: { any }, child: any, orderFrom: number, seen
 	elseif isNode(child) or Bind.isPortal(child) then
 		taken[#taken + 1] = child
 	elseif not (seen and seen[child]) then
-		const ns = seen or {}
+		const ns: { [any]: boolean? } = seen or {}
 		ns[child] = true
 		for _, k in sortedIntKeys(child, false, nil) do
 			appendOrdered(taken, child[k], orderFrom, ns)
@@ -573,7 +576,6 @@ const function claimTag(inst: Instance, tag: string, rel: (Instance, boolean) ->
 	end
 end
 const function holdStaticTag(inst: Instance, tag: string, clean: { any }, named: boolean)
-	setTagCount(inst, tag, true, true)
 	local released = false
 	const function rel(target: Instance, strip: boolean)
 		if not released then
@@ -588,6 +590,52 @@ const function holdStaticTag(inst: Instance, tag: string, clean: { any }, named:
 			rel(inst, false)
 		end
 	end
+	setTagCount(inst, tag, true, true)
+end
+const function resolveTagNode(val: any, clean: { any }): (Graph.Node<any>?, Graph.Node<any>?)
+	if type(val) == "function" then
+		const made = isolate(newNode, val)
+		clean[#clean + 1] = made
+		return made, made
+	end
+	return if isNode(val) then val :: Graph.Node<any> else nil, nil
+end
+const function createWeakTagEffect(
+	inst: Instance,
+	made: Graph.Node<any>?,
+	clean: { any },
+	onRun: () -> (),
+	onDispose: (() -> ())?
+): ({ Instance? }, () -> boolean)
+	const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
+	local disposed = false
+	local effRef: Graph.Node<any>? = nil
+	const function disposeAll(): boolean
+		if disposed then
+			return false
+		end
+		disposed = true
+		if onDispose then
+			onDispose()
+		end
+		if effRef then
+			effRef:Destroy()
+		end
+		if made then
+			made:Destroy()
+		end
+		return true
+	end
+	const eff = isolate(effect, function()
+		if instRef[1] == nil then
+			disposeAll()
+			return
+		end
+		onRun()
+	end)
+	effRef = eff
+	clean[#clean + 1] = eff
+	return instRef, disposeAll
 end
 const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any }, seenTags: { [string]: boolean }?)
 	if seenTags then
@@ -598,72 +646,90 @@ const function bindNamedTag(inst: Instance, tag: string, val: any, clean: { any 
 	end
 	dropClaim(inst, tag, nil, true)
 	const modelNode: any = if isModel(val) then val[2] else nil
-	const made: Graph.Node<any>? = if modelNode == nil and type(val) == "function" then isolate(newNode, val) else nil
+	const modelSetter: ((any) -> unknown)? = if isModel(val) then val[3] else nil
+	local node: Graph.Node<any>?, made: Graph.Node<any>? = nil, nil
 	if modelNode ~= nil then
-		val = modelNode
-	elseif made ~= nil then
-		val, clean[#clean + 1] = made, made
+		node = modelNode
+	else
+		node, made = resolveTagNode(val, clean)
 	end
-	if isNode(val) then
-		const node = val :: Graph.Node<any>
-		const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
-		local active, disposed, disconnect: (() -> ())? = false, false, nil
+	if node ~= nil then
+		const tagNode: Graph.Node<any> = node
+		local active, released, disconnect: (() -> ())? = false, false, nil
+		local instRef: { Instance? } = {}
+		local disposeAll: () -> boolean
 		const function sync(nextOn: boolean, apply: boolean)
 			const target = instRef[1]
-			if target == nil then
+			if released then
+				return
+			elseif target == nil then
+				disposeAll()
 				return
 			end
-			if not disposed and nextOn ~= active then
+			if nextOn ~= active then
 				active = nextOn
 				setTagCount(target, tag, nextOn, apply)
-			elseif not disposed and apply and not nextOn then
+			elseif apply and not nextOn then
 				stripTag(target, tag)
 			end
 		end
-		sync(not not node:peek(), true)
-		const eff = isolate(effect, function()
-			sync(not not get(node), true)
-		end)
-		clean[#clean + 1] = eff
-		if modelNode ~= nil then
-			const initial = inst:HasTag(tag)
-			if initial then
-				sync(true, false)
+		instRef, disposeAll = createWeakTagEffect(inst, made, clean, function()
+			sync(not not get(tagNode), true)
+		end, function()
+			released = true
+			if disconnect then
+				disconnect()
 			end
-			modelNode:set(initial)
+		end)
+		-- An immediate CollectionService listener can replace the claim during the first write.
+		claimTag(inst, tag, function(target: Instance, strip: boolean)
+			if disposeAll() and active then
+				active = false
+				setTagCount(target, tag, false, strip)
+			end
+		end, clean)
+		sync(not not tagNode:peek(), true)
+		if modelNode ~= nil and not released then
+			const initial = inst:HasTag(tag)
+			sync(initial, false)
+			if modelSetter ~= nil then
+				modelSetter(initial)
+			else
+				modelNode:set(initial)
+			end
 			disconnect = Bind.bindDestroy(
 				modelNode,
 				onTagChanged(inst, tag, function(h)
 					sync(h, false)
-					modelNode:set(h)
+					if modelSetter ~= nil then
+						modelSetter(h)
+					else
+						modelNode:set(h)
+					end
 				end)
 			)
 			clean[#clean + 1] = disconnect
 		end
-		claimTag(inst, tag, function(target: Instance, strip: boolean)
-			if not disposed then
-				disposed = true
-				if disconnect then
-					disconnect()
-				end
-				eff:Destroy()
-				if made then
-					made:Destroy()
-				end
-				if active then
-					active = false
-					setTagCount(target, tag, false, strip)
-				end
-			end
-		end, clean)
 	elseif val then
 		holdStaticTag(inst, tag, clean, true)
 	else
 		stripTag(inst, tag)
 	end
 end
-const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [string]: boolean }?)
+const function bindTag(
+	inst: Instance,
+	val: any,
+	clean: { any },
+	seenTags: { [string]: boolean }?,
+	seenTables: { [any]: boolean }?
+)
 	if type(val) == "string" then
+		if val == "" then
+			error("Flux.tag tag name cannot be empty", 0)
+		end
+		if seenTags and seenTags[val] then
+			return
+		end
 		holdStaticTag(inst, val, clean, false)
 		return
 	elseif isModel(val) then
@@ -671,18 +737,17 @@ const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [st
 			'Flux.tag does not accept Flux.model; use Flux.tag("TagName", Flux.model(node)) or Flux.tag({ TagName = Flux.model(node) })',
 			0
 		)
-	elseif type(val) == "function" then
-		val = isolate(newNode, val)
-		clean[#clean + 1] = val
 	end
-	if isNode(val) then
-		const node = val :: Graph.Node<any>
-		const instRef: { Instance? } = setmetatable({ inst }, WEAK_V) :: any
-		local curSet: { [string]: boolean }, disposed = {}, false
+	const node, made = resolveTagNode(val, clean)
+	if node ~= nil then
+		local curSet: { [string]: boolean } = {}
+		local instRef: { Instance? } = {}
+		local disposeAll: () -> boolean
 		const function diffTags(nextSet: { [string]: boolean }, apply: boolean)
 			const target = instRef[1]
 			if target == nil then
 				curSet = nextSet
+				disposeAll()
 				return
 			end
 			for t in nextSet do
@@ -698,37 +763,48 @@ const function bindTag(inst: Instance, val: any, clean: { any }, seenTags: { [st
 			curSet = nextSet
 		end
 		const function update(newTag: string | { string })
-			if disposed then
+			if instRef[1] == nil then
+				diffTags({}, false)
 				return
 			end
 			const nextSet: { [string]: boolean } = {}
 			if type(newTag) == "table" then
 				for _, t in newTag do
-					if type(t) == "string" then
+					if type(t) == "string" and t ~= "" then
 						nextSet[t] = true
 					end
 				end
-			elseif type(newTag) == "string" then
+			elseif type(newTag) == "string" and newTag ~= "" then
 				nextSet[newTag] = true
 			end
 			diffTags(nextSet, true)
 		end
-		update(node:peek())
-		clean[#clean + 1] = isolate(effect, function()
+		instRef, disposeAll = createWeakTagEffect(inst, made, clean, function()
 			update(get(node))
-		end)
+		end, nil)
+		update(node:peek())
 		clean[#clean + 1] = function()
-			if not disposed then
-				disposed = true
+			if disposeAll() then
 				diffTags({}, false)
 			end
 		end
 	elseif type(val) == "table" then
+		const visited = seenTables or {}
+		if visited[val] then
+			return
+		end
+		visited[val] = true
+		for k, v in val do
+			if type(k) == "string" then
+				if k == "" then
+					error("Flux.tag tag name cannot be empty", 0)
+				end
+				bindNamedTag(inst, k, v, clean, seenTags)
+			end
+		end
 		for k, v in val do
 			if type(k) == "number" then
-				bindTag(inst, v, clean, seenTags)
-			elseif type(k) == "string" then
-				bindNamedTag(inst, k, v, clean, seenTags)
+				bindTag(inst, v, clean, seenTags, visited)
 			end
 		end
 	end
@@ -737,64 +813,95 @@ end
 -- Directives ----------------------------------------------------------------------------------------------------------
 
 --- @ignore
-type TagNode = setmetatable<
-	{ read get: (unknown) -> unknown, read peek: (unknown) -> unknown, read __fluxProp: unknown },
-	{}
->
+type TagValue = boolean? | (() -> boolean?) | Type.PropSource<boolean?> | Type.PropSource<boolean>
 --- @ignore
-type TagSource = setmetatable<{ read __fluxProp: unknown }, {}>
---- @ignore
-type TagAtom = string | TagNode | (() -> unknown)
---- @ignore
-type TagValue = boolean? | TagSource | (() -> unknown)
---- @ignore
-type TagSpec =
-	TagAtom
-	| { read [number]: TagAtom }
-	| { read [string]: TagValue }
-	| { read [number | string]: TagAtom | TagValue }
+type TagNames =
+	string
+	| Graph.Node<string | { read [number]: string } | nil>
+	| (() -> string | { read [number]: string } | nil)
 --- @ignore
 type ChangedListener = (value: any) -> ()
 --- @ignore
 type TagChangedListener = (present: boolean) -> ()
 --- @ignore
-type AttrFn =
-	((instance: Instance, name: string) -> Graph.Node<any>)
-	& ((name: string, value: any) -> Type.Directive)
-	& ((attrs: { read [string]: any }) -> Type.Directive)
+type function CheckAttrMap(map: type)
+	if not map:is("table") or map:metatable() ~= nil then
+		return types.never
+	end
+	const brands = {
+		"__fluxNode",
+		"__fluxModel",
+		"__fluxScope",
+		"__fluxSlot",
+		"__fluxContext",
+		"__fluxAsync",
+		"__fluxOwner",
+		"__fluxOtherwise",
+	}
+	for _, brand in brands do
+		if map:readproperty(types.singleton(brand)) ~= nil then
+			return types.never
+		end
+	end
+	const idx = map:indexer()
+	if idx and not idx.index:is("string") then
+		return types.never
+	end
+	return types.unknown
+end
 --- @ignore
-type TagFn =
-	((instance: Instance, tag: string) -> Graph.Node<boolean>)
-	& ((name: string, value: TagValue) -> Type.Directive)
-	& ((tags: TagSpec) -> Type.Directive)
+type function CheckMap(map: type, value: type, item: type)
+	if not map:is("table") then
+		return types.never
+	end
+	for _, prop in map:properties() do
+		if not prop.read or not prop.read:issubtypeof(value) then
+			return types.never
+		end
+	end
+	const idx = map:indexer()
+	if idx and not idx.readresult:issubtypeof(if idx.index:is("number") then item else value) then
+		return types.never
+	end
+	return types.unknown
+end
 --- @ignore
 type ChangedMapFn =
 	((name: string, listener: ChangedListener) -> Type.Directive)
-	& ((listeners: { read [string]: ChangedListener }) -> Type.Directive)
+	& (<T>(listeners: T & CheckMap<T, ((never) -> ())?, never>) -> Type.Directive)
 --- @ignore
 type TagChangedMapFn =
 	((tag: string, listener: TagChangedListener) -> Type.Directive)
-	& ((listeners: { read [string]: TagChangedListener }) -> Type.Directive)
+	& (<T>(listeners: T & CheckMap<T, TagChangedListener, never>) -> Type.Directive)
 --- @ignore
 type Changed = setmetatable<
 	{
+		--[[
+		Connects `GetAttributeChangedSignal(name)` listeners inside a `Flux.new` or `Flux.edit` table. Accepts
+		`(name, listener)` or `{ Name = listener }`.
+
+		[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+		]]
 		read attr: ChangedMapFn,
+		--[[
+		Connects `CollectionService` tag change listeners inside a `Flux.new` or `Flux.edit` table. Listeners receive
+		`present: boolean`. Accepts `(tag, listener)` or `{ Tag = listener }`.
+
+		[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
+		]]
 		read tag: TagChangedMapFn,
 	},
 	{
-		__call: ((self: any, property: string, listener: ChangedListener) -> Type.Directive)
-			& ((self: any, listeners: { read [string]: ChangedListener }) -> Type.Directive),
+		read __call: (<K, F>(
+			self: unknown,
+			property: K | "",
+			listener: F & ((never) -> ())
+		) -> Type.Directive<Type.ChangedPropHost<K, F>>) & (<T>(
+			self: unknown,
+			listeners: T & CheckMap<T, ((never) -> ())?, never>
+		) -> Type.Directive<Type.ChangedMapHost<T>>),
 	}
 >
---- @ignore
-type RefState = {
-	read set: (unknown, never, boolean?) -> unknown,
-	read get: (unknown) -> Instance?,
-}
---- @ignore
-type RefFn = (target: RefState | ((instance: any) -> ...any)) -> Type.Directive
---- @ignore
-type CleanFn = (...Graph.Cleanable?) -> Type.Directive
 
 const function attr(a: any, b: any): any
 	if kindOf(a) == "Instance" then
@@ -819,7 +926,7 @@ const function tag(a: any, ...: any): any
 		elseif select("#", ...) >= 1 then
 			return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG_NAMED, a, (...) })
 		end
-		return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG, a })
+		return table.freeze({ DIRECTIVE_SYMBOL, DIR_TAG_NAMED, a, true })
 	elseif isModel(a) then
 		error(
 			'Flux.tag does not accept Flux.model; use Flux.tag("TagName", Flux.model(node)) or Flux.tag({ TagName = Flux.model(node) })',
@@ -831,6 +938,29 @@ const function tag(a: any, ...: any): any
 	error(`Flux.tag expects a tag name, (name, value), tag spec, or (instance, tag), got {compatTypeof(a)}`, 2)
 end
 
+const function readTemplateProp(prop: any)
+	error(
+		`Flux.template: \`{rawget(prop, 1)}\` has no value yet, because the builder runs once for every row. Use it directly `
+			.. "as a property, attribute, tag, handler, or child, and compute anything derived from it before calling the template",
+		2
+	)
+end
+-- Stands in for one prop while a builder runs.
+const PropMT: any = table.freeze({
+	__call = readTemplateProp,
+	__index = readTemplateProp,
+	__iter = readTemplateProp,
+	__len = readTemplateProp,
+	__unm = readTemplateProp,
+	__add = readTemplateProp,
+	__sub = readTemplateProp,
+	__mul = readTemplateProp,
+	__div = readTemplateProp,
+	__concat = readTemplateProp,
+	__lt = readTemplateProp,
+	__le = readTemplateProp,
+	__tostring = readTemplateProp,
+})
 const function makeChanged(isAttr: boolean, isTag: boolean, label: string, level: number): (any, any) -> any
 	return function(a: any, b: any): any
 		if type(a) == "string" then
@@ -841,7 +971,7 @@ const function makeChanged(isAttr: boolean, isTag: boolean, label: string, level
 					`{label}("{a}") is a node: use Flux.model(node) for two-way binding or Flux.property / Flux.attr / Flux.tag to follow changes`,
 					level
 				)
-			elseif type(b) ~= "function" then
+			elseif type(b) ~= "function" and getmetatable(b :: any) ~= PropMT then
 				error(`{label}("{a}") expects a listener function, got {compatTypeof(b)}`, level)
 			end
 			return table.freeze({ DIRECTIVE_SYMBOL, DIR_CHANGED, a, isAttr, isTag, b })
@@ -855,33 +985,31 @@ end
 const changedProp = makeChanged(false, false, "Flux.changed", 3)
 const changedAttr = makeChanged(true, false, "Flux.changed.attr", 2)
 const changedTag = makeChanged(false, true, "Flux.changed.tag", 2)
-const changed: Changed = table.freeze(setmetatable(
-	{
-		--[[
-	Connects `GetAttributeChangedSignal(name)` listeners inside a `Flux.new` or `Flux.edit` table. Accepts
-	`(name, listener)` or `{ Name = listener }`.
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
-	]]
-		attr = changedAttr :: ChangedMapFn,
-		--[[
-	Connects `CollectionService` tag change listeners inside a `Flux.new` or `Flux.edit` table. Listeners receive
-	`present: boolean`. Accepts `(tag, listener)` or `{ Tag = listener }`.
-
-	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed)
-	]]
-		tag = changedTag :: TagChangedMapFn,
-	},
-	table.freeze({
-		__call = function(_: any, a: any, b: any): any
-			return changedProp(a, b)
-		end,
-	})
-)) :: any
+const changed: Changed = (
+	table.freeze(setmetatable(
+		{
+			attr = changedAttr :: ChangedMapFn,
+			tag = changedTag :: TagChangedMapFn,
+		},
+		table.freeze({
+			__call = function(_: any, a: any, b: any): any
+				return changedProp(a, b)
+			end,
+		})
+	)) :: any
+) :: Changed
 
 const function ref(target: any): any
-	if type(target) ~= "function" and not isNode(target) then
-		error(`Flux.ref expects a writable state node or callback, got {compatTypeof(target)}`, 2)
+	if type(target) ~= "function" then
+		if type(target) == "table" and getmetatable(target) == PropMT then
+			return table.freeze({ DIRECTIVE_SYMBOL, DIR_REF, target })
+		elseif not isNode(target) then
+			error(`Flux.ref expects a writable signal node or callback, got {compatTypeof(target)}`, 2)
+		end
+		const mt: any = getmetatable(target :: any)
+		if isComputed(target) or (type(mt) == "table" and mt.__readOnly) then
+			error("Flux.ref expects a writable signal node or callback, got a read-only node", 2)
+		end
 	end
 	return table.freeze({ DIRECTIVE_SYMBOL, DIR_REF, target })
 end
@@ -930,40 +1058,132 @@ type EditState = {
 	actions: { any }?,
 	refs: { any }?,
 	isNew: boolean?,
+	scoped: boolean?,
 	className: string?,
+	needsDestroy: boolean?,
+	hasCornerRadius: boolean?,
+	cornerRadius: any,
+	bindList: ({ any } | false)?,
 }
 --- @ignore
 type ConstructorMap = { [any]: (properties: Type.Map<any>) -> Instance }
---- @ignore
-type MergeProps = <A, B, C, D>(a: A & {}, b: (B & {})?, c: (C & {})?, d: (D & {})?) -> Type.MergeTables<A, B, C, D>
---- @ignore
-type Split = <T, G1, G2, G3>(
-	props: T,
-	g1: G1?,
-	g2: G2?,
-	g3: G3?,
-	...{ [any]: any }
-) -> (Type.SplitFirst<T, G1>, Type.SplitSecond<T, G1, G2>, Type.SplitThird<T, G1, G2, G3>, ...Type.SplitRest<
-	T,
-	G1,
-	G2,
-	G3
->)
---- @ignore
-type SplitOwn = <T, G>(props: T, schema: G) -> (Type.Pick<T, G>, Type.Omit<T, G>)
---- @ignore
-type TakeChildren = <T>(props: T, orderFrom: number?) -> (Type.Children, Type.CloneProps<T>)
---- @ignore
-type Prop = (() -> any) & (<T>(default: T) -> Type.DefaultProp<T>)
---- @ignore
-type Own =
-	(<A>(a: A & {}) -> A)
-	& (<A, B, C, D>(a: A & {}, b: B & {}, c: (C & {})?, d: (D & {})?) -> Type.MergeOwn<A, B, C, D>)
 
-const pooledState: EditState = { parent = nil, clean = {} }
-local stateInUse, freeClean: { any }? = false, {}
-const classSignalKeys: { [string]: { [string]: boolean } } = {}
+-- Lists every field, so the table has room for all of them and never grows during an edit.
+const pooledState: EditState = {
+	parent = nil,
+	seenProps = nil,
+	seenAttrs = nil,
+	seenTags = nil,
+	clean = {},
+	actions = nil,
+	refs = nil,
+	isNew = nil,
+	scoped = nil,
+	className = nil,
+	needsDestroy = nil,
+	hasCornerRadius = nil,
+	cornerRadius = nil,
+	bindList = nil,
+}
+const freeCleans: { { any } } = {}
+local stateInUse, freeCleanN = false, 0
+local freePlan: EditPlan?, freeKeys: { number }?, freeSigs: { any }?, freeDyn: { any }? = nil, nil, nil, nil
+local pendingRefRollback: { any }? = nil
+const REF_NIL: any = table.freeze({})
+const MAGIC_HINTS: { { string } } = {
+	{ "__ATTR", "use Flux.attr(...) instead of __ATTR" },
+	{ "__TAG", "use Flux.tag(...) instead of __TAG" },
+	{ "__EVENT", "use Flux.changed(...) or direct event keys instead of __EVENT" },
+	{ "__REF", "use Flux.ref(...) instead of __REF" },
+	{ "__CLEAN", "use Flux.clean(...) instead of __CLEAN" },
+}
+const function withMigrationHint(err: any): any
+	if type(err) == "string" then
+		for _, pair in MAGIC_HINTS do
+			if string.find(err, pair[1], 1, true) ~= nil then
+				return `{err} (Flux 0.7 migration: {pair[2]})`
+			end
+		end
+	end
+	return err
+end
+const function rollbackRefs(assignedRefs: { any }?)
+	if assignedRefs ~= nil then
+		for i = #assignedRefs - 1, 1, -2 do
+			const refNode, prev = assignedRefs[i], assignedRefs[i + 1]
+			const ok, err = pcall(refNode.set, refNode, if prev == REF_NIL then nil else prev)
+			if not ok then
+				const msg = tostring(err)
+				if string.find(msg, "disposed", 1, true) == nil and string.find(msg, "destroyed", 1, true) == nil then
+					warn(`[Flux] Flux.ref rollback failed:\n{msg}`)
+				end
+			end
+		end
+	end
+end
+type MemberKind = "signal" | "callback" | "other"
+const classMemberKinds: { [string]: { [string]: MemberKind } } = {}
+const classMemberKindsByApi: { [any]: { [string]: { [string]: MemberKind } } } = setmetatable({}, { __mode = "k" }) :: any
 
+const function connectModel(
+	node: any,
+	inst: Instance,
+	name: string,
+	isAttr: boolean,
+	clean: { any },
+	customSetter: ((any) -> unknown)?
+)
+	const _, disc = isolate(bindFrom, node, inst, name, isAttr, false, customSetter)
+	clean[#clean + 1] = disc
+	attachToBinding(inst, name, isAttr, disc)
+end
+
+const CORNER_KEYS: { string } = table.freeze({
+	"TopLeftRadius",
+	"TopRightRadius",
+	"BottomLeftRadius",
+	"BottomRightRadius",
+})
+const CORNER_SET: { [string]: any } = table.freeze({
+	CornerRadius = true,
+	TopLeftRadius = true,
+	TopRightRadius = true,
+	BottomLeftRadius = true,
+	BottomRightRadius = true,
+} :: any)
+const function hasCornerSide(props: { [any]: any }): boolean
+	return props.TopLeftRadius ~= nil
+		or props.TopRightRadius ~= nil
+		or props.BottomLeftRadius ~= nil
+		or props.BottomRightRadius ~= nil
+end
+const function isUICorner(inst: Instance, state: EditState): boolean
+	local cls = state.className
+	if cls == nil then
+		cls = inst.ClassName
+		state.className = cls
+	end
+	return cls == "UICorner"
+end
+const function writeCornerDefaults(rawInst: any, val: any, seen: { [any]: any }, defaults: { [any]: any })
+	for i = 1, 4 do
+		const ck = CORNER_KEYS[i]
+		if seen[ck] == nil and defaults[ck] == nil then
+			rawInst[ck] = val
+		end
+	end
+end
+-- Finding the list walks up through every ancestor, so the plain values and attributes in one edit share one lookup.
+const function bindListOf(inst: Instance, state: EditState?): { any } | false
+	local list = if state ~= nil then state.bindList else nil
+	if list == nil then
+		list = findBindList(inst)
+		if state ~= nil then
+			state.bindList = list
+		end
+	end
+	return list :: { any } | false
+end
 const function applyVal(
 	inst: Instance,
 	name: any,
@@ -971,7 +1191,8 @@ const function applyVal(
 	isAttr: boolean,
 	seen: any,
 	clean: { any },
-	isNew: boolean?
+	isNew: boolean?,
+	state: EditState?
 )
 	if seen then
 		if seen[name] then
@@ -980,30 +1201,163 @@ const function applyVal(
 		seen[name] = true
 	end
 	if type(val) == "function" then
-		clean[#clean + 1] = bindToFn(val, inst, name, isAttr, isNew)
+		if isNew then
+			const scoped = state ~= nil and state.scoped == true
+			const okFn, effInner, hookedSrc =
+				bindPropFn(val, if scoped then inst else getInstRef(inst), name, isAttr, scoped)
+			if not okFn then
+				error(effInner, 0)
+			elseif effInner ~= nil then
+				clean[#clean + 1] = effInner
+			end
+			if hookedSrc and state then
+				state.needsDestroy = true
+			end
+		else
+			clean[#clean + 1] = bindToFn(val, inst, name, isAttr)
+		end
 	elseif isModel(val) then
-		const node = val[2]
-		clean[#clean + 1] = bindTo(node, inst, name, isAttr)
-		const _, disc = bindFrom(node, inst, name, isAttr)
-		clean[#clean + 1] = disc
-		attachToBinding(inst, name, isAttr, disc)
+		if state then
+			state.needsDestroy = true
+		end
+		const node, customSetter = val[2], val[3]
+		const unbind, claimed = bindTo(node, inst, name, isAttr)
+		-- The initial write can synchronously replace this binding.
+		if claimed then
+			clean[#clean + 1] = unbind
+			connectModel(node, inst, name, isAttr, clean, customSetter)
+		end
 	elseif isNode(val) then
-		clean[#clean + 1] = bindTo(val, inst, name, isAttr, isNew)
+		if isNew then
+			const scoped = state ~= nil and state.scoped == true
+			if not bindToNew(val, inst, name, isAttr, clean, scoped) and state then
+				state.needsDestroy = true
+			end
+		else
+			clean[#clean + 1] = bindTo(val, inst, name, isAttr)
+		end
 	else
 		if not isNew then
-			releaseBinding(inst, name, isAttr)
-		end
-		const sa, s1, s2, s3, s4, s5, s6 = suspend()
-		if isAttr then
+			releaseBinding(inst, name, isAttr, bindListOf(inst, state))
+			const sa, s1, s2, s3, s4, s5, s6 = suspend()
+			if isAttr then
+				setAttribute(inst, name, val)
+			else
+				(inst :: any)[name] = val
+			end
+			restore(sa, s1, s2, s3, s4, s5, s6)
+		elseif isAttr then
 			setAttribute(inst, name, val)
 		else
 			(inst :: any)[name] = val
 		end
-		restore(sa, s1, s2, s3, s4, s5, s6)
 	end
 	if not isAttr and name == "LayoutOrder" then
 		Bind.pinOrder(inst)
 	end
+end
+const function applyCornerRadius(
+	inst: Instance,
+	val: any,
+	seen: { [any]: any },
+	clean: { any },
+	isNew: boolean?,
+	state: EditState?
+)
+	if not hasCornerSide(seen) then
+		if not isNew then
+			for i = 1, 4 do
+				releaseBinding(inst, CORNER_KEYS[i], false, bindListOf(inst, state))
+			end
+		end
+		applyVal(inst, "CornerRadius", val, false, nil, clean, isNew, state)
+		return
+	end
+	if not isNew then
+		releaseBinding(inst, "CornerRadius", false, bindListOf(inst, state))
+	end
+	local targets: { string }? = nil
+	for i = 1, 4 do
+		const ck = CORNER_KEYS[i]
+		if seen[ck] == nil then
+			if targets == nil then
+				targets = { ck }
+			else
+				(targets :: { string })[#(targets :: { string }) + 1] = ck
+			end
+		end
+	end
+	if targets == nil then
+		return
+	end
+	const t = targets :: { string }
+	const n = #t
+	if isModel(val) then
+		-- TopLeftRadius is first in CORNER_KEYS, so t[1] is TopLeftRadius when unset, else the first unset corner.
+		applyVal(inst, t[1], val, false, nil, clean, isNew, state)
+		if n > 1 then
+			const node = val[2]
+			for i = 2, n do
+				applyVal(inst, t[i], node, false, nil, clean, isNew, state)
+			end
+		end
+		return
+	elseif n > 1 and type(val) == "function" then
+		const src = isolate(newNode, if hooksFlag.hasContexts then bindContext(val) else val)
+		clean[#clean + 1] = src
+		if state ~= nil then
+			state.needsDestroy = true
+		end
+		for i = 1, n do
+			applyVal(inst, t[i], src, false, nil, clean, isNew, state)
+		end
+		return
+	end
+	for i = 1, n do
+		applyVal(inst, t[i], val, false, nil, clean, isNew, state)
+	end
+end
+const function readRawProp(obj: any, prop: string): any
+	return obj[prop]
+end
+const function setRawProp(obj: any, prop: string, val: any)
+	obj[prop] = val
+end
+const function probeMemberKind(rawInst: any, prop: string): MemberKind
+	const ok, res = pcall(readRawProp, rawInst, prop)
+	if not ok then
+		return if type(res) == "string"
+				and (
+					string.find(res, "callback member", 1, true) ~= nil
+					or string.find(res, "only set the callback", 1, true) ~= nil
+				)
+			then "callback"
+			else "other"
+	end
+	if res ~= nil and (type(res) == "table" or type(res) == "userdata") and kindOf(res) == "RBXScriptSignal" then
+		return "signal"
+	end
+	return "other"
+end
+-- `kinds` caches what each member of a class is. Without one, only a real engine class gets a cache.
+const function memberKind(
+	rawInst: any,
+	key: string,
+	cls: string,
+	kinds: { [string]: MemberKind }?
+): (MemberKind, { [string]: MemberKind }?)
+	local known = kinds
+	if known == nil then
+		if not IS_ROBLOX and type(rawInst) ~= "userdata" then
+			return probeMemberKind(rawInst, key), nil
+		end
+		known = classMemberKinds[cls] or {}
+		classMemberKinds[cls] = known :: { [string]: MemberKind }
+	end
+	const cache = known :: { [string]: MemberKind }
+	const hit = cache[key] or probeMemberKind(rawInst, key)
+	cache[key] = hit
+	return hit, cache
 end
 const function connectChanged(
 	inst: Instance,
@@ -1021,41 +1375,47 @@ const function connectChanged(
 		)
 	elseif type(val) ~= "function" then
 		error(`{lbl} expects a function called with the new value, got {compatTypeof(val)}`, 0)
-	elseif not isAttr and not isTag and kindOf((inst :: any)[name]) == "RBXScriptSignal" then
+	elseif not isAttr and not isTag and probeMemberKind(inst, name) == "signal" then
 		error(`{lbl} is an event, not a property: connect \`{name}\` as a top-level key`, 0)
 	end
 	const bound = bindContext(val)
 	clean[#clean + 1] = if isTag then onTagChanged(inst, name, bound) else onChanged(inst, name, isAttr, bound)
 end
-const function isSignalKey(inst: Instance, rawInst: any, prop: string, state: EditState): boolean
-	if IS_ROBLOX then
-		const cls = state.className or inst.ClassName
-		state.className = cls
-		const known = classSignalKeys[cls] or {}
-		classSignalKeys[cls] = known
-		local hit = known[prop]
-		if hit == nil then
-			hit = kindOf(rawInst[prop]) == "RBXScriptSignal"
-			known[prop] = hit
-		end
-		return hit
+const function disposeFallback(item: any)
+	if isFastBind(item) then
+		disposeFast(item)
+	else
+		dispose(item)
 	end
-	const s = rawInst[prop]
-	return s ~= nil and (type(s) == "table" or type(s) == "userdata") and kindOf(s) == "RBXScriptSignal"
 end
+const INST_CLEAN_TAG: any = table.freeze({})
 const function disposeCleanList(clean: { any })
-	for i = 1, #clean do
-		dispose(clean[i])
-	end
+	disposeBindList(clean, 3, disposeFallback)
 	table.clear(clean)
+	-- An owner may still hold this list, so it has to keep looking like one.
+	clean[1], clean[2] = INST_CLEAN_TAG, false
 end
+const function destroyInstClean(clean: { any })
+	const inst: Instance? = clean[2]
+	if not inst then
+		return
+	end
+	clean[2] = false
+	if instClean[inst] == clean then
+		instClean[inst] = nil
+	end
+	disposeBindList(clean, 3, disposeFallback)
+	table.clear(clean)
+	destroyInstance(inst)
+end
+gi.setInstCleanHook(INST_CLEAN_TAG, destroyInstClean, instClean, disposeFallback)
 const function collectNestedPlans(
 	inst: Instance,
 	props: Type.Map<any>,
 	state: EditState,
 	nestedKeys: { number },
-	seen: { [any]: boolean }?,
-	collect: (Instance, Type.Map<any>, EditState, { [any]: boolean }?) -> EditPlan?
+	seen: { [any]: boolean? }?,
+	collect: (Instance, Type.Map<any>, EditState, { [any]: boolean? }?) -> EditPlan?
 ): { [number]: EditPlan }
 	if state.seenProps == nil then
 		const seenMap: { [any]: boolean } = {}
@@ -1067,7 +1427,7 @@ const function collectNestedPlans(
 		state.seenProps = seenMap
 	end
 	table.sort(nestedKeys)
-	const np: { [number]: EditPlan }, visited = {}, seen or {}
+	const np: { [number]: EditPlan }, visited: { [any]: boolean? } = {}, seen or {}
 	visited[props] = true
 	for i = #nestedKeys, 1, -1 do
 		const k = nestedKeys[i]
@@ -1076,11 +1436,28 @@ const function collectNestedPlans(
 	visited[props] = nil
 	return np
 end
+const function pushSignal(signals: { any }?, rawInst: any, key: string, val: any): { any }
+	local sg: { any }
+	if signals ~= nil then
+		sg = signals
+	else
+		const pooledSigs = freeSigs
+		if pooledSigs ~= nil then
+			sg = pooledSigs
+			freeSigs = nil
+		else
+			sg = {}
+		end
+	end
+	sg[#sg + 1], sg[#sg + 2] = rawInst[key], val
+	return sg
+end
+
 const function collectProps(
 	inst: Instance,
 	props: Type.Map<any>,
 	state: EditState,
-	seen: { [any]: boolean }?
+	seen: { [any]: boolean? }?
 ): EditPlan?
 	if seen and seen[props] then
 		return nil
@@ -1094,13 +1471,8 @@ const function collectProps(
 	end
 	local signals: { any }?, dirKeys: { number }?, changedKeys: { number }?, refKeys: { number }?, childKeys: { number }?, nestedKeys: { number }? =
 		nil, nil, nil, nil, nil, nil
+	local prevChildKey, childUnsorted = -math.huge, false
 	local isSusp, sa, s3, s1: any, s2: any, s4: any, s5: any, s6: any = false, false, false, nil, nil, nil, nil, nil
-	const function resumeIfSuspended()
-		if isSusp then
-			isSusp = false
-			restore(sa, s1, s2, s3, s4, s5, s6)
-		end
-	end
 	for key, val in props do
 		const pt = type(key)
 		if pt == "number" and isFiniteInt(key) then
@@ -1110,9 +1482,11 @@ const function collectProps(
 				const kind = val[2]
 				if kind == DIR_CLEAN then
 					if val[3] ~= nil then
+						state.needsDestroy = true
 						clean[#clean + 1] = val[3]
 					end
 				elseif kind == DIR_CHANGED or kind == DIR_CHANGED_MAP then
+					state.needsDestroy = true
 					changedKeys = push(changedKeys, key)
 				elseif kind == DIR_REF then
 					refKeys = push(refKeys, key)
@@ -1120,7 +1494,19 @@ const function collectProps(
 					dirKeys = push(dirKeys, key)
 				end
 			elseif isInst or isTbl or type(val) == "function" then
-				childKeys = push(childKeys, key)
+				if key < prevChildKey then
+					childUnsorted = true
+				end
+				prevChildKey = key
+				if childKeys == nil then
+					if freeKeys ~= nil then
+						childKeys = freeKeys
+						freeKeys = nil
+					else
+						childKeys = {}
+					end
+				end
+				(childKeys :: { number })[#(childKeys :: { number }) + 1] = key
 				if isTbl and rawget(val, 1) ~= FIND_SYMBOL and not Bind.isPortal(val) and not isNode(val) then
 					nestedKeys = push(nestedKeys, key)
 				end
@@ -1128,19 +1514,30 @@ const function collectProps(
 			continue
 		elseif pt == "string" and key == "Parent" then
 			continue
+		elseif pt == "string" and key == "CornerRadius" and isUICorner(inst, state) then
+			if seenProps == nil or not seenProps.CornerRadius then
+				if seenProps then
+					seenProps.CornerRadius = true
+				end
+				if not state.hasCornerRadius then
+					state.hasCornerRadius = true
+					state.cornerRadius = val
+				end
+			end
+			continue
 		end
 		const vt = type(val)
-		if vt ~= "function" and (vt ~= "table" or (not isNode(val) and not isModel(val))) then
+		if vt ~= "function" and (vt ~= "table" or rawget(val, 1) == nil or (not isNode(val) and not isModel(val))) then
 			if seenProps == nil or not seenProps[key] then
 				if seenProps then
 					seenProps[key] = true
 				end
 				if not isNew then
-					releaseBinding(inst, key, false)
-				end
-				if not isSusp then
-					sa, s1, s2, s3, s4, s5, s6 = suspend()
-					isSusp = true
+					releaseBinding(inst, key, false, bindListOf(inst, state))
+					if not isSusp then
+						sa, s1, s2, s3, s4, s5, s6 = suspend()
+						isSusp = true
+					end
 				end
 				rawInst[key] = val
 				if key == "LayoutOrder" then
@@ -1149,16 +1546,39 @@ const function collectProps(
 			end
 			continue
 		end
-		resumeIfSuspended()
-		if vt == "function" and isSignalKey(inst, rawInst, key, state) then
-			const sg = signals or {}
-			signals = sg
-			sg[#sg + 1], sg[#sg + 2] = rawInst[key], val
-			continue
+		if isSusp then
+			isSusp = false
+			restore(sa, s1, s2, s3, s4, s5, s6)
 		end
-		applyVal(inst, key, val, false, seenProps, clean, isNew)
+		if vt == "function" then
+			const cls = state.className or inst.ClassName
+			state.className = cls
+			const mk = memberKind(rawInst, key, cls, nil)
+			if mk == "signal" then
+				signals = pushSignal(signals, rawInst, key, val)
+				continue
+			elseif mk == "callback" then
+				if seenProps == nil or not seenProps[key] then
+					if seenProps then
+						seenProps[key] = true
+					end
+					if not isNew then
+						releaseBinding(inst, key, false, bindListOf(inst, state))
+					end
+					const bound = bindContext(val)
+					sa, s1, s2, s3, s4, s5, s6 = suspend()
+					isSusp = true
+					rawInst[key] = bound
+				end
+				continue
+			end
+		end
+		applyVal(inst, key, val, false, seenProps, clean, isNew, state)
 	end
-	resumeIfSuspended()
+	if isSusp then
+		isSusp = false
+		restore(sa, s1, s2, s3, s4, s5, s6)
+	end
 	if dirKeys then
 		if #dirKeys > 1 then
 			table.sort(dirKeys)
@@ -1168,16 +1588,21 @@ const function collectProps(
 			const kind = d[2]
 			if kind == DIR_ATTR then
 				state.seenAttrs = state.seenAttrs or {}
-				applyVal(inst, d[3], d[4], true, state.seenAttrs, clean, isNew)
+				applyVal(inst, d[3], d[4], true, state.seenAttrs, clean, isNew, state)
 			elseif kind == DIR_ATTR_MAP then
 				state.seenAttrs = state.seenAttrs or {}
 				for k, v in d[3] do
-					applyVal(inst, k, v, true, state.seenAttrs, clean, isNew)
+					if k == "" then
+						error("Flux.attr attribute name cannot be empty", 0)
+					end
+					applyVal(inst, k, v, true, state.seenAttrs, clean, isNew, state)
 				end
 			elseif kind == DIR_TAG_NAMED then
+				state.needsDestroy = true
 				state.seenTags = state.seenTags or {}
 				bindNamedTag(inst, d[3], d[4], clean, state.seenTags)
 			elseif kind == DIR_TAG then
+				state.needsDestroy = true
 				state.seenTags = state.seenTags or {}
 				bindTag(inst, d[3], clean, state.seenTags)
 			end
@@ -1191,12 +1616,21 @@ const function collectProps(
 	end
 	local nestedPlans: { [number]: EditPlan }? = nil
 	if childKeys then
-		table.sort(childKeys)
+		if childUnsorted then
+			table.sort(childKeys)
+		end
 		if nestedKeys then
 			nestedPlans = collectNestedPlans(inst, props, state, nestedKeys, seen, collectProps)
 		end
 	elseif signals == nil and changedKeys == nil and refKeys == nil then
 		return nil
+	end
+	const plan = freePlan
+	if plan ~= nil then
+		freePlan = nil
+		plan.props, plan.keys, plan.signals, plan.changed, plan.refs, plan.nested =
+			props, childKeys, signals, changedKeys, refKeys, nestedPlans
+		return plan
 	end
 	return {
 		props = props,
@@ -1208,28 +1642,51 @@ const function collectProps(
 	}
 end
 
-local editInstance: (instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?) -> Instance
+local editInstance: (instance: Instance, properties: Type.Map<any>, setRefs: { any }?) -> Instance
 
+const function attachChild(inst: Instance, child: any, isNew: boolean?)
+	placeChildOrder(inst, child, isNew)
+	child.Parent = inst
+end
+const function attachNewChildren(inst: Instance, props: Type.Map<any>, childKeys: { number }?, count: number)
+	for i = 1, count do
+		placeChildOrder(inst, props[if childKeys ~= nil then childKeys[i] else i] :: any, true)
+	end
+	for i = 1, count do
+		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
+		child.Parent = inst
+	end
+end
+-- Runs one of the functions above untracked, so an effect that builds UI doesn't track what listeners on a child read.
+const function adoptChildren(attach: (...any) -> (), ...: any)
+	const ok, err = (untrack :: any)(pcall, attach, ...)
+	if not ok then
+		error(err, 0)
+	end
+end
 const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 	if plan == nil then
 		return
 	end
 	const props, clean = plan.props, state.clean
 	if plan.keys then
-		const nested, orderBase = plan.nested, takenOrderFrom[props]
-		for _, key in plan.keys do
+		const nested, orderBase, keys = plan.nested, takenOrderFrom[props], plan.keys
+		for _, key in keys do
 			const child: any = props[key]
 			if kindOf(child) == "Instance" then
-				Bind.placeChildOrder(inst, child)
-				child.Parent = inst
+				adoptChildren(attachChild, inst, child, state.isNew)
 			elseif type(child) == "function" then
 				state.actions = push(state.actions, child)
 			elseif isNode(child) then
+				state.needsDestroy = true
 				clean[#clean + 1] = Bind.children(child, inst, if orderBase ~= nil then orderBase + key else nil)
 			elseif Bind.isPortal(child) then
+				state.needsDestroy = true
 				clean[#clean + 1] = Bind.mountPortal(child)
 			elseif rawget(child, 1) == FIND_SYMBOL then
-				resolveFind(child, inst, editInstance)
+				const setRefs = pendingRefRollback or {}
+				pendingRefRollback = setRefs
+				resolveFind(child, inst, editInstance, setRefs)
 			elseif nested then
 				applyChildren(inst, nested[key], state)
 			end
@@ -1248,7 +1705,9 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 					then `Flux.changed.attr("{d[3]}")`
 					elseif d[5] then `Flux.changed.tag("{d[3]}")`
 					else `Flux.changed("{d[3]}")`
-				connectChanged(inst, d[3], d[4], d[5], d[6], lbl, clean)
+				if d[6] ~= nil then
+					connectChanged(inst, d[3], d[4], d[5], d[6], lbl, clean)
+				end
 			else
 				const isAttr, isTag = d[3], d[4]
 				const prefix = if isAttr
@@ -1256,6 +1715,9 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 					elseif isTag then "Flux.changed.tag"
 					else "Flux.changed"
 				for k, v in d[5] do
+					if k == "" then
+						error(`{prefix} name cannot be empty`, 0)
+					end
 					connectChanged(inst, k, isAttr, isTag, v, `{prefix}.{k}`, clean)
 				end
 			end
@@ -1267,6 +1729,90 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 		end
 	end
 end
+const function applyClassDefaults(
+	rawInst: any,
+	inst: Instance,
+	defaults: { [string]: any },
+	seen: { [any]: any },
+	state: EditState?
+)
+	const expandDefaultCorner = state ~= nil
+		and defaults.CornerRadius ~= nil
+		and isUICorner(inst, state)
+		and (hasCornerSide(seen) or hasCornerSide(defaults))
+	for k, v in defaults do
+		if
+			seen[k] == nil
+			and not (k == "Font" and seen.FontFace ~= nil)
+			and not (k == "FontFace" and seen.Font ~= nil)
+		then
+			if expandDefaultCorner and k == "CornerRadius" then
+				writeCornerDefaults(rawInst, v, seen, defaults)
+			else
+				rawInst[k] = v
+			end
+		end
+	end
+end
+const function attachDestroyingClean(inst: Instance, clean: { any }, owner: any, isNew: boolean): { boolean }
+	const flag = { false }
+	const function cleanAll()
+		if not flag[1] then
+			flag[1] = true
+			if instClean[inst] == clean then
+				instClean[inst] = nil
+			end
+			disposeCleanList(clean)
+		end
+	end
+	clean[#clean + 1] = inst.Destroying:Once(cleanAll)
+	if owner ~= nil then
+		if isNew then
+			lastScopedInst[1] = inst
+			commitInstClean(owner, function()
+				-- Already cleaned means `inst` is being destroyed, and one of its cleanups disposed this owner.
+				if not flag[1] then
+					cleanAll()
+					destroyInstance(inst)
+				end
+			end, false)
+		else
+			commitInstClean(owner, cleanAll, false)
+		end
+	end
+	return flag
+end
+const function applyParent(inst: Instance, parent: any, clean: { any }, isNew: boolean?, cleanedFlag: { boolean }?)
+	if isModel(parent) then
+		const node, customSetter = parent[2], parent[3]
+		const unbind, claimed = bindTo(node, inst, "Parent", false)
+		if cleanedFlag ~= nil and cleanedFlag[1] then
+			unbind()
+		elseif claimed then
+			clean[#clean + 1] = unbind
+			connectModel(node, inst, "Parent", false, clean, customSetter)
+		end
+	elseif type(parent) == "function" or isNode(parent) then
+		const unbind = if type(parent) == "function"
+			then bindToFn(parent, inst, "Parent", false, isNew)
+			else bindTo(parent, inst, "Parent", false, isNew)
+		if cleanedFlag ~= nil and cleanedFlag[1] then
+			unbind()
+		else
+			clean[#clean + 1] = unbind
+		end
+	else
+		if not isNew then
+			releaseBinding(inst, "Parent", false, findBindList(inst))
+		end
+		const sa, s1, s2, s3, s4, s5, s6 = suspend()
+		const ok, err = (pcall :: any)(setRawProp, inst, "Parent", parent)
+		restore(sa, s1, s2, s3, s4, s5, s6)
+		if not ok then
+			error(err, 0)
+		end
+	end
+end
 const function runEdit(
 	inst: Instance,
 	props: Type.Map<any>,
@@ -1275,144 +1821,797 @@ const function runEdit(
 	isNew: boolean?,
 	cls: string?
 )
+	const owner = rawOwner()
+	const scoped = isNew == true and owner ~= nil
 	const usingPool = not stateInUse
 	const state: EditState = if usingPool
 		then pooledState
-		else { parent = nil, clean = clean, isNew = isNew, className = cls } :: EditState
+		else { parent = nil, clean = clean, isNew = isNew, scoped = scoped, className = cls } :: EditState
 	if usingPool then
 		stateInUse = true
-		state.parent, state.seenProps, state.seenAttrs, state.seenTags, state.clean, state.actions, state.refs, state.isNew, state.className =
-			nil, nil, nil, nil, clean, nil, nil, isNew, cls
+		state.clean, state.isNew, state.scoped, state.className = clean, isNew, scoped, cls
 	end
 	const plan = collectProps(inst, props, state)
-	if defaults ~= nil and type(props) == "table" then
-		const seen = state.seenProps or props
-		const rawInst: any, hasFF, hasF = inst, seen.FontFace ~= nil, seen.Font ~= nil
-		const sa, s1, s2, s3, s4, s5, s6 = suspend()
-		for k, v in defaults do
-			if seen[k] == nil and not (k == "Font" and hasFF) and not (k == "FontFace" and hasF) then
-				rawInst[k] = v
-			end
-		end
-		restore(sa, s1, s2, s3, s4, s5, s6)
+	const seenAfter = state.seenProps or props
+	if state.hasCornerRadius then
+		const cornerVal = state.cornerRadius
+		state.hasCornerRadius, state.cornerRadius = nil, nil
+		applyCornerRadius(inst, cornerVal, seenAfter, clean, isNew, state)
+	end
+	local registeredClean = false
+	if isNew and clean[3] ~= nil then
+		instClean[inst] = clean
+		registeredClean = true
+	end
+	if defaults ~= nil then
+		applyClassDefaults(inst, inst, defaults, seenAfter, state)
 	end
 	applyChildren(inst, plan, state)
-	const refs, parent, actions = state.refs, state.parent, state.actions
+	if plan ~= nil then
+		if plan.keys ~= nil and freeKeys == nil then
+			table.clear(plan.keys)
+			freeKeys = plan.keys
+		end
+		if plan.signals ~= nil and freeSigs == nil then
+			table.clear(plan.signals)
+			freeSigs = plan.signals
+		end
+		if freePlan == nil then
+			table.clear(plan)
+			freePlan = plan
+		end
+	end
+	const refs, parent, actions, needsDestroy = state.refs, state.parent, state.actions, state.needsDestroy == true
 	if usingPool then
+		-- Fields set to nil would make the table rehash on every edit. Clearing it keeps its size.
 		table.clear(state)
 		stateInUse = false
 	end
+	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
 	if refs then
 		for _, r in refs do
 			if type(r) == "function" then
+				-- A ref can destroy its instance, so listen for that before the first one runs.
+				if cleanedFlag == nil then
+					if isNew and not registeredClean then
+						instClean[inst] = clean
+						registeredClean = true
+					end
+					cleanedFlag = attachDestroyingClean(inst, clean, owner, isNew == true)
+					registeredDestroy = owner ~= nil and isNew == true
+				end
 				const rc = untrack(r :: (Instance) -> any, inst)
 				if rc ~= nil then
-					clean[#clean + 1] = rc
+					if (cleanedFlag :: { boolean })[1] then
+						dispose(rc)
+					else
+						clean[#clean + 1] = rc
+					end
 				end
 			elseif isNode(r) then
+				const prevVal = r:peek()
+				const stored = if prevVal == nil then REF_NIL else prevVal
 				r:set(inst)
+				if pendingRefRollback == nil then
+					pendingRefRollback = { r, stored }
+				else
+					const ar = pendingRefRollback :: { any }
+					ar[#ar + 1], ar[#ar + 2] = r, stored
+				end
 			end
 		end
 	end
-	const parentIsFn, hasActions = type(parent) == "function", actions ~= nil and #actions > 0
-	const parentIsDyn = parentIsFn or isNode(parent)
-	local cleaned = false
-	if parentIsDyn or clean[1] ~= nil or hasActions then
-		const function cleanAll()
-			if not cleaned then
-				cleaned = true
-				disposeCleanList(clean)
-			end
+	const hasActions = actions ~= nil and #actions > 0
+	const parentIsDyn = parent ~= nil and (type(parent) == "function" or isModel(parent) or isNode(parent))
+	if cleanedFlag == nil and (parentIsDyn or clean[3] ~= nil or hasActions) then
+		if isNew and not registeredClean then
+			instClean[inst] = clean
 		end
-		clean[#clean + 1] = inst.Destroying:Once(cleanAll)
-		if getOwner() then
-			cleanup(cleanAll)
-		end
-	end
-	if parent ~= nil then
-		if parentIsDyn then
-			const unbind = if parentIsFn
-				then bindToFn(parent, inst, "Parent", false, isNew)
-				else bindTo(parent, inst, "Parent", false, isNew)
-			if cleaned then
-				unbind()
-			else
-				clean[#clean + 1] = unbind
-			end
+		if isNew and owner ~= nil and not needsDestroy and not parentIsDyn and not hasActions then
+			registeredDestroy = true
+			clean[2] = inst
+			commitInstClean(owner, clean, true)
+			lastScopedInst[1] = inst
 		else
-			if not isNew then
-				releaseBinding(inst, "Parent", false)
+			cleanedFlag = attachDestroyingClean(inst, clean, owner, isNew == true)
+			if owner ~= nil and isNew then
+				registeredDestroy = true
 			end
-			isolate(setProperty, inst, "Parent", parent)
 		end
 	end
-	if hasActions and actions ~= nil and not cleaned then
+	if parent ~= nil and not (cleanedFlag ~= nil and cleanedFlag[1]) then
+		applyParent(inst, parent, clean, isNew, cleanedFlag)
+	end
+	if hasActions and actions ~= nil and not (cleanedFlag ~= nil and cleanedFlag[1]) then
 		for _, action in actions do
 			clean[#clean + 1] = task.defer(bindContext(action), inst)
 		end
 	end
+	return registeredDestroy
 end
-const function runProtectedEdit(
+-- Runs `runEdit`. When it fails, puts back the reactive state, pooled state, and refs it had changed.
+const function tryEdit(
 	inst: Instance,
 	props: Type.Map<any>,
+	clean: { any },
 	defaults: any,
 	isNew: boolean,
 	cls: string?
-): Instance
-	const clean, prevPool = freeClean or {}, stateInUse
-	freeClean = nil
+): (boolean, any, { any }?)
+	const prevRefs = pendingRefRollback
+	pendingRefRollback = nil
 	const gNode, gOwner, gSet, gCtx, gEval, gChildren = snapshot()
-	const ok, err = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, isNew, cls)
+	const ok, res = (pcall :: (...any) -> (boolean, any))(runEdit, inst, props, clean, defaults, isNew, cls)
+	const setRefs = pendingRefRollback
+	pendingRefRollback = prevRefs
 	if not ok then
-		if not prevPool then
+		-- An edit whose ref waits has already given the pooled state back, and another edit may hold it now.
+		if pooledState.clean == clean then
 			table.clear(pooledState)
+			stateInUse = false
 		end
-		stateInUse = prevPool
 		restore(true, gNode, gOwner, gSet, gCtx, gEval, gChildren)
-		disposeCleanList(clean)
-		if isNew then
-			inst:Destroy()
+		rollbackRefs(setRefs)
+	end
+	return ok, res, setRefs
+end
+const function runEditFallback(
+	inst: Instance,
+	props: Type.Map<any>,
+	clean: { any },
+	defaults: any,
+	cls: string
+): boolean
+	const ok, res = tryEdit(inst, props, clean, defaults, true, cls)
+	if not ok then
+		error(res, 0)
+	end
+	return res == true
+end
+const function connectExtraSignals(signals: { any }, clean: { any }, cleanLen: number, useCtx: boolean): number
+	for i = 1, #signals, 2 do
+		const cb = signals[i + 1]
+		cleanLen += 1
+		clean[cleanLen] = signals[i]:Connect(if useCtx then bindContext(cb) else cb)
+	end
+	if freeSigs == nil then
+		table.clear(signals)
+		freeSigs = signals
+	end
+	return cleanLen
+end
+
+const function parentNewChildren(
+	inst: Instance,
+	props: Type.Map<any>,
+	childKeys: { number }?,
+	childUnsorted: boolean,
+	seqKids: number
+)
+	if childKeys ~= nil and childUnsorted then
+		table.sort(childKeys)
+	end
+	adoptChildren(attachNewChildren, inst, props, childKeys, if childKeys ~= nil then #childKeys else seqKids)
+	if childKeys ~= nil and freeKeys == nil then
+		table.clear(childKeys)
+		freeKeys = childKeys
+	end
+end
+
+const function finishNewSlow(
+	inst: Instance,
+	clean: { any },
+	cleanLen: number,
+	owner: any,
+	scoped: boolean,
+	parent: any,
+	needsDestroy: boolean
+): boolean
+	const parentIsDyn = parent ~= nil and (type(parent) == "function" or isModel(parent) or isNode(parent))
+	local cleanedFlag: { boolean }?, registeredDestroy = nil, false
+	if parentIsDyn or cleanLen > 2 then
+		instClean[inst] = clean
+		if scoped and not needsDestroy and not parentIsDyn then
+			registeredDestroy = true
+			clean[2] = inst
+			commitInstClean(owner, clean, true)
+			lastScopedInst[1] = inst
+		else
+			cleanedFlag = attachDestroyingClean(inst, clean, owner, scoped)
+			if scoped then
+				registeredDestroy = true
+			end
 		end
+	end
+	if parent ~= nil then
+		applyParent(inst, parent, clean, true, cleanedFlag)
+	end
+	return registeredDestroy
+end
+
+const function bindSignalSlow(
+	val: any,
+	inst: Instance,
+	rawInst: any,
+	key: string,
+	clean: { any },
+	cleanLen: number,
+	scoped: boolean,
+	hasSkip: boolean?,
+	skipVal: any?
+): (number, boolean)
+	if not (hasFrozenBind.v and table.isfrozen(val)) and rawget(val, BIND_DATA_KEY) == nil then
+		const ref = if scoped then inst else getInstRef(inst)
+		const e, handled = bindSignalProp(val, rawInst, ref, key, false, hasSkip, skipVal)
+		if handled then
+			if e ~= nil then
+				cleanLen += 1
+				clean[cleanLen] = e
+			end
+			return cleanLen, false
+		end
+	end
+	cleanLen += 1
+	clean[cleanLen] = bindTo(val, inst, key, false, true)
+	return cleanLen, true
+end
+
+const function bindModelProp(val: any, inst: Instance, key: string, clean: { any }, cleanLen: number): number
+	const node, customSetter = val[2], val[3]
+	const unbind, claimed = bindTo(node, inst, key, false)
+	if claimed then
+		cleanLen += 1
+		clean[cleanLen] = unbind
+		connectModel(node, inst, key, false, clean, customSetter)
+		return #clean
+	end
+	return cleanLen
+end
+
+const function setCallbackProp(rawInst: any, key: string, val: any)
+	const bound = if hooksFlag.hasContexts then bindContext(val) else val
+	const sa, s1, s2, s3, s4, s5, s6 = suspend()
+	const ok, err = (pcall :: any)(setRawProp, rawInst, key, bound)
+	restore(sa, s1, s2, s3, s4, s5, s6)
+	if not ok then
 		error(err, 0)
 	end
-	if clean[1] == nil then
-		freeClean = clean
-	end
-	return inst
 end
-function editInstance(instance: Instance, properties: Type.Map<any>, defaults: { [string]: unknown }?): Instance
-	Compat.requireRoblox("Flux.edit")
-	return runProtectedEdit(instance, properties, defaults, false, nil)
-end
-const function construct(className: string, properties: any): Instance
-	Compat.requireRoblox("Flux.new")
-	const inst = runProtectedEdit(
-		Compat.Instance.new(className),
-		properties,
-		if Flags.defaults then Defaults[className] else nil,
-		true,
-		className
-	)
-	if getOwner() then
-		cleanup(inst)
+
+const function pushExtraDyn(dynExtra: { any }?, kind: number, key: string, val: any): { any }
+	local list = dynExtra
+	if list == nil then
+		const pooled = freeDyn
+		if pooled ~= nil then
+			list = pooled
+			freeDyn = nil
+		else
+			list = {}
+		end
 	end
-	return inst
+	const t = list :: { any }
+	const n = #t
+	t[n + 1], t[n + 2], t[n + 3] = kind, key, val
+	return t
+end
+
+const function applyDynProp(
+	kind: number,
+	key: string,
+	val: any,
+	inst: Instance,
+	rawInst: any,
+	clean: { any },
+	cleanLen: number,
+	scoped: boolean,
+	hasSkip: boolean?,
+	skipVal: any?
+): (number, boolean)
+	if kind == 1 then
+		return bindSignalSlow(val, inst, rawInst, key, clean, cleanLen, scoped, hasSkip, skipVal)
+	elseif kind == 2 then
+		const fast = bindToNew(val, inst, key, false, clean, scoped)
+		return #clean, not fast
+	elseif kind == 3 then
+		return bindModelProp(val, inst, key, clean, cleanLen), true
+	end
+	const ref = if scoped then inst else getInstRef(inst)
+	const ok, effInner, hookedSrc = bindPropFn(val, ref, key, false, scoped, hasSkip, skipVal)
+	if not ok then
+		error(effInner, 0)
+	elseif effInner ~= nil then
+		cleanLen += 1
+		clean[cleanLen] = effInner
+	end
+	return cleanLen, hookedSrc == true
+end
+
+const function fallbackNew(
+	inst: Instance,
+	props: Type.Map<any>,
+	clean: { any },
+	defaults: any,
+	cls: string,
+	childKeys: { number }?,
+	signals: { any }?,
+	dynExtra: { any }?
+): boolean
+	if childKeys ~= nil and freeKeys == nil then
+		table.clear(childKeys)
+		freeKeys = childKeys
+	end
+	if signals ~= nil and freeSigs == nil then
+		table.clear(signals)
+		freeSigs = signals
+	end
+	if dynExtra ~= nil and freeDyn == nil then
+		table.clear(dynExtra)
+		freeDyn = dynExtra
+	end
+	disposeCleanList(clean)
+	return runEditFallback(inst, props, clean, defaults, cls)
+end
+
+const function runNew(
+	inst: Instance,
+	props: Type.Map<any>,
+	clean: { any },
+	defaults: any,
+	cls: string,
+	cachedKinds: { [string]: MemberKind }?
+): boolean
+	if type(props) ~= "table" then
+		return runEditFallback(inst, props, clean, defaults, cls)
+	elseif
+		cls == "UICorner"
+		and (
+			(props.CornerRadius ~= nil and hasCornerSide(props))
+			or (defaults ~= nil and defaults.CornerRadius ~= nil and (hasCornerSide(props) or hasCornerSide(defaults)))
+		)
+	then
+		return fallbackNew(inst, props, clean, defaults, cls, nil, nil, nil)
+	end
+	const owner = rawOwner()
+	const scoped = owner ~= nil
+	const rawInst: any = inst
+	local parent: any = nil
+	local hasLO, needsDestroy = false, false
+	local cleanLen, seqKids = 2, 0
+	local childKeys: { number }?, signals: { any }?, dynExtra: { any }? = nil, nil, nil
+	local sig1: any, cb1: any = nil, nil
+	local dynKind1: number, dynK1: any, dynV1: any = 0, nil, nil
+	local prevChildKey, childUnsorted = -math.huge, false
+	local knownKinds: { [string]: MemberKind }? = cachedKinds
+	for key, val in props do
+		const pt = type(key)
+		if pt == "string" then
+			if key == "Parent" then
+				parent = val
+				continue
+			elseif key == "LayoutOrder" then
+				hasLO = true
+			end
+			const vt = type(val)
+			if vt == "table" then
+				const mt: any = getmetatable(val :: any)
+				if mt == SignalMT then
+					if dynKind1 == 0 then
+						dynKind1, dynK1, dynV1 = 1, key, val
+					else
+						dynExtra = pushExtraDyn(dynExtra, 1, key, val)
+					end
+				elseif mt ~= nil then
+					if type(mt) == "table" and mt.__type == Node then
+						if dynKind1 == 0 then
+							dynKind1, dynK1, dynV1 = 2, key, val
+						else
+							dynExtra = pushExtraDyn(dynExtra, 2, key, val)
+						end
+					else
+						rawInst[key] = val
+					end
+				elseif rawget(val, 1) == MODEL_SYMBOL then
+					if dynKind1 == 0 then
+						dynKind1, dynK1, dynV1 = 3, key, val
+					else
+						dynExtra = pushExtraDyn(dynExtra, 3, key, val)
+					end
+				else
+					rawInst[key] = val
+				end
+			elseif vt == "function" then
+				local hit: MemberKind? = if knownKinds ~= nil then knownKinds[key] else nil
+				if hit == nil then
+					hit, knownKinds = memberKind(rawInst, key, cls, knownKinds)
+				end
+				if hit == "other" then
+					if dynKind1 == 0 then
+						dynKind1, dynK1, dynV1 = 4, key, val
+					else
+						dynExtra = pushExtraDyn(dynExtra, 4, key, val)
+					end
+				elseif hit == "signal" then
+					if sig1 == nil then
+						sig1, cb1 = rawInst[key], val
+					else
+						signals = pushSignal(signals, rawInst, key, val)
+					end
+				else
+					setCallbackProp(rawInst, key, val)
+				end
+			else
+				rawInst[key] = val
+			end
+		elseif pt == "number" and childKeys == nil and key == seqKids + 1 then
+			if instClean[val] ~= nil or kindOf(val) == "Instance" then
+				seqKids = key
+			else
+				return fallbackNew(inst, props, clean, defaults, cls, nil, signals, dynExtra)
+			end
+		elseif pt == "number" and isFiniteInt(key) and (instClean[val] ~= nil or kindOf(val) == "Instance") then
+			if childKeys == nil then
+				if freeKeys ~= nil then
+					childKeys = freeKeys
+					freeKeys = nil
+				else
+					childKeys = {}
+				end
+				for s = 1, seqKids do
+					(childKeys :: { number })[s] = s
+				end
+				prevChildKey = if seqKids > 0 then seqKids else -math.huge
+			end
+			if key < prevChildKey then
+				childUnsorted = true
+			end
+			prevChildKey = key
+			const ck = childKeys :: { number }
+			ck[#ck + 1] = key
+		else
+			return fallbackNew(inst, props, clean, defaults, cls, childKeys, signals, dynExtra)
+		end
+	end
+	if defaults ~= nil then
+		applyClassDefaults(rawInst, inst, defaults, props, nil)
+	end
+	if dynKind1 ~= 0 then
+		local nd: boolean
+		cleanLen, nd = applyDynProp(dynKind1, dynK1, dynV1, inst, rawInst, clean, cleanLen, scoped)
+		if nd then
+			needsDestroy = true
+		end
+		if dynExtra ~= nil then
+			const list = dynExtra :: { any }
+			for i = 1, #list, 3 do
+				cleanLen, nd = applyDynProp(list[i], list[i + 1], list[i + 2], inst, rawInst, clean, cleanLen, scoped)
+				if nd then
+					needsDestroy = true
+				end
+			end
+			if freeDyn == nil then
+				table.clear(list)
+				freeDyn = list
+			end
+		end
+	end
+	if hasLO then
+		orderState[inst] = false
+	end
+	if childKeys ~= nil or seqKids > 0 then
+		parentNewChildren(inst, props, childKeys, childUnsorted, seqKids)
+	end
+	if sig1 ~= nil then
+		const useCtx = hooksFlag.hasContexts
+		cleanLen += 1
+		clean[cleanLen] = sig1:Connect(if useCtx then bindContext(cb1) else cb1)
+		if signals ~= nil then
+			cleanLen = connectExtraSignals(signals, clean, cleanLen, useCtx)
+		end
+	end
+	if parent == nil and scoped and not needsDestroy and cleanLen > 2 then
+		clean[2] = inst
+		instClean[inst] = clean
+		commitInstClean(owner, clean, true)
+		lastScopedInst[1] = inst
+		return true
+	end
+	return finishNewSlow(inst, clean, cleanLen, owner, scoped, parent, needsDestroy)
+end
+const function allocClean(): { any }
+	if freeCleanN > 0 then
+		const clean = freeCleans[freeCleanN]
+		freeCleans[freeCleanN] = nil
+		freeCleanN -= 1
+		clean[1], clean[2] = INST_CLEAN_TAG, false
+		return clean
+	end
+	return { INST_CLEAN_TAG, false, nil, nil, nil, nil, nil, nil }
+end
+const function recycleClean(clean: { any })
+	if clean[3] == nil and freeCleanN < 8 then
+		clean[2] = false
+		freeCleanN += 1
+		freeCleans[freeCleanN] = clean
+	end
+end
+-- Templates -----------------------------------------------------------------------------------------------------------
+
+-- While `Flux.template` runs a builder, this lists each instance it makes next to the values that differ per row.
+local recording: { any }? = nil
+const TEMPLATE_PROPS: any = setmetatable({}, {
+	__index = function(props: any, name: any): any
+		const prop = setmetatable({ name }, PropMT)
+		rawset(props, name, prop)
+		return prop
+	end,
+	__iter = function()
+		error("Flux.template: a builder can't loop over its props; name each one it uses", 2)
+	end,
+})
+const function isPerRow(value: any): boolean
+	if type(value) == "function" then
+		return true
+	elseif type(value) ~= "table" or kindOf(value) == "Instance" then
+		return false
+	end
+	return getmetatable(value) == PropMT or isNode(value) or isModel(value)
+end
+-- Splits a map of attributes or tags, leaving out names that an outer or later directive already set.
+const function splitNames(map: any, prefix: string, seen: { [any]: boolean }): ({ [any]: any }, { [any]: any })
+	const fixed, perRow = {}, {}
+	for name, value in map do
+		const slot = prefix .. tostring(name)
+		if type(name) ~= "number" and not seen[slot] then
+			const into = if isPerRow(value) then perRow else fixed
+			into[name], seen[slot] = value, true
+		end
+	end
+	for index, value in map do
+		if type(index) == "number" and type(value) == "table" and not isPerRow(value) then
+			fixed[index], perRow[index] = splitNames(value, prefix, seen)
+		elseif type(index) == "number" then
+			const into = if isPerRow(value) then perRow else fixed
+			into[index] = value
+		end
+	end
+	return fixed, perRow
+end
+-- Splits a builder's property table into what the shared prototype keeps and what each row applies. Outer keys win over
+-- nested ones, and later nested tables over earlier ones, as in `Flux.new`. `items` lists the children and the numbered
+-- entries that differ per row, last one first.
+const function splitProps(inst: Instance, props: any, seen: { [any]: boolean }, perRow: any, items: { any }): any
+	const fixed, numbers: { any }, directives: { any } = {}, {}, {}
+	const isCorner = inst.ClassName == "UICorner"
+	for key, value in props do
+		if type(key) == "number" then
+			const isDirective = type(value) == "table" and rawget(value, 1) == DIRECTIVE_SYMBOL
+			table.insert(if isDirective then directives else numbers, key)
+		elseif not seen[key] then
+			seen[key] = true
+			const isRowKey = key == "Parent" or (isCorner and CORNER_SET[key] ~= nil)
+			const into = if isRowKey or isPerRow(value) then perRow else fixed
+			into[key] = value
+		elseif isPerRow(value) and probeMemberKind(inst, key) == "signal" then
+			items[#items + 1] = { [key] = value }
+		end
+	end
+	table.sort(directives)
+	for k = #directives, 1, -1 do
+		const key = directives[k]
+		const directive = props[key]
+		const kind, value = directive[2], directive[3]
+		const isAttr = kind == DIR_ATTR or kind == DIR_ATTR_MAP
+		const prefix = if isAttr then "@" elseif kind == DIR_TAG or kind == DIR_TAG_NAMED then "#" else nil
+		if prefix ~= nil and type(value) == "string" then
+			if not seen[prefix .. value] then
+				seen[prefix .. value] = true
+				if isPerRow(directive[4]) then
+					items[#items + 1] = directive
+				else
+					fixed[key] = directive
+				end
+			end
+		elseif prefix ~= nil and type(value) == "table" and not isPerRow(value) then
+			const still, perRowNames = splitNames(value, prefix, seen)
+			fixed[key] = { DIRECTIVE_SYMBOL, kind, still }
+			if next(perRowNames) ~= nil then
+				items[#items + 1] = { DIRECTIVE_SYMBOL, kind, perRowNames }
+			end
+		else
+			items[#items + 1] = directive
+		end
+	end
+	table.sort(numbers)
+	for k = #numbers, 1, -1 do
+		const key = numbers[k]
+		const value = props[key]
+		if kindOf(value) == "Instance" then
+			fixed[key], items[#items + 1] = value, value
+			continue
+		elseif type(value) == "table" and getmetatable(value) ~= PropMT then
+			if isNode(value) or Bind.isPortal(value) then
+				error(
+					"Flux.template: every row would share a reactive child made in the builder; pass it in as a prop instead",
+					0
+				)
+			elseif rawget(value, 1) ~= FIND_SYMBOL then
+				fixed[key] = splitProps(inst, value, seen, perRow, items)
+				continue
+			end
+		end
+		items[#items + 1] = value
+	end
+	return fixed
+end
+-- How many children a prop can hold before their order runs into the fixed children after it.
+const PROP_CHILD_ROOM, DIRECTIVE_PLACE = 10_000, -1_000_000
+const function recordProps(inst: Instance, props: any): any
+	if type(props) ~= "table" then
+		return props
+	end
+	const perRow: any, items: { any } = {}, {}
+	const fixed = splitProps(inst, props, {}, perRow, items)
+	-- CornerRadius fills the corners without their own radius, so rows get all of them together or none.
+	local cornersVary = false
+	for key in CORNER_SET do
+		cornersVary = cornersVary or isPerRow(perRow[key])
+	end
+	if not cornersVary then
+		for key in CORNER_SET do
+			fixed[key], perRow[key] = perRow[key], nil
+		end
+	end
+	const list = recording :: { any }
+	const known = table.find(list, inst)
+	const earlier = if known ~= nil then list[known + 1] else nil
+	-- Numbered entries use their place among the children as the key, which later becomes the order of a child from a prop.
+	-- Directives use negative keys, so they never move a child.
+	local place, directivePlace = #inst:GetChildren(), DIRECTIVE_PLACE
+	if earlier ~= nil then
+		for key in earlier do
+			if type(key) == "number" and key < 0 then
+				directivePlace = math.max(directivePlace, key)
+			elseif type(key) == "number" then
+				place = math.max(place, key + PROP_CHILD_ROOM)
+			end
+		end
+	end
+	local isOpen = place > 0
+	for k = #items, 1, -1 do
+		const item = items[k]
+		if type(item) == "table" and rawget(item, 1) == DIRECTIVE_SYMBOL then
+			directivePlace += 1
+			perRow[directivePlace] = item
+			continue
+		end
+		place += 1
+		if kindOf(item) ~= "Instance" then
+			perRow[place] = item
+			if getmetatable(item) == PropMT then
+				place, isOpen = place + PROP_CHILD_ROOM, true
+			end
+		elseif isOpen then
+			Bind.setAutoOrder(item, place)
+		end
+	end
+	if earlier ~= nil then
+		-- The builder configured this instance before, so its latest values win.
+		for key in fixed do
+			if type(key) == "string" then
+				earlier[key] = nil
+			end
+		end
+		for key, value in perRow do
+			earlier[key] = value
+		end
+	elseif next(perRow) ~= nil then
+		list[#list + 1], list[#list + 2] = inst, perRow
+	end
+	return fixed
+end
+
+function editInstance(instance: Instance, properties: Type.Map<any>, setRefs: { any }?): Instance
+	Compat.requireRoblox("Flux.edit", 4)
+	const props = if recording ~= nil then recordProps(instance, properties) else properties
+	const clean = allocClean()
+	const ok, err, refs = tryEdit(instance, props, clean, nil, false, nil)
+	if not ok then
+		disposeCleanList(clean)
+		if type(props) ~= "table" then
+			error(`Flux.edit expects a table of properties, got {compatTypeof(props)}`, 2)
+		end
+		error(withMigrationHint(err), 0)
+	elseif setRefs ~= nil and refs ~= nil then
+		-- What contains this edit can still fail, and then these go back too.
+		table.move(refs, 1, #refs, #setRefs + 1, setRefs)
+	end
+	recycleClean(clean)
+	return instance
 end
 
 const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 	__index = function(self: ConstructorMap, class: string)
 		if type(class) ~= "string" then
-			error(`String expected, got {typeof(class)}`, 3)
+			error(`Flux.new expects a class name string, got {compatTypeof(class)}`, 3)
 		end
-		self[class] = function(props: Type.Map<any>): Instance
-			return construct(class, props)
+		local kinds: { [string]: MemberKind }? = nil
+		if IS_ROBLOX then
+			kinds = classMemberKinds[class]
+			if kinds == nil then
+				kinds = {}
+				classMemberKinds[class] = kinds :: { [string]: MemberKind }
+			end
 		end
-		return self[class]
+		local cachedNew: any = false
+		const function ctor(props: Type.Map<any>): Instance
+			local inst: Instance
+			if IS_ROBLOX then
+				inst = (Instance.new :: any)(class)
+			else
+				const instApi = Compat.Instance
+				if instApi == nil then
+					Compat.requireRoblox("Flux.new")
+				end
+				const newFn = instApi.new
+				inst = newFn(class)
+				if cachedNew ~= newFn then
+					cachedNew = newFn
+					local byClass = classMemberKindsByApi[newFn]
+					if byClass == nil then
+						byClass = {}
+						classMemberKindsByApi[newFn] = byClass
+					end
+					local km = byClass[class]
+					if km == nil then
+						km = {}
+						byClass[class] = km
+					end
+					kinds = km
+				end
+			end
+			if recording ~= nil then
+				props = recordProps(inst, props)
+			end
+			const defaults = if Flags.defaults then Defaults[class] else nil
+			const clean = allocClean()
+			const ok, errOrReg = (pcall :: (...any) -> (boolean, any))(
+				runNew,
+				inst,
+				props,
+				clean,
+				defaults,
+				class,
+				kinds
+			)
+			if not ok then
+				disposeCleanList(clean)
+				inst:Destroy()
+				if type(props) ~= "table" then
+					error(`Flux.new "{class}" expects a table of properties, got {compatTypeof(props)}`, 2)
+				end
+				error(withMigrationHint(errOrReg), 0)
+			end
+			if errOrReg ~= true then
+				recycleClean(clean)
+				const owner = rawOwner()
+				if owner ~= nil then
+					commitInstClean(owner, inst, false)
+					lastScopedInst[1] = inst
+				end
+			end
+			return inst
+		end
+		self[class] = ctor
+		return ctor
 	end,
 })
 
+const function construct(className: string, properties: any): Instance
+	return Constructors[className](properties)
+end
+
 const EMPTY_PORTALS: { any } = table.freeze({} :: { any })
-const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean }?)
+const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean? }?)
 	if into ~= nil then
 		while isNode(item) do
 			item = get(item)
@@ -1443,7 +2642,7 @@ const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean }?)
 			end
 		end):peek()
 	elseif type(item) == "table" and kindOf(item) ~= "Instance" and not (seen and seen[item]) then
-		const ns = seen or {}
+		const ns: { [any]: boolean? } = seen or {}
 		ns[item] = true
 		for _, child in item do
 			walkPortals(child, into, ns)
@@ -1451,16 +2650,18 @@ const function walkPortals(item: any, into: { any }?, seen: { [any]: boolean }?)
 		ns[item] = nil
 	end
 end
-const function mount(fn: () -> unknown, target: Graph.Reactive<Instance?>?): () -> ()
+const function mount(fn: () -> ...unknown, target: Graph.Reactive<Instance?>?): () -> ()
 	if type(fn) ~= "function" then
 		error(`Flux.mount expects a function, got {compatTypeof(fn)}`, 2)
 	elseif target ~= nil and kindOf(target) ~= "Instance" and not gi.isDynamic(target) then
 		error(`Flux.mount expects an Instance target, reactive target, or nil, got {compatTypeof(target)}`, 2)
 	end
+	local portalStop: ((beforeClear: () -> ()) -> ())? = nil
 	const root = Graph.scope(function()
 		const result = fn()
 		if target ~= nil then
-			Bind.mountPortal(Bind.portal(target, result :: any))
+			const _, stopBefore = Bind.mountPortal(Bind.portal(target, result :: any))
+			portalStop = stopBefore
 		elseif result ~= nil then
 			walkPortals(result, nil, nil)
 		end
@@ -1472,11 +2673,20 @@ const function mount(fn: () -> unknown, target: Graph.Reactive<Instance?>?): () 
 			targetConn = nil
 		end
 	end
+	const function destroyRoot()
+		root:Destroy()
+	end
 	const function unmount()
 		if not done then
 			done = true
 			dropTarget()
-			root:Destroy()
+			if portalStop ~= nil then
+				const stop = portalStop
+				portalStop = nil
+				stop(destroyRoot)
+			else
+				root:Destroy()
+			end
 		end
 	end
 	root:onDestroy(dropTarget)
@@ -1486,49 +2696,409 @@ const function mount(fn: () -> unknown, target: Graph.Reactive<Instance?>?): () 
 	return unmount
 end
 
+const createTemplate: (build: any) -> any = (function()
+	type Step = string | number
+	-- Where the props are inside a value: true for a prop itself, a table of those by key for a table, nil for neither.
+	type PropMap = true | { [any]: PropMap } | nil
+	type Target = {
+		-- How to reach the instance from a clone's root: a child's name, or its position when the name isn't unique.
+		steps: { Step },
+		keys: { string },
+		-- The prop each value comes from, or false for one that never changes.
+		props: { string | false },
+		values: { any },
+		kinds: { MemberKind },
+		-- What the prototype already holds, so an equal value isn't written again. NO_DEFAULT when it can't be read.
+		defaults: { any },
+		-- Directives, callbacks, and selectors, applied through `Flux.edit`.
+		extra: { [any]: any }?,
+		extraProps: PropMap,
+		parent: any,
+		parentProps: PropMap,
+	}
+	const NO_DEFAULT: any = table.freeze({})
+	const function findSteps(root: Instance, target: Instance): { Step }
+		const steps: { Step } = {}
+		local current = target
+		while current ~= root do
+			const parent = current.Parent
+			if parent == nil then
+				error("Flux.template: an instance with per-row values isn't part of the returned tree", 0)
+			end
+			local isDirect, step: Step = false, current.Name
+			const ok, direct = pcall(readRawProp, parent, current.Name)
+			isDirect = ok and direct == current
+			const siblings = parent:GetChildren()
+			for _, sibling in siblings do
+				if sibling ~= current and sibling.Name == current.Name then
+					isDirect = false
+				end
+			end
+			if not isDirect then
+				step = table.find(siblings, current) :: number
+			end
+			table.insert(steps, 1, step)
+			current = parent
+		end
+		return steps
+	end
+	const function isProp(value: any): boolean
+		return type(value) == "table" and getmetatable(value) == PropMT
+	end
+	const function mapProps(value: any, seen: { [any]: boolean }): PropMap
+		if type(value) ~= "table" then
+			return nil
+		end
+		const mt = getmetatable(value)
+		if mt == PropMT then
+			return true
+		elseif mt ~= nil or kindOf(value) == "Instance" or seen[value] then
+			return nil
+		end
+		seen[value] = true
+		local map: { [any]: PropMap }? = nil
+		for key, item in value do
+			const inner = mapProps(item, seen)
+			if inner ~= nil then
+				const found = map or {}
+				map, found[key] = found, inner
+			end
+		end
+		return map
+	end
+	-- Copies only what holds a prop, so tables the builder captured keep their identity.
+	const function fill(value: any, map: PropMap, props: any): any
+		if map == nil then
+			return value
+		elseif map == true then
+			return props[rawget(value, 1)]
+		end
+		const filled = table.clone(value)
+		for key, inner in map :: { [any]: PropMap } do
+			filled[key] = fill(value[key], inner, props)
+		end
+		return filled
+	end
+	-- Also returns whether any instance has directives or a parent to apply after the plain values.
+	const function compile(root: Instance, recorded: { any }): ({ Target }, boolean)
+		for k = 1, #recorded, 2 do
+			const inst, dynamic = recorded[k], recorded[k + 1]
+			-- Inside the tree, a parent the builder made is part of the prototype.
+			if inst ~= root and kindOf(dynamic.Parent) == "Instance" then
+				inst.Parent, dynamic.Parent = dynamic.Parent, nil
+			end
+		end
+		const targets: { Target } = {}
+		local hasMore = false
+		for k = 1, #recorded, 2 do
+			const inst, dynamic = recorded[k], recorded[k + 1]
+			if next(dynamic) == nil then
+				continue
+			end
+			const parent = dynamic.Parent
+			const target: Target = {
+				steps = findSteps(root, inst),
+				keys = {},
+				props = {},
+				values = {},
+				kinds = {},
+				defaults = {},
+				extra = nil,
+				extraProps = nil,
+				parent = parent,
+				parentProps = mapProps(parent, {}),
+			}
+			const isCorner = inst.ClassName == "UICorner"
+			for key, value in dynamic do
+				if key == "Parent" then
+					continue
+				elseif isCorner or type(key) ~= "string" then
+					const extra = target.extra or {}
+					target.extra, extra[key] = extra, value
+				else
+					const n = #target.keys + 1
+					const ok, current = pcall(readRawProp, inst, key)
+					target.props[n] = if isProp(value) then rawget(value :: any, 1) else false
+					target.keys[n], target.values[n], target.kinds[n], target.defaults[n] =
+						key, value, probeMemberKind(inst, key), if ok and current ~= nil then current else NO_DEFAULT
+				end
+			end
+			target.extraProps = mapProps(target.extra, {})
+			hasMore = hasMore or target.extra ~= nil or parent ~= nil
+			targets[#targets + 1] = target
+		end
+		return targets, hasMore
+	end
+	const function fillExtra(target: Target, props: any): { [any]: any }
+		const extra = fill(target.extra, target.extraProps, props)
+		if type(target.extraProps) == "table" then
+			for key, map in target.extraProps do
+				-- A prop on its own at a number is usually a child, or a list of them. Its key is its order.
+				const child = extra[key]
+				if map == true and type(key) == "number" and not isProp(child) and isTakeableChild(child, nil) then
+					extra[key] = takeChildren({ child }, key - 1)
+				end
+			end
+		end
+		return extra
+	end
+	-- Returns the clean list's new length and whether the binding needs the instance's `Destroying`.
+	const function applyValue(
+		target: Instance,
+		key: string,
+		value: any,
+		kind: MemberKind,
+		default: any,
+		clean: { any },
+		cleanLen: number,
+		scoped: boolean
+	): (number, boolean)
+		const rawTarget: any, hasDefault = target, default ~= NO_DEFAULT
+		if key == "LayoutOrder" then
+			orderState[target] = false
+		end
+		const vt = type(value)
+		if vt == "function" then
+			if kind == "signal" then
+				cleanLen += 1
+				clean[cleanLen] = rawTarget[key]:Connect(if hooksFlag.hasContexts then bindContext(value) else value)
+			elseif kind == "callback" then
+				setCallbackProp(rawTarget, key, value)
+			else
+				return applyDynProp(4, key, value, target, rawTarget, clean, cleanLen, scoped, hasDefault, default)
+			end
+		elseif vt == "table" and getmetatable(value) == SignalMT then
+			return applyDynProp(1, key, value, target, rawTarget, clean, cleanLen, scoped, hasDefault, default)
+		elseif vt == "table" and isNode(value) then
+			return applyDynProp(2, key, value, target, rawTarget, clean, cleanLen, scoped)
+		elseif vt == "table" and isModel(value) then
+			return applyDynProp(3, key, value, target, rawTarget, clean, cleanLen, scoped)
+		elseif value ~= default then
+			rawTarget[key] = value
+		end
+		return cleanLen, false
+	end
+	-- Applies one row's values and returns whether its owner already tears it down.
+	const function hydrate(
+		inst: Instance,
+		props: any,
+		targets: { Target },
+		clean: { any },
+		owner: any,
+		setRefs: { any }?
+	): boolean
+		local found: { Instance }? = nil
+		if #targets > 1 or #targets[1].steps > 0 then
+			-- Find every instance first, since a row can rename the ones on the way.
+			const list: { Instance } = table.create(#targets) :: { Instance }
+			for k, target in targets do
+				local current: any = inst
+				for _, step in target.steps do
+					current = if type(step) == "string" then current[step] else current:GetChildren()[step]
+				end
+				list[k] = current
+			end
+			found = list
+		end
+		if recording ~= nil then
+			-- This row is itself part of a builder, so what still depends on a prop waits for the outer template's rows.
+			for k, target in targets do
+				const values = if target.extra ~= nil then table.clone(fillExtra(target, props)) else {}
+				values.Parent = fill(target.parent, target.parentProps, props)
+				for index, key in target.keys do
+					const value = target.values[index]
+					values[key] = if isProp(value) then props[rawget(value, 1)] else value
+				end
+				editInstance(if found ~= nil then found[k] else inst, values)
+			end
+			return false
+		end
+		const scoped = owner ~= nil
+		local cleanLen, needsDestroy, rootParent: any = #clean, false, nil
+		for k, target in targets do
+			const current = if found ~= nil then found[k] else inst
+			const names, values, kinds, defaults = target.props, target.values, target.kinds, target.defaults
+			for index, key in target.keys do
+				const name = names[index]
+				local value, isSlow = if name then props[name] else values[index], false
+				if value ~= nil then
+					cleanLen, isSlow =
+						applyValue(current, key, value, kinds[index], defaults[index], clean, cleanLen, scoped)
+					needsDestroy = needsDestroy or isSlow
+				end
+			end
+		end
+		if setRefs ~= nil then
+			for k, target in targets do
+				if target.extra ~= nil then
+					editInstance(if found ~= nil then found[k] else inst, fillExtra(target, props), setRefs)
+				end
+			end
+			for k, target in targets do
+				const parent = fill(target.parent, target.parentProps, props)
+				const current = if found ~= nil then found[k] else inst
+				if current == inst then
+					rootParent = parent
+				elseif parent ~= nil then
+					applyParent(current, parent, clean, true, nil)
+				end
+			end
+			cleanLen = #clean
+		end
+		return finishNewSlow(inst, clean, cleanLen, owner, scoped, rootParent, needsDestroy)
+	end
+	const runBuilder = gi.newRunner("Flux.template builders can't yield; load what they need first", false, true)
+	return function(build: any): any
+		if type(build) ~= "function" then
+			error(`Flux.template expects a builder function, got {compatTypeof(build)}`, 3)
+		end
+		const outer, recorded = recording, {}
+		recording = recorded
+		const ok, proto = isolate(runBuilder, build, TEMPLATE_PROPS)
+		recording = outer
+		if not ok then
+			error(proto, 3)
+		elseif kindOf(proto) ~= "Instance" then
+			error(`Flux.template: the builder must return an Instance, got {compatTypeof(proto)}`, 3)
+		end
+		const targets, hasMore = compile(proto, recorded)
+		const hasTargets, isPinned = #targets > 0, orderState[proto] == false
+		return function(props: any): Instance
+			if props ~= nil and type(props) ~= "table" then
+				error(`Flux.template props must be a table, got {compatTypeof(props)}`, 2)
+			end
+			const inst = proto:Clone()
+			if inst == nil then
+				error("Flux.template could not clone the returned Instance (check Archivable)", 2)
+			elseif isPinned then
+				orderState[inst] = false
+			end
+			const owner = rawOwner()
+			local isOwned = false
+			if hasTargets then
+				const clean, setRefs = allocClean(), if hasMore then {} else nil
+				const ok, res = (pcall :: (...any) -> (boolean, any))(
+					hydrate,
+					inst,
+					props or {},
+					targets,
+					clean,
+					owner,
+					setRefs
+				)
+				if not ok then
+					disposeCleanList(clean)
+					inst:Destroy()
+					if setRefs ~= nil then
+						rollbackRefs(setRefs)
+					end
+					error(withMigrationHint(res), 0)
+				end
+				isOwned = res
+				if not isOwned then
+					recycleClean(clean)
+				end
+			end
+			if owner ~= nil and not isOwned then
+				commitInstClean(owner, inst, false)
+				lastScopedInst[1] = inst
+			end
+			return inst
+		end
+	end
+end)() :: any
+
 return table.freeze({
 	--[[
 	Applies reactive properties, events, children, and directives to an existing
-	[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance). Guards against cyclic child tables
-	to prevent stack overflow.
+	[`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) and returns it. Use `Flux.Find` to
+	reach instances around it.
+
+	```luau
+	Flux.edit(prefab:Clone()) {
+		Parent = gui,
+		Flux.Find.Child "Title" { Text = title },
+	}
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/hydration#the-flux-edit-function)
 	]]
 	edit = function<T>(instance: T & Instance)
-		return function(properties: Type.Properties<T>): T
+		return function(properties: Type.ConstructorProperties<T, Instance>): T
 			return editInstance(instance, properties :: any) :: any
 		end
 	end,
 	--[[
 	Creates a Roblox [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) of `className` with
 	its per-class [defaults](https://flux.kohl.gg/guide/roblox/defaults) and applies a table of properties, events,
-	children, and directives. Guards against cyclic child tables to prevent stack overflow.
+	children, and directives. Properties and children accept nodes and getter functions, which stay bound.
+
+	```luau
+	const button = Flux.new "TextButton" {
+		Text = function()
+			return `Clicks: {count()}`
+		end,
+		Activated = onClick,
+		Flux.corner(8),
+	}
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#the-flux-new-function)
 	]]
 	new = function<T>(className: T | keyof<Type.Creatable>)
-		return Constructors[className] :: (Type.Properties<Type.Resolve<T>>) -> Type.Resolve<T>
+		return Constructors[className] :: (Type.ConstructorProperties<Resolve<T>, Instance>) -> Resolve<T>
+	end,
+	--[[
+	Turns a component into a fast way to make many copies of it. `build` runs once with placeholder props, and each call
+	to the returned function clones the result and applies that row's values. Use each prop directly as a property,
+	attribute, tag, handler, or child. A prop you leave out keeps what the builder set. `build` can't yield, so load what
+	it needs first.
+
+	```luau
+	const Row = Flux.template(function(props: { name: Flux.Reactive<string>, onPick: () -> () })
+		return Flux.new "TextButton" {
+			Activated = props.onPick,
+			Flux.new "TextLabel" { Text = props.name },
+		}
+	end)
+	Row({ name = "Sword", onPick = equip })
+	```
+
+	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template)
+	]]
+	template = function<P, T>(build: (props: P) -> T): (props: P) -> T
+		return createTemplate(build)
 	end,
 	--- @ignore
-	_internal = table.freeze({ construct = construct, edit = editInstance }),
+	_internal = table.freeze({ construct = construct }),
 	--[[
 	Sets or binds [`Instance`](https://create.roblox.com/docs/reference/engine/classes/Instance) attributes inside a
 	`Flux.new` or `Flux.edit` table (`Flux.attr(name, value)` or `Flux.attr({ Name = value })`, supporting static
-	values, reactive nodes, getters, and `Flux.model`), or creates a reactive `Node<any>` mirroring an existing
+	values, reactive nodes, getters, and `Flux.model`), or creates a reactive `Node<unknown>` mirroring an existing
 	instance's attribute (`Flux.attr(instance, name)`).
+
+	```luau
+	Flux.new "Frame" { Flux.attr("Kind", "Card"), Flux.attr { Level = level } }
+	const health = Flux.attr(character, "Health") -- reads one from an instance
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#attributes-flux-attr)
 	]]
-	attr = attr :: AttrFn,
+	attr = attr :: ((instance: Instance, name: string) -> Graph.Node<unknown>) & (<V>(name: string, value: V) -> Type.Directive) & (<T>(attrs: T & CheckAttrMap<T>) -> Type.Directive),
 	--[[
 	Applies or binds [`CollectionService`](https://create.roblox.com/docs/reference/engine/classes/CollectionService)
 	tags inside a `Flux.new` or `Flux.edit` table (`Flux.tag("Name")`, `Flux.tag("Name", condOrModel)`,
 	`Flux.tag(nodeOrFn)`, or `Flux.tag({ "Static", Active = cond })`), or creates a reactive `Node<boolean>` mirroring
 	an existing instance's tag (`Flux.tag(instance, tag)`).
 
+	```luau
+	Flux.new "Frame" { Flux.tag("Card"), Flux.tag("Selected", isSelected) }
+	const isEnemy = Flux.tag(character, "Enemy") -- follows one on an instance
+	```
+
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#tags-flux-tag)
 	]]
-	tag = tag :: TagFn,
+	tag = tag :: ((instance: Instance, tag: string) -> Graph.Node<boolean>) & ((name: string, value: TagValue) -> Type.Directive) & ((tags: TagNames) -> Type.Directive) & (<T>(tags: T & CheckMap<T, TagValue, TagNames>) -> Type.Directive),
 	--[[
 	Connects `GetPropertyChangedSignal` listeners inside a `Flux.new` or `Flux.edit` table (`Flux.changed(prop, fn)` or
 	`Flux.changed({ Prop = fn })`). Use `Flux.changed.attr` for attribute changes and `Flux.changed.tag` for tag
@@ -1544,7 +3114,11 @@ return table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#references-flux-ref)
 	]]
-	ref = ref :: RefFn,
+	ref = ref :: <T>(
+		target: { read __fluxState: true, read get: (never) -> Instance?, read set: (never, T, boolean?) -> unknown }
+			| ((instance: T) -> ())
+			| ((instance: T) -> Clean.Cleanable?)
+	) -> Type.Directive<T>,
 	--[[
 	Registers one or more [`Cleanable`](https://flux.kohl.gg/guide/concepts/effects#cleanup-with-flux-cleanup) values
 	inside a `Flux.new` or `Flux.edit` table to be disposed when the instance is destroyed or its owning scope tears
@@ -1552,16 +3126,21 @@ return table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#cleanup-flux-clean)
 	]]
-	clean = cleanDir :: CleanFn,
+	clean = cleanDir :: (...Clean.Cleanable?) -> Type.Directive,
 	--[[
 	Runs `fn` inside a new root [scope](https://flux.kohl.gg/guide/concepts/scopes), mounts the returned UI into
 	`target` (or mounts returned portals when `target` is omitted), and returns an idempotent `unmount` function. Never
-	destroys `target`.
+	destroys `target`. `fn` can't yield.
+
+	```luau
+	const unmount = Flux.mount(App, player:WaitForChild("PlayerGui"))
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/roblox/creation#mounting-a-root-flux-mount)
 	]]
 	mount = mount,
 	portal = Bind.portal,
+	--- @ignore
 	Flags = Flags,
 	--[[
 	Mutable table of per-class default properties applied by
@@ -1572,9 +3151,10 @@ return table.freeze({
 	Defaults = Defaults,
 	Find = Find,
 	--[[
-	Partitions `props` into one table per `keys` group plus a final table holding every remaining key, leaving `props`
-	untouched. Pass a `Flux.prop()` / `Flux.own()` schema or an annotated key-literal array (`{ "label" | "onClick" }`)
-	to preserve exact `Pick` and `Omit` types on a single group.
+	Partitions `props` into one table per key group plus a final table holding every remaining key, leaving `props`
+	untouched (returns a single shallow clone when no key group is passed). Pass a `Flux.prop()` / `Flux.own()`
+	schema or an annotated key-literal array (`{ "label" | "onClick" }`) to preserve exact `Pick` and `Omit` types on a
+	single group.
 
 	```luau
 	const OWN = {
@@ -1586,42 +3166,61 @@ return table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]
-	split = split :: Split,
+	split = split :: <T, G1, G2, G3>(
+		props: T,
+		g1: G1?,
+		g2: G2?,
+		g3: G3?,
+		...{ [any]: any }
+	) -> (Type.SplitFirst<T, G1>, Type.SplitSecond<T, G1, G2>, Type.SplitThird<T, G1, G2, G3>, ...Type.SplitRest<
+		T,
+		G1,
+		G2,
+		G3
+	>),
 	--[[
 	Partitions `props` into `(own, rest)` for a single `Flux.own` schema. Supports optional `props` and
 	`Flux.prop(default)` defaults.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]
-	splitOwn = split :: SplitOwn,
+	splitOwn = split :: <T, G>(props: T, schema: G) -> (Type.Pick<T, G>, Type.Omit<T, G>),
 	--[[
 	Extracts integer-keyed children into a sorted dense array and returns `(children, rest)` without mutating `props`,
-	keeping non-`GuiObject` instances such as layouts and padding in `rest`. Guards against cyclic child tables to
-	prevent stack overflow. When `orderFrom` is provided, sets `LayoutOrder = orderFrom + index` on extracted
-	`GuiObject`s whose `LayoutOrder` is still `0`.
+	keeping non-`GuiObject` instances such as layouts and padding in `rest`. When `orderFrom` is provided, sets
+	`LayoutOrder = orderFrom + index` on extracted `GuiObject`s whose `LayoutOrder` is still `0`.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#accepting-children)
 	]]
-	takeChildren = takeChildren :: TakeChildren,
+	takeChildren = takeChildren :: <T>(props: T, orderFrom: number?) -> (Type.Children, Type.CloneProps<T>),
 	--[[
 	Marks a key in a component prop schema for `Flux.split`. Cast a bare call to declare the type
 	(`Flux.prop() :: Flux.Reactive<string>`), or pass `default` (`Flux.prop(16)`) to fill missing or `nil` values
 	automatically.
 
-	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
-	]]
-	prop = prop :: Prop,
-	--[[
-	Merges one or more component prop schemas into a single frozen schema table for `Flux.Props` and `Flux.split`.
+	```luau
+	const OWN = Flux.own({ label = Flux.prop() :: Flux.Reactive<string>, radius = Flux.prop(8) })
+	```
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
 	]]
-	own = own :: Own,
+	prop = prop :: (() -> any) & (<T>(default: T) -> Type.DefaultProp<T>),
+	--[[
+	Merges 1 to 4 component prop schemas into a single frozen schema table for `Flux.Props` and `Flux.split`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split)
+	]]
+	own = own :: (<A>(a: A & {}) -> A) & (<A, B, C, D>(
+		a: A & {},
+		b: B & {},
+		c: (C & {})?,
+		d: (D & {})?
+	) -> Type.MergeOwn<A, B, C, D>),
 	--[[
 	Returns a frozen shallow snapshot merging 1 to 4 prop tables left-to-right so the rightmost non-`nil` value wins per
 	key. Nest `{ base, rest }` arrays or chain `Flux.edit` to combine children and directives instead.
 
 	[Open Documentation](https://flux.kohl.gg/guide/concepts/components#merging-props-with-flux-merge)
 	]]
-	merge = merge :: MergeProps,
+	merge = merge :: <A, B, C, D>(a: A & {}, b: (B & {})?, c: (C & {})?, d: (D & {})?) -> Type.MergeTables<A, B, C, D>,
 })

@@ -9,6 +9,8 @@ changes, and exposes chat-safe typing detection.
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 
 const Enum = Flux.Compat.Enum
@@ -55,61 +57,13 @@ type FocusWatcher = {
 
 const function noop() end
 
-const function getService(name: string): any
-	if game == nil then
-		return nil
-	end
-	const ok, svc = pcall(game.GetService, game, name)
-	return if ok then svc else nil
-end
+const getService = Internal.getService
 
 const HAS_ENUM = Enum ~= nil and Enum.UserInputType ~= nil
-const SINK_NONE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.None else nil
 const KEYBOARD_INPUT: any = if HAS_ENUM then Enum.UserInputType.Keyboard else nil
-const GAMEPAD_TYPES: { [any]: boolean } = {}
-
-const function getProp(obj: any, prop: string): any
-	return obj[prop]
-end
-
-const function readProp(obj: any, prop: string): (boolean, any)
-	return pcall(getProp, obj, prop)
-end
-
-if HAS_ENUM then
-	const userInputType = Enum.UserInputType
-	const getItems = (userInputType :: any).GetEnumItems
-	if type(getItems) == "function" then
-		const ok, items = pcall(getItems, userInputType)
-		if ok and type(items) == "table" then
-			for _, item in items do
-				const name = item.Name
-				GAMEPAD_TYPES[item] = type(name) == "string" and string.sub(name, 1, 7) == "Gamepad"
-			end
-		end
-	end
-	for i = 1, 8 do
-		const ok, item = readProp(userInputType, `Gamepad{i}`)
-		if ok and item ~= nil then
-			GAMEPAD_TYPES[item] = true
-		end
-	end
-end
-
-const function isGamepadInput(input: any): boolean
-	if input == nil then
-		return false
-	end
-	const kind = input.UserInputType
-	if kind == nil then
-		return false
-	end
-	const known = GAMEPAD_TYPES[kind]
-	if known ~= nil then
-		return known
-	end
-	return type(kind.Name) == "string" and string.sub(kind.Name, 1, 7) == "Gamepad"
-end
+const hasActiveInputSink = Internal.hasActiveInputSink
+const readProp = Internal.readProp
+const isGamepadInput = Internal.isGamepadInput
 
 const function isKeyOrButtonInput(input: any): boolean
 	if input == nil or Enum == nil then
@@ -162,7 +116,7 @@ local focusedBoxOverride: TextBox? = nil
 local uisOverride: any = nil
 local chatFocusedOverride: boolean? = nil
 local chatServiceOverride: any = nil
-local collectionFactoryOverride: ((query: string, root: Instance) -> any)? = nil
+local collectionFactoryOverride: ((query: string, root: Instance) -> ...any)? = nil
 local chatConfig: any = false
 local chatWatchedSvc: any = nil
 const chatConns: { any } = {}
@@ -172,8 +126,12 @@ local chatFocusedObserved = false
 local chatFocusWatching = false
 local lastChatFocused = false
 
-const focusedBoxSignal: Flux.State<TextBox?> = Flux.signal(nil :: TextBox?)
-const chatFocusedSignal: Flux.State<boolean> = Flux.signal(false)
+const focusedBoxSignal: Flux.State<TextBox?> = Flux.withOwner(nil, function(): Flux.State<TextBox?>
+	return Flux.signal(nil :: TextBox?)
+end)
+const chatFocusedSignal: Flux.State<boolean> = Flux.withOwner(nil, function(): Flux.State<boolean>
+	return Flux.signal(false)
+end)
 const boxConns: { any } = {}
 
 const function clearSeenInputs()
@@ -187,7 +145,7 @@ const function scheduleClearSeen()
 		return
 	end
 	clearPending = true
-	clearSlot.defer(clearSeenInputs)
+	clearSlot:defer(clearSeenInputs)
 end
 
 const function markInput(seen: { [any]: boolean }, input: any): boolean
@@ -259,11 +217,16 @@ const function retainFocusWatcher(pluginGui: PluginGui)
 	if watcher == nil then
 		const created: FocusWatcher = { count = 1, conn = nil }
 		focusWatchers[pluginGui] = created
-		const sig = (pluginGui :: any).WindowFocusReleased
-		if sig ~= nil then
-			created.conn = sig:Connect(function()
-				dispatchFocusReleased(pluginGui)
+		const okSig, sig = readProp(pluginGui, "WindowFocusReleased")
+		if okSig and sig ~= nil then
+			const okConn, conn = pcall(function(): RBXScriptConnection
+				return sig:Connect(function()
+					dispatchFocusReleased(pluginGui)
+				end)
 			end)
+			if okConn then
+				created.conn = conn
+			end
 		end
 		return
 	end
@@ -306,17 +269,6 @@ const function isGuiObject(descendant: Instance): boolean
 	return okGui and isGui == true
 end
 
-const function hasActiveInputSink(d: any): boolean
-	const okSink, sink = readProp(d, "InputSink")
-	if okSink and sink ~= nil and sink ~= SINK_NONE then
-		const okVal, val = readProp(sink, "Value")
-		if not okVal or val ~= 0 then
-			return true
-		end
-	end
-	return false
-end
-
 const function shouldBindPluginDescendant(descendant: Instance, pluginGui: PluginGui): boolean
 	const d: any = descendant
 	if type(d) == "table" and getmetatable(d) == nil then
@@ -327,12 +279,8 @@ const function shouldBindPluginDescendant(descendant: Instance, pluginGui: Plugi
 		if d.Parent == pluginGui or isA(d, "GuiButton") or isA(d, "TextBox") or d.Active == true then
 			return true
 		end
-		const sink = d.InputSink
-		if sink ~= nil and sink ~= SINK_NONE then
-			const val = if type(sink) == "table" then sink.Value else nil
-			if val == nil or val ~= 0 then
-				return true
-			end
+		if hasActiveInputSink(d) then
+			return true
 		end
 		if isA(d, "Frame") or isA(d, "TextLabel") or isA(d, "ImageLabel") then
 			return false
@@ -352,7 +300,7 @@ const function shouldBindPluginDescendant(descendant: Instance, pluginGui: Plugi
 		then
 			return true
 		end
-		if SINK_NONE ~= nil and hasActiveInputSink(d) then
+		if hasActiveInputSink(d) then
 			return true
 		end
 		if descendant:IsA("Frame") or descendant:IsA("TextLabel") or descendant:IsA("ImageLabel") then
@@ -421,10 +369,13 @@ const function isInsidePluginGui(descendant: Instance, pluginGui: PluginGui): bo
 	return false
 end
 
-const function createPluginCollection(pluginGui: PluginGui): any
+const function createPluginCollection(pluginGui: PluginGui): (any, boolean)
 	if collectionFactoryOverride ~= nil then
-		const ok, col = pcall(collectionFactoryOverride, PLUGIN_INTERACTIVE_QUERY, pluginGui)
-		return if ok then col else nil
+		const ok, col, tracksInputSink = pcall(collectionFactoryOverride, PLUGIN_INTERACTIVE_QUERY, pluginGui)
+		if ok and col ~= nil then
+			return col, tracksInputSink == true
+		end
+		return nil, false
 	end
 	const collectionSvc = getService("CollectionService")
 	if collectionSvc ~= nil then
@@ -432,13 +383,15 @@ const function createPluginCollection(pluginGui: PluginGui): any
 		if okCreate and type(createFn) == "function" then
 			const okCol, col = pcall(createFn, collectionSvc, PLUGIN_INTERACTIVE_QUERY, pluginGui)
 			if okCol and col ~= nil then
-				return col
+				return col, true
 			end
 			const okBase, baseCol = pcall(createFn, collectionSvc, PLUGIN_INTERACTIVE_QUERY_BASE, pluginGui)
-			return if okBase then baseCol else nil
+			if okBase and baseCol ~= nil then
+				return baseCol, false
+			end
 		end
 	end
-	return nil
+	return nil, false
 end
 
 const function watchPluginInstance(root: Instance): () -> ()
@@ -477,7 +430,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 			activeCollection = nil
 			const okDestroy, destroyFn = readProp(col, "Destroy")
 			if okDestroy and type(destroyFn) == "function" then
-				pcall(destroyFn, col)
+				const _ok = pcall(destroyFn, col)
 			end
 		end
 		if activeGui ~= nil then
@@ -497,11 +450,8 @@ const function watchPluginInstance(root: Instance): () -> ()
 					downKeys[pluginGui] = map
 				end
 				map[input.KeyCode] = true
-				dispatchBegan(input, processed, pluginGui)
-			elseif #beganListeners.items > 0 then
-				-- Forward non-key inputs only if not already handled by UIS; keeps mouse clicks in PluginGui deduped.
-				dispatchBegan(input, processed, pluginGui)
 			end
+			dispatchBegan(input, processed, pluginGui)
 		end
 		const function onEnded(input: InputObject, gameProcessed: any)
 			if isKeyOrButtonInput(input) then
@@ -519,14 +469,14 @@ const function watchPluginInstance(root: Instance): () -> ()
 		pluginGui: PluginGui,
 		onAdded: (Instance) -> (),
 		onRemoved: (Instance) -> ()
-	): any
-		const col = createPluginCollection(pluginGui)
+	): (any, boolean)
+		const col, tracksInputSink = createPluginCollection(pluginGui)
 		if col == nil then
-			return nil
+			return nil, false
 		end
 		const okDestroy, destroyFn = readProp(col, "Destroy")
 		if not (okDestroy and type(destroyFn) == "function") then
-			return nil
+			return nil, false
 		end
 		const okAdded, addedVal = readProp(col, "OnAdded")
 		const okRemoved, removedVal = readProp(col, "OnRemoved")
@@ -541,7 +491,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 		if okAddConn and type(addConnect) == "function" and okRemConn and type(remConnect) == "function" then
 			conns[#conns + 1] = (addedVal :: any):Connect(onAdded)
 			conns[#conns + 1] = (removedVal :: any):Connect(onRemoved)
-			return col
+			return col, tracksInputSink
 		elseif type(col) == "userdata" then
 			const colAny: any = col
 			const okBind = pcall(function()
@@ -549,11 +499,11 @@ const function watchPluginInstance(root: Instance): () -> ()
 				colAny.OnRemoved = onRemoved
 			end)
 			if okBind then
-				return col
+				return col, tracksInputSink
 			end
 		end
 		const _okDestroy = pcall(destroyFn, col)
-		return nil
+		return nil, false
 	end
 
 	const function sync()
@@ -607,7 +557,7 @@ const function watchPluginInstance(root: Instance): () -> ()
 				end
 			end
 			const function watchInputSink(descendant: Instance)
-				if SINK_NONE == nil or childSinkConn[descendant] ~= nil or not isGuiObject(descendant) then
+				if not Internal.HAS_INPUT_SINK or childSinkConn[descendant] ~= nil or not isGuiObject(descendant) then
 					return
 				end
 				const d: any = descendant
@@ -647,6 +597,16 @@ const function watchPluginInstance(root: Instance): () -> ()
 					end
 				end)
 			end
+			const function handleCollectionRemoved(descendant: Instance)
+				if not isInsidePluginGui(descendant, pluginGui) then
+					unwatchInputSink(descendant)
+					detachDescendant(descendant)
+				elseif not shouldBindPluginDescendant(descendant, pluginGui) then
+					detachDescendant(descendant)
+				end
+			end
+			const col, tracksInputSink = attachPluginCollection(pluginGui, attachDescendant, handleCollectionRemoved)
+			activeCollection = col
 			const getDesc: any = (pluginGui :: any).GetDescendants
 			const getChildren: any = (pluginGui :: any).GetChildren
 			const descendants: { Instance } = if type(getDesc) == "function"
@@ -656,22 +616,17 @@ const function watchPluginInstance(root: Instance): () -> ()
 			for i = 1, #descendants do
 				const descendant = descendants[i]
 				attachDescendant(descendant)
-				watchInputSink(descendant)
-			end
-			const function handleCollectionRemoved(descendant: Instance)
-				if not isInsidePluginGui(descendant, pluginGui) then
-					unwatchInputSink(descendant)
-					detachDescendant(descendant)
-				elseif not shouldBindPluginDescendant(descendant, pluginGui) then
-					detachDescendant(descendant)
+				if not tracksInputSink then
+					watchInputSink(descendant)
 				end
 			end
-			activeCollection = attachPluginCollection(pluginGui, attachDescendant, handleCollectionRemoved)
 			const function attachDirectChild(child: Instance)
 				if not childBound[child] and isGuiObject(child) then
 					bindChild(child)
 				end
-				watchInputSink(child)
+				if not tracksInputSink then
+					watchInputSink(child)
+				end
 			end
 			const function attachInputSinkDescendant(descendant: Instance)
 				if not childBound[descendant] and isGuiObject(descendant) and hasActiveInputSink(descendant) then
@@ -691,13 +646,13 @@ const function watchPluginInstance(root: Instance): () -> ()
 			const hasDescendantRemoving = (pluginGui :: any).DescendantRemoving ~= nil
 			const hasChildAdded = (pluginGui :: any).ChildAdded ~= nil
 			const hasChildRemoved = (pluginGui :: any).ChildRemoved ~= nil
-			if hasDescendantAdded then
+			if hasDescendantAdded and not (activeCollection ~= nil and tracksInputSink) then
 				conns[#conns + 1] = pluginGui.DescendantAdded:Connect(
 					if activeCollection ~= nil then attachInputSinkDescendant else attachFallbackDescendant
 				)
-				if hasDescendantRemoving then
-					conns[#conns + 1] = pluginGui.DescendantRemoving:Connect(removeDescendant)
-				end
+			end
+			if hasDescendantRemoving then
+				conns[#conns + 1] = pluginGui.DescendantRemoving:Connect(removeDescendant)
 			end
 			if hasChildAdded and (activeCollection ~= nil or not hasDescendantAdded) then
 				conns[#conns + 1] = pluginGui.ChildAdded:Connect(attachDirectChild)
@@ -757,59 +712,42 @@ const function getUIS(): any
 	return if uisOverride ~= nil then uisOverride else getService("UserInputService")
 end
 
+const function syncUisConn(
+	conn: RBXScriptConnection?,
+	want: boolean,
+	uis: any,
+	signalName: string,
+	handler: (...any) -> ()
+): RBXScriptConnection?
+	if want and conn == nil then
+		const sig = if uis ~= nil then uis[signalName] else nil
+		return if sig ~= nil then sig:Connect(handler) else nil
+	elseif not want and conn ~= nil then
+		conn:Disconnect()
+		return nil
+	end
+	return conn
+end
+
+const function onUisBegan(input: InputObject, processed: boolean)
+	dispatchBegan(input, processed, nil)
+end
+
+const function onUisEnded(input: InputObject, processed: boolean)
+	dispatchEnded(input, processed, nil)
+end
+
+const function onUisFocusLost()
+	dispatchFocusReleased(nil)
+end
+
 const function syncListeners()
 	const active = hasInputListeners()
-	if active then
-		const uis = getUIS()
-		if uis ~= nil then
-			if #beganListeners.items > 0 and uisBeganConn == nil then
-				const sig = uis.InputBegan
-				if sig ~= nil then
-					uisBeganConn = sig:Connect(function(input: InputObject, processed: boolean)
-						dispatchBegan(input, processed, nil)
-					end)
-				end
-			elseif #beganListeners.items == 0 and uisBeganConn ~= nil then
-				uisBeganConn:Disconnect()
-				uisBeganConn = nil
-			end
-			if #endedListeners.items > 0 and uisEndedConn == nil then
-				const sig = uis.InputEnded
-				if sig ~= nil then
-					uisEndedConn = sig:Connect(function(input: InputObject, processed: boolean)
-						dispatchEnded(input, processed, nil)
-					end)
-				end
-			elseif #endedListeners.items == 0 and uisEndedConn ~= nil then
-				uisEndedConn:Disconnect()
-				uisEndedConn = nil
-			end
-			if #focusLostListeners.items > 0 and uisFocusConn == nil then
-				const sig = uis.WindowFocusReleased
-				if sig ~= nil then
-					uisFocusConn = sig:Connect(function()
-						dispatchFocusReleased(nil)
-					end)
-				end
-			elseif #focusLostListeners.items == 0 and uisFocusConn ~= nil then
-				uisFocusConn:Disconnect()
-				uisFocusConn = nil
-			end
-		end
-	else
-		if uisBeganConn ~= nil then
-			uisBeganConn:Disconnect()
-			uisBeganConn = nil
-		end
-		if uisEndedConn ~= nil then
-			uisEndedConn:Disconnect()
-			uisEndedConn = nil
-		end
-		if uisFocusConn ~= nil then
-			uisFocusConn:Disconnect()
-			uisFocusConn = nil
-		end
-	end
+	const uis = if active then getUIS() else nil
+	uisBeganConn = syncUisConn(uisBeganConn, active and #beganListeners.items > 0, uis, "InputBegan", onUisBegan)
+	uisEndedConn = syncUisConn(uisEndedConn, active and #endedListeners.items > 0, uis, "InputEnded", onUisEnded)
+	uisFocusConn =
+		syncUisConn(uisFocusConn, active and #focusLostListeners.items > 0, uis, "WindowFocusReleased", onUisFocusLost)
 end
 
 const function dropRoot(root: Instance)
@@ -819,8 +757,9 @@ const function dropRoot(root: Instance)
 	end
 	rootEntries[root] = nil
 	if entry.destroying ~= nil then
-		entry.destroying:Disconnect()
+		const stopDestroy: any = entry.destroying
 		entry.destroying = nil
+		stopDestroy()
 	end
 	if entry.stop ~= nil then
 		entry.stop()
@@ -1116,9 +1055,7 @@ const function isEditableTextBox(box: TextBox?): boolean
 	if box == nil then
 		return false
 	end
-	const ok, editable = pcall(function()
-		return (box :: any).TextEditable
-	end)
+	const ok, editable = readProp(box, "TextEditable")
 	return not ok or editable ~= false
 end
 
@@ -1159,7 +1096,7 @@ Input.typing = Flux.withOwner(nil, function(): Flux.Node<boolean>
 		end
 		return Input.chatFocused:get()
 	end)
-end)
+end) :: Flux.Node<boolean>
 
 --[[
 Watches a `PluginGui` (or a `GuiObject` inside one) so `Input` receives its pointer/keyboard events and tracks held
@@ -1174,16 +1111,9 @@ function Input.watchPluginGui(root: Instance): () -> ()
 	const entry = rootEntries[root]
 	if entry == nil then
 		const created: RootEntry = { count = 1, stop = nil, destroying = nil }
-		const destroySig = (root :: any).Destroying
-		if destroySig ~= nil then
-			const function onDestroy()
-				dropRoot(root)
-			end
-			const onceFn: any = destroySig.Once
-			created.destroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, onDestroy)
-				else destroySig:Connect(onDestroy)
-		end
+		created.destroying = Handles.onDestroying(root, function()
+			dropRoot(root)
+		end) :: any
 		rootEntries[root] = created
 		created.stop = watchPluginInstance(root)
 	else
@@ -1232,7 +1162,7 @@ end
 
 --[[
 Subscribes `callback` to `WindowFocusReleased` from `UserInputService` (`source = nil`) and watched `PluginGui`s,
-returning an unsubscribe function.
+returning an unsubscribe function (automatically cleaned up with the caller's scope if present).
 
 [Open Documentation](https://flux.kohl.gg/api/Input#onwindowfocusreleased)
 ]]
@@ -1242,7 +1172,7 @@ end
 
 --[[
 Subscribes `callback` to `GuiService.SelectedObject` changes, passing `(selected, previous)` and returning an
-unsubscribe function.
+unsubscribe function (automatically cleaned up with the caller's scope if present).
 
 [Open Documentation](https://flux.kohl.gg/api/Input#onselectedchanged)
 ]]
@@ -1305,7 +1235,7 @@ const function deactivateListeners<T>(list: ListenerList<T>)
 end
 
 const function reset()
-	clearSlot.cancel()
+	clearSlot:cancel()
 	clearPending = false
 	table.clear(seenBegan)
 	table.clear(seenEnded)
@@ -1330,6 +1260,7 @@ const function reset()
 	table.clear(downKeys)
 	syncListeners()
 	syncSelected()
+	lastSelected = nil
 	disconnectBoxConns()
 	disconnectChatConns()
 	typingOverride = nil
@@ -1358,15 +1289,6 @@ Testing.register("Input", {
 			map[input.KeyCode] = true
 		end
 		dispatchBegan(input, processed == true, source)
-	end,
-	dispatchEnded = function(input: InputObject, processed: boolean?, source: PluginGui?)
-		if source ~= nil and isKeyOrButtonInput(input) then
-			const map = downKeys[source]
-			if map ~= nil then
-				map[input.KeyCode] = nil
-			end
-		end
-		dispatchEnded(input, processed == true, source)
 	end,
 	dispatchFocusReleased = dispatchFocusReleased,
 	setTyping = function(value: boolean?)
@@ -1399,7 +1321,7 @@ Testing.register("Input", {
 		chatServiceOverride = svc
 		syncChatFocus()
 	end,
-	setCollectionFactory = function(factory: ((query: string, root: Instance) -> any)?)
+	setCollectionFactory = function(factory: ((query: string, root: Instance) -> ...any)?)
 		collectionFactoryOverride = factory
 	end,
 	setSelected = function(nextSelected: GuiObject?, prevSelected: GuiObject?)

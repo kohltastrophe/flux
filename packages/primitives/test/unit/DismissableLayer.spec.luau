@@ -347,6 +347,70 @@ ctest("dismissable layer · passes outside press through unless told to catch it
 	gui:Destroy()
 end)
 
+test("dismissable layer · one Escape doesn't also dismiss a layer opened by the dismissed one", function()
+	Testing.reset()
+	const InputSeam = Testing.seam("Input")
+	const triggerAction = Testing.seam("DismissableLayer").triggerAction
+	const reasons: { string } = {}
+	local second: any = nil
+	local first: any = nil
+	first = DismissableLayer.new(fakeElement(0, 0, 100, 100), {
+		onDismiss = function()
+			table.insert(reasons, "first")
+			first:Destroy()
+			second = DismissableLayer.new(fakeElement(0, 0, 100, 100), {
+				onDismiss = function()
+					table.insert(reasons, "second")
+				end,
+			})
+		end,
+	})
+	const escape: any = {
+		UserInputType = Compat.Enum.UserInputType.Keyboard,
+		KeyCode = Compat.Enum.KeyCode.Escape,
+	}
+	InputSeam.dispatchBegan(escape, false, nil)
+	triggerAction("FluxPrimitives.dismiss", Compat.Enum.UserInputState.Begin, escape)
+	expect.eq(reasons, { "first" }, "the same press arriving the other way is already used")
+	Helpers.advance(0)
+	InputSeam.dispatchBegan(escape, false, nil)
+	expect.eq(reasons, { "first", "second" })
+	second:Destroy()
+	Testing.reset()
+end)
+
+ctest("dismissable layer · one that opens hidden holds its place until it shows", function()
+	Testing.reset()
+	const InputSeam = Testing.seam("Input")
+	const gui = Helpers.screen("FluxPrimitives.OpeningLayerSpec")
+	const sheet = Flux.new "Frame" { Size = UDim2.fromOffset(100, 100), Parent = gui }
+	const dialog = Flux.new "Frame" { Visible = false, Size = UDim2.fromOffset(200, 300), Parent = gui }
+	const reasons: { string } = {}
+	const lower = DismissableLayer.new(sheet, {
+		onDismiss = function(reason)
+			table.insert(reasons, `sheet:{reason}`)
+		end,
+	})
+	const upper = DismissableLayer.new(dialog, {
+		onDismiss = function(reason)
+			table.insert(reasons, `dialog:{reason}`)
+		end,
+	})
+	settle()
+	const escape: any = { UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.Escape }
+	InputSeam.dispatchBegan(escape, false, nil)
+	InputSeam.dispatchBegan(press(600, 400), false, nil)
+	expect.eq(reasons, {}, "input meant for the dialog doesn't close the sheet under it")
+	expect.eq({ lower.active:get(), upper.active:get() }, { false, true })
+	expect.eq(DismissableLayer.dismissTop(), true)
+	expect.eq(reasons, { "dialog:escape" })
+	upper:Destroy()
+	expect.eq(DismissableLayer.dismissTop(), true)
+	expect.eq(reasons, { "dialog:escape", "sheet:escape" })
+	lower:Destroy()
+	gui:Destroy()
+end)
+
 ptest("dismissable layer · with focus moves selection in once it shows and gives it back", function()
 	const GuiService = game:GetService("GuiService")
 	const Responsive = Flux.Responsive
@@ -412,9 +476,11 @@ end)
 
 ptest("dismissable layer · takes only gamepad B and leaves Escape to the game", function()
 	const triggerAction = Testing.seam("DismissableLayer").triggerAction
+	const gui = Helpers.screen("FluxPrimitives.DismissGamepadBSpec")
 	local dismissed = 0
 	const scope, layer = Flux.scope(function()
 		const frame = Instance.new("Frame")
+		frame.Parent = gui
 		return DismissableLayer.new(frame, {
 			onDismiss = function()
 				dismissed += 1
@@ -431,6 +497,7 @@ ptest("dismissable layer · takes only gamepad B and leaves Escape to the game",
 	expect.eq(dismissed, 1, "and dismisses")
 	layer:Destroy()
 	scope:Destroy()
+	gui:Destroy()
 end)
 
 ctest("dismissable layer · works under non-PlayerGui LayerCollectors without PluginGui.InputBegan", function()
@@ -439,6 +506,7 @@ ctest("dismissable layer · works under non-PlayerGui LayerCollectors without Pl
 	const surfaceGui = Instance.new("SurfaceGui")
 	surfaceGui.Name = "NonPlayerLayer"
 	surfaceGui.Parent = hostFolder
+	hostFolder.Parent = game:GetService("Workspace")
 
 	const holder = Instance.new("Frame")
 	holder.Name = "Branch"
@@ -478,3 +546,137 @@ ctest("dismissable layer · works under non-PlayerGui LayerCollectors without Pl
 	scope:Destroy()
 	hostFolder:Destroy()
 end)
+
+ctest("dismissable layer · WindowFocusReleased ignores invisible PluginGui layers", function()
+	Testing.reset()
+	const InputSeam = Testing.seam("Input")
+	const enabledChanged, visibleChanged = Helpers.fakeSignal(), Helpers.fakeSignal()
+	const pg: any = {
+		Enabled = true,
+		WindowFocusReleased = Helpers.fakeSignal(),
+		DescendantAdded = Helpers.fakeSignal(),
+		DescendantRemoving = Helpers.fakeSignal(),
+		AncestryChanged = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "PluginGui" or cls == "LayerCollector"
+		end,
+		GetDescendants = function()
+			return {}
+		end,
+		GetPropertyChangedSignal = function()
+			return enabledChanged
+		end,
+	}
+	const layerElem: any = {
+		Visible = false,
+		AbsolutePosition = Compat.Vector2.zero,
+		AbsoluteSize = Compat.Vector2.new(100, 100),
+		Parent = pg,
+		AncestryChanged = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end,
+		IsDescendantOf = function(_, ancestor: any)
+			return ancestor == game or ancestor == pg
+		end,
+		FindFirstAncestorWhichIsA = function(_, cls: string)
+			return if cls == "PluginGui" or cls == "LayerCollector" then pg else nil
+		end,
+		GetPropertyChangedSignal = function()
+			return visibleChanged
+		end,
+		FindFirstChildWhichIsA = function()
+			return nil
+		end,
+	}
+	const reasons: { string } = {}
+	const dLayer = DismissableLayer.new(layerElem, {
+		onDismiss = function(r)
+			table.insert(reasons, r)
+		end,
+	})
+
+	InputSeam.dispatchFocusReleased(pg)
+	expect.eq(reasons, {}, "invisible PluginGui layer does not dismiss on WindowFocusReleased")
+
+	layerElem.Visible = true
+	visibleChanged:Fire()
+	pg.Enabled = false
+	enabledChanged:Fire()
+	InputSeam.dispatchFocusReleased(pg)
+	expect.eq(reasons, {}, "disabled PluginGui host does not dismiss on WindowFocusReleased")
+
+	pg.Enabled = true
+	enabledChanged:Fire()
+	InputSeam.dispatchFocusReleased(pg)
+	expect.eq(reasons, { "outside" }, "visible PluginGui layer dismisses on WindowFocusReleased")
+
+	dLayer:Destroy()
+	pg.Destroying:Fire()
+	Testing.reset()
+end)
+
+test(
+	"dismissable layer · reused gamepad ButtonB InputObject deduplicates same frame then dismisses next layer",
+	function()
+		Testing.reset()
+		const InputSeam = Testing.seam("Input")
+		const LayerSeam = Testing.seam("DismissableLayer")
+		const dismissed: { string } = {}
+		const dialogElem = fakeElement(0, 0, 300, 200)
+		const menuElem = fakeElement(20, 20, 120, 120)
+
+		local menuLayer: any = nil
+		local dialogLayer: any = nil
+		dialogLayer = DismissableLayer.new(dialogElem, {
+			onDismiss = function(reason)
+				table.insert(dismissed, `dialog:{reason}`)
+				dialogLayer:Destroy()
+			end,
+		})
+		menuLayer = DismissableLayer.new(menuElem, {
+			onDismiss = function(reason)
+				table.insert(dismissed, `menu:{reason}`)
+				menuLayer:Destroy()
+			end,
+		})
+
+		-- Single reused gamepad ButtonB InputObject (matching Roblox's reused gamepad InputObject behavior).
+		const buttonB: any = {
+			UserInputType = Compat.Enum.UserInputType.Gamepad1,
+			KeyCode = Compat.Enum.KeyCode.ButtonB,
+			Position = { X = 0, Y = 0 },
+		}
+
+		-- Same-frame CAS + UIS InputBegan deduplicates so only the topmost layer dismisses.
+		LayerSeam.triggerAction("FluxPrimitivesDismissableLayer", Compat.Enum.UserInputState.Begin, buttonB)
+		InputSeam.dispatchBegan(buttonB, false, nil)
+		expect.eq(dismissed, { "menu:escape" }, "same-frame CAS + UIS InputBegan deduplicates to topmost layer")
+
+		-- After defer settles, pressing the same reused ButtonB InputObject must dismiss the remaining layer (not wedge).
+		Helpers.advance(0)
+		InputSeam.dispatchBegan(buttonB, false, nil)
+		expect.eq(
+			dismissed,
+			{ "menu:escape", "dialog:escape" },
+			"reused ButtonB InputObject dismisses second layer after defer"
+		)
+
+		-- The mark outlives an empty stack, and the next frame clears it.
+		Helpers.advance(0)
+		const stayElem = fakeElement(0, 0, 100, 100)
+		const stayLayer = DismissableLayer.new(stayElem, {
+			onDismiss = function()
+				table.insert(dismissed, "stay")
+			end,
+		})
+		InputSeam.dispatchBegan(buttonB, false, nil)
+		stayLayer:Destroy()
+		Helpers.advance(0)
+		expect.eq(dismissed, { "menu:escape", "dialog:escape", "stay" })
+
+		Testing.reset()
+	end
+)

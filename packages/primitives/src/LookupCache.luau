@@ -5,8 +5,8 @@ Shared lookup cache for asynchronous Roblox queries (user names, catalog prices,
 in-flight lookups per slot, caches answers by key, and notifies mounted watchers when values change.
 
 ```luau
-local cache = LookupCache.new() :: LookupCache.Cache<string, boolean>
-local found = cache.once(key, function() return service.get(id) end) -- yields; nil when it errored
+const cache = LookupCache.new<<string, boolean>>()
+const found = cache.once(key, function() return service.get(id) end) -- yields; nil when it errored
 if found ~= nil then cache.set(key, found) end
 cache.watch(key, refresh) -- auto-cleaned under active scope
 ```
@@ -42,12 +42,12 @@ export type Cache<K, V> = {
 	]]
 	read clear: () -> (),
 	--[[
-	Runs `finder` once per `slot` across concurrent callers, yielding until it completes and returning `nil` if it errors
-	or if `clear()` runs mid-flight.
+	Shares one `finder` result across concurrent callers for the same key. Doesn't cache the result, so call `set` with
+	it. Returns `nil` if the lookup fails or `clear()` runs before it finishes.
 
 	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
 	]]
-	read once: <R>(slot: unknown, finder: () -> R) -> R?,
+	read once: (slot: K, finder: () -> V?) -> V?,
 	--[[
 	Subscribes `callback` to value changes for `key`, pins `key` against LRU eviction while active, registers automatic
 	cleanup with the active Flux scope if present, and returns an idempotent unsubscribe function.
@@ -56,7 +56,8 @@ export type Cache<K, V> = {
 	]]
 	read watch: (key: K, callback: () -> ()) -> () -> (),
 	--[[
-	Pins `key` against LRU eviction while held and returns a release callback.
+	Pins `key` against LRU eviction while held, registers automatic cleanup with the active Flux scope if present, and
+	returns an idempotent release callback.
 
 	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
 	]]
@@ -78,7 +79,7 @@ const function spawnWorker(fn: () -> ())
 	else
 		const ok, err = coroutine.resume(coroutine.create(fn))
 		if not ok then
-			warn(err)
+			warn(`[FluxPrimitives] LookupCache: {err}`)
 		end
 	end
 end
@@ -92,7 +93,7 @@ const function resumeThread(thread: thread, value: any)
 	else
 		const ok, err = coroutine.resume(thread, value)
 		if not ok then
-			warn(err)
+			warn(`[FluxPrimitives] LookupCache: {err}`)
 		end
 	end
 end
@@ -109,9 +110,11 @@ type LruNode<K> = {
 
 -- Optional capacity bounds warm answers; watched, kept and in-flight keys survive until released.
 const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ())?): Cache<K, V>
-	assert(capacity == nil or (capacity >= 1 and capacity % 1 == 0), "capacity must be a positive integer")
+	if capacity ~= nil and not (capacity >= 1 and capacity % 1 == 0) then
+		error("[FluxPrimitives] LookupCache: capacity must be a positive integer", 2)
+	end
 	const answers: { [K]: V } = {}
-	const waiting: { [any]: { thread } } = {}
+	const waiting: { [K]: { thread } } = {}
 	const watchers: { [K]: { [() -> ()]: number } } = {}
 	const kept: { [K]: number } = {}
 	const lruNodes: { [K]: LruNode<K> } = {}
@@ -224,8 +227,9 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 	return table.freeze({
 		get = function(key: K): V?
 			const value = answers[key]
-			if value ~= nil then
-				syncNode(key, true)
+			const node = if value ~= nil and capacity ~= nil then lruNodes[key] else nil
+			if node ~= nil and node.linked then
+				appendTail(node)
 			end
 			return value
 		end,
@@ -245,14 +249,13 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 			table.clear(answers)
 			table.clear(waiting)
 			table.clear(lruNodes)
-			head = nil
-			tail = nil
+			head, tail = nil, nil
 			count = 0
 			for key in table.clone(watchers) do
 				notify(key)
 			end
 		end,
-		once = function<R>(slot: unknown, finder: () -> R): R?
+		once = function(slot: K, finder: () -> V?): V?
 			const queue = waiting[slot]
 			if queue then
 				table.insert(queue, coroutine.running())
@@ -260,18 +263,19 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 			end
 			const leader = coroutine.running()
 			local settled = false
-			local result: any = nil
+			local result: V? = nil
 			const activeQueue: { thread } = { leader }
 			const callGen = generation
+			const find = Flux.bindContext(finder)
 			waiting[slot] = activeQueue
-			syncNode(slot :: any, false)
+			syncNode(slot, false)
 			spawnWorker(function()
-				const ok, found = pcall(finder)
+				const ok, found = pcall(find)
 				const stale = callGen ~= generation
 				const value = if ok and not stale then found else nil
 				if not stale and waiting[slot] == activeQueue then
 					waiting[slot] = nil
-					syncNode(slot :: any, false)
+					syncNode(slot, false)
 				end
 				result = value
 				settled = true
@@ -321,7 +325,7 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 			kept[key] = (kept[key] or 0) + 1
 			syncNode(key, false)
 			local active = true
-			return function()
+			const function release()
 				if not active then
 					return
 				end
@@ -331,6 +335,10 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 				syncNode(key, false)
 				trim()
 			end
+			if Flux.getOwner() ~= nil then
+				Flux.cleanup(release)
+			end
+			return release
 		end,
 		size = function(): number
 			return count
@@ -340,7 +348,8 @@ end
 
 --[[
 Creates a new keyed lookup cache. When `capacity` is provided (a positive integer), cached answers beyond `capacity`
-are evicted in LRU order while watched, kept, and in-flight keys stay pinned.
+are evicted in LRU order while watched, kept, and in-flight keys stay pinned. Optional `onEvict(key, value)` runs
+for entries dropped to make room, not for `set(key, nil)` or `clear()`.
 
 [Open Documentation](https://flux.kohl.gg/api/LookupCache#new)
 ]]

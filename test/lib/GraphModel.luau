@@ -8,7 +8,9 @@ export type Options = {
 	teardown: boolean?, -- weight scopes, destroys, children and cleanups up
 	trackedOnly: boolean?, -- bodies read tracked only, so quiescent values don't depend on run order
 	lazy: boolean?, -- check laziness (default true)
-	solid: boolean?, -- exercise getter/setter/createSignal/createMemo/createEffect
+	solid: boolean?, -- exercise createSignal/createMemo/createEffect
+	dense: boolean?, -- start from a graph of overlapping chains whose reads depend on conditions, without children
+	plain: boolean?, -- run as if no node had a lifecycle hook (the spec sets this up)
 }
 
 GraphModel.RERUN_LIMIT = 100
@@ -140,20 +142,9 @@ const function newGenerator(g: any, options: Options)
 
 	const function readMode(): string
 		if options.trackedOnly then
-			return if options.solid then g:pick({ "get", "read", "getter" }) else g:pick({ "get", "read" })
+			return g:pick({ "get", "read" })
 		elseif tiny then
 			return g:pick({ "get", "peek" })
-		elseif options.solid then
-			return g:weighted({
-				{ 4, "get" },
-				{ 4, "getter" },
-				{ 2, "read" },
-				{ 1, "untrack" },
-				{ 1, "peek" },
-				{ 1, "raw" },
-				{ 1, "rawGetter" },
-				{ 2, "pcallRaw" },
-			})
 		end
 		return g:weighted({
 			{ 6, "get" },
@@ -169,15 +160,17 @@ const function newGenerator(g: any, options: Options)
 	const function genBody(kind: string, ctxKnown: boolean, child: boolean, owner: number?): any
 		const body = { reads = {} }
 		const pool = pool(owner)
-		const count = if tiny then 1 else g:int(1, 3)
+		const count = if tiny then 1 else g:int(1, if options.dense then 5 else 3)
 		for i = 1, count do
-			const read = { id = g:pick(pool), mode = if kind == "on" then "get" else readMode() }
+			-- Reading what was made last builds deep chains, and conditions change how deep they are.
+			const first = if options.dense and g:bool(0.5) then math.max(1, #pool - 5) else 1
+			const read = { id = pool[g:int(first, #pool)], mode = if kind == "on" then "get" else readMode() }
 			if kind == "on" then
 				read.dep = i == 1 or options.trackedOnly or g:bool(0.5)
 				if not read.dep then
 					read.mode = "peek"
 				end
-			elseif not tiny and i > 1 and g:bool(0.25) then
+			elseif not tiny and i > 1 and g:bool(if options.dense then 0.5 else 0.25) then
 				read.cond = { at = g:int(1, i - 1), k = g:int(0, 1) }
 			end
 			body.reads[i] = read
@@ -201,7 +194,7 @@ const function newGenerator(g: any, options: Options)
 		if ctxKnown and not tiny and g:bool(0.3) then
 			body.ctx = true
 		end
-		if kind ~= "on" and not tiny and g:bool(if options.teardown then 0.35 else 0.15) then
+		if kind ~= "on" and not tiny and not options.dense and g:bool(if options.teardown then 0.35 else 0.15) then
 			body.child = { kind = g:pick({ "effect", "computed" }), body = genBody("child", false, true, owner) }
 		end
 		if kind == "effect" then
@@ -231,26 +224,27 @@ const function newGenerator(g: any, options: Options)
 
 	local genOps
 
-	const function genOp(depth: number, ctxKnown: boolean, owner: number?, encl: { number }): any
+	const function genOp(depth: number, ctxKnown: boolean, owner: number?, encl: { number }, wanted: string?): any
 		const nRead, nSig = #pool(owner), #signals()
 		const teardown = options.teardown
-		const kind = g:weighted({
-			{ if nRead == 0 then 10 else 3, "signal" },
-			{ if nRead > 0 then 3 else 0, "computed" },
-			{ if nRead > 0 then 3 else 0, "effect" },
-			{ if nSig > 0 and not tiny and not options.trackedOnly then 1 else 0, "converge" },
-			{ if nSig > 0 then 4 else 0, "set" },
-			{ if nSig > 0 and not tiny then 1 else 0, "force" },
-			{ if nSig > 0 and not tiny then 1 else 0, "update" },
-			{ if #readables() > 0 then 2 else 0, "read" },
-			{ if depth < maxDepth then (if teardown then 3 else 1) else 0, "scope" },
-			{ if depth < 3 and not tiny then 1 else 0, "provide" },
-			{ if depth < maxDepth and #st.defs > 0 then (if teardown then 2 else 1) else 0, "withOwner" },
-			{ if depth == 0 and #st.defs > 0 then (if teardown then 3 else 1) else 0, "destroy" },
-			{ if depth == 0 then 3 elseif tiny then 0 else 1, "flush" },
-			{ if options.faults then 2 else 0, "fault" },
-			{ if depth == 0 and not st.loopDone then 3 else 0, "loop" },
-		})
+		const kind = wanted
+			or g:weighted({
+				{ if nRead == 0 then 10 else 3, "signal" },
+				{ if nRead > 0 then 3 else 0, "computed" },
+				{ if nRead > 0 then 3 else 0, "effect" },
+				{ if nSig > 0 and not tiny and not options.trackedOnly then 1 else 0, "converge" },
+				{ if nSig > 0 then 4 else 0, "set" },
+				{ if nSig > 0 and not tiny then 1 else 0, "force" },
+				{ if nSig > 0 and not tiny then 1 else 0, "update" },
+				{ if #readables() > 0 then 2 else 0, "read" },
+				{ if depth < maxDepth then (if teardown then 3 else 1) else 0, "scope" },
+				{ if depth < 3 and not tiny then 1 else 0, "provide" },
+				{ if depth < maxDepth and #st.defs > 0 then (if teardown then 2 else 1) else 0, "withOwner" },
+				{ if depth == 0 and #st.defs > 0 then (if teardown then 3 else 1) else 0, "destroy" },
+				{ if depth == 0 then 3 elseif tiny then 0 else 1, "flush" },
+				{ if options.faults then 2 else 0, "fault" },
+				{ if depth == 0 and not st.loopDone then 3 else 0, "loop" },
+			})
 		if kind == "signal" then
 			const value, eqMod = g:int(0, if tiny then 1 else 9), not tiny and g:bool(0.25)
 			const level = if tiny then 0 else g:int(0, 3)
@@ -308,17 +302,15 @@ const function newGenerator(g: any, options: Options)
 			const id = define("effect", level, closure, owner)
 			return { op = "effect", id = id, body = body }
 		elseif kind == "set" or kind == "force" then
-			const viaSetter = if options.solid then g:bool(0.5) else nil
 			return {
 				op = kind,
 				id = g:pick(signals()),
 				value = g:int(0, if tiny then 1 else 9),
-				setter = viaSetter or nil,
 			}
 		elseif kind == "update" then
 			return { op = "update", id = g:pick(signals()) }
 		elseif kind == "read" then
-			const modes = if options.solid then { "get", "peek", "raw", "getter" } else { "get", "peek", "raw" }
+			const modes = { "get", "peek", "raw" }
 			return {
 				op = "read",
 				id = g:pick(readables()),
@@ -362,9 +354,18 @@ const function newGenerator(g: any, options: Options)
 
 	function genOps(depth: number, ctxKnown: boolean, owner: number?, encl: { number }): { any }
 		const max = if depth == 0 then g.size else (if tiny then 1 else 3)
-		return g:list(function()
+		const ops = {}
+		if options.dense and depth == 0 then
+			for _, group in { { "signal", 5 }, { "computed", g.size }, { "effect", 6 } } :: { { any } } do
+				for _ = 1, g:int(1, group[2]) do
+					table.insert(ops, genOp(depth, ctxKnown, owner, encl, group[1]))
+				end
+			end
+		end
+		const rest = g:list(function()
 			return genOp(depth, ctxKnown, owner, encl)
 		end, 1, max)
+		return table.move(rest, 1, #rest, #ops + 1, ops)
 	end
 
 	return genOps
@@ -438,12 +439,6 @@ const READERS = {
 	get = function(_, node)
 		return node:get()
 	end,
-	getter = function(Flux, node)
-		if rawget(node, "_solid") then
-			return node:get()
-		end
-		return Flux.getter(node)()
-	end,
 	read = function(Flux, node)
 		if rawget(node, "_solid") then
 			return Flux.read(node._get)
@@ -492,6 +487,7 @@ function Model.new(Flux: any, options: Options)
 	self.epoch = 0
 	self.seq = 0
 	self.execs = 0
+	self.rewires = 0 -- how often a computed's sources changed
 	self.fails = {}
 	self.kills = 0
 	self.curOwner = nil
@@ -750,7 +746,9 @@ function Model:beginRun(rec: any)
 
 	const prev = rec.cur
 	if prev and prev.ok and not rec.ctxTaint then
-		local justified = false
+		-- When a computed changes what it reads mid-flush, the graph moves its epoch on so the old source gets checked. A
+		-- computed that was running then looks out of date once more, which costs a run but never a value.
+		local justified = isComputed(rec) and prev.rewired
 		for _, read in prev.reads do
 			if read.tracked and (read.rec.lastChange > read.epoch or not read.rec.alive) then
 				justified = true
@@ -771,11 +769,31 @@ function Model:beginRun(rec: any)
 		self:expectFired(token, false, rec.held, `{rec.name}'s re-run`)
 	end
 	rec.children, rec.tokens = {}, {}
-	rec.cur = { reads = {} }
+	rec.cur = { reads = {}, last = prev, rewires = self.rewires }
+end
+
+const function trackedSet(run: any): { [any]: boolean }
+	const set = {}
+	for _, read in run.reads do
+		if read.tracked then
+			set[read.rec] = true
+		end
+	end
+	return set
 end
 
 function Model:endRun(rec: any, ok: boolean, result: any)
-	const cur = rec.cur
+	const cur, last = rec.cur, rec.cur.last
+	cur.last, cur.rewired = nil, cur.rewires ~= self.rewires
+	if last and isComputed(rec) then
+		const before, after = trackedSet(last), trackedSet(cur)
+		for read in before do
+			after[read] = if after[read] then nil else true
+		end
+		if next(after) ~= nil then
+			self.rewires += 1
+		end
+	end
 	if rec.kind == "safe" and not ok then
 		table.insert(self.pendingSafe, {
 			rec = rec,
@@ -832,19 +850,10 @@ function Model:write(target: any, value: any, mode: string, useSetter: boolean?)
 	end
 	const eq = if target.eqMod then modEq else rawEq
 	const changing = mode == "force" or not eq(target.value, value)
-	const setFn = if useSetter and not rawget(node, "_solid") then self.Flux.setter(node) else nil
 	if mode == "force" then
-		if setFn then
-			setFn(value, true)
-		else
-			node:set(value, true)
-		end
+		node:set(value, true)
 	else
-		if setFn then
-			setFn(value)
-		else
-			node:set(value)
-		end
+		node:set(value)
 	end
 	if changing then
 		target.value, target.held = value, value
@@ -1140,7 +1149,25 @@ function Model:idle(where: string)
 	self:raise(where)
 end
 
+-- A live computed has to sit above its sources, or a flush could run it before them and mix old values with new.
+function Model:checkHeights(where: string)
+	for _, rec in self.all do
+		const node = if isComputed(rec) and rec.alive then rawget(rec.node, 1) else nil
+		if type(node) == "table" and node[4] then
+			local highest = 0
+			for i = 11, node[8] - 2, 2 do
+				const source = node[i]
+				highest = math.max(highest, if source[4] ~= nil then source[2] or 0 else 0)
+			end
+			if node[2] <= highest then
+				self:fail(`{rec.name} is at height {node[2]} below a source at {highest}, {where}`)
+			end
+		end
+	end
+end
+
 function Model:quiescent(where: string)
+	self:checkHeights(where)
 	const Flux = self.Flux
 	const execs = self.execs
 	self.flushing = true

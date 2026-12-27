@@ -333,6 +333,18 @@ ptest("layer host · shared collectors order category frames and isolate native 
 	Testing.seam("LayerHost").reset()
 end)
 
+ptest("layer host · backdrops fill their parent under player gui and custom roots", function()
+	const customRoot = Instance.new("Frame")
+	for _, root in { false, customRoot } do
+		LayerHost.root:set(root or nil)
+		for _, layer in { "window", "modal" } do
+			expect.eq(LayerHost.backdrop(layer, 5000).Size, UDim2.fromScale(1, 1), `{layer} backdrop is full bleed`)
+		end
+	end
+	Testing.seam("LayerHost").reset()
+	customRoot:Destroy()
+end)
+
 ptest("layer host · VR shares content and overlay collectors without replacing live hosts", function()
 	LayerHost.root:set(nil)
 	const retired, stale = Flux.scope(function()
@@ -887,3 +899,312 @@ test("layer host · prunes custom-root plugin watches on pruneHost and backdrop 
 		error(err, 0)
 	end
 end)
+
+test(
+	"layer host · collector ScreenInsets binds via Bind.toFn on topbar, stays static elsewhere, and disposes on gui Destroy",
+	function()
+		const simEnv = Helpers.sert.env.new({
+			isClient = true,
+			signalBehavior = "Immediate",
+			datatypes = Compat,
+		})
+		const fluxCompat = require("@flux/Compat") :: any
+		const prevInst = fluxCompat.Instance
+		const prevPlatform = Flux.Responsive.platform:peek()
+		fluxCompat.Instance = simEnv.Instance
+
+		const ok, err = pcall(function()
+			Flux.Responsive.platform:set("desktop")
+			const playerGui = simEnv.LocalPlayer.PlayerGui
+			LayerHost.root:set(playerGui :: any)
+
+			local modalGui: any = nil
+			local topbarGui: any = nil
+			const callerScope = Flux.scope(function()
+				const modalHost = LayerHost.get("modal")
+				const topbarHost = LayerHost.get("topbar")
+				modalGui = modalHost.Parent
+				topbarGui = topbarHost.Parent
+			end)
+			Flux.flush()
+			expect(modalGui ~= nil and modalGui:IsA("ScreenGui"), "modal host mounts under a ScreenGui collector")
+			expect(topbarGui ~= nil and topbarGui:IsA("ScreenGui"), "topbar host mounts under a ScreenGui collector")
+			expect.eq(
+				modalGui.ScreenInsets,
+				Compat.Enum.ScreenInsets.None,
+				"non-topbar collector uses static ScreenInsets.None"
+			)
+			expect.eq(
+				topbarGui.ScreenInsets,
+				Compat.Enum.ScreenInsets.TopbarSafeInsets,
+				"topbar collector starts at TopbarSafeInsets on desktop"
+			)
+
+			-- Disposing the caller's scope does not kill the shared collector's ScreenInsets binding.
+			callerScope:Destroy()
+			Flux.Responsive.platform:set("vr")
+			Flux.flush()
+			expect.eq(modalGui.ScreenInsets, Compat.Enum.ScreenInsets.None, "non-topbar ScreenInsets stays None on vr")
+			expect.eq(
+				topbarGui.ScreenInsets,
+				Compat.Enum.ScreenInsets.DeviceSafeInsets,
+				"topbar collector ScreenInsets reacts to platform change after caller scope disposal"
+			)
+
+			Flux.Responsive.platform:set("desktop")
+			Flux.flush()
+			expect.eq(
+				topbarGui.ScreenInsets,
+				Compat.Enum.ScreenInsets.TopbarSafeInsets,
+				"topbar collector ScreenInsets returns to TopbarSafeInsets on desktop"
+			)
+
+			-- Destroying the topbar ScreenGui auto-disposes its Bind.toFn property effect (no further writes).
+			topbarGui:Destroy()
+			Flux.Responsive.platform:set("vr")
+			Flux.flush()
+			expect.eq(
+				topbarGui.ScreenInsets,
+				Compat.Enum.ScreenInsets.TopbarSafeInsets,
+				"destroyed topbar ScreenGui stops receiving ScreenInsets updates"
+			)
+
+			Testing.seam("LayerHost").reset()
+		end)
+
+		Flux.Responsive.platform:set(prevPlatform)
+		fluxCompat.Instance = prevInst
+		simEnv:shutdown()
+		if not ok then
+			error(err, 0)
+		end
+	end
+)
+
+test(
+	"layer host · fullscreenBounds targets ScreenInsets.None host coordinates and respects custom root and topbar",
+	function()
+		Testing.reset()
+		const prevVp = Flux.Responsive.viewport:peek()
+		const simEnv = Helpers.sert.env.new({
+			isClient = true,
+			signalBehavior = "Immediate",
+			datatypes = Compat,
+		})
+		const ok, err = pcall(function()
+			Flux.Responsive.viewport:set(Compat.Vector2.new(1280, 720))
+
+			const defaultBounds = LayerHost.fullscreenBounds()
+			expect.eq(defaultBounds.position, Compat.Vector2.zero, "default fullscreenBounds starts at host origin")
+			expect.eq(
+				defaultBounds.size,
+				Compat.Vector2.new(1280, 720),
+				"default fullscreenBounds matches Responsive.viewport"
+			)
+			expect.eq(defaultBounds.topbarHeight, 44, "default minTopbarHeight is 44")
+			expect.eq(defaultBounds.topbarLeft, 0)
+			expect.eq(defaultBounds.topbarRight, 0)
+
+			-- Custom GuiBase2d root with non-zero topbar override: no origin.Y double-counting, uses root size.
+			const customRoot = simEnv.Instance.new("Frame")
+			customRoot.Position = Compat.UDim2.fromOffset(0, 58)
+			customRoot.Size = Compat.UDim2.fromOffset(640, 360)
+			LayerHost.provide(customRoot :: any, function()
+				Testing.provideDisplay({ topbar = Compat.Rect.new(80, 0, 560, 58) }, function()
+					const bounds = LayerHost.fullscreenBounds()
+					expect.eq(bounds.position, Compat.Vector2.zero, "custom root fullscreenBounds starts at (0, 0)")
+					expect.eq(
+						bounds.size,
+						Compat.Vector2.new(640, 360),
+						"custom root fullscreenBounds uses root size without double-counting topbar"
+					)
+					expect.eq(bounds.topbarHeight, 58, "topbarHeight reflects Rect.Height")
+					expect.eq(bounds.topbarLeft, 80, "topbarLeft reflects Rect.Min.X")
+					expect.eq(bounds.topbarRight, 80, "topbarRight reflects fullW - Rect.Max.X")
+
+					const clamped = LayerHost.fullscreenBounds(72)
+					expect.eq(clamped.topbarHeight, 72, "minTopbarHeight clamps topbarHeight upward")
+				end)
+			end)
+
+			-- Non-GuiBase2d root inside a ScreenGui resolves the enclosing LayerCollector viewport.
+			const screen = simEnv.Instance.new("ScreenGui")
+			screen.Parent = simEnv.LocalPlayer.PlayerGui
+			const folderRoot = simEnv.Instance.new("Folder")
+			folderRoot.Parent = screen
+			LayerHost.provide(folderRoot :: any, function()
+				const bounds = LayerHost.fullscreenBounds()
+				expect.eq(bounds.position, Compat.Vector2.zero)
+				expect.eq(
+					bounds.size,
+					screen.AbsoluteSize,
+					"Folder root inside ScreenGui uses enclosing LayerCollector size"
+				)
+			end)
+			screen:Destroy()
+			customRoot:Destroy()
+		end)
+		Flux.Responsive.viewport:set(prevVp)
+		simEnv:shutdown()
+		Testing.reset()
+		if not ok then
+			error(err, 0)
+		end
+	end
+)
+
+ctest("layer host · fullscreenBounds never double-counts GuiInset on live viewport", function()
+	Testing.reset()
+	const bounds = LayerHost.fullscreenBounds()
+	const vp = Flux.Responsive.viewport:peek()
+	expect.eq(bounds.position, Compat.Vector2.zero, "live fullscreenBounds uses ScreenInsets.None origin (0, 0)")
+	expect.eq(bounds.size.X, math.max(1, vp.X), "live fullscreenBounds width matches viewport")
+	expect.eq(bounds.size.Y, math.max(1, vp.Y), "live fullscreenBounds height matches viewport without adding GuiInset")
+	Testing.reset()
+end)
+
+test("layer host · viewport() and fullscreenBounds() react to dynamic LayerHost.root and root size updates", function()
+	Testing.reset()
+	const prevVp = Flux.Responsive.viewport:peek()
+	Flux.Responsive.viewport:set(Compat.Vector2.new(1280, 720))
+
+	const function makeGuiRoot(initialSize: Vector2): any
+		local curSize = initialSize
+		const sizeSig = Helpers.fakeSignal()
+		const destroySig = Helpers.fakeSignal()
+		const root: any = {
+			AbsolutePosition = Compat.Vector2.zero,
+			Destroying = destroySig,
+			IsA = function(_, cls: string)
+				return cls == "GuiBase2d" or cls == "Frame"
+			end,
+			GetPropertyChangedSignal = function(_, prop: string)
+				return if prop == "AbsoluteSize" then sizeSig else Helpers.fakeSignal()
+			end,
+			_sizeSig = sizeSig,
+			_setSize = function(nextSize: Vector2)
+				curSize = nextSize
+				sizeSig:Fire()
+			end,
+		}
+		return setmetatable(root, {
+			__type = "Instance",
+			__index = function(_self: any, key: string)
+				if key == "AbsoluteSize" then
+					return curSize
+				end
+				return nil
+			end,
+		})
+	end
+
+	const rootA = makeGuiRoot(Compat.Vector2.new(640, 360))
+	const rootB = makeGuiRoot(Compat.Vector2.new(900, 500))
+
+	const vpNode = LayerHost.viewport()
+	const boundsNode = Flux.computed(function()
+		return LayerHost.fullscreenBounds()
+	end)
+
+	expect.eq(vpNode:get(), Compat.Vector2.new(1280, 720), "viewport() starts at Responsive.viewport when root is nil")
+	expect.eq(boundsNode:get().size, Compat.Vector2.new(1280, 720))
+
+	-- Swapping LayerHost.root updates both LayerHost.viewport() and reactive fullscreenBounds().
+	LayerHost.root:set(rootA)
+	Flux.flush()
+	expect.eq(vpNode:get(), Compat.Vector2.new(640, 360), "viewport() reacts to LayerHost.root:set(rootA)")
+	expect.eq(
+		boundsNode:get().size,
+		Compat.Vector2.new(640, 360),
+		"fullscreenBounds() reacts to LayerHost.root:set(rootA)"
+	)
+
+	-- Resizing rootA updates both reactively.
+	rootA._setSize(Compat.Vector2.new(720, 405))
+	Flux.flush()
+	expect.eq(vpNode:get(), Compat.Vector2.new(720, 405), "viewport() reacts to rootA AbsoluteSize change")
+	expect.eq(
+		boundsNode:get().size,
+		Compat.Vector2.new(720, 405),
+		"fullscreenBounds() reacts to rootA AbsoluteSize change"
+	)
+
+	-- Swapping to rootB disposes rootA's viewport() inner measure node and follows rootB.
+	LayerHost.root:set(rootB)
+	Flux.flush()
+	expect.eq(vpNode:get(), Compat.Vector2.new(900, 500), "viewport() reacts to root swap to rootB")
+	expect.eq(boundsNode:get().size, Compat.Vector2.new(900, 500), "fullscreenBounds() reacts to root swap to rootB")
+
+	rootB._setSize(Compat.Vector2.new(960, 540))
+	Flux.flush()
+	expect.eq(vpNode:get(), Compat.Vector2.new(960, 540), "viewport() reacts to rootB resize")
+	expect.eq(boundsNode:get().size, Compat.Vector2.new(960, 540), "fullscreenBounds() reacts to rootB resize")
+
+	-- Clearing LayerHost.root falls back to Responsive.viewport.
+	LayerHost.root:set(nil)
+	Flux.flush()
+	expect.eq(vpNode:get(), Compat.Vector2.new(1280, 720), "viewport() falls back to Responsive.viewport on root nil")
+	expect.eq(boundsNode:get().size, Compat.Vector2.new(1280, 720))
+
+	-- Destroying roots cleans up cached fullscreenBounds rootViewports watchers.
+	rootA.Destroying:Fire()
+	rootB.Destroying:Fire()
+	expect.eq(rootA._sizeSig:listeners(), 0, "rootA Destroying cleans up cached viewport watchers")
+	expect.eq(rootB._sizeSig:listeners(), 0, "rootB Destroying cleans up cached viewport watchers")
+
+	boundsNode:Destroy()
+	vpNode:Destroy()
+	Flux.Responsive.viewport:set(prevVp)
+	Testing.reset()
+end)
+
+test(
+	"layer host · destroying custom root always destroys cached rootViewportNode regardless of onDestroying order",
+	function()
+		Testing.reset()
+		const Handles = FluxPrimitives.Handles
+		const prevVp = Flux.Responsive.viewport:peek()
+		Flux.Responsive.viewport:set(Compat.Vector2.new(1280, 720))
+
+		const sizeSig = Helpers.fakeSignal()
+		const destroyingSig = Helpers.fakeSignal()
+		const root: any = setmetatable({
+			AbsoluteSize = Compat.Vector2.new(640, 360),
+			AbsolutePosition = Compat.Vector2.zero,
+			Destroying = destroyingSig,
+			AncestryChanged = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "GuiBase2d" or cls == "GuiObject" or cls == "Frame"
+			end,
+			GetPropertyChangedSignal = function(_, prop: string)
+				return if prop == "AbsoluteSize" then sizeSig else Helpers.fakeSignal()
+			end,
+			FindFirstChildWhichIsA = function()
+				return nil
+			end,
+			FindFirstAncestorWhichIsA = function()
+				return nil
+			end,
+		}, { __type = "Instance" })
+
+		-- Register competing Handles.new and Handles.onDestroying watchers before and after fullscreenBounds() caches root.
+		const mapBefore = Handles.new()
+		mapBefore[root] = "before"
+		const mapAfter = Handles.new()
+
+		LayerHost.provide(root, function()
+			const bounds = LayerHost.fullscreenBounds()
+			expect.eq(bounds.size, Compat.Vector2.new(640, 360))
+		end)
+		mapAfter[root] = "after"
+		expect.eq(sizeSig:listeners(), 1, "rootViewportNode subscribes to root AbsoluteSize")
+
+		destroyingSig:Fire()
+		expect.eq(sizeSig:listeners(), 0, "destroying root always destroys cached rootViewportNode")
+		expect.eq(mapBefore[root], nil)
+		expect.eq(mapAfter[root], nil)
+
+		Flux.Responsive.viewport:set(prevVp)
+		Testing.reset()
+	end
+)

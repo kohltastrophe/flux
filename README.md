@@ -40,6 +40,7 @@ Flux leans on Luau's type checker so your editor does the heavy lifting. When yo
 const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 const new = Flux.new
+const playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 
 const count = Flux.signal(0)
 
@@ -49,12 +50,12 @@ new "ScreenGui" {
 	new "TextButton" {
 		Size = UDim2.fromOffset(200, 50),
 		Text = function() return `Clicks: {count()}` end,
-		Activated = function() count(count() + 1) end,
+		Activated = function() count:set(count() + 1) end,
 	},
 }
 ```
 
-Every reactive node supports `__call` reads and <b>operator overloading</b>. Writable signals and motion nodes also support call-writing: call `count()` to read and `count(1)` to write. Arithmetic and string interpolation track dependencies automatically, so reactive expressions read like normal Luau. Use explicit reads (`count() == 0`, `count() < 5`) in comparisons.
+Call `count()` to read and `count:set(value)` to write. Use `count:update(fn)` to transform the previous value without subscribing. Nodes overload arithmetic operators, but `count == 0` compares the node itself. Read the value explicitly in comparisons like `count() == 0` and `count() < 5`.
 
 </div>
 
@@ -72,16 +73,13 @@ Dormant computations sleep with zero subscriptions until something observes them
 
 ## Batteries Included
 
-Flux includes the building blocks you need for Roblox interfaces:
+Flux tracks reactive state with [`signal`](https://flux.kohl.gg/guide/concepts/signals) (`Signal<T>` / `State<T>`), [`fromSignal`](https://flux.kohl.gg/guide/concepts/signals#bridging-signals), [`collection`](https://flux.kohl.gg/guide/concepts/signals#tracking-live-collections-flux-collection), [`computed`](https://flux.kohl.gg/guide/concepts/computeds), [`effect`](https://flux.kohl.gg/guide/concepts/effects), [`batch`](https://flux.kohl.gg/guide/concepts/effects#batching-updates-with-flux-batch), [`listen`](https://flux.kohl.gg/guide/concepts/effects#listening-for-changes), and nested [`store`](https://flux.kohl.gg/guide/concepts/stores) proxies. For large graphs that don't touch UI, [`createSignal`, `createMemo`, and `createEffect`](https://flux.kohl.gg/guide/tips/optimization#zero-wrapper-primitives) use plain functions instead of nodes. Server-authoritative and per-player signals replicate to clients through [`Flux.Sync`](https://flux.kohl.gg/guide/concepts/sync).
 
-- **Reactive State:** Track values with [`signal`](https://flux.kohl.gg/guide/concepts/signals) (`Signal<T>` / `State<T>`), [`fromSignal`](https://flux.kohl.gg/guide/concepts/signals#bridging-signals), [`collection`](https://flux.kohl.gg/guide/concepts/signals#tracking-live-collections-flux-collection), [`computed`](https://flux.kohl.gg/guide/concepts/computeds), [`effect`](https://flux.kohl.gg/guide/concepts/effects), and nested [`store`](https://flux.kohl.gg/guide/concepts/stores) proxies.
-- **Networked State:** Replicate server-authoritative and per-player signals to clients with [`Flux.Sync`](https://flux.kohl.gg/guide/concepts/sync).
-- **Declarative Instances & Components:** Build trees with [`new`](https://flux.kohl.gg/guide/roblox/creation), [`mount`](https://flux.kohl.gg/guide/roblox/creation#mounting-a-root-flux-mount) into roots, target external parents with [`portal`](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal), wire up templates with [`edit`](https://flux.kohl.gg/guide/roblox/hydration), and compose props with [`split`](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split) and [`merge`](https://flux.kohl.gg/guide/concepts/components#merging-props-with-flux-merge).
-- **Scoped Cleanup:** Wrap a tree in [`scope`](https://flux.kohl.gg/guide/concepts/scopes) to tear down all of its instances and reactions with one `Destroy` call.
-- **Control Flow & Lists:** Render conditional branches with [`show`](https://flux.kohl.gg/guide/concepts/conditionals) and [`switch`](https://flux.kohl.gg/guide/concepts/conditionals#switching-between-many-branches), or map dynamic lists with [`forValue`](https://flux.kohl.gg/guide/concepts/mapping), [`forKey`](https://flux.kohl.gg/guide/concepts/mapping#flux-forkey-keyed-by-function), and [`forIndex`](https://flux.kohl.gg/guide/concepts/mapping#flux-forindex-keyed-by-index).
-- **Built-in Motion:** Animate any state with physics [springs](https://flux.kohl.gg/guide/motion/spring), [tweens](https://flux.kohl.gg/guide/motion/tween), or perceptual [color](https://flux.kohl.gg/guide/motion/color) blending.
-- **UI Utilities:** Read screen [breakpoints](https://flux.kohl.gg/guide/utilities/responsive) and drop in terse `flex`, `scale`, and `shadow` [layout helpers](https://flux.kohl.gg/guide/utilities/layout) (interaction helpers and instance inspection live in [`packages/primitives`](https://github.com/kohltastrophe/flux/tree/main/packages/primitives) and [`packages/inspect`](https://github.com/kohltastrophe/flux/tree/main/packages/inspect)).
-- **Async & Testing:** Run race-safe [`async`](https://flux.kohl.gg/guide/concepts/async) fetches, catch failures with [`safe`](https://flux.kohl.gg/guide/tips/errors), share engine datatypes (including `Content`) headlessly via `Flux.Compat`, and step a virtual [`Clock`](https://flux.kohl.gg/guide/tips/testing) in tests.
+Build declarative instance trees with [`new`](https://flux.kohl.gg/guide/roblox/creation), [`template`](https://flux.kohl.gg/guide/roblox/creation#reusable-templates-flux-template), [`mount`](https://flux.kohl.gg/guide/roblox/creation#mounting-a-root-flux-mount), and [`portal`](https://flux.kohl.gg/guide/roblox/creation#portals-flux-portal), or attach behavior to existing instances with [`edit`](https://flux.kohl.gg/guide/roblox/hydration). Array-slot directives ([`attr`](https://flux.kohl.gg/guide/roblox/creation#attributes-flux-attr), [`tag`](https://flux.kohl.gg/guide/roblox/creation#tags-flux-tag), [`changed`](https://flux.kohl.gg/guide/roblox/creation#change-listeners-flux-changed), [`ref`](https://flux.kohl.gg/guide/roblox/creation#references-flux-ref), and [`clean`](https://flux.kohl.gg/guide/roblox/creation#cleanup-flux-clean)) replace magic keys, while [`own`/`prop`/`split`/`splitOwn`/`takeChildren`/`merge`](https://flux.kohl.gg/guide/concepts/components#splitting-props-with-flux-split) compose typed component props. Wrap any tree in [`scope`](https://flux.kohl.gg/guide/concepts/scopes) to tear down its instances and reactions with one `:Destroy()` call.
+
+Render conditional branches with [`show`](https://flux.kohl.gg/guide/concepts/conditionals) and [`switch`](https://flux.kohl.gg/guide/concepts/conditionals#switching-between-many-branches), and map dynamic lists with [`forValue`](https://flux.kohl.gg/guide/concepts/mapping), [`forKey`](https://flux.kohl.gg/guide/concepts/mapping#flux-forkey-keyed-by-function), and [`forIndex`](https://flux.kohl.gg/guide/concepts/mapping#flux-forindex-keyed-by-index). Animate any state with physics [springs](https://flux.kohl.gg/guide/motion/spring), [tweens](https://flux.kohl.gg/guide/motion/tween), or perceptual [color](https://flux.kohl.gg/guide/motion/color) helpers. Read screen [breakpoints](https://flux.kohl.gg/guide/utilities/responsive) and drop in `flex`, `scale`, and `shadow` [layout helpers](https://flux.kohl.gg/guide/utilities/layout); interaction primitives and instance inspection live in [`packages/primitives`](https://github.com/kohltastrophe/flux/tree/main/packages/primitives) and [`packages/inspect`](https://github.com/kohltastrophe/flux/tree/main/packages/inspect).
+
+Run race-safe [`async`](https://flux.kohl.gg/guide/concepts/async) fetches, catch failures with [`safe`](https://flux.kohl.gg/guide/tips/errors), share engine datatypes (including `Content`) headlessly via `Flux.Compat`, and step a virtual [`Clock`](https://flux.kohl.gg/guide/tips/testing) in tests.
 
 ## Installation
 

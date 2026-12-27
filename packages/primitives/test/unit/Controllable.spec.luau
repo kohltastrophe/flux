@@ -197,7 +197,7 @@ test("controllable · list handles single, multiple, required, stable order, and
 	expect.eq(List.remove({ "a" }, "missing"), { "a" })
 end)
 
-test("controllable · draft P0 untouched focus->external->blur, typing, holds, commit, reset, and destroy", function()
+test("controllable · draft untouched focus->external->blur, typing, holds, commit, reset, and destroy", function()
 	const backing = Flux.signal(10)
 	const inputs = {}
 	const commits = {}
@@ -231,7 +231,7 @@ test("controllable · draft P0 untouched focus->external->blur, typing, holds, c
 	expect.eq(draft.text:get(), "10px")
 	expect.eq(draft.editing:get(), false)
 
-	-- P0 regression: focus -> external update -> blur without typing follows external value,
+	-- Focus -> external update -> blur without typing follows external value,
 	-- never sets editing = true, and never commits stale text!
 	draft.focus()
 	expect.eq(draft.editing:get(), false, "focus alone does not mark editing")
@@ -316,4 +316,37 @@ test("controllable · draft without commit/holds handles unfocused set and list.
 
 	-- Multiple toggle without order appends directly.
 	expect.eq(Controllable.list.toggle({ "a" }, "b", { multiple = true }), { "a", "b" })
+end)
+
+test("controllable · open supports Flux.model two-way binding and deduplicates onOpenChange", function()
+	const backing = Flux.signal(false)
+	const changes: { boolean } = {}
+	const scope, state = Flux.scope(function()
+		return Controllable.open({
+			open = Flux.model(backing),
+			onOpenChange = function(nextOpen: boolean)
+				table.insert(changes, nextOpen)
+			end,
+		})
+	end)
+	expect.eq(state.open:get(), false, "reads initial model value")
+
+	state.setOpen(true)
+	expect.eq(backing:get(), true, "setOpen(true) writes through Flux.model signal")
+	expect.eq(state.open:get(), true)
+	expect.eq(changes, { true }, "onOpenChange fires once on change")
+
+	state.setOpen(true)
+	expect.eq(changes, { true }, "redundant setOpen(true) does not re-fire onOpenChange")
+
+	backing:set(false)
+	expect.eq(state.open:get(), false, "external model signal update reflects in open node")
+
+	state.setOpen(true)
+	state.setOpen(false)
+	expect.eq(backing:get(), false)
+	expect.eq(changes, { true, true, false }, "tracks open/close transitions through model")
+
+	scope:Destroy()
+	backing:Destroy()
 end)

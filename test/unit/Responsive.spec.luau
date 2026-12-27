@@ -43,11 +43,11 @@ test("responsive · breakpointOf thresholds", function()
 	const vp = Flux(Vector2.new(599, 1080))
 	const b = Responsive.breakpointOf({ viewport = vp })
 	expect(b:get() == "phone", "< 600 → phone")
-	vp(Vector2.new(600, 1080))
+	vp:set(Vector2.new(600, 1080))
 	expect(b:get() == "tablet", "600 boundary → tablet")
-	vp(Vector2.new(1023, 1080))
+	vp:set(Vector2.new(1023, 1080))
 	expect(b:get() == "tablet", "< 1024 → tablet")
-	vp(Vector2.new(1024, 1080))
+	vp:set(Vector2.new(1024, 1080))
 	expect(b:get() == "desktop", "1024 boundary → desktop")
 	b:Destroy()
 
@@ -68,6 +68,23 @@ test("responsive · scale & breakpoint nodes start at the reference and react to
 	expect(Responsive.breakpoint:get() == "tablet", "800 wide → tablet")
 	Flux.Responsive.viewport:set(Vector2.new(500, 900))
 	expect(Responsive.breakpoint:get() == "phone", "500 wide → phone")
+end)
+
+test("responsive · client signals only accept explicit writes", function()
+	const viewport = Responsive.viewport
+	const before = viewport()
+	expect(not pcall(function()
+		viewport(Vector2.new(2, 3))
+	end), "calling a client signal with a value must fail")
+	expect(not pcall(function()
+		viewport(nil, true)
+	end), "a forced call is not a read")
+	expect(viewport() == before, "rejected writes leave the viewport alone")
+	if env.engine then
+		const size = Vector2.new(831, 567)
+		env.engine:setViewport(size)
+		expect(viewport() == size, "calling an unobserved viewport refreshes the current camera size")
+	end
 end)
 
 test("responsive · scaleOf / breakpointOf escape hatches use merged config", function()
@@ -91,7 +108,7 @@ test("responsive · scaleOf/breakpointOf take a reference and a function viewpor
 	})
 	sert.near(s:get(), 0.5, nil, "scale derives against the given reference")
 	expect(fn:get() == "phone", "a function source works too")
-	container(Vector2.new(1600, 1200))
+	container:set(Vector2.new(1600, 1200))
 	sert.near(s:get(), 2, nil, "and both track the source")
 	expect(fn:get() == "tablet", "and both track the source (function)")
 	s:Destroy()
@@ -581,15 +598,32 @@ engineTest("responsive · onObserved preserves programmatic overrides when engin
 	Responsive.input:set("keyboard")
 end)
 
+test("responsive · config.mode restores the default on nil", function()
+	const viewport = Flux.signal(Vector2.new(1920, 540))
+	const scale = Responsive.scaleOf({ viewport = viewport, reference = Vector2.new(1920, 1080) })
+	Responsive.config.mode = "width"
+	const wide = scale:get()
+	const warnings = env.warnings(function()
+		Responsive.config.mode = nil
+		Flux.flush()
+		expect.eq(scale:get(), 0.5, "the default mode follows the smaller axis")
+	end)
+	const mode = Responsive.config.mode
+	Responsive.config.mode = "min"
+	scale:Destroy()
+	viewport:Destroy()
+	expect.eq({ wide, mode, #warnings }, { 1, "min", 0 }, "nil reads back as the default without a warning")
+end)
+
 test(
 	"responsive · config.breakpoints merges partial tables, restores on nil, and rejects non-finite values",
 	function()
 		const savedRef = Responsive.config.reference
-		Responsive.config.breakpoints = nil :: any
+		Responsive.config.breakpoints = nil
 		expect.eq(Responsive.config.breakpoints.phone, 600, "nil breakpoints restores default phone")
 		expect.eq(Responsive.config.breakpoints.tablet, 1024, "nil breakpoints restores default tablet")
 
-		Responsive.config.breakpoints = { phone = 480 } :: any
+		Responsive.config.breakpoints = { phone = 480 }
 		expect.eq(Responsive.config.breakpoints.phone, 480, "partial breakpoints updates phone")
 		expect.eq(Responsive.config.breakpoints.tablet, 1024, "partial breakpoints preserves default tablet")
 
@@ -624,14 +658,14 @@ test(
 			Responsive.config.reference = Vector2.new(0 / 0, 1080)
 		end), "rejects non-finite config.reference")
 
-		Responsive.config.breakpoints = nil :: any
+		Responsive.config.breakpoints = nil
 		Responsive.config.reference = savedRef
 		Responsive.config.min = nil
 		Responsive.config.max = nil
 	end
 )
 
-test("responsive · 0.6.0 regressions: PartialConfig validation and IsTenFootInterface platform priority", function()
+test("responsive · PartialConfig validation and IsTenFootInterface platform priority", function()
 	expect(not pcall(function()
 		Responsive.scaleOf({ min = 0 / 0 })
 	end), "scaleOf rejects NaN min")
@@ -755,4 +789,25 @@ test("responsive · breakpointOf partial overrides inherit reactive Responsive.c
 	bpPhoneOnly:Destroy()
 	bpTabletOnly:Destroy()
 	vp:Destroy()
+end)
+
+engineTest("responsive · a computed nothing observes follows the engine", function()
+	const width = Flux.computed(function()
+		return Responsive.viewport().X
+	end)
+	const function resize(size: Vector2)
+		env.engine:setViewport(size)
+		env.engine.camera:GetPropertyChangedSignal("ViewportSize"):Fire()
+	end
+	for _, size in { 960, 480, 1440 } do
+		resize(Vector2.new(size, size * 9 / 16))
+		expect.eq(width:peek(), size)
+		expect.eq(Responsive.scale:peek(), size / 1920)
+		expect.eq(
+			Responsive.breakpoint:peek(),
+			if size < 600 then "phone" elseif size < 1024 then "tablet" else "desktop"
+		)
+	end
+	width:Destroy()
+	resize(Vector2.new(1920, 1080))
 end)

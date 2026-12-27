@@ -11,28 +11,16 @@ const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const InteractHit = require("./InteractHit")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 
 const Enum = Flux.Compat.Enum
 
---[[
-Engine services `press` and `selected` listen to; specs inject stand-ins via `Testing.seam("Interact")`.
-
-[Open Documentation](https://flux.kohl.gg/api/Interact#services)
-]]
-export type Services = {
-	--[[
-	`GuiService` instance providing `SelectedObject`, `MenuIsOpen`, and `GetGuiInset`.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#services)
-	]]
+-- Engine services `press` and `selected` listen to; specs inject stand-ins via `Testing.seam("Interact")`.
+--- @ignore
+type Services = {
 	GuiService: GuiService,
-	--[[
-	`UserInputService` instance providing pointer, touch, and keyboard state.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#services)
-	]]
 	UserInputService: UserInputService,
 }
 
@@ -51,36 +39,12 @@ export type HoverOptions = {
 	within: boolean?,
 }
 
---[[
-Service container passed to `Interact.hover` (or mocked in specs), where `events` supplies an object's own pointer
-signals.
-
-[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-]]
-export type HoverServices = {
-	--[[
-	`GuiService` instance or test stand-in.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
+-- Service container passed to `Interact.hover` (or mocked in specs), where `events` supplies an object's own pointer signals.
+--- @ignore
+type HoverServices = {
 	GuiService: any,
-	--[[
-	`UserInputService` instance or test stand-in.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
 	UserInputService: any,
-	--[[
-	`RunService` instance or test stand-in.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
 	RunService: any,
-	--[[
-	Optional provider returning an object's input signal surface in place of the instance itself.
-
-	[Open Documentation](https://flux.kohl.gg/api/Interact#hoverservices)
-	]]
 	events: ((object: any) -> any)?,
 }
 
@@ -153,32 +117,34 @@ Returns `true` when `object` renders in 2D viewport or `PluginGui` space rather 
 
 [Open Documentation](https://flux.kohl.gg/api/Interact#isviewport2d)
 ]]
-const function isViewport2D(object: any): boolean
+const function isViewport2D(object: unknown): boolean
 	return InteractHit.isViewport2D(object)
 end
 
 --[[
 Returns `true` when input at `(x, y)` is claimed by an `Active` or input-sinking GUI rendered above `object`, or while
-the Roblox core menu is open outside a `PluginGui`.
+the Roblox core menu is open outside a `PluginGui`. Pass an optional `token` (such as the triggering `InputObject`) to
+memoize the hit-test list across sibling checks for the same event.
 
 [Open Documentation](https://flux.kohl.gg/api/Interact#sunk)
 ]]
-const function sunk(x: number, y: number, object: GuiObject, token: any?): boolean
+const function sunk(x: number, y: number, object: GuiObject, token: unknown?): boolean
 	return claimedAt(hoverOverride or engineServices(), x, y, object, token, false)
 end
 
 --[[
 Returns `true` when input at `(x, y)` is claimed by an `Active` or input-sinking GUI rendered above and outside
-`object` (allowing descendants of `object` through).
+`object` (allowing descendants of `object` through). Pass an optional `token` (such as the triggering `InputObject`) to
+memoize the hit-test list across sibling checks for the same event.
 
 [Open Documentation](https://flux.kohl.gg/api/Interact#covered)
 ]]
-const function covered(x: number, y: number, object: GuiObject, token: any?): boolean
+const function covered(x: number, y: number, object: GuiObject, token: unknown?): boolean
 	return claimedAt(hoverOverride or engineServices(), x, y, object, token, true)
 end
 
 --- @ignore
-type CleanFn = { Disconnect: (self: any) -> () } | () -> ()
+type CleanFn = RBXScriptConnection | { read Disconnect: (self: never) -> () } | () -> ()
 
 --- @ignore
 type Listener = {
@@ -192,7 +158,7 @@ const function disposeStop(item: CleanFn)
 	if type(item) == "function" then
 		item()
 	else
-		item:Disconnect()
+		(item :: any):Disconnect()
 	end
 end
 
@@ -319,6 +285,21 @@ const function copySet<T>(source: { [T]: true }): { T }
 	return out
 end
 
+-- Calls `visit(entry, a, b)` for each entry, skipping any an earlier call removed. `visit` takes its arguments instead
+-- of capturing them, so an event allocates nothing.
+const function forEachLive<T, A, B>(set: { [T]: true }, visit: (entry: T, a: A, b: B) -> (), a: A, b: B)
+	if next(set) == nil then
+		return
+	end
+	const list = copySet(set)
+	for _, entry in list do
+		if set[entry] then
+			visit(entry, a, b)
+		end
+	end
+	returnScratch(list)
+end
+
 const function dispatch(hub: Hub, object: Instance?, value: any)
 	const set = if object ~= nil then hub.handlers[object] else nil
 	if set == nil then
@@ -377,15 +358,7 @@ const function rootCursor(tracker: Tracker, root: any): (number?, number?)
 end
 
 const function leavesMouse(kind: any): boolean
-	if kind == nil then
-		return false
-	elseif TOUCH ~= nil and kind == TOUCH then
-		return true
-	elseif type(kind) ~= "userdata" and type(kind) ~= "table" then
-		return false
-	end
-	const name = kind.Name
-	return type(name) == "string" and string.sub(name, 1, 7) == "Gamepad"
+	return kind ~= nil and ((TOUCH ~= nil and kind == TOUCH) or Internal.isGamepadKind(kind))
 end
 
 const function settleTouch(tracker: Tracker, entry: Entry)
@@ -401,6 +374,16 @@ const function settleTouch(tracker: Tracker, entry: Entry)
 end
 
 local leave: (tracker: Tracker, entry: Entry) -> ()
+
+const function leaveInside(entry: Entry, tracker: Tracker)
+	leave(tracker, entry)
+end
+
+const function leaveRoot(entry: Entry, tracker: Tracker, root: any)
+	if entry.root == root then
+		leave(tracker, entry)
+	end
+end
 
 const function leave3D(tracker: Tracker, entry: Entry)
 	if entry.inWorld3d then
@@ -509,15 +492,7 @@ const function retainRoot(tracker: Tracker, root: any)
 			return nil
 		end
 		return sig:Connect(function()
-			if next(tracker.inside) ~= nil then
-				const list = copySet(tracker.inside)
-				for _, entry in list do
-					if tracker.inside[entry] and entry.root == root then
-						leave(tracker, entry)
-					end
-				end
-				returnScratch(list)
-			end
+			forEachLive(tracker.inside, leaveRoot, tracker, root)
 			clearMemoFor(root)
 		end)
 	end)
@@ -556,29 +531,41 @@ leave = function(tracker: Tracker, entry: Entry)
 	end
 end
 
+const function leaveViewport(entry: Entry, tracker: Tracker)
+	if not isPluginGui(entry.root) then
+		leave(tracker, entry)
+	end
+end
+
+const function leaveWorld(entry: Entry, tracker: Tracker)
+	leave3D(tracker, entry)
+end
+
+const function leave3DViewport(entry: Entry, tracker: Tracker)
+	if entryPluginGui(entry) == nil then
+		leave3D(tracker, entry)
+	end
+end
+
+const function settleTouchUnder(entry: Entry, tracker: Tracker, pluginGui: PluginGui?)
+	if entryPluginGui(entry) == pluginGui then
+		settleTouch(tracker, entry)
+	end
+end
+
+const function endTouch(entry: Entry, tracker: Tracker, ended: InputObject)
+	if entry.touch == ended then
+		settleTouch(tracker, entry)
+	end
+end
+
 const function stepTracker(tracker: Tracker)
 	clearMemo()
 	const curEnv: HoverServices? = tracker.envRef.env
 	const open = menuOpen(curEnv)
 	if open then
-		if next(tracker.touched) ~= nil then
-			const list = copySet(tracker.touched)
-			for _, entry in list do
-				if tracker.touched[entry] and entryPluginGui(entry) == nil then
-					settleTouch(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
-		if next(tracker.world3d) ~= nil then
-			const list = copySet(tracker.world3d)
-			for _, entry in list do
-				if tracker.world3d[entry] and entryPluginGui(entry) == nil then
-					leave3D(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
+		forEachLive(tracker.touched, settleTouchUnder, tracker, nil)
+		forEachLive(tracker.world3d, leave3DViewport, tracker, nil)
 	elseif next(tracker.world3d) ~= nil then
 		const list = copySet(tracker.world3d)
 		for _, entry in list do
@@ -645,37 +632,9 @@ const function connectTracker(tracker: Tracker): { CleanFn }
 	tracker.x, tracker.y = nil, nil
 	const uis = env.UserInputService
 	const function clearViewportMouse()
-		if next(tracker.inside) ~= nil then
-			const list = copySet(tracker.inside)
-			for _, entry in list do
-				if tracker.inside[entry] and not isPluginGui(entry.root) then
-					leave(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
-		if next(tracker.world3d) ~= nil then
-			const list = copySet(tracker.world3d)
-			for _, entry in list do
-				if tracker.world3d[entry] then
-					leave3D(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
+		forEachLive(tracker.inside, leaveViewport, tracker, nil)
+		forEachLive(tracker.world3d, leaveWorld, tracker, nil)
 		clearMemo()
-	end
-	const function clearAllMouse()
-		clearViewportMouse()
-		if next(tracker.inside) ~= nil then
-			const list = copySet(tracker.inside)
-			for _, entry in list do
-				if tracker.inside[entry] then
-					leave(tracker, entry)
-				end
-			end
-			returnScratch(list)
-		end
 	end
 	const onHeartbeat = env.RunService.Heartbeat:Connect(function()
 		stepTracker(tracker)
@@ -686,45 +645,34 @@ const function connectTracker(tracker: Tracker): { CleanFn }
 		end
 	end)
 	const function handleTouchEnded(ended: InputObject)
-		if ended.UserInputType == TOUCH and next(tracker.touched) ~= nil then
-			const list = copySet(tracker.touched)
-			for _, entry in list do
-				if tracker.touched[entry] and entry.touch == ended then
-					settleTouch(tracker, entry)
-				end
-			end
-			returnScratch(list)
+		if ended.UserInputType == TOUCH then
+			forEachLive(tracker.touched, endTouch, tracker, ended)
+		end
+	end
+	const function handleFocusReleased(source: PluginGui?)
+		forEachLive(tracker.touched, settleTouchUnder, tracker, source)
+		if source == nil then
+			clearViewportMouse()
+		else
+			forEachLive(tracker.inside, leaveRoot, tracker, source)
+			clearMemoFor(source)
 		end
 	end
 	const onLastInput = uis.LastInputTypeChanged:Connect(function(kind: any)
 		if leavesMouse(kind) then
-			clearAllMouse()
+			clearViewportMouse()
+			forEachLive(tracker.inside, leaveInside, tracker, nil)
 		end
 	end)
 	if tracker.isDefault then
-		const onEnded: CleanFn = Input.onInputEnded(function(ended: InputObject)
-			handleTouchEnded(ended)
-		end)
-		const onFocusReleased: CleanFn = Input.onWindowFocusReleased(function(source: PluginGui?)
-			if source == nil then
-				clearViewportMouse()
-				return
-			end
-			if next(tracker.inside) ~= nil then
-				const list = copySet(tracker.inside)
-				for _, entry in list do
-					if tracker.inside[entry] and entry.root == source then
-						leave(tracker, entry)
-					end
-				end
-				returnScratch(list)
-			end
-			clearMemoFor(source)
-		end)
+		const onEnded: CleanFn = Input.onInputEnded(handleTouchEnded)
+		const onFocusReleased: CleanFn = Input.onWindowFocusReleased(handleFocusReleased)
 		return { onHeartbeat, onChanged, onEnded, onLastInput, onFocusReleased }
 	end
 	const onEnded = uis.InputEnded:Connect(handleTouchEnded)
-	const onFocusReleased = uis.WindowFocusReleased:Connect(clearViewportMouse)
+	const onFocusReleased = uis.WindowFocusReleased:Connect(function()
+		handleFocusReleased(nil)
+	end)
 	return { onHeartbeat, onChanged, onEnded, onLastInput, onFocusReleased }
 end
 
@@ -736,6 +684,22 @@ const function matchesHeld(current: InputObject?, input: InputObject): boolean
 	end
 	const kind = current.UserInputType
 	return kind ~= TOUCH and input.UserInputType == kind and input.KeyCode == current.KeyCode
+end
+
+const function releasePress(entry: PressEntry)
+	entry.release()
+end
+
+const function releaseUnder(entry: PressEntry, pluginRoot: PluginGui?)
+	if entry.pluginRoot == pluginRoot then
+		entry.release()
+	end
+end
+
+const function releaseHeld(entry: PressEntry, ended: InputObject)
+	if matchesHeld(entry.held, ended) then
+		entry.release()
+	end
 end
 
 const function retainPressPluginFocus(hub: PressHub, pluginRoot: PluginGui)
@@ -753,16 +717,7 @@ const function retainPressPluginFocus(hub: PressHub, pluginRoot: PluginGui)
 		return
 	end
 	const conn = tryConnect(pluginRoot, "WindowFocusReleased", function()
-		if next(hub.active) == nil then
-			return
-		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] and entry.pluginRoot == pluginRoot then
-				entry.release()
-			end
-		end
-		returnScratch(list)
+		forEachLive(hub.active, releaseUnder, pluginRoot, nil)
 	end)
 	if conn ~= nil then
 		map[pluginRoot] = { count = 1, conn = conn }
@@ -790,67 +745,32 @@ const function openPressGlobal(hub: PressHub)
 	if curEnv == nil or hub.stops ~= nil then
 		return
 	end
+	const function onEnded(ended: InputObject)
+		forEachLive(hub.active, releaseHeld, ended, nil)
+	end
 	if hub.isDefault then
 		const stopEnded = Flux.withOwner(nil, function()
-			return Input.onInputEnded(function(ended: InputObject)
-				if next(hub.active) == nil then
-					return
-				end
-				const list = copySet(hub.active)
-				for _, entry in list do
-					if hub.active[entry] and matchesHeld(entry.held, ended) then
-						entry.release()
-					end
-				end
-				returnScratch(list)
-			end)
+			return Input.onInputEnded(onEnded)
 		end)
 		const stopFocus = Flux.withOwner(nil, function()
 			return Input.onWindowFocusReleased(function(source: PluginGui?)
-				if next(hub.active) == nil then
-					return
+				if source == nil then
+					forEachLive(hub.active, releasePress, nil, nil)
+				else
+					forEachLive(hub.active, releaseUnder, source, nil)
 				end
-				const list = copySet(hub.active)
-				for _, entry in list do
-					if hub.active[entry] and (source == nil or source == entry.pluginRoot) then
-						entry.release()
-					end
-				end
-				returnScratch(list)
 			end)
 		end)
 		hub.stops = { stopEnded, stopFocus }
 		return
 	end
-	const stops: { CleanFn } = {}
 	const uis = curEnv.UserInputService
-	const endedConn: CleanFn = uis.InputEnded:Connect(function(ended: InputObject)
-		if next(hub.active) == nil then
-			return
-		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] and matchesHeld(entry.held, ended) then
-				entry.release()
-			end
-		end
-		returnScratch(list)
-	end)
-	stops[1] = endedConn
+	const stops: { CleanFn } = { uis.InputEnded:Connect(onEnded) }
 	const focusConn: CleanFn? = tryConnect(uis, "WindowFocusReleased", function()
-		if next(hub.active) == nil then
-			return
-		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] then
-				entry.release()
-			end
-		end
-		returnScratch(list)
+		forEachLive(hub.active, releasePress, nil, nil)
 	end)
 	if focusConn ~= nil then
-		stops[#stops + 1] = focusConn
+		table.insert(stops, focusConn)
 	end
 	hub.stops = stops
 end
@@ -870,16 +790,9 @@ const function openPressMenu(hub: PressHub)
 	end
 	hub.menuStop = sig:Connect(function()
 		const activeEnv = hub.envRef.env
-		if activeEnv == nil or not menuOpen(activeEnv) or next(hub.active) == nil then
-			return
+		if activeEnv ~= nil and menuOpen(activeEnv) then
+			forEachLive(hub.active, releaseUnder, nil, nil)
 		end
-		const list = copySet(hub.active)
-		for _, entry in list do
-			if hub.active[entry] and entry.pluginRoot == nil then
-				entry.release()
-			end
-		end
-		returnScratch(list)
 	end)
 end
 
@@ -1141,6 +1054,24 @@ type ObjectMux = {
 
 const objectMuxes: { [any]: ObjectMux } = setmetatable({} :: any, { __mode = "k" }) :: any
 
+const function fireSlots(f1: ((any) -> ())?, f2: ((any) -> ())?, extra: { (any) -> () }?, arg: any)
+	if f1 ~= nil then
+		f1(arg)
+	end
+	if f2 ~= nil then
+		f2(arg)
+	end
+	if extra ~= nil and #extra > 0 then
+		const snapshot = table.clone(extra)
+		for i = 1, #snapshot do
+			const cb = snapshot[i]
+			if table.find(extra, cb) ~= nil then
+				cb(arg)
+			end
+		end
+	end
+end
+
 const function acquireMux(events: any): ObjectMux
 	local mux = objectMuxes[events]
 	if mux == nil then
@@ -1165,24 +1096,7 @@ end
 const function muxAddBegan(events: any, mux: ObjectMux, fn: (InputObject) -> ())
 	if mux.beganConn == nil then
 		mux.beganConn = events.InputBegan:Connect(function(input: InputObject)
-			const f1 = mux.b1
-			if f1 ~= nil then
-				f1(input)
-			end
-			const f2 = mux.b2
-			if f2 ~= nil then
-				f2(input)
-			end
-			const extra = mux.bExtra
-			if extra ~= nil and #extra > 0 then
-				const snapshot = table.clone(extra)
-				for i = 1, #snapshot do
-					const cb = snapshot[i]
-					if table.find(extra, cb) ~= nil then
-						cb(input)
-					end
-				end
-			end
+			fireSlots(mux.b1 :: any, mux.b2 :: any, mux.bExtra :: any, input)
 		end)
 	end
 	if mux.b1 == nil then
@@ -1223,24 +1137,7 @@ end
 const function muxAddAncestry(object: any, mux: ObjectMux, fn: () -> ()): boolean
 	if mux.ancestryConn == nil then
 		mux.ancestryConn = tryConnect(object, "AncestryChanged", function()
-			const f1 = mux.a1
-			if f1 ~= nil then
-				f1()
-			end
-			const f2 = mux.a2
-			if f2 ~= nil then
-				f2()
-			end
-			const extra = mux.aExtra
-			if extra ~= nil and #extra > 0 then
-				const snapshot = table.clone(extra)
-				for i = 1, #snapshot do
-					const cb = snapshot[i]
-					if table.find(extra, cb) ~= nil then
-						cb()
-					end
-				end
-			end
+			fireSlots(mux.a1 :: any, mux.a2 :: any, mux.aExtra :: any, nil)
 		end)
 		if mux.ancestryConn == nil then
 			return false
@@ -1306,8 +1203,12 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 	const entry: Entry = { object = object, state = hovering, within = within }
 	const reg = if env ~= nil then registryFor(env) else nil
 	const tracker = if reg ~= nil then reg.hover else nil
+	local disposed = false
 
 	const function track(input: InputObject)
+		if disposed then
+			return
+		end
 		const kind = input.UserInputType
 		if kind ~= MOUSE_MOVEMENT and kind ~= TOUCH then
 			return
@@ -1322,6 +1223,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 		const vis3d = collector3d == nil or is3DVisible(object, collector3d)
 		const on = not blocked and vis3d and not isClaimedOnRoot(hit, pos.X, pos.Y, object, input, within)
 		hovering:set(on)
+		if disposed then
+			return
+		end
 		if kind == MOUSE_MOVEMENT then
 			if tracker ~= nil then
 				if hit ~= nil or on then
@@ -1351,6 +1255,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 	muxAddBegan(events, mux, track)
 	const onChanged: RBXScriptConnection = events.InputChanged:Connect(track)
 	const onEnded: RBXScriptConnection = events.InputEnded:Connect(function(input: InputObject)
+		if disposed then
+			return
+		end
 		const kind = input.UserInputType
 		if kind == MOUSE_MOVEMENT then
 			if tracker ~= nil then
@@ -1386,6 +1293,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 		const mouseLeave: any = events.MouseLeave
 		if mouseEnter ~= nil then
 			onEnter = mouseEnter:Connect(function(mx: number?, my: number?)
+				if disposed then
+					return
+				end
 				const curEnv = tracking.envRef.env
 				if curEnv ~= nil and not leavesMouse(curEnv.UserInputService:GetLastInputType()) then
 					if entryHitRoot(entry) == nil then
@@ -1402,6 +1312,9 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 		end
 		if mouseLeave ~= nil then
 			onLeave = mouseLeave:Connect(function()
+				if disposed then
+					return
+				end
 				leave(tracking, entry)
 				leave3D(tracking, entry)
 			end) :: RBXScriptConnection
@@ -1409,6 +1322,7 @@ const function _hoverWith(object: GuiObject, env: HoverServices?, options: Hover
 	end
 
 	return expose(hovering, object, function()
+		disposed = true
 		muxRemoveBegan(mux, track)
 		if hasHoverAncestry then
 			muxRemoveAncestry(mux, onHoverAncestry)
@@ -1544,6 +1458,9 @@ const function _pressWith(object: GuiObject, env: Services?): Flux.Node<boolean>
 		end
 		const activePe = pe :: PressEntry
 		pressed:set(true)
+		if activePe.held ~= input then
+			return
+		end
 		if pressHub ~= nil then
 			pressHubAdd(pressHub, activePe)
 		elseif pluginRoot ~= nil then

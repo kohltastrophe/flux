@@ -37,7 +37,7 @@ Flux.Flags.defaults = false       -- disable Flux.Defaults class overrides globa
 Flux.Flags.reducedMotion = false  -- disable automatic spring/tween snapping under Responsive.reducedMotion
 ```
 
-Setting `Flux.Flags.defaults = false` disables all property overrides in `Flux.Defaults` (including `AutoButtonColor = false` on `TextButton` and `ImageButton`), yielding pure Roblox engine defaults. `Flux.Flags.reducedMotion` defaults to `true` so [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) snap to their goal whenever [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled (individual springs can opt out via their 5th `reducedMotion = false` argument, and tweens via `TweenConfig.reducedMotion = false`).
+Setting `Flux.Flags.defaults = false` disables all property overrides in `Flux.Defaults` (including `AutoButtonColor = false` on `TextButton` and `ImageButton`), so new instances keep pure Roblox engine defaults. `Flux.Flags.reducedMotion` defaults to `true` so [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) snap to their goal whenever [`Flux.Responsive.reducedMotion()`](/guide/utilities/responsive#reduced-motion) is enabled (individual springs can opt out via their 5th `reducedMotion = false` argument, and tweens via `TweenConfig.reducedMotion = false`).
 
 ## Customizing Defaults
 

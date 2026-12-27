@@ -1,12 +1,12 @@
 --!strict
 --!optimize 2
 --[[
-Press behavior for a `GuiButton`: activation by mouse, touch, gamepad A, and Enter/Space on a selected button, ambient
+Press behavior for a `GuiButton`: activation by mouse, touch, gamepad A, and Enter on a selected button, ambient
 feedback via `Pressable.provide`, disabled state gating, and optional long-press and hold-to-repeat support. Exposes
 `hover`, `press`, gamepad `selected`, and `disabled` nodes.
 
 ```luau
-local pressable = Pressable.new(button, { disabled = props.disabled, onPress = save })
+const pressable = Pressable.new(button, { disabled = props.disabled, onPress = save })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -17,6 +17,7 @@ const Geometry = require("./Geometry")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const Internal = require("./Internal")
 const LayerHost = require("./LayerHost")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
@@ -43,7 +44,9 @@ Ambient configuration provided through `Pressable.provide` to descendant `Pressa
 [Open Documentation](https://flux.kohl.gg/api/Pressable#config)
 ]]
 export type Config = {
+	-- Smallest hit area in pixels. Defaults to 48 on touch and 0 otherwise.
 	hitTarget: Flux.Reactive<number>?,
+	-- Handles sound and haptic feedback for every control inside.
 	onFeedback: ((event: FeedbackEvent) -> ())?,
 }
 
@@ -53,7 +56,9 @@ Configuration passed to `Pressable.new`.
 [Open Documentation](https://flux.kohl.gg/api/Pressable#options)
 ]]
 export type Options = {
+	-- Reactive flag that blocks activation, feedback, and press state while `true`.
 	disabled: Flux.Reactive<boolean>?,
+	-- Called when the button is activated via pointer, touch, gamepad A, or Enter on the selected button.
 	onPress: ((button: GuiButton) -> ())?,
 	--[[
 	Called on touch long press; ignored when `holdRepeat` is set.
@@ -62,19 +67,27 @@ export type Options = {
 	]]
 	onLongPress: ((button: GuiButton) -> ())?,
 	--[[
-	Repeats `onPress` while held; takes precedence over `onLongPress` when both are provided.
+	Repeats `onPress` while held, starting after `delay` seconds (default `0.4`) and then every `interval` seconds
+	(default `0.05`). Takes precedence over `onLongPress`.
 
 	[Open Documentation](https://flux.kohl.gg/api/Pressable#options)
 	]]
 	holdRepeat: { delay: number?, interval: number? }?,
+	-- Whether activation emits sound feedback (`true` by default).
 	sound: boolean?,
+	-- Optional reactive sound token attached to emitted press `FeedbackEvent`s.
 	soundToken: Flux.Reactive<string>?,
+	-- Whether activation emits haptic feedback (`true` by default).
 	haptics: boolean?,
+	-- When `true`, emits a `"hover"` feedback event when the button becomes hovered while enabled (`false` by default).
 	hoverSound: boolean?,
+	-- Custom feedback handler overriding any ambient `Pressable.provide` handler.
 	onFeedback: ((event: FeedbackEvent) -> ())?,
-	hitTarget: Flux.Reactive<number>?,
+	-- When `true`, passes `within = true` to `Interact.hover` so descendant buttons do not break hover.
 	within: boolean?,
+	-- Optional alias `Instance` under which `Pressable.of(alias)` also resolves this handle.
 	as: Instance?,
+	-- Expanded hit-area button (or reactive node from `Pressable.hitArea`) whose events mirror onto `button`, or `false` to disable.
 	hitArea: (GuiButton | Flux.Node<TextButton?> | Flux.Node<GuiButton?> | false)?,
 	--[[
 	When `true`, mirrors `not disabled` onto `button.Interactable` (default `false` so disabled hover tooltips stay
@@ -113,8 +126,8 @@ export type SecondaryOptions = {
 }
 
 --[[
-Sizing preset passed to `Pressable.target` and `Pressable.hitArea`: `"auto"`, `"compact"` (capped at 32px), or `false`
-to disable expansion.
+Sizing preset passed to `Pressable.target` and `Pressable.hitArea`: `"auto"` (or `true`), `"compact"` (capped at 32px),
+or `false` to disable expansion.
 
 [Open Documentation](https://flux.kohl.gg/api/Pressable#hittargetmode)
 ]]
@@ -133,7 +146,7 @@ export type Pressable = {
 	]]
 	read hover: Flux.Node<boolean>,
 	--[[
-	Read-only boolean node that is `true` while the button or its hit area is held down.
+	Read-only boolean node that is `true` while the button or its hit area is held down and not disabled.
 
 	[Open Documentation](https://flux.kohl.gg/api/Pressable#pressable-1)
 	]]
@@ -190,17 +203,9 @@ const REPEAT_INTERVAL = 0.05
 const IS_ROBLOX = game ~= nil
 const SINK_ACTIVATE: any = if Enum ~= nil and Enum.InputSink ~= nil then Enum.InputSink.Activate else nil
 
-const function writeInputSink(gui: any, sink: any)
-	gui.InputSink = sink
-end
-
-const function writeInteractable(gui: any, value: boolean)
-	gui.Interactable = value
-end
-
 const function setInputSinkActivate(gui: GuiButton)
 	if IS_ROBLOX and SINK_ACTIVATE ~= nil then
-		pcall(writeInputSink, gui, SINK_ACTIVATE)
+		Internal.tryWriteProp(gui, "InputSink", SINK_ACTIVATE)
 	end
 end
 
@@ -216,12 +221,27 @@ const function isPressBeginInput(input: any): boolean
 	return key == Enum.KeyCode.ButtonA or key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter
 end
 
+--- @ignore
+type SecondaryTargetEntry = {
+	handler: () -> (),
+	detach: () -> (),
+	stopDestroying: () -> (),
+	sync: () -> (),
+}
+
 const registry: { [Instance]: Pressable } = {}
+const secondaryTargetEntries: { [Instance]: SecondaryTargetEntry } = {}
 const releases: { [Pressable]: () -> () } = setmetatable({}, { __mode = "k" }) :: any
-const stateWriters: { [Pressable]: { hover: any, press: any, selected: any } } = setmetatable({}, { __mode = "k" }) :: any
-const liveDestroys: { [() -> ()]: true } = {}
+const liveDestroys = Testing.tracker()
 const NOOP = function() end
 const EMPTY_OPTS: Options = (table.freeze({}) :: any) :: Options
+
+const function syncSecondaryTarget(target: Instance)
+	const entry = secondaryTargetEntries[target]
+	if entry ~= nil then
+		entry.sync()
+	end
+end
 
 const function makeFalseSignal(): Flux.Node<boolean>
 	return Flux.signal(false)
@@ -338,6 +358,23 @@ function Pressable.target(
 	return target
 end
 
+const function emitFeedback(
+	handler: ((FeedbackEvent) -> ())?,
+	kind: "press" | "hover",
+	sound: boolean,
+	haptics: boolean,
+	token: string?
+)
+	if handler ~= nil then
+		handler({
+			kind = kind,
+			sound = sound,
+			haptics = haptics,
+			token = token,
+		})
+	end
+end
+
 const function pressable(button: GuiButton, options: Options?, held: Flux.Node<boolean>?): Pressable
 	if hasDestroying(button) then
 		const existing = registry[button]
@@ -380,7 +417,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 	local beganConn: RBXScriptConnection? = nil
 	local activatedConn: RBXScriptConnection? = nil
 	local extraScope: Flux.Scope? = nil
-	local holdSlot: any = nil
+	local holdSlot: Flux.ClockSlot? = nil
 	local activationListeners: { [{ run: () -> () }]: boolean }? = nil
 	--- @ignore
 	type SecondaryEntry = { fn: (InputObject) -> (), areaConn: RBXScriptConnection? }
@@ -395,6 +432,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 	local holdEffect: Flux.Node<nil>? = nil
 	local hoverSoundEffect: Flux.Node<nil>? = nil
 	local syncInteractableEffect: Flux.Node<nil>? = nil
+	local shownPress: Flux.Node<boolean>? = nil
 	local stopDestroy: (() -> ())? = nil
 	local stopAliasDestroy: (() -> ())? = nil
 	const alias = opts.as
@@ -404,7 +442,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 			return
 		end
 		destroyed = true
-		liveDestroys[destroy] = nil
+		liveDestroys.untrack(destroy)
 		const stopD = stopDestroy
 		if stopD ~= nil then
 			stopDestroy = nil
@@ -440,7 +478,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		currentArea = nil
 		const slot = holdSlot
 		if slot ~= nil then
-			(slot.cancel :: () -> ())()
+			slot:cancel()
 		end
 		const hEff = holdEffect
 		if hEff ~= nil then
@@ -475,6 +513,10 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		if activationListeners ~= nil then
 			table.clear(activationListeners)
 		end
+		if shownPress ~= nil then
+			shownPress:Destroy()
+			shownPress = nil
+		end
 		const eScope = extraScope
 		if eScope ~= nil then
 			extraScope = nil
@@ -499,9 +541,11 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		if built ~= nil then
 			if registry[button] == built then
 				registry[button] = nil
+				syncSecondaryTarget(button)
 			end
 			if alias ~= nil and registry[alias :: Instance] == built then
 				registry[alias :: Instance] = nil
+				syncSecondaryTarget(alias :: Instance)
 			end
 		end
 	end
@@ -523,11 +567,11 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 			if hasReactiveDisabled then
 				syncInteractableEffect = Flux.withOwner(nil, function(): Flux.Node<nil>
 					return Flux.effect(function()
-						pcall(writeInteractable, button, not disabled:get())
+						Internal.tryWriteProp(button, "Interactable", not disabled:get())
 					end)
 				end)
 			else
-				pcall(writeInteractable, button, not disabled:peek())
+				Internal.tryWriteProp(button, "Interactable", not disabled:peek())
 			end
 		end
 
@@ -603,12 +647,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 				end
 			end
 			if hasFeedback then
-				(handler :: (FeedbackEvent) -> ())({
-					kind = "press",
-					sound = feedbackSound,
-					haptics = feedbackHaptics,
-					token = token,
-				})
+				emitFeedback(handler, "press", feedbackSound, feedbackHaptics, token)
 			end
 		end)
 
@@ -818,14 +857,17 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		end
 
 		if onLongPress or holdRepeat then
+			local repeatSlot: Flux.ClockSlot? = nil
 			if holdRepeat then
-				holdSlot = Flux.withOwner(nil, Flux.Clock.slot)
+				const slot = Flux.withOwner(nil, Flux.Clock.slot)
+				holdSlot = slot
+				repeatSlot = slot
 			end
 			holdEffect = Flux.withOwner(nil, function(): Flux.Node<nil>
 				return Flux.effect(function()
 					const heldNow = press:get()
-					if holdSlot ~= nil then
-						holdSlot.cancel()
+					if repeatSlot ~= nil then
+						repeatSlot:cancel()
 					end
 					if not heldNow then
 						activePress = false
@@ -841,7 +883,8 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 					else
 						consumed = false
 					end
-					if holdRepeat then
+					if holdRepeat and repeatSlot ~= nil then
+						const activeSlot = repeatSlot
 						const delay = holdRepeat.delay or REPEAT_DELAY
 						const interval = holdRepeat.interval or REPEAT_INTERVAL
 						consumed = true
@@ -854,10 +897,10 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 							end
 							fire()
 							if not destroyed and press:peek() and not disabled:peek() then
-								holdSlot.delay(interval, step)
+								activeSlot:delay(interval, step)
 							end
 						end
-						holdSlot.delay(delay, step)
+						activeSlot:delay(delay, step)
 					end
 				end)
 			end)
@@ -873,12 +916,13 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 					end
 					longPress(button)
 					if hasFeedback then
-						(handler :: (FeedbackEvent) -> ())({
-							kind = "press",
-							sound = feedbackSound,
-							haptics = feedbackHaptics,
-							token = if opts.soundToken ~= nil then Flux.read(opts.soundToken) else nil,
-						})
+						emitFeedback(
+							handler,
+							"press",
+							feedbackSound,
+							feedbackHaptics,
+							if opts.soundToken ~= nil then Flux.read(opts.soundToken) else nil
+						)
 					end
 				end
 			end))
@@ -889,21 +933,31 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 				return Flux.effect(function()
 					if hover:get() and not disabled:peek() then
 						Flux.untrack(function()
-							(handler :: (FeedbackEvent) -> ())({
-								kind = "hover",
-								sound = feedbackSound,
-								haptics = feedbackHaptics,
-								token = nil,
-							})
+							emitFeedback(handler, "hover", feedbackSound, feedbackHaptics, nil)
 						end)
 					end
 				end)
 			end)
 		end
 
+		-- Holds and repeats follow the raw press, so enabling a button that is already held doesn't press it.
+		if hasReactiveDisabled or rawDisabled == true then
+			const heldNow = press
+			shownPress = Flux.withOwner(
+				nil,
+				if hasReactiveDisabled
+					then function(): Flux.Node<boolean>
+						return Flux.computed(function(): boolean
+							return not disabled:get() and heldNow:get()
+						end)
+					end
+					else makeFalseSignal
+			)
+		end
+
 		const fields: Pressable = {
 			hover = hover,
-			press = press,
+			press = shownPress or press,
 			selected = selected,
 			disabled = disabled,
 			activate = function()
@@ -933,21 +987,23 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		const created = table.freeze(fields)
 		built = created
 		releases[created] = onActivated
-		stateWriters[created] = { hover = ownHover, press = ownPress, selected = selected }
 		if hasDestroying(button) then
 			const prior = registry[button]
 			if prior ~= nil and prior ~= created then
 				prior:Destroy()
 			end
 			registry[button] = created
+			syncSecondaryTarget(button)
 			stopDestroy = Handles.onDestroying(button, destroy)
 		end
 		if hasDestroying(alias) then
 			const aliasInst = alias :: Instance
 			registry[aliasInst] = created
+			syncSecondaryTarget(aliasInst)
 			stopAliasDestroy = Handles.onDestroying(aliasInst, function()
 				if registry[aliasInst] == created then
 					registry[aliasInst] = nil
+					syncSecondaryTarget(aliasInst)
 				end
 			end)
 		end
@@ -956,9 +1012,7 @@ const function pressable(button: GuiButton, options: Options?, held: Flux.Node<b
 		destroy()
 		error(err, 0)
 	end
-	if Testing.isTracking() then
-		liveDestroys[destroy] = true
-	end
+	liveDestroys.track(destroy)
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
 	end
@@ -1053,14 +1107,6 @@ function Pressable.hitArea(
 	end)
 end
 
---- @ignore
-type SecondaryTargetEntry = {
-	handler: () -> (),
-	detach: () -> (),
-	stopDestroying: () -> (),
-}
-
-const secondaryTargetEntries: { [GuiObject]: SecondaryTargetEntry } = {}
 local secondaryTargetCount = 0
 local secondaryInputStop: (() -> ())? = nil
 
@@ -1130,7 +1176,10 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 	const connections: { RBXScriptConnection } = {}
 	local detached = false
 	local nativeStop: (() -> ())? = nil
+	local boundPressable: Pressable? = nil
 	local stopPlugin: () -> () = NOOP
+	local syncBinding: () -> () = NOOP
+	local clearBindings: () -> () = NOOP
 
 	if IS_ROBLOX then
 		const function activated(input: InputObject)
@@ -1147,43 +1196,71 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 			fire(Vector2.new(input.Position.X, input.Position.Y))
 		end
 
-		const attached = if hasDestroying(target) then registry[target] else nil
-		if attached ~= nil then
-			nativeStop = attached.secondaryActivated(activated)
-		elseif target:IsA("GuiButton") then
-			table.insert(connections, target.SecondaryActivated:Connect(activated))
-		else
-			table.insert(
-				connections,
-				target.InputBegan:Connect(function(input: InputObject)
-					if detached or Flux.read(options.disabled) == true then
-						return
-					end
-					if input.UserInputType == Enum.UserInputType.MouseButton2 then
-						const pos = input.Position
-						if not Interact.covered(pos.X, pos.Y, target, input) then
-							fire(Vector2.new(pos.X, pos.Y))
-						end
-					end
-				end)
-			)
-			if options.longPress ~= false then
+		clearBindings = function()
+			const stopNative = nativeStop
+			if stopNative ~= nil then
+				nativeStop = nil
+				(stopNative :: () -> ())()
+			end
+			for _, each in connections do
+				each:Disconnect()
+			end
+			table.clear(connections)
+			boundPressable = nil
+		end
+
+		syncBinding = function()
+			if detached then
+				return
+			end
+			const attached = if hasDestroying(target) then registry[target] else nil
+			if attached == boundPressable and (attached ~= nil or #connections > 0) then
+				return
+			end
+			clearBindings()
+			boundPressable = attached
+			if attached ~= nil then
+				nativeStop = attached.secondaryActivated(activated)
+			elseif target:IsA("GuiButton") then
+				table.insert(connections, target.SecondaryActivated:Connect(activated))
+			else
 				table.insert(
 					connections,
-					target.TouchLongPress:Connect(function(positions: { Vector2 }, state: Enum.UserInputState)
-						if detached or Flux.read(options.disabled) == true or state ~= Enum.UserInputState.Begin then
+					target.InputBegan:Connect(function(input: InputObject)
+						if detached or Flux.read(options.disabled) == true then
 							return
 						end
-						const pos = positions[1]
-						if pos ~= nil and not Interact.covered(pos.X, pos.Y, target) then
-							consumeActive()
-							fire(pos)
+						if input.UserInputType == Enum.UserInputType.MouseButton2 then
+							const pos = input.Position
+							if not Interact.covered(pos.X, pos.Y, target, input) then
+								fire(Vector2.new(pos.X, pos.Y))
+							end
 						end
 					end)
 				)
+				if options.longPress ~= false then
+					table.insert(
+						connections,
+						target.TouchLongPress:Connect(function(positions: { Vector2 }, state: Enum.UserInputState)
+							if
+								detached
+								or Flux.read(options.disabled) == true
+								or state ~= Enum.UserInputState.Begin
+							then
+								return
+							end
+							const pos = positions[1]
+							if pos ~= nil and not Interact.covered(pos.X, pos.Y, target) then
+								consumeActive()
+								fire(pos)
+							end
+						end)
+					)
+				end
 			end
 		end
 
+		syncBinding()
 		stopPlugin = PluginHost.watchAncestry(target)
 	end
 
@@ -1193,17 +1270,9 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 			return
 		end
 		detached = true
-		liveDestroys[detach] = nil
-		const stopNative = nativeStop
-		if stopNative ~= nil then
-			nativeStop = nil
-			(stopNative :: () -> ())()
-		end
+		liveDestroys.untrack(detach)
+		clearBindings()
 		stopPlugin()
-		for _, each in connections do
-			each:Disconnect()
-		end
-		table.clear(connections)
 		if secondaryTargetEntries[target] == entry then
 			secondaryTargetEntries[target] = nil
 			entry.stopDestroying()
@@ -1217,13 +1286,12 @@ function Pressable.secondary(target: GuiObject, options: SecondaryOptions): () -
 		handler = middle,
 		detach = detach,
 		stopDestroying = Handles.onDestroying(target, detach),
+		sync = syncBinding,
 	}
 	secondaryTargetEntries[target] = entry
 	secondaryTargetCount += 1
 	listenSecondary()
-	if Testing.isTracking() then
-		liveDestroys[detach] = true
-	end
+	liveDestroys.track(detach)
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(detach)
 	end
@@ -1241,12 +1309,7 @@ function Pressable.new(button: GuiButton, options: Options?): Pressable
 end
 
 const function reset()
-	if next(liveDestroys) ~= nil then
-		for destroy in table.clone(liveDestroys) do
-			destroy()
-		end
-		table.clear(liveDestroys)
-	end
+	liveDestroys.reset()
 	if next(secondaryTargetEntries) ~= nil then
 		for _, entry in table.clone(secondaryTargetEntries) do
 			entry.detach()
@@ -1257,41 +1320,16 @@ const function reset()
 	unlistenSecondary()
 	table.clear(registry)
 	table.clear(releases)
-	table.clear(stateWriters)
 end
 
 Testing.register("Pressable", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in liveDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = liveDestroys.count,
 	with = function(button: GuiButton, options: Options?, held: Flux.Node<boolean>): Pressable
 		return pressable(button, options, held)
 	end,
 	release = function(handle: Pressable)
 		releases[handle]()
-	end,
-	setHover = function(handle: Pressable, value: boolean)
-		const w = stateWriters[handle]
-		if w ~= nil and w.hover ~= nil and (w.hover :: any).set ~= nil then
-			(w.hover :: any):set(value)
-		end
-	end,
-	setPress = function(handle: Pressable, value: boolean)
-		const w = stateWriters[handle]
-		if w ~= nil and w.press ~= nil and (w.press :: any).set ~= nil then
-			(w.press :: any):set(value)
-		end
-	end,
-	setSelected = function(handle: Pressable, value: boolean)
-		const w = stateWriters[handle]
-		if w ~= nil and w.selected ~= nil and (w.selected :: any).set ~= nil then
-			(w.selected :: any):set(value)
-		end
 	end,
 	secondaryCount = function(): number
 		return secondaryTargetCount

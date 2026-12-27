@@ -1,11 +1,12 @@
 --!strict
+--!optimize 2
 --[[
 Holds a newly mounted surface hidden until its first layout settles (including nested automatic sizes and layouts),
 preventing single-frame flicker before bounds stabilize. `LayoutReady.reveal` returns a reactive boolean node driven by
 `open` and layout stability, while `LayoutReady.new` invokes a one-shot callback.
 
 ```luau
-local ready = LayoutReady.reveal(panel, open) -- bind `Visible = ready`
+const ready = LayoutReady.reveal(panel, open) -- bind `Visible = ready`
 LayoutReady.new(frame, function() ready:set(true) end) -- one-shot form
 ```
 
@@ -56,8 +57,8 @@ export type Options = {
 	waitFor: (() -> boolean)?,
 }
 
-const gates: { [() -> boolean]: true } = {}
-const activeStops: { [() -> ()]: true } = {}
+const gates: { [() -> boolean]: number } = {}
+const activeStops = Testing.tracker()
 
 const function anyGatePending(waitFor: (() -> boolean)?): boolean
 	if waitFor ~= nil and waitFor() then
@@ -91,8 +92,8 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 			return
 		end
 		stopped = true
-		activeStops[stop] = nil
-		timerSlot.cancel()
+		activeStops.untrack(stop)
+		timerSlot:cancel()
 		for _, disconnect in disconnects do
 			disconnect()
 		end
@@ -198,10 +199,8 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 		end))
 	end
 
-	if Testing.isTracking() then
-		activeStops[stop] = true
-	end
-	timerSlot.delay(timeout, function()
+	activeStops.track(stop)
+	timerSlot:delay(timeout, function()
 		if not stopped then
 			ready()
 		end
@@ -221,12 +220,13 @@ the unregister callback (automatically cleaned up with the caller's scope if pre
 [Open Documentation](https://flux.kohl.gg/api/LayoutReady#registergate)
 ]]
 function LayoutReady.registerGate(isPending: () -> boolean): () -> ()
-	gates[isPending] = true
+	gates[isPending] = (gates[isPending] or 0) + 1
 	local active = true
 	const function unregister()
 		if active then
 			active = false
-			gates[isPending] = nil
+			const remaining = (gates[isPending] or 1) - 1
+			gates[isPending] = if remaining > 0 then remaining else nil
 		end
 	end
 	if Flux.getOwner() ~= nil then
@@ -259,10 +259,7 @@ end
 
 const function reset()
 	table.clear(gates)
-	for stop in table.clone(activeStops) do
-		stop()
-	end
-	table.clear(activeStops)
+	activeStops.reset()
 end
 
 --[[
@@ -275,13 +272,7 @@ LayoutReady.new = layoutReady
 
 Testing.register("LayoutReady", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in activeStops do
-			n += 1
-		end
-		return n
-	end,
+	tracked = activeStops.count,
 })
 
 return table.freeze(LayoutReady)

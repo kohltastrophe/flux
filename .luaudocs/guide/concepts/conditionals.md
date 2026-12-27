@@ -18,8 +18,8 @@ Because Flux [components](/guide/concepts/components) run once, structural condi
 | **`Flux.pick(cond, whenTrue, whenFalse?)`** | Reactive ternary between two values | No |
 | **`Flux.fallback(value, default)`** | Uses `default` only when `value` is `nil` (preserves `false`) | No |
 
-> [!NOTE] Borrowed vs. Owned Instances
-> When a `Flux.show`, `Flux.showKeyed`, `Flux.switch`, or `Flux.presence` branch unmounts, Flux tears down its child [Scope](/guide/concepts/scopes), automatically destroying `Flux.new` instances and other scope-owned cleanups. Raw `Instance.new` values returned directly from a branch are **not** auto-destroyed so branches can safely return borrowed or persistent instances; construct them with `Flux.new` or register them with `Flux.cleanup(instance)` if they should be destroyed on switch.
+> [!NOTE] Borrowed vs. Owned Instances & Read-Only Outputs
+> When a `Flux.show`, `Flux.showKeyed`, `Flux.switch`, or `Flux.presence` branch unmounts, Flux tears down its child [Scope](/guide/concepts/scopes), automatically destroying `Flux.new` instances and other scope-owned cleanups. Raw `Instance.new` values returned directly from a branch are **not** auto-destroyed so branches can safely return borrowed or persistent instances; construct them with `Flux.new` or register them with `Flux.cleanup(instance)` if they should be destroyed on switch. The `Node` returned by `show`, `showKeyed`, `switch`, and `presence` is read-only at runtime (`:set` / `:update` throw).
 
 ## Showing One of Two Branches
 
@@ -82,7 +82,7 @@ const view = Flux.switch(activeTab)({
 
 ### A Catch-All Branch
 
-Use `[Flux.otherwise]` in the branch table to provide a fallback factory when `source` matches no explicit key. Under `--!strict`, `Flux.switch` automatically unions mixed branch return types (for example `Node<Frame | TextLabel>`) and drops `?` from the returned `Node` when `[Flux.otherwise]` is present:
+Use `[Flux.otherwise]` (typed as `Flux.Otherwise`) in the branch table to provide a fallback factory when `source` matches no explicit key. Under `--!strict`, `Flux.switch` automatically unions mixed branch return types (for example `Node<Frame | TextLabel>`) and drops `?` from the returned `Node` when `[Flux.otherwise]` is present:
 
 ```luau
 const view = Flux.switch(activeTab)({
@@ -130,13 +130,15 @@ const modal = Flux.presence(open, function(exiting, done)
 end)
 ```
 
+`modal` is a node. Place it among a parent's children, or use [`Flux.portal`](/guide/roblox/creation#portals-flux-portal) to show it above other UI. To close it on an outside press or Escape, see the popover example in [FluxPrimitives](/guide/packages/primitives#popover).
+
 - While `source` is truthy, `child(exiting, done, value)` mounts with `exiting()` set to `false` and `value: () -> Truthy<Flux.Unwrap<C>>` reading the live truthy value.
 - When `source` turns falsy, the branch **stays mounted**, `exiting()` flips to `true`, and `value()` keeps returning the last truthy value so exiting content doesn't flash blank or `nil`.
 - Calling `done()` finishes the exit and destroys the branch scope. If `source` turns truthy again before `done()` runs, `exiting()` flips back to `false` and the same mount stays alive.
 
 ## Picking Between Values
 
-When you only need to choose between two **values** (colors, sizes, strings) rather than mounting Instance subtrees, use `Flux.pick(condition, whenTrue, whenFalse?)`. It returns a lightweight Computed node without creating branch scopes:
+When you only need to choose between two **values** (colors, sizes, strings) instead of mounting Instance subtrees, use `Flux.pick(condition, whenTrue, whenFalse?)`. It returns a lightweight Computed node without creating branch scopes:
 
 ```luau
 const active = Flux.signal(false)

@@ -16,7 +16,7 @@ const Compat = require("./Compat")
 const Graph = require("./Graph")
 
 const getService, warn = Compat.getService, Compat.warn
-const computed, read, signal = Graph.computed, Graph.read, Graph.signal
+const computed, isTracking, read, signal = Graph.computed, Graph.isTracking, Graph.read, Graph.signal
 const SignalMT: any, isObserved, isolate = Graph._internal.SignalMT, Graph._internal.isObserved, Graph._internal.isolate
 
 --[[
@@ -48,7 +48,7 @@ Viewport display size category reported by `Flux.Responsive.displaySize`: `"Smal
 export type DisplaySize = "Small" | "Medium" | "Large"
 
 --[[
-Most recent input modality reported by `Flux.Responsive.input`: `"keyboard"`, `"touch"`, or `"gamepad"`.
+Active player input method reported by `Flux.Responsive.input`: `"keyboard"`, `"touch"`, or `"gamepad"`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
 ]]
@@ -70,10 +70,25 @@ export type Breakpoints = { phone: number, tablet: number }
 
 --[[
 Global responsive defaults shared by `Flux.Responsive` derived nodes (`reference`, `mode`, `min`, `max`, `breakpoints`).
+Writing `nil` to a field restores its default.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
 ]]
-export type Config = { reference: Vector2, mode: ScaleMode, min: number?, max: number?, breakpoints: Breakpoints }
+export type Config = {
+	-- Viewport size where the scale is 1. Defaults to 1920x1080.
+	read reference: Vector2,
+	write reference: Vector2?,
+	-- Axis the scale follows. Defaults to "min".
+	read mode: ScaleMode,
+	write mode: ScaleMode?,
+	-- Lowest scale. No limit by default.
+	min: number?,
+	-- Highest scale. No limit by default.
+	max: number?,
+	-- Width where the next bracket starts. Defaults to 600 (tablet) and 1024 (desktop).
+	read breakpoints: Breakpoints,
+	write breakpoints: { read phone: number?, read tablet: number? }?,
+}
 
 --[[
 Per-call override configuration accepted by `Flux.Responsive.scaleOf` and `Flux.Responsive.breakpointOf`.
@@ -81,12 +96,18 @@ Per-call override configuration accepted by `Flux.Responsive.scaleOf` and `Flux.
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
 ]]
 export type PartialConfig = {
-	reference: Vector2?,
-	mode: ScaleMode?,
-	min: number?,
-	max: number?,
-	breakpoints: { phone: number?, tablet: number? }?,
-	viewport: Graph.Reactive<Vector2>?,
+	-- Viewport size where the scale is 1.
+	read reference: Vector2?,
+	-- Axis the scale follows.
+	read mode: ScaleMode?,
+	-- Lowest scale.
+	read min: number?,
+	-- Highest scale.
+	read max: number?,
+	-- Width where the next bracket starts.
+	read breakpoints: { read phone: number?, read tablet: number? }?,
+	-- Size to measure in place of the screen.
+	read viewport: Graph.Reactive<Vector2>?,
 }
 
 const DEFAULT_SIZE: Vector2 = if Compat.Vector2
@@ -104,10 +125,11 @@ end
 const function bumpConfig()
 	configVersion:set(configVersion:peek() + 1)
 end
+const function getProp(obj: any, prop: string): any
+	return obj[prop]
+end
 const function readProp(obj: any, prop: string): (boolean, any)
-	return pcall(function()
-		return obj[prop]
-	end)
+	return pcall(getProp, obj, prop)
 end
 const function nameOf(item: EnumItem): string
 	return item.Name
@@ -121,7 +143,7 @@ const bpProxy: Breakpoints = setmetatable({}, {
 		if key == "phone" or key == "tablet" then
 			v = if val == nil then (DEFAULT_BP :: any)[key] else val
 			if not isFinite(v) then
-				error(`Responsive.config.breakpoints.{key} must be a finite number`, 2)
+				error(`Flux.Responsive.config.breakpoints.{key} must be a finite number`, 2)
 			end
 		end
 		if (rawBp :: any)[key] ~= v then
@@ -134,54 +156,60 @@ const bpProxy: Breakpoints = setmetatable({}, {
 	end,
 }) :: any
 
-const rawCfg: { [string]: any } = { reference = DEFAULT_SIZE, mode = "min", breakpoints = bpProxy }
---[[
-Default responsive configuration shared by derived nodes. Mutating fields triggers reactive updates.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
-]]
-const config: Config = setmetatable({}, {
-	__index = rawCfg,
-	__newindex = function(_: any, key: string, value: any)
-		if key == "breakpoints" then
-			if value == bpProxy then
-				return
-			elseif value ~= nil and type(value) ~= "table" then
-				error("Responsive.config.breakpoints must be a table or nil", 2)
+const function validateConfigField(prefix: string, level: number, key: string, value: any)
+	if value == nil then
+		return
+	elseif key == "breakpoints" then
+		if type(value) ~= "table" then
+			error(`{prefix}breakpoints must be a table or nil`, level)
+		end
+		for _, field in { "phone", "tablet" } do
+			const threshold = value[field]
+			if threshold ~= nil and not isFinite(threshold) then
+				error(`{prefix}breakpoints.{field} must be a finite number`, level)
 			end
-			const p = if value ~= nil and value.phone ~= nil then value.phone else DEFAULT_BP.phone
-			const t = if value ~= nil and value.tablet ~= nil then value.tablet else DEFAULT_BP.tablet
-			if not isFinite(p) or not isFinite(t) then
-				error("Responsive.config.breakpoints thresholds must be finite numbers", 2)
-			elseif rawBp.phone ~= p or rawBp.tablet ~= t or rawCfg.breakpoints ~= bpProxy then
-				rawBp.phone, rawBp.tablet, rawCfg.breakpoints = p, t, bpProxy
+		end
+	elseif (key == "min" or key == "max") and not isFinite(value) then
+		error(`{prefix}{key} must be a finite number or nil`, level)
+	elseif key == "reference" and not isVec2(value) then
+		error(`{prefix}reference must be a finite Vector2 or nil`, level)
+	end
+end
+const rawCfg: { [string]: any } = { reference = DEFAULT_SIZE, mode = "min", breakpoints = bpProxy }
+const config: Config = (
+	setmetatable({}, {
+		__index = rawCfg,
+		__newindex = function(_: any, key: string, value: any)
+			if key == "breakpoints" then
+				if value == bpProxy then
+					return
+				end
+				validateConfigField("Flux.Responsive.config.", 3, key, value)
+				const p = if value ~= nil and value.phone ~= nil then value.phone else DEFAULT_BP.phone
+				const t = if value ~= nil and value.tablet ~= nil then value.tablet else DEFAULT_BP.tablet
+				if rawBp.phone ~= p or rawBp.tablet ~= t then
+					rawBp.phone, rawBp.tablet = p, t
+					bumpConfig()
+				end
+				return
+			elseif key == "reference" and value == nil then
+				value = DEFAULT_SIZE
+			elseif key == "mode" and value == nil then
+				value = "min"
+			else
+				validateConfigField("Flux.Responsive.config.", 3, key, value)
+			end
+			if rawCfg[key] ~= value then
+				rawCfg[key] = value
 				bumpConfig()
 			end
-			return
-		elseif (key == "min" or key == "max") and value ~= nil and not isFinite(value) then
-			error(`Responsive.config.{key} must be a finite number or nil`, 2)
-		elseif key == "reference" then
-			if value == nil then
-				value = DEFAULT_SIZE
-			elseif not isVec2(value) then
-				error("Responsive.config.reference must be a finite Vector2 or nil", 2)
-			end
-		end
-		if rawCfg[key] ~= value then
-			rawCfg[key] = value
-			bumpConfig()
-		end
-	end,
-	__iter = function()
-		return next, rawCfg, nil
-	end,
-}) :: any
+		end,
+		__iter = function()
+			return next, rawCfg, nil
+		end,
+	}) :: any
+) :: Config
 
---[[
-Active camera `ViewportSize` as a reactive node, updated live on the client.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#viewport)
-]]
 const viewport: Graph.State<Vector2> = signal(DEFAULT_SIZE)
 
 const function scaleFor(w: number, h: number, p: PartialConfig): number
@@ -204,28 +232,20 @@ const function scaleFor(w: number, h: number, p: PartialConfig): number
 end
 const function breakpointFor(w: number, p: PartialConfig): Breakpoint
 	const ov = p.breakpoints
-	const ph = if ov and ov.phone ~= nil then ov.phone else rawBp.phone or DEFAULT_BP.phone
-	const tb = if ov and ov.tablet ~= nil then ov.tablet else rawBp.tablet or DEFAULT_BP.tablet
+	const ph = if ov and ov.phone ~= nil then ov.phone else rawBp.phone
+	const tb = if ov and ov.tablet ~= nil then ov.tablet else rawBp.tablet
 	return if w < ph then "phone" elseif w < tb then "tablet" else "desktop"
 end
 const function derivedOf<T>(partial: PartialConfig?, caller: string, fn: (Vector2, PartialConfig) -> T): Graph.Node<T>
 	if partial ~= nil then
-		const bp: any = if type(partial) == "table" then partial.breakpoints else nil
 		if type(partial) ~= "table" then
-			error(`Responsive.{caller} expects a config table or nil, got {Compat.typeof(partial)}`, 3)
-		elseif partial.reference ~= nil and not isVec2(partial.reference) then
-			error(`Responsive.{caller}: reference must be a finite Vector2 or nil`, 3)
-		elseif partial.min ~= nil and not isFinite(partial.min) then
-			error(`Responsive.{caller}: min must be a finite number or nil`, 3)
-		elseif partial.max ~= nil and not isFinite(partial.max) then
-			error(`Responsive.{caller}: max must be a finite number or nil`, 3)
-		elseif bp ~= nil and type(bp) ~= "table" then
-			error(`Responsive.{caller}: breakpoints must be a table or nil`, 3)
-		elseif bp ~= nil and bp.phone ~= nil and not isFinite(bp.phone) then
-			error(`Responsive.{caller}: breakpoints.phone must be a finite number`, 3)
-		elseif bp ~= nil and bp.tablet ~= nil and not isFinite(bp.tablet) then
-			error(`Responsive.{caller}: breakpoints.tablet must be a finite number`, 3)
+			error(`Flux.Responsive.{caller} expects a config table or nil, got {Compat.typeof(partial)}`, 3)
 		end
+		const prefix = `Flux.Responsive.{caller}: `
+		validateConfigField(prefix, 4, "reference", partial.reference)
+		validateConfigField(prefix, 4, "min", partial.min)
+		validateConfigField(prefix, 4, "max", partial.max)
+		validateConfigField(prefix, 4, "breakpoints", partial.breakpoints)
 	end
 	const cfg = partial or EMPTY
 	const src = cfg.viewport or viewport
@@ -235,40 +255,20 @@ const function derivedOf<T>(partial: PartialConfig?, caller: string, fn: (Vector
 	end)
 end
 
---[[
-Creates a derived `scale` node with per-surface config overrides merged over `Flux.Responsive.config`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
-]]
 const function scaleOf(partial: PartialConfig?): Graph.Node<number>
 	return derivedOf(partial, "scaleOf", function(vp, cfg)
 		return scaleFor(vp.X, vp.Y, cfg)
 	end)
 end
 
---[[
-Creates a derived `breakpoint` node with per-surface threshold overrides merged over `Flux.Responsive.config`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
-]]
 const function breakpointOf(partial: PartialConfig?): Graph.Node<Breakpoint>
 	return derivedOf(partial, "breakpointOf", function(vp, cfg)
 		return breakpointFor(vp.X, cfg)
 	end)
 end
 
---[[
-UI scale factor derived from `viewport` (`1.0` at `config.reference`).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#scale)
-]]
 const scale: Graph.Node<number> = scaleOf()
 
---[[
-Size class (`"phone"`, `"tablet"`, or `"desktop"`) derived from `viewport` width.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#breakpoint)
-]]
 const breakpoint: Graph.Node<Breakpoint> = breakpointOf()
 
 const RunService = getService("RunService")
@@ -328,75 +328,54 @@ end
 const function inputOf(item: EnumItem): Input?
 	return INPUT_BY_NAME[item.Name]
 end
---[[
-Active device class (`"vr"`, `"console"`, `"pc"`, or `"mobile"`), updated live on the client (`"pc"` off-client).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#platform)
-]]
 const platform: Graph.State<Platform> = signal((if isClient then detectPlatform() else "pc") :: Platform)
 
---[[
-Physical screen size class (`"Small"`, `"Medium"`, or `"Large"`) mirroring `GuiService.ViewportDisplaySize`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#display-size)
-]]
 const displaySize: Graph.State<DisplaySize> = signal(readDisplaySize())
 
---[[
-Active player input method (`"keyboard"`, `"touch"`, or `"gamepad"`), updated live on the client.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
-]]
 const input: Graph.State<Input> = signal((INPUT_BY_PLATFORM[platform:peek()] or "keyboard") :: Input)
 
---[[
-Player preferred text size class (`"Medium"`, `"Large"`, `"Larger"`, or `"Largest"`), synced from
-`GuiService.PreferredTextSize`.
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#text-size)
-]]
 const textSize: Graph.State<TextSize> = signal("Medium" :: TextSize)
 
---[[
-Tracks whether the player enabled reduced motion (`GuiService.ReducedMotionEnabled`).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion)
-]]
 const reducedMotion: Graph.State<boolean> = signal(false)
 
---[[
-Tracks `GuiService.PreferredTransparency` from `0` (opaque backgrounds) to `1` (default).
-
-[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#preferred-transparency)
-]]
 const preferredTransparency: Graph.State<number> = signal(1)
 
 if isClient then
-	const Workspace, refreshers: { [any]: () -> () }, lastEngine: { [any]: any } = getService("Workspace"), {}, {}
+	const Workspace, refreshers: { [any]: () -> () }, hooksPending: { [any]: () -> () }, lastEngine: { [any]: any } =
+		getService("Workspace"), {}, {}, {}
 	for _, node in { platform, displaySize, input, viewport, textSize, reducedMotion, preferredTransparency } :: { any } do
 		lastEngine[node] = node:peek()
 	end
+	const pins: { [any]: () -> () } = {}
 	const NodeMT: { [string]: any } = table.clone(SignalMT)
-	@native
 	const function refreshUnobserved(self: any)
-		if not isObserved(self) and refreshers[self] ~= nil then
+		const wire = hooksPending[self]
+		if wire ~= nil then
+			hooksPending[self] = nil
+			wire()
+		end
+		-- A computed that nothing observes trusts its cache until something is set, so stay connected once one may read this.
+		const pin = pins[self]
+		if pin ~= nil and isTracking() then
+			pins[self] = nil
+			isolate(pin)
+		elseif not isObserved(self) and refreshers[self] ~= nil then
 			isolate(refreshers[self])
 		end
 	end
-	NodeMT.get = @native function(self: any): any
+	NodeMT.get = function(self: any): any
 		refreshUnobserved(self)
 		return SignalMT.get(self)
 	end
-	NodeMT.peek = @native function(self: any): any
+	NodeMT.peek = function(self: any): any
 		refreshUnobserved(self)
 		return SignalMT.peek(self)
 	end
-	NodeMT.__call = @native function(self: any, v: any?, f: boolean?): any
-		if v == nil and not f then
+	NodeMT.__call = function(self: any, ...: any): any
+		if select("#", ...) == 0 then
 			refreshUnobserved(self)
-			return SignalMT.get(self)
 		end
-		return SignalMT.set(self, v, f)
+		return SignalMT.__call(self, ...)
 	end
 	NodeMT.__refresh, NodeMT.__index = refreshUnobserved, NodeMT
 	Graph._internal.register(NodeMT, Graph._internal.Node.Destroy)
@@ -443,20 +422,24 @@ if isClient then
 	const function attachLazy(node: Graph.State<any>, refresh: () -> (), onFirst: () -> (), onLast: () -> ())
 		refreshers[node] = refresh
 		setmetatable(node :: any, NodeMT)
-		const target: any = node
-		local refs = 0
-		target:onObserved(function()
-			refs += 1
-			if refs == 1 then
-				onFirst()
+		hooksPending[node] = function()
+			const target: any = node
+			local refs = 0
+			const function acquire()
+				refs += 1
+				if refs == 1 then
+					onFirst()
+				end
 			end
-		end)
-		target:onUnobserved(function()
-			refs -= 1
-			if refs == 0 then
-				onLast()
-			end
-		end)
+			pins[node] = acquire
+			target:onObserved(acquire)
+			target:onUnobserved(function()
+				refs -= 1
+				if refs == 0 then
+					onLast()
+				end
+			end)
+		end
 	end
 	const function dropConn(c: RBXScriptConnection?): nil
 		if c ~= nil then
@@ -607,17 +590,78 @@ Reactive nodes for viewport size, UI scale, breakpoints, device platform, active
 [Open Documentation](https://flux.kohl.gg/guide/utilities/responsive)
 ]]
 const Responsive = table.freeze({
+	--[[
+	Default responsive configuration shared by derived nodes. Mutating fields triggers reactive updates.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#configuration)
+	]]
 	config = config,
+	--[[
+	Active device class (`"vr"`, `"console"`, `"pc"`, or `"mobile"`), updated live on the client (`"pc"` off-client).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#platform)
+	]]
 	platform = platform :: Graph.Node<Platform>,
+	--[[
+	Active camera `ViewportSize` as a writable `State<Vector2>`, updated live on the client and overridable in tests.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#viewport)
+	]]
 	viewport = viewport,
+	--[[
+	UI scale factor derived from `viewport` (`1.0` at `config.reference`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#scale)
+	]]
 	scale = scale,
+	--[[
+	Size class (`"phone"`, `"tablet"`, or `"desktop"`) derived from `viewport` width.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#breakpoint)
+	]]
 	breakpoint = breakpoint,
+	--[[
+	Physical screen size class (`"Small"`, `"Medium"`, or `"Large"`) mirroring `GuiService.ViewportDisplaySize`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#display-size)
+	]]
 	displaySize = displaySize :: Graph.Node<DisplaySize>,
+	--[[
+	Active player input method (`"keyboard"`, `"touch"`, or `"gamepad"`), updated live on the client.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#input)
+	]]
 	input = input :: Graph.Node<Input>,
+	--[[
+	Player preferred text size class (`"Medium"`, `"Large"`, `"Larger"`, or `"Largest"`), synced from
+	`GuiService.PreferredTextSize`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#text-size)
+	]]
 	textSize = textSize :: Graph.Node<TextSize>,
+	--[[
+	Tracks whether the player enabled reduced motion (`GuiService.ReducedMotionEnabled`).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#reduced-motion)
+	]]
 	reducedMotion = reducedMotion :: Graph.Node<boolean>,
+	--[[
+	Tracks `GuiService.PreferredTransparency` from `0` (opaque backgrounds) to `1` (default).
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#preferred-transparency)
+	]]
 	preferredTransparency = preferredTransparency :: Graph.Node<number>,
+	--[[
+	Creates a derived `scale` node with per-surface config overrides merged over `Flux.Responsive.config`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
+	]]
 	scaleOf = scaleOf,
+	--[[
+	Creates a derived `breakpoint` node with per-surface threshold overrides merged over `Flux.Responsive.config`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/utilities/responsive#per-surface-overrides)
+	]]
 	breakpointOf = breakpointOf,
 })
 

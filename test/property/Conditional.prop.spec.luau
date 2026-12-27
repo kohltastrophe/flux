@@ -621,3 +621,169 @@ test("prop(conditional): forIndex and forKey on sparse/dict tables never leak de
 		end)
 	end, { trials = 40 })
 end)
+
+-- Drives forValue and forKey with random edits on a signal list and on a store list, comparing every row with a plain
+-- model: what it shows, where it sits, whether it was kept, and that each removed row is cleaned up exactly once.
+test("prop(conditional): list rows match a plain model across random edits to signals and stores", function()
+	const op = Prop.record({
+		kind = Prop.elements({
+			"swap",
+			"insert",
+			"remove",
+			"readd",
+			"replace",
+			"refresh",
+			"reverse",
+			"shift",
+			"all",
+			"undo",
+			"none",
+		}),
+		a = Prop.int(1, 60),
+		b = Prop.int(1, 60),
+		both = Prop.bool(),
+	})
+	const gen = Prop.record({
+		size = Prop.elements({ 0, 1, 3, 12, 40 }),
+		keyed = Prop.bool(),
+		store = Prop.bool(),
+		-- Rows may all map to one value, which leaves the output unchanged while the rows behind it change.
+		sameOutput = Prop.bool(0.3),
+		ops = Prop.array(op, 1, 12),
+	})
+	Prop.forAll("conditional-list-model", gen, function(case: any)
+		withCleanScope(function()
+			local nextId = 0
+			const function newRow(id: number?): any
+				if id == nil then
+					nextId += 1
+				end
+				return { id = id or nextId, text = `t{nextId}` }
+			end
+			const initial: { any } = {}
+			for i = 1, case.size do
+				initial[i] = newRow()
+			end
+			const holder: any = if case.store then Flux.store({ rows = table.clone(initial) }) else nil
+			const src: any = if case.store then nil else Flux.signal(table.clone(initial))
+			local model, previous = table.clone(initial), table.clone(initial)
+			local mounts, cleanups = 0, 0
+			const live: { [any]: boolean } = {}
+			const function mount(index: any, item: () -> any): any
+				mounts += 1
+				const row = { mount = mounts, index = index, item = item }
+				live[row] = true
+				Flux.cleanup(function()
+					assert(live[row], "a row is cleaned up once")
+					live[row] = nil
+					cleanups += 1
+				end)
+				return if case.sameOutput then "row" else row
+			end
+			const source = if case.store
+				then function()
+					return holder.rows
+				end
+				else src
+			const mapped = if case.keyed
+				then Flux.forKey(source, function(row: any)
+					return row.id
+				end, mount)
+				else Flux.forValue(source, function(index: any, row: any)
+					return mount(index, function()
+						return row
+					end)
+				end)
+			local out: any = nil
+			Flux.effect(function()
+				out = mapped()
+			end)
+			flush()
+
+			local kept: { [any]: any } = {}
+			const function check(step: string)
+				const nextKept: { [any]: any } = {}
+				assertEq(#out, #model, `{step}: row count`)
+				const byIndex: { [number]: any } = {}
+				for row in live do
+					byIndex[row.index()] = row
+				end
+				for i, raw in model do
+					const row = byIndex[i]
+					assert(row ~= nil, `{step}: row {i} is mounted`)
+					assertEq(out[i], if case.sameOutput then "row" else row, `{step}: output at {i}`)
+					const shown = row.item()
+					assertEq(shown.id, raw.id, `{step}: id at {i}`)
+					assertEq(shown.text, raw.text, `{step}: text at {i}`)
+					if case.store then
+						assertEq(shown, holder.rows[i], `{step}: row {i} holds the live proxy`)
+					end
+					-- A keyed row outlives its item. A forValue row on a store lives as long as the item's proxy.
+					const identity = if case.keyed then raw.id else raw
+					if kept[identity] ~= nil and (case.keyed or not case.store) then
+						assertEq(row, kept[identity], `{step}: row {i} was kept`)
+					end
+					nextKept[identity] = row
+				end
+				assertEq(mounts - cleanups, #model, `{step}: only listed rows are mounted`)
+				kept = nextKept
+			end
+			check("mount")
+
+			for step, o in case.ops do
+				const n = #model
+				const a, b = if n > 0 then (o.a - 1) % n + 1 else 0, if n > 0 then (o.b - 1) % n + 1 else 0
+				const nextModel = table.clone(if o.kind == "undo" then previous else model)
+				if o.kind == "insert" then
+					table.insert(nextModel, (o.a - 1) % (n + 1) + 1, newRow())
+				elseif n > 0 then
+					if o.kind == "swap" then
+						nextModel[a], nextModel[b] = nextModel[b], nextModel[a]
+					elseif o.kind == "remove" then
+						table.remove(nextModel, a)
+					elseif o.kind == "readd" then
+						table.insert(nextModel, (o.b - 1) % n + 1, table.remove(nextModel, a))
+					elseif o.kind == "replace" then
+						nextModel[a] = newRow()
+					elseif o.kind == "refresh" then
+						nextModel[a] = newRow(nextModel[a].id)
+						nextModel[a].text ..= "!"
+					elseif o.kind == "shift" then
+						table.remove(nextModel, 1)
+					elseif o.kind == "reverse" then
+						for i = 1, n do
+							nextModel[i] = model[n + 1 - i]
+						end
+					elseif o.kind == "all" then
+						for i = 1, n do
+							nextModel[i] = newRow()
+						end
+					end
+				end
+				if case.store then
+					const rows = holder.rows
+					if o.kind == "readd" and n > 0 then
+						const raw = Flux.Store.unwrap(Flux.Store.remove(rows, a))
+						Flux.Store.insert(rows, (o.b - 1) % n + 1, raw)
+					elseif (o.kind == "remove" or o.kind == "shift") and n > 0 then
+						Flux.Store.remove(rows, if o.kind == "shift" then 1 else a)
+					elseif o.kind == "insert" then
+						const at = (o.a - 1) % (n + 1) + 1
+						Flux.Store.insert(rows, at, nextModel[at])
+					else
+						holder.rows = table.clone(nextModel)
+					end
+				else
+					src:set(table.clone(nextModel))
+				end
+				previous, model = model, nextModel
+				if not o.both then
+					flush()
+					check(`{step} {o.kind}`)
+				end
+			end
+			flush()
+			check("end")
+		end)
+	end, { trials = 300 })
+end)

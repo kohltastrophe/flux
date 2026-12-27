@@ -44,11 +44,24 @@ test("virtualizer · lays out fixed rows, varying rows and grids, and finds the 
 	expect.eq(fixed.rowAt(1e6), 100, "clamped to the last row")
 	expect.eq(
 		Virtualizer.range(fixed, 100, 200, 2),
-		{ first = 2, last = 15 },
+		{ first = 3, last = 15 },
 		"the rows in view and two past each edge"
 	)
 	expect.eq(Virtualizer.range(fixed, 0, 100, 2), { first = 1, last = 6 }, "row 4 ends at the edge")
 
+	expect.eq(Virtualizer.range(fixed, 0, 8, 1), { first = 1, last = 0 })
+	expect.eq(Virtualizer.range(fixed, 28, 4, 0), { first = 1, last = 0 })
+	expect.eq(Virtualizer.range(fixed, fixed.total - 8, 8, 0), { first = 1, last = 0 })
+	const spaced = Virtualizer.layout({
+		count = 4,
+		columns = 2,
+		size = function()
+			return 10
+		end,
+		gap = 100,
+	})
+	expect.eq(Virtualizer.range(spaced, 20, 5, 0), { first = 1, last = 0 })
+	expect.eq(Virtualizer.range(spaced, 20, 91, 0), { first = 3, last = 4 })
 	const varying = Virtualizer.layout({
 		count = 10,
 		size = function(row)
@@ -99,6 +112,17 @@ test("virtualizer · lays out fixed rows, varying rows and grids, and finds the 
 	expect.eq(Virtualizer.scrollOffset(fixed, 100, 0, 200, "start"), fixed.total - 200, "no further than the end")
 	expect.eq(Virtualizer.scrollOffset(fixed, 1, 500, 200), 0, "the first row and the padding")
 	expect.eq(Virtualizer.scrollOffset(fixed, 2, 500, 200), fixed.offsetOf(2))
+end)
+
+test("virtualizer · nearest keeps an oversized row that already covers the viewport in place", function()
+	const layout = Virtualizer.layout({ count = 5, size = 200 })
+	for _, offset in { 200, 240, 350 } do
+		expect.eq(Virtualizer.scrollOffset(layout, 2, offset, 50, "nearest"), offset)
+	end
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50), 240, "nearest is the default")
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50, "start"), 200)
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50, "center"), 275)
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 240, 50, "end"), 350)
 end)
 
 ctest("virtualizer · builds only the rows in view, reuses them, and holds the view as rows arrive", function()
@@ -459,6 +483,23 @@ test(
 			expect.eq(shrunk.total, heights[1] + 60 + heights[3])
 			viewD:Destroy()
 
+			const items = Flux.signal({ { size = 5 }, { size = 7 }, { size = 11 } })
+			const shrinking = Virtualizer.mount(makeClampingScroller(300, 200), {
+				count = function()
+					return #items()
+				end,
+				rowSize = function(row)
+					return items()[row].size
+				end,
+				render = renderDummy,
+			})
+			Flux.flush()
+			expect.eq(shrinking.layout:get().total, 23)
+			items:set({ { size = 5 } })
+			Flux.flush()
+			expect.eq(shrinking.layout:get().total, 5)
+			shrinking:Destroy()
+
 			-- (c) maxPool caps hidden pool growth and disposes excess slot child scopes + elements.
 			const scrollerP = makeClampingScroller(300, 200)
 			const countP = Flux.signal(50)
@@ -692,8 +733,12 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		)
 		expect.eq(okMissing, false, "missing size and rowSize throws")
 		expect(
-			string.find(tostring(errMissing), "Virtualizer.mount requires options.size or options.rowSize", 1, true)
-				~= nil,
+			string.find(
+				tostring(errMissing),
+				"[FluxPrimitives] Virtualizer.mount: requires options.size or options.rowSize",
+				1,
+				true
+			) ~= nil,
 			`unexpected missing-size error: {tostring(errMissing)}`
 		)
 
@@ -713,7 +758,7 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		expect(
 			string.find(
 				tostring(errBoth),
-				"Virtualizer.mount accepts either options.size or options.rowSize, not both",
+				"[FluxPrimitives] Virtualizer.mount: accepts either options.size or options.rowSize, not both",
 				1,
 				true
 			) ~= nil,
@@ -731,9 +776,14 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 				render = renderRow,
 			} :: any
 		)
-		expect.eq(okArity, false, "1-arg options.size callback throws with rowSize migration error")
+		expect.eq(okArity, false, "1-arg options.size callback throws with rowSize error")
 		expect(
-			string.find(tostring(errArity), "per-row sizing moved to options.rowSize", 1, true) ~= nil,
+			string.find(
+				tostring(errArity),
+				"[FluxPrimitives] Virtualizer.mount: per-row sizing requires options.rowSize",
+				1,
+				true
+			) ~= nil,
 			`unexpected arity error: {tostring(errArity)}`
 		)
 
@@ -767,7 +817,7 @@ test("virtualizer · scrollOffset guards NaN, Inf, and count == 0", function()
 	expect.eq(Virtualizer.scrollOffset(fixed, 8, 0 / 0, 100, "nearest"), 60)
 	expect.eq(Virtualizer.scrollOffset(fixed, 5, 0, 0 / 0, "center"), 90)
 	expect.eq(Virtualizer.scrollOffset(fixed, 5, 0, 0 / 0, "end"), 100)
-	expect.eq(Virtualizer.scrollOffset(fixed, 5, math.huge, math.huge, "nearest"), 100)
+	expect.eq(Virtualizer.scrollOffset(fixed, 5, math.huge, math.huge, "nearest"), 80)
 	expect.eq(Virtualizer.scrollOffset(fixed, math.huge, 0, 100, "end"), 100)
 end)
 
@@ -990,4 +1040,659 @@ test("virtualizer · horizontal axis, grid mount, incremental prev layout reuse,
 	if not ok then
 		error(err, 0)
 	end
+end)
+
+test("virtualizer · maxPool = 0 destroys evicted slots cleanly and preserves caller Flux contexts", function()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Compat,
+	})
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = simEnv.Instance
+
+	const ok, err = pcall(function()
+		-- (a) maxPool = 0 evicts and destroys slot scopes/elements without retaining dead scopes on a parent owner.
+		const scroller = simEnv.Instance.new("ScrollingFrame")
+		scroller.Size = Compat.UDim2.fromOffset(200, 200)
+		const evictCount = Flux.signal(60)
+		local created = 0
+		local cleaned = 0
+		local destroyedElements = 0
+		const slotOwners: { any } = {}
+		const view = Virtualizer.mount(scroller :: any, {
+			count = evictCount,
+			size = 50,
+			overscan = 0,
+			maxPool = 0,
+			render = function(index)
+				created += 1
+				table.insert(slotOwners, Flux.getOwner())
+				Flux.cleanup(function()
+					cleaned += 1
+				end)
+				const frame = simEnv.Instance.new("Frame")
+				frame.Destroying:Connect(function()
+					destroyedElements += 1
+				end)
+				Flux.computed(function()
+					return index()
+				end)
+				return frame :: any
+			end,
+		})
+		Flux.flush()
+		const initialCreated = created
+		expect(initialCreated >= 4, "initial visible slots created")
+		expect.eq(cleaned, 0, "no slots cleaned before eviction")
+
+		-- Shrink and regrow count repeatedly so excess slots are evicted instead of pooled (maxPool = 0).
+		for _ = 1, 3 do
+			evictCount:set(1)
+			Flux.flush()
+			evictCount:set(60)
+			Flux.flush()
+		end
+		const active = view.range:peek().last - view.range:peek().first + 1
+		expect(created > initialCreated, "shrinking and regrowing with maxPool = 0 creates fresh slots")
+		expect.eq(cleaned, created - active, "every evicted slot ran Flux.cleanup immediately")
+		expect.eq(destroyedElements, created - active, "every evicted slot element was destroyed")
+
+		-- Verify each slot scope is root-owned (no parent slotOwner retaining dead child scopes).
+		for _, owner in slotOwners do
+			expect(owner ~= nil, "render runs inside its own slot scope")
+		end
+
+		view:Destroy()
+		expect.eq(cleaned, created, "Destroy cleans remaining live slots")
+		expect.eq(destroyedElements, created, "Destroy destroys remaining live slot elements")
+		scroller:Destroy()
+
+		-- (b) Caller Flux contexts provided around Virtualizer.mount stay readable in render and reactive option getters.
+		const Theme = Flux.context("default")
+		const RowHeight = Flux.context(20)
+		const GapCtx = Flux.context(0)
+		const KeyPrefix = Flux.context("none")
+		const countSig = Flux.signal(2)
+		const seenRenderThemes: { string } = {}
+		const seenComputedThemes: { string } = {}
+		const seenKeys: { string } = {}
+		local seenPausedTheme: string? = nil
+
+		const ctxScroller = simEnv.Instance.new("ScrollingFrame")
+		ctxScroller.Size = Compat.UDim2.fromOffset(200, 100)
+		local ctxView: any = nil
+		Theme:provide("dark", function()
+			RowHeight:provide(44, function()
+				GapCtx:provide(6, function()
+					KeyPrefix:provide("k-", function()
+						ctxView = Virtualizer.mount(ctxScroller :: any, {
+							count = function()
+								return if Theme:get() == "dark" then countSig:get() else 0
+							end,
+							size = function()
+								return RowHeight:get()
+							end,
+							gap = function()
+								return GapCtx:get()
+							end,
+							columns = function()
+								return if Theme:get() == "dark" then 2 else 1
+							end,
+							paused = function()
+								seenPausedTheme = Theme:get()
+								return Theme:get() == "dark"
+							end,
+							key = function(i: number)
+								const k = `{KeyPrefix:get()}{i}`
+								table.insert(seenKeys, k)
+								return k
+							end,
+							overscan = 0,
+							maxPool = 0,
+							render = function(index)
+								table.insert(seenRenderThemes, Theme:get())
+								const label = Flux.computed(function()
+									return `{Theme:get()}:{index() or 0}`
+								end)
+								Flux.effect(function()
+									table.insert(seenComputedThemes, label:get())
+								end)
+								return simEnv.Instance.new("Frame") :: any
+							end,
+						})
+					end)
+				end)
+			end)
+		end)
+		Flux.flush()
+
+		-- Outside provide(), active contexts are back to defaults; reactive updates and new slots must still read captured contexts.
+		expect.eq(Theme:get(), "default")
+		expect.eq(ctxView.layout:get().count, 2, "count getter read Theme context")
+		expect.eq(ctxView.layout:get().columns, 2, "columns getter read Theme context")
+		expect.eq(ctxView.layout:get().sizeOf(1), 44, "size getter read RowHeight context")
+		expect(seenRenderThemes[1] == "dark", "initial render read Theme context")
+		expect(string.sub(seenComputedThemes[1] or "", 1, 5) == "dark:", "computed inside render read Theme context")
+
+		-- Trigger reactive re-evaluation and new slot creation after provide() returned.
+		const beforeRenderCount = #seenRenderThemes
+		countSig:set(40)
+		Flux.flush()
+		ctxView.scrollToIndex(30, "start")
+		Flux.flush()
+		expect.eq(ctxView.layout:get().count, 40, "count getter still reads captured Theme after provide returns")
+		expect.eq(ctxView.layout:get().columns, 2, "columns getter still reads captured Theme after provide returns")
+		expect.eq(
+			ctxView.layout:get().sizeOf(1),
+			44,
+			"size getter still reads captured RowHeight after provide returns"
+		)
+		expect(#seenRenderThemes > beforeRenderCount, "scrolled slots invoked render outside provide")
+		for _, seen in seenRenderThemes do
+			expect.eq(seen, "dark", "every render call sees captured Theme context")
+		end
+		for _, seen in seenComputedThemes do
+			expect.eq(string.sub(seen, 1, 5), "dark:", "every computed inside render sees captured Theme context")
+		end
+		expect(#seenKeys > 0, "key callback ran during scrolled anchor recording")
+		for _, k in seenKeys do
+			expect.eq(string.sub(k, 1, 2), "k-", "key callback sees captured KeyPrefix context")
+		end
+
+		ctxView:Destroy()
+		ctxScroller:Destroy()
+
+		-- Also verify rowSize callback and paused (without key) preserve caller context across reactive updates.
+		const varScroller = simEnv.Instance.new("ScrollingFrame")
+		varScroller.Size = Compat.UDim2.fromOffset(200, 100)
+		const varCount = Flux.signal(5)
+		local varView: any = nil
+		Theme:provide("dark", function()
+			RowHeight:provide(30, function()
+				varView = Virtualizer.mount(varScroller :: any, {
+					count = varCount,
+					rowSize = function(row: number)
+						return RowHeight:get() + row
+					end,
+					anchorPrepend = true,
+					paused = function()
+						seenPausedTheme = Theme:get()
+						return Theme:get() == "dark"
+					end,
+					overscan = 0,
+					render = function()
+						return simEnv.Instance.new("Frame") :: any
+					end,
+				})
+			end)
+		end)
+		Flux.flush()
+		expect.eq(varView.layout:get().sizeOf(1), 31, "rowSize reads captured RowHeight initially")
+		varCount:set(12)
+		Flux.flush()
+		expect.eq(
+			varView.layout:get().sizeOf(10),
+			40,
+			"rowSize reads captured RowHeight on segment growth outside provide"
+		)
+		expect.eq(seenPausedTheme, "dark", "paused getter reads captured Theme context outside provide")
+		varView:Destroy()
+		varScroller:Destroy()
+	end)
+	fluxCompat.Instance = prevInst
+	simEnv:shutdown()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("virtualizer · watches ancestor/child UIScale signals and cleans up on destroy", function()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Compat,
+	})
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = simEnv.Instance
+
+	const ok, err = pcall(function()
+		const screen = simEnv.Instance.new("ScreenGui")
+		screen.Parent = simEnv.LocalPlayer.PlayerGui
+		const ancestor = simEnv.Instance.new("Frame")
+		ancestor.Size = Compat.UDim2.fromOffset(200, 100)
+		ancestor.Parent = screen
+		const existingScale = simEnv.Instance.new("UIScale")
+		existingScale.Scale = 1
+		existingScale.Parent = ancestor
+
+		const scroller = simEnv.Instance.new("ScrollingFrame")
+		scroller.Size = Compat.UDim2.fromOffset(200, 100)
+		scroller.Parent = ancestor
+
+		const view = Virtualizer.mount(scroller :: any, {
+			count = 50,
+			size = 20,
+			overscan = 0,
+			render = function()
+				return simEnv.Instance.new("Frame") :: any
+			end,
+		})
+		Flux.flush()
+		const initialRange = view.range:get()
+		expect(initialRange.last >= initialRange.first, "initial rows render")
+
+		-- Mutate existing ancestor UIScale, add/remove child UIScale, and resize AbsoluteWindowSize.
+		existingScale.Scale = 2
+		const childScale = simEnv.Instance.new("UIScale")
+		childScale.Scale = 0.5
+		childScale.Parent = scroller
+		childScale.Scale = 1.5
+		childScale.Parent = nil
+		scroller.Size = Compat.UDim2.fromOffset(200, 200)
+		Flux.flush()
+		expect(view.range:get().last > initialRange.last, "window resize refreshes range with scaleDirty invalidated")
+
+		-- Reparent to a new ancestor with its own UIScale and verify destroy cleans up scale listeners.
+		const otherAncestor = simEnv.Instance.new("Frame")
+		otherAncestor.Size = Compat.UDim2.fromOffset(200, 200)
+		otherAncestor.Parent = screen
+		const otherScale = simEnv.Instance.new("UIScale")
+		otherScale.Scale = 1
+		otherScale.Parent = otherAncestor
+		scroller.Parent = otherAncestor
+		otherScale.Scale = 2
+
+		view:Destroy()
+		otherScale.Scale = 0.5
+		existingScale.Scale = 1
+		childScale:Destroy()
+		screen:Destroy()
+	end)
+	fluxCompat.Instance = prevInst
+	simEnv:shutdown()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+ctest("virtualizer · reacts to ancestor and child UIScale changes without Geometry.sync()", function()
+	const gui = Helpers.screen("FluxPrimitives.VirtualizerUIScaleSpec")
+	const holder = Flux.new "Frame" {
+		Size = UDim2.fromOffset(240, 100),
+		BackgroundTransparency = 1,
+		Parent = gui,
+	} :: Frame
+	const ancestorScale = Instance.new("UIScale")
+	ancestorScale.Scale = 1
+	ancestorScale.Parent = holder
+
+	const scroller = Flux.new "ScrollingFrame" {
+		Size = UDim2.fromScale(1, 1),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 0,
+		Parent = holder,
+	} :: ScrollingFrame
+	Helpers.frames(1)
+
+	const view = Virtualizer.mount(scroller, {
+		count = 100,
+		size = 20,
+		overscan = 0,
+		render = function()
+			return Flux.new "Frame" { Size = UDim2.fromOffset(200, 20) }
+		end,
+	})
+	Helpers.frames(1)
+	const initialCount = view.range:get().last - view.range:get().first + 1
+	expect.eq(initialCount, 5, "initial unscaled 100px window shows 5 rows of 20px")
+
+	-- Halving ancestor UIScale halves AbsoluteWindowSize; without live scale invalidation visible rows would halve.
+	ancestorScale.Scale = 0.5
+	Helpers.frames(2)
+	const afterHalf = view.range:get().last - view.range:get().first + 1
+	expect.eq(afterHalf, 5, "ancestor UIScale change updates Virtualizer scale without Geometry.sync()")
+
+	-- Adding and removing a direct child UIScale on scroller also keeps unscaled row count accurate.
+	const childScale = Instance.new("UIScale")
+	childScale.Scale = 2
+	childScale.Parent = scroller
+	Helpers.frames(2)
+	const afterChild = view.range:get().last - view.range:get().first + 1
+	expect.eq(afterChild, 5, "child UIScale ChildAdded updates Virtualizer scale without Geometry.sync()")
+
+	childScale:Destroy()
+	Helpers.frames(2)
+	const afterRemove = view.range:get().last - view.range:get().first + 1
+	expect.eq(afterRemove, 5, "child UIScale ChildRemoved updates Virtualizer scale without Geometry.sync()")
+
+	view:Destroy()
+	gui:Destroy()
+end)
+
+test("virtualizer · maxPool = math.huge preserves unbounded pooling instead of collapsing to 0", function()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Compat,
+	})
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = simEnv.Instance
+
+	const ok, err = pcall(function()
+		const screen = simEnv.Instance.new("ScreenGui")
+		screen.Parent = simEnv.LocalPlayer.PlayerGui
+
+		const function measureReuse(maxPool: number): number
+			const scroller = simEnv.Instance.new("ScrollingFrame")
+			scroller.Size = Compat.UDim2.fromOffset(200, 100)
+			scroller.Parent = screen
+			const countSig = Flux.signal(20)
+			local renders = 0
+			const view = Virtualizer.mount(scroller :: any, {
+				count = countSig,
+				size = 20,
+				overscan = 0,
+				maxPool = maxPool,
+				render = function()
+					renders += 1
+					return simEnv.Instance.new("Frame") :: any
+				end,
+			})
+			Flux.flush()
+			const initialRenders = renders
+			-- Evict all visible slots by dropping count to 0, then grow back to 20.
+			countSig:set(0)
+			Flux.flush()
+			countSig:set(20)
+			Flux.flush()
+			view:Destroy()
+			scroller:Destroy()
+			return renders - initialRenders
+		end
+
+		expect.eq(measureReuse(math.huge), 0, "maxPool = math.huge pools all evicted slots for reuse")
+		expect(measureReuse(0) > 0, "maxPool = 0 destroys evicted slots and re-renders on return")
+		screen:Destroy()
+	end)
+
+	fluxCompat.Instance = prevInst
+	simEnv:shutdown()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("virtualizer · a layout change writes only the rows it moves", function()
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = table.freeze({})
+	const UDim2, Vector2 = Compat.UDim2, Compat.Vector2
+	const writes: { [string]: number } = {}
+	const ok, err = pcall(function()
+		const signals: { [string]: any } = {}
+		const scroller: any = {
+			AutomaticCanvasSize = Compat.Enum.AutomaticSize.None,
+			CanvasSize = UDim2.new(),
+			CanvasPosition = Vector2.zero,
+			AbsoluteWindowSize = Vector2.new(300, 100),
+			AncestryChanged = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			GetPropertyChangedSignal = function(_, prop: string)
+				signals[prop] = signals[prop] or Helpers.fakeSignal()
+				return signals[prop]
+			end,
+		}
+		const count, columns, paddingStart = Flux.signal(20), Flux.signal(1), Flux.signal(0)
+		const view = Virtualizer.mount(scroller, {
+			count = count,
+			columns = columns,
+			gap = 4,
+			paddingStart = paddingStart,
+			size = 20,
+			overscan = 0,
+			render = function()
+				const props: any = { Destroy = function() end }
+				return setmetatable({}, {
+					__index = props,
+					__newindex = function(_, key: string, value: any)
+						writes[key] = (writes[key] or 0) + 1
+						props[key] = value
+					end,
+				}) :: any
+			end,
+		})
+		Flux.flush()
+		const visible = view.range:peek().last
+		expect(visible > 1 and writes.Position == visible and writes.Size == visible, "each new row is placed once")
+
+		table.clear(writes)
+		count:set(40)
+		Flux.flush()
+		expect.eq(writes, {}, "appending past the view leaves the rows in view alone")
+
+		paddingStart:set(10)
+		Flux.flush()
+		expect(writes.Position == view.range:peek().last and writes.Size == nil, "moved rows keep their size")
+		expect.eq(view.elementOf(2).Position, UDim2.fromOffset(0, 34))
+
+		columns:set(2)
+		Flux.flush()
+		expect.eq(view.elementOf(2).Position, UDim2.new(0.5, 2, 0, 10), "a column change moves the row")
+		expect.eq(view.elementOf(2).Size, UDim2.new(0.5, -2, 0, 20))
+		view:Destroy()
+	end)
+	fluxCompat.Instance = prevInst
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+-- A scroller that keeps `CanvasPosition` inside the canvas when it is written, as the engine does. Shrinking the canvas
+-- moves nothing by itself: the engine clamps the position in a later layout pass.
+const function withScroller(run: (scroller: any) -> ())
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = table.freeze({})
+	const moved = Helpers.fakeSignal()
+	const state = {
+		AutomaticCanvasSize = Compat.Enum.AutomaticSize.None,
+		CanvasSize = Compat.UDim2.new(),
+		CanvasPosition = Compat.Vector2.zero,
+		AbsoluteWindowSize = Compat.Vector2.new(300, 100),
+		AncestryChanged = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		GetPropertyChangedSignal = function(_, prop: string)
+			return if prop == "CanvasPosition" then moved else Helpers.fakeSignal()
+		end,
+	} :: any
+	const scroller: any = setmetatable({}, {
+		__index = state,
+		__newindex = function(_, key: string, value: any)
+			if key ~= "CanvasPosition" then
+				state[key] = value
+				return
+			end
+			const last = math.max(0, state.CanvasSize.Y.Offset - state.AbsoluteWindowSize.Y)
+			const at = Compat.Vector2.new(value.X, math.clamp(value.Y, 0, last))
+			if at ~= state.CanvasPosition then
+				state.CanvasPosition = at
+				moved:Fire()
+			end
+		end,
+	})
+	const ok, err = pcall(run, scroller)
+	fluxCompat.Instance = prevInst
+	if not ok then
+		error(err, 0)
+	end
+end
+
+const function fakeRow(): any
+	return { Destroy = function() end }
+end
+
+const function ids(first: number, last: number): { number }
+	const list = {}
+	for id = first, last do
+		table.insert(list, id)
+	end
+	return list
+end
+
+const function keyedList(scroller: any, list: any, options: { [string]: any }?): any
+	const all: { [string]: any } = {
+		count = function()
+			return #list:get()
+		end,
+		key = function(index: number)
+			return list:peek()[index]
+		end,
+		render = fakeRow,
+	}
+	for name, value in options or { size = 20 } do
+		all[name] = value
+	end
+	const view = Virtualizer.mount(scroller, all :: any)
+	Flux.flush()
+	return view
+end
+
+const function scrollBy(scroller: any, distance: number)
+	scroller.CanvasPosition += Compat.Vector2.new(0, distance)
+end
+
+test("virtualizer · nearest moves the least distance to a row taller than the view", function()
+	const layout = Virtualizer.layout({ count = 5, size = 200 })
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 0, 50), 200, "from above, its top edge")
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 500, 50), 350, "from below, its bottom edge")
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 0, 50, "end"), 350)
+	expect.eq(Virtualizer.scrollOffset(layout, 2, 500, 50, "start"), 200)
+end)
+
+test("virtualizer · scrollToIndex right after a prepend stays where it scrolled", function()
+	withScroller(function(scroller)
+		const list = Flux.signal(ids(1, 100))
+		const view = keyedList(scroller, list)
+		scrollBy(scroller, 400)
+		list:set(ids(-4, 100))
+		view.scrollToIndex(50, "start")
+		expect.eq(scroller.CanvasPosition.Y, 980, "keyed")
+		list:set(ids(-9, 100))
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 1080, "and the next prepend holds it there")
+		view:Destroy()
+	end)
+	withScroller(function(scroller)
+		const count = Flux.signal(100)
+		const view = Virtualizer.mount(scroller, {
+			count = count,
+			size = 20,
+			anchorPrepend = true,
+			render = fakeRow,
+		})
+		Flux.flush()
+		scrollBy(scroller, 400)
+		count:set(105)
+		view.scrollToIndex(50, "start")
+		expect.eq(scroller.CanvasPosition.Y, 980, "anchorPrepend")
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · a keyed view stays on its row when most of the list goes away", function()
+	withScroller(function(scroller)
+		const list = Flux.signal(ids(1, 1000))
+		const view = keyedList(scroller, list)
+		scrollBy(scroller, 899 * 20 + 5)
+		const kept = ids(861, 960)
+		list:set(kept)
+		Flux.flush()
+		expect.eq(kept[40], 900)
+		expect.eq(scroller.CanvasPosition.Y, 39 * 20 + 5)
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · a keyed view stays on its row when rows above it change height", function()
+	withScroller(function(scroller)
+		const list = Flux.signal(ids(1, 100))
+		const tall = Flux.signal(20)
+		const view = keyedList(scroller, list, {
+			rowSize = function(row: number)
+				return if row == 1 then tall:get() else 20
+			end,
+		})
+		scrollBy(scroller, 405)
+		tall:set(60)
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 445)
+		tall:set(20)
+		scrollBy(scroller, 30)
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 435, "a scroll in the same frame counts too")
+		list:set(ids(-4, 100))
+		scrollBy(scroller, 30)
+		Flux.flush()
+		expect.eq(scroller.CanvasPosition.Y, 565, "also with rows arriving above")
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · a list that shrinks under the view shows its last rows at once", function()
+	withScroller(function(scroller)
+		const count = Flux.signal(1000)
+		local builds, emptied = 0, 0
+		const view = Virtualizer.mount(scroller, {
+			count = count,
+			size = 20,
+			overscan = 0,
+			render = function(index)
+				builds += 1
+				Flux.effect(function()
+					if index:get() == nil then
+						emptied += 1
+					end
+				end)
+				return fakeRow()
+			end,
+		})
+		Flux.flush()
+		scrollBy(scroller, 19900)
+		Flux.flush()
+		const built = builds
+		count:set(500)
+		Flux.flush()
+		expect.eq(view.range:peek(), { first = 496, last = 500 })
+		expect(view.elementOf(500) ~= nil, "the last row is built")
+		expect.eq({ builds, emptied }, { built, 0 }, "from the rows that were in view")
+		view:Destroy()
+	end)
+end)
+
+test("virtualizer · one row's height change measures only the rows near it", function()
+	withScroller(function(scroller)
+		const tall = Flux.signal(20)
+		local measured = 0
+		const view = Virtualizer.mount(scroller, {
+			count = 10000,
+			rowSize = function(row: number)
+				measured += 1
+				return if row == 5000 then tall:get() else 20
+			end,
+			render = fakeRow,
+		})
+		Flux.flush()
+		expect.eq(measured, 10000, "each row once at first")
+		measured = 0
+		tall:set(50)
+		Flux.flush()
+		expect(measured > 0 and measured <= 1000, `{measured} rows measured again`)
+		expect.eq(view.layout:peek().offsetOf(5001), 5000 * 20 + 30)
+		expect.eq(view.layout:peek().total, 10000 * 20 + 30)
+		view:Destroy()
+	end)
 end)

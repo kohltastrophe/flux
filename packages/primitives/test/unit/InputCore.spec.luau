@@ -144,6 +144,15 @@ test("input · typing, focusedTextBox, onSelectedChanged, and Testing.reset", fu
 	unsubSel()
 
 	Testing.reset()
+	const stop = Input.onSelectedChanged(function(_, previous)
+		changes += 1
+		lastPrev = previous
+	end)
+	InputSeam.setSelected({ Name = "AfterReset" } :: any)
+	expect.eq(changes, 2)
+	expect.eq(lastPrev, nil, "a reset forgets selection even without a GuiService connection")
+	stop()
+	Testing.reset()
 	expect.eq(Input.isTyping(), false)
 	expect.eq(Input.focusedTextBox:get(), nil)
 end)
@@ -926,5 +935,160 @@ test("input · focusedTextBoxNow, onUnobserved reset, and Focus.roving withTextB
 	expect.eq(Input.typing:peek(), true, "reactive Input.typing tracks chat focus")
 
 	typingScope:Destroy()
+	Testing.reset()
+end)
+
+test(
+	"input · PluginGui skips redundant watchInputSink and DescendantAdded when collection tracks InputSink",
+	function()
+		local mockCol: any = nil
+		InputSeam.setCollectionFactory(function()
+			mockCol = {
+				OnAdded = Helpers.fakeSignal(),
+				OnRemoved = Helpers.fakeSignal(),
+				Destroy = function() end,
+			}
+			return mockCol, true
+		end)
+
+		const sinkChanged = Helpers.fakeSignal()
+		local gui: any
+		const initialFrame: any = {
+			ClassName = "Frame",
+			Parent = {},
+			Active = false,
+			InputSink = Enum.InputSink.None,
+			InputBegan = Helpers.fakeSignal(),
+			InputEnded = Helpers.fakeSignal(),
+			GetPropertyChangedSignal = function(_, prop: string)
+				return if prop == "InputSink" then sinkChanged else Helpers.fakeSignal()
+			end,
+			IsA = function(_, cls: string)
+				return cls == "GuiObject" or cls == "Frame"
+			end,
+			IsDescendantOf = function(_, anc: any)
+				return anc == gui
+			end,
+		}
+		gui = {
+			WindowFocusReleased = Helpers.fakeSignal(),
+			DescendantAdded = Helpers.fakeSignal(),
+			DescendantRemoving = Helpers.fakeSignal(),
+			ChildAdded = Helpers.fakeSignal(),
+			ChildRemoved = Helpers.fakeSignal(),
+			AncestryChanged = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "PluginGui" or cls == "LayerCollector"
+			end,
+			GetDescendants = function()
+				return { initialFrame }
+			end,
+		}
+
+		const unwatch = Input.watchPluginGui(gui)
+		expect.eq(
+			sinkChanged:listeners(),
+			0,
+			"no redundant InputSink property watcher when collection tracks InputSink"
+		)
+		expect.eq(gui.DescendantAdded:listeners(), 0, "no redundant DescendantAdded when collection tracks InputSink")
+
+		initialFrame.InputSink = Enum.InputSink.Activate
+		mockCol.OnAdded:Fire(initialFrame)
+		expect.eq(initialFrame.InputBegan:listeners(), 1, "collection OnAdded binds InputSink descendant")
+
+		initialFrame.InputSink = Enum.InputSink.None
+		mockCol.OnRemoved:Fire(initialFrame)
+		expect.eq(initialFrame.InputBegan:listeners(), 0, "collection OnRemoved detaches when InputSink becomes None")
+
+		unwatch()
+		Testing.reset()
+	end
+)
+
+test("input · focusedTextBox and chatFocused singletons are ownerless and survive scope disposal", function()
+	Testing.reset()
+	const box: any = { TextEditable = true }
+	const scope = Flux.scope(function()
+		InputSeam.setFocusedTextBox(box)
+		InputSeam.setChatFocused(true)
+		expect.eq(Input.focusedTextBox:get(), box, "focusedTextBox reflects box inside scope")
+		expect.eq(Input.chatFocused:get(), true, "chatFocused reflects true inside scope")
+		expect.eq(Input.typing:get(), true, "typing reflects true inside scope")
+	end)
+	scope:Destroy()
+
+	-- Signals remain live (not destroyed with the scope) and continue reacting to updates.
+	expect.eq(Input.focusedTextBox:get(), box, "focusedTextBox survives scope disposal")
+	expect.eq(Input.chatFocused:get(), true, "chatFocused survives scope disposal")
+	InputSeam.setFocusedTextBox(nil)
+	InputSeam.setChatFocused(false)
+	expect.eq(Input.focusedTextBox:get(), nil, "focusedTextBox updates after scope disposal")
+	expect.eq(Input.chatFocused:get(), false, "chatFocused updates after scope disposal")
+	expect.eq(Input.typing:get(), false, "typing updates after scope disposal")
+	Testing.reset()
+end)
+
+test("input · watchPluginGui guards restricted WindowFocusReleased getter and throwing Connect", function()
+	Testing.reset()
+
+	-- Case 1: reading WindowFocusReleased throws (e.g. lacking PluginSecurity).
+	const baseFields: { [string]: any } = {
+		ChildAdded = Helpers.fakeSignal(),
+		DescendantAdded = Helpers.fakeSignal(),
+		DescendantRemoving = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "PluginGui" or cls == "LayerCollector"
+		end,
+		GetChildren = function()
+			return {}
+		end,
+		GetDescendants = function()
+			return {}
+		end,
+	}
+	const restrictedGui: any = setmetatable({}, {
+		__index = function(_self: any, key: string)
+			if key == "WindowFocusReleased" then
+				error("The current thread cannot access 'WindowFocusReleased' (lacking capability Plugin)")
+			end
+			return baseFields[key]
+		end,
+	})
+	const okWatch1, unwatch1 = pcall(Input.watchPluginGui, restrictedGui)
+	expect.eq(okWatch1, true, "watchPluginGui succeeds when reading WindowFocusReleased throws")
+	if okWatch1 then
+		(unwatch1 :: () -> ())()
+	end
+
+	-- Case 2: WindowFocusReleased:Connect throws.
+	const throwingConnectGui: any = {
+		WindowFocusReleased = {
+			Connect = function()
+				error("cannot connect WindowFocusReleased")
+			end,
+		},
+		ChildAdded = Helpers.fakeSignal(),
+		DescendantAdded = Helpers.fakeSignal(),
+		DescendantRemoving = Helpers.fakeSignal(),
+		Destroying = Helpers.fakeSignal(),
+		IsA = function(_, cls: string)
+			return cls == "PluginGui" or cls == "LayerCollector"
+		end,
+		GetChildren = function()
+			return {}
+		end,
+		GetDescendants = function()
+			return {}
+		end,
+	}
+	const okWatch2, unwatch2 = pcall(Input.watchPluginGui, throwingConnectGui)
+	expect.eq(okWatch2, true, "watchPluginGui succeeds when WindowFocusReleased:Connect throws")
+	if okWatch2 then
+		(unwatch2 :: () -> ())()
+	end
+
 	Testing.reset()
 end)

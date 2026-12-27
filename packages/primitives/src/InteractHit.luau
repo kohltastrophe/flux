@@ -5,10 +5,9 @@ Internal hit-testing, GUI-surface geometry, and safe signal/property helpers sha
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 
-const Enum = Flux.Compat.Enum
-const HAS_INPUT_SINK = (Enum :: any) ~= nil and (Enum :: any).InputSink ~= nil
 const EMPTY_GUI_LIST: { GuiObject } = table.freeze({}) :: any
 const pluginGuiOf = PluginHost.of
 
@@ -36,13 +35,7 @@ const function scheduleClearMemo()
 	end
 end
 
-const function getService(name: string): any
-	if game == nil then
-		return nil
-	end
-	const ok, svc = pcall(game.GetService, game, name)
-	return if ok then svc else nil
-end
+const getService = Internal.getService
 
 const function menuOpen(env: { GuiService: any }?): boolean
 	return env ~= nil and env.GuiService.MenuIsOpen == true
@@ -77,13 +70,8 @@ const function findAncestor(object: any, className: string): any
 	return object:FindFirstAncestorWhichIsA(className)
 end
 
-const function getProp(object: any, prop: string): any
-	return object[prop]
-end
-
-const function readProp(object: any, prop: string): (boolean, any)
-	return pcall(getProp, object, prop)
-end
+const hasActiveInputSink = Internal.hasActiveInputSink
+const readProp = Internal.readProp
 
 const function connectSignal(object: any, signalName: string, handler: (...any) -> ()): RBXScriptConnection?
 	const sig = object[signalName]
@@ -144,8 +132,19 @@ const function is3DVisible(object: any, collector: any): boolean
 	if collector == nil then
 		return false
 	end
-	if game ~= nil and typeof(collector) == "Instance" and not (collector :: Instance):IsDescendantOf(game) then
-		return false
+	if typeof(collector) == "Instance" and typeof(object) == "Instance" then
+		const gui = collector :: LayerCollector
+		if not gui.Enabled or (game ~= nil and not gui:IsDescendantOf(game)) then
+			return false
+		end
+		local current: Instance? = object
+		while current ~= nil and current ~= collector do
+			if current:IsA("GuiObject") and not current.Visible then
+				return false
+			end
+			current = current.Parent
+		end
+		return true
 	end
 	const okEnabled, enabled = readProp(collector, "Enabled")
 	if okEnabled and enabled == false then
@@ -186,14 +185,6 @@ const function hits(root: Instance, x: number, y: number, token: any?): { GuiObj
 		scheduleClearMemo()
 	end
 	return list
-end
-
-const function hasActiveInputSink(gui: any): boolean
-	if not HAS_INPUT_SINK then
-		return false
-	end
-	const okSink, sink = readProp(gui, "InputSink")
-	return okSink and sink ~= nil and sink.Value ~= 0
 end
 
 const function isInteractable(gui: any): boolean
@@ -288,7 +279,6 @@ const function claimedAt(
 end
 
 return table.freeze({
-	EMPTY_GUI_LIST = EMPTY_GUI_LIST,
 	clearMemo = clearMemo,
 	clearMemoFor = clearMemoFor,
 	getService = getService,
@@ -296,14 +286,10 @@ return table.freeze({
 	guiInset = guiInset,
 	pointIn = pointIn,
 	guisAt = guisAt,
-	isClass = isClass,
-	readProp = readProp,
 	tryConnect = tryConnect,
 	tryConnectProperty = tryConnectProperty,
-	is3DCollector = is3DCollector,
 	isPluginGui = isPluginGui,
 	isViewport2D = isViewport2D,
-	inPluginGui = inPluginGui,
 	menuBlocks = menuBlocks,
 	find3DCollector = find3DCollector,
 	is3DVisible = is3DVisible,
@@ -311,7 +297,6 @@ return table.freeze({
 	hits = hits,
 	hasActiveInputSink = hasActiveInputSink,
 	isInteractable = isInteractable,
-	blocksInput = blocksInput,
 	scan = scan,
 	isClaimedOnRoot = isClaimedOnRoot,
 	claimedAt = claimedAt,

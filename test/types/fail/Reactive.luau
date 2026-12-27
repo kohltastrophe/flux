@@ -14,6 +14,14 @@ const count = Flux.signal(1)
 const function five(): number
 	return 5
 end
+const runHere = Flux.here()
+const _liveOnly: number = runHere(five) -- expect-error: disposed runners return nil
+const first, second = runHere(function()
+	return 1, "ok"
+end)
+const _wrongFirst: string? = first -- expect-error: the first value is a number when live
+const _missingSecond: string = second -- expect-error: disposal also omits later values
+const _wrongSecond: number? = second -- expect-error: the second value is a string when live
 const function toText(id: number): string
 	return tostring(id)
 end
@@ -38,13 +46,12 @@ const _picked = Flux.split({ label = "a", Size = 1 } :: { label: string, Size: n
 const getCount, setCount = Flux.createSignal(1)
 const _badFastGet: string = getCount() -- expect-error: createSignal getter returns number
 setCount("not a number") -- expect-error: createSignal setter checks value type
-const _badNodeGet: string = Flux.getter(count)() -- expect-error: Flux.getter preserves node type
-Flux.getter(123) -- expect-error: Flux.getter expects a Node<T>
-Flux.setter(name)(123) -- expect-error: Flux.setter checks value type
 const readOnlyNode = Flux.computed(five)
 readOnlyNode:set(10) -- expect-error: computed Node<T> is read-only (no :set)
 readOnlyNode(10) -- expect-error: computed Node<T> is read-only (no call-write)
-count("bad") -- expect-error: State<number> call-write checks value type
+count(1) -- expect-error: direct writes require :set
+count(nil) -- expect-error: explicit nil is not a read
+Flux.spring(0)(1) -- expect-error: motion writes require :set
 const _badSelKey: boolean = Flux.selector(count)("wrong") -- expect-error: selector key matches source type
 Flux.model("not a node") -- expect-error: model requires a writable node
 const function badNumToStr(cur: number): string
@@ -79,8 +86,8 @@ count:set(nil) -- expect-error: State<number>:set rejects nil
 Flux.signal(0)(nil, true) -- expect-error: State<number> call-write rejects nil with force
 Flux.spring(0)(nil, true) -- expect-error: Spring<number> call-write rejects nil with force
 Flux.tween(0)(nil, true) -- expect-error: Tween<number> call-write rejects nil with force
-Flux(0):set(1) -- expect-error: Flux(...) returns read-only Node<number>
-const _badFluxCall: Flux.Node<string> = Flux(123) -- expect-error: Flux(123) returns Node<number>
+Flux(five):set(1) -- expect-error: Flux(fn) returns read-only Node<number>
+const _badFluxCall: Flux.Node<string> = Flux(123) -- expect-error: Flux(123) returns State<number>
 
 const boolSig = Flux.signal(true)
 const v3Sig = Flux.signal(Vector3.one)
@@ -95,9 +102,7 @@ const _badOpUnmStr = -name -- expect-error: cannot negate string node
 const _badOpNumStr = count + "bad" -- expect-error: cannot add number node and string
 const _badOpBoolCmp = boolSig < true -- expect-error: cannot compare boolean node
 
-Flux.cleanup({ bogus = 123 }) -- expect-error: plain non-cleanable record rejected
 Flux.cleanup({ 123 }) -- expect-error: array of numbers is not Cleanable
-Flux.dispose({ bogus = 123 }) -- expect-error: dispose rejects non-cleanable record
 Flux.dispose(5) -- expect-error: dispose rejects primitive number
 
 const function badMemoReqPrev(prev: number): number
@@ -116,6 +121,7 @@ const _badMemoWrongPrev = Flux.computed(badMemoWrongPrev) -- expect-error: prev 
 const _badEffectArg = Flux.effect(badEffectArg) -- expect-error: effect callback cannot require a non-nil argument
 const _badEffectRet: Flux.Node<number> = Flux.effect(function() end) -- expect-error: effect returns Node<nil>
 
+const _badOnMaybe: (prev: number?) -> number = Flux.on(count, okOne, count:peek() > 1) -- expect-error: a defer flag that may be true makes the result optional
 const _badOnDict = Flux.on({ a = count }, okOne) -- expect-error: Flux.on rejects dictionary dependencies
 const _badSwitchNoOtherwise: Flux.Node<Frame> = Flux.switch(name)({ a = frame }) -- expect-error: missing Flux.otherwise keeps return nullable
 
@@ -126,16 +132,16 @@ Flux.Store.insert(_numStore, "bad") -- expect-error: Store.insert enforces eleme
 const _badFluxCallNumProp = Flux(42, "Name") -- expect-error: Flux(number, string) is rejected
 
 const dictSig = Flux.signal({ a = 1 } :: { [string]: number })
-const function badDictIdxFn(_k: number, _v: Flux.Node<number>): number
+const function badDictIdxFn(_k: number, _v: () -> number): number
 	return 1
 end
-const function badDictValFn(_k: Flux.Node<string>, _v: string): number
+const function badDictValFn(_k: () -> string, _v: string): number
 	return 1
 end
 const function badKeyOfStr(v: string): string
 	return v
 end
-const function okKeyMap(_i: Flux.Node<number>, _v: Flux.Node<number>): number
+const function okKeyMap(_i: () -> number, _v: () -> number): number
 	return 1
 end
 const _badDictForIndex = Flux.forIndex(dictSig, badDictIdxFn) -- expect-error: dictionary key is string, not number
@@ -152,5 +158,68 @@ end
 const _badSwitchKey = Flux.switch(closedMode)({ c = frame }) -- expect-error: 'c' is not in 'a' | 'b'
 const _badSwitchParamPrim = Flux.switch(closedMode)({ a = badSwitchPrim }) -- expect-error: switch branch receives getter () -> key, not number
 const _badSwitchParamRet = Flux.switch(closedMode)({ a = badSwitchRet }) -- expect-error: switch branch getter returns 'a', not number
+
+const function incNum(x: number): number
+	return x + 1
+end
+const function allowAll(): boolean
+	return true
+end
+const numSig = Flux.signal(1)
+const strSig = Flux.signal("text")
+strSig.set(numSig, "wrong") -- expect-error: borrowed setter rejects mismatched signal receiver
+numSig.update(incNum) -- expect-error: dot-call update rejects function as self
+_badSpring.update(incNum) -- expect-error: dot-call spring.update rejects function as self
+_badSpring.snap(5) -- expect-error: dot-call spring.snap rejects number as self
+const badTween = Flux.tween(0)
+badTween.update(incNum) -- expect-error: dot-call tween.update rejects function as self
+badTween.snap(5) -- expect-error: dot-call tween.snap rejects number as self
+const badAsync = Flux.async(count, toText)
+badAsync.refetch("manual") -- expect-error: dot-call async.refetch rejects string as self
+const badCtx = Flux.context("dark")
+badCtx.get("bad") -- expect-error: dot-call context.get rejects wrong receiver
+const badScope = Flux.scope(function() end)
+badScope.Destroy("bad") -- expect-error: dot-call scope.Destroy rejects wrong receiver
+const badSync = Flux.Sync("FailProbe", 0)
+badSync.validate(allowAll) -- expect-error: dot-call SyncSignal.validate rejects function as self
+const fakeNode = {
+	get = function(_: any)
+		return 1
+	end,
+	peek = function(_: any)
+		return 1
+	end,
+	set = function(_: never, _: number, _: boolean?)
+		return 1
+	end,
+}
+Flux.model(fakeNode) -- expect-error: Flux.model rejects plain tables without __fluxProp
+Flux.store(numSig) -- expect-error: Flux.store rejects Flux signal nodes
+const _forgedOwner: Flux.Owner = { 1 } -- expect-error: plain table cannot forge branded Owner
+const _badOpMulBool = 2 * boolSig -- expect-error: cannot multiply number and boolean node
+
+-- Cross-handle / cross-T branded receiver checks and PlainTable store hardening
+const numSpring = Flux.spring(0)
+const vecSpring = Flux.spring(Vector2.zero)
+numSpring.set(vecSpring, 1) -- expect-error: Spring<number>.set rejects Spring<Vector2> receiver
+numSpring.impulse(vecSpring, 1) -- expect-error: Spring<number>.impulse rejects Spring<Vector2> receiver
+numSpring.snap(vecSpring, 1) -- expect-error: Spring<number>.snap rejects Spring<Vector2> receiver
+const numTween = Flux.tween(0)
+const vecTween = Flux.tween(Vector2.zero)
+numTween.set(vecTween, 1) -- expect-error: Tween<number>.set rejects Tween<Vector2> receiver
+numTween.snap(vecTween, 1) -- expect-error: Tween<number>.snap rejects Tween<Vector2> receiver
+const numSel = Flux.selector(numSig)
+const strSel = Flux.selector(strSig)
+numSel.get(strSel, 1) -- expect-error: Selector<number>.get rejects Selector<string> receiver
+const clockSlot = Flux.Clock.slot()
+clockSlot.delay(1, function() end) -- expect-error: ClockSlot:delay requires colon call
+Flux.store(badScope) -- expect-error: Flux.store rejects Flux Scope handle
+Flux.store(badCtx) -- expect-error: Flux.store rejects Flux Context handle
+Flux.store(clockSlot) -- expect-error: Flux.store rejects ClockSlot handle
+Flux.store(table.freeze({ a = 1 })) -- expect-error: Flux.store rejects frozen tables
+Flux.store(setmetatable({ a = 1 }, {})) -- expect-error: Flux.store rejects metatabled tables
+type NestedStoreUnion = { hp: number } | Flux.Scope | { mp: number }
+const nestedStoreVal: NestedStoreUnion = { hp = 100 }
+Flux.store(nestedStoreVal) -- expect-error: Flux.store rejects nested unions containing Flux.Scope
 
 return nil

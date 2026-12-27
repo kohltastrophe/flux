@@ -5,7 +5,7 @@ Directional swipe recognizer for `GuiObject` targets combining Roblox's `TouchSw
 and optional live drag/release callbacks.
 
 ```luau
-local swipe = Swipe.new(panel, {
+const swipe = Swipe.new(panel, {
 	axis = "x",
 	onSwipe = function(direction) turnPage(direction) end,
 })
@@ -51,11 +51,12 @@ export type Options = {
 	onSwipe: (direction: Direction) -> (),
 	-- Live pointer drag offset (`newPos - startPos`) emitted while tracking before a swipe commits.
 	onDrag: ((delta: Vector2) -> ())?,
-	-- Called on pointer release with `(velocity, delta)`; return `true` to suppress threshold-based `onSwipe`.
+	-- Called on release with `(velocity, delta)`, or two zero vectors when canceled or disabled. Return `true` to suppress
+	-- threshold-based `onSwipe`. Also runs after Roblox's own swipe event has already called `onSwipe`.
 	onRelease: ((velocity: Vector2, delta: Vector2) -> boolean?)?,
 	-- Axis constraint (`"x"` by default).
 	axis: Axis?,
-	-- Reactive disabled gate suppressing drag and swipe callbacks while `true`.
+	-- Blocks new gestures, `onDrag`, and `onSwipe` while `true`. A gesture held at release then counts as canceled.
 	disabled: Flux.Reactive<boolean>?,
 	-- Minimum pointer travel in pixels required to commit a swipe (`30` by default).
 	minDistance: number?,
@@ -63,7 +64,7 @@ export type Options = {
 	maxDuration: number?,
 	-- Minimum cooldown in seconds between `onSwipe` triggers (`0.25` by default).
 	debounce: number?,
-	-- Allow left mouse button drags in addition to touch input.
+	-- Allow left mouse button drags in addition to touch input (`false` by default).
 	allowMouse: boolean?,
 	-- Predicate returning `false` to ignore an input before tracking starts.
 	filter: ((input: InputObject, target: GuiObject) -> boolean)?,
@@ -105,7 +106,7 @@ const MIN_MOVE_DT = 1 / 240
 const IS_ROBLOX = game ~= nil
 
 const registry = Handles.new() :: Handles.Handles<GuiObject, Swipe>
-const activeDestroys: { [() -> ()]: true } = {}
+const activeDestroys = Testing.tracker()
 
 const pluginGuiOf = PluginHost.of
 
@@ -286,21 +287,26 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		conns: { RBXScriptConnection },
 		stop: (() -> ())?,
 	}
+	local judged: InputObject? = nil
 	const trackingInputs: { [InputObject]: InputTracker } = {}
 
-	const function trigger(dir: Direction)
+	const function canTrigger(dir: Direction): boolean
 		if destroyed or Flux.read(options.disabled) == true then
-			return
+			return false
 		end
 		if not matchesAxis(dir, axis) then
-			return
+			return false
 		end
-		const now = Flux.Clock.now()
-		if now - lastTrigger < debounceInterval then
-			return
+		return Flux.Clock.now() - lastTrigger >= debounceInterval
+	end
+
+	const function trigger(dir: Direction): boolean
+		if not canTrigger(dir) then
+			return false
 		end
-		lastTrigger = now
+		lastTrigger = Flux.Clock.now()
 		onSwipe(dir)
+		return true
 	end
 
 	local handle: Swipe
@@ -311,7 +317,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		activeDestroys.untrack(destroy)
 		unregister(target)
 		stopPlugin()
 		if stopDestroying ~= nil then
@@ -333,36 +339,33 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			registry[target] = nil
 		end
 	end
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	activeDestroys.track(destroy)
 
 	if canStore then
 		stopDestroying = Handles.onDestroying(target, destroy)
 	end
 
 	if target and (typeof(target) == "Instance" or typeof(target) == "table") and (target :: any).TouchSwipe ~= nil then
-		const ok, conn = pcall(function()
-			return (target :: any).TouchSwipe:Connect(function(swipeDirection: any, touches: number)
-				if touches > 1 or next(trackingInputs) == nil then
-					return
+		const conn = InteractHit.tryConnect(target, "TouchSwipe", function(swipeDirection: any, touches: number)
+			if touches > 1 or next(trackingInputs) == nil then
+				return
+			end
+			const dir = dirFromEnum(swipeDirection)
+			if dir == nil or not canTrigger(dir) then
+				return
+			end
+			local shouldTrigger = false
+			for _, tracker in trackingInputs do
+				if not tracker.swiped then
+					tracker.swiped = true
+					shouldTrigger = true
 				end
-				const dir = dirFromEnum(swipeDirection)
-				if dir ~= nil then
-					local shouldTrigger = false
-					for _, tracker in trackingInputs do
-						if not tracker.swiped then
-							tracker.swiped = true
-							shouldTrigger = true
-						end
-					end
-					if shouldTrigger then
-						trigger(dir)
-					end
-				end
-			end)
+			end
+			if shouldTrigger then
+				trigger(dir)
+			end
 		end)
-		if ok and conn then
+		if conn ~= nil then
 			table.insert(connections, conn)
 		end
 	end
@@ -380,6 +383,14 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		if not isTouch and not isMouse then
 			return
 		end
+		-- Roblox reports one press through both the target and the shared listener, so a rejected one would be judged twice.
+		if input == judged then
+			return
+		end
+		judged = input
+		Flux.Clock.defer(function()
+			judged = nil
+		end)
 		const startPos = Vector2.new(input.Position.X, input.Position.Y)
 		if IS_ROBLOX and typeof(target) == "Instance" then
 			if
@@ -409,7 +420,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		}
 		trackingInputs[input] = tracker
 
-		const function finish(cancelled: boolean)
+		const function finish(canceled: boolean)
 			if trackingInputs[input] ~= tracker then
 				return
 			end
@@ -426,14 +437,14 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 				end
 			end
 			table.clear(tracker.conns)
-			if destroyed or Flux.read(options.disabled) == true then
+			if destroyed then
 				return
 			end
 			const currentPos = Vector2.new(input.Position.X, input.Position.Y)
 			const endPos = if tracker.lastPos ~= tracker.startPos then tracker.lastPos else currentPos
 			const delta = endPos - startPos
 
-			if cancelled then
+			if canceled or Flux.read(options.disabled) == true then
 				if onRelease then
 					onRelease(Vector2.zero, Vector2.zero)
 				end
@@ -460,20 +471,10 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			const absY = math.abs(dy)
 
 			local detected: Direction? = nil
-			if axis == "x" then
-				if absX >= minDistance and absX >= absY * 1.25 then
-					detected = if dx < 0 then "left" :: Direction else "right" :: Direction
-				end
-			elseif axis == "y" then
-				if absY >= minDistance and absY >= absX * 1.25 then
-					detected = if dy < 0 then "up" :: Direction else "down" :: Direction
-				end
-			else
-				if absX >= minDistance and absX >= absY * 1.25 then
-					detected = if dx < 0 then "left" :: Direction else "right" :: Direction
-				elseif absY >= minDistance and absY >= absX * 1.25 then
-					detected = if dy < 0 then "up" :: Direction else "down" :: Direction
-				end
+			if axis ~= "y" and absX >= minDistance and absX >= absY * 1.25 then
+				detected = if dx < 0 then "left" :: Direction else "right" :: Direction
+			elseif axis ~= "x" and absY >= minDistance and absY >= absX * 1.25 then
+				detected = if dy < 0 then "up" :: Direction else "down" :: Direction
 			end
 
 			const direction = detected
@@ -519,10 +520,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 
 	const targetAny = target :: any
 	if target and (typeof(target) == "Instance" or typeof(target) == "table") and targetAny.InputBegan ~= nil then
-		const ok, conn = pcall(function()
-			return targetAny.InputBegan:Connect(trackInput)
-		end)
-		if ok and conn then
+		const conn = InteractHit.tryConnect(targetAny, "InputBegan", trackInput)
+		if conn ~= nil then
 			table.insert(connections, conn)
 		end
 	end
@@ -537,7 +536,9 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		Destroy = destroy,
 	})
 	seams[handle] = {
-		swipe = trigger,
+		swipe = function(dir: Direction)
+			trigger(dir)
+		end,
 		drag = function(delta: Vector2)
 			if onDrag and Flux.read(options.disabled) ~= true then
 				onDrag(delta)
@@ -561,10 +562,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 end
 
 const function reset()
-	for destroy in table.clone(activeDestroys) do
-		destroy()
-	end
-	table.clear(activeDestroys)
+	activeDestroys.reset()
 	table.clear(starts)
 	startsSnapshot = nil
 	if inputStop ~= nil then
@@ -578,13 +576,7 @@ end
 
 Testing.register("Swipe", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in activeDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = activeDestroys.count,
 	descendantClaims = descendantClaims,
 	swipe = function(handle: Swipe, direction: Direction)
 		seams[handle].swipe(direction)

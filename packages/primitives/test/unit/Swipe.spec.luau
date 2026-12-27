@@ -229,6 +229,50 @@ test("swipe · cancellation releases once and teardown disconnects a held gestur
 	expect.eq(moves, 0, "teardown disconnects movement while a pointer is held")
 end)
 
+test("swipe · disabling a held gesture releases it as canceled", function()
+	const target = fakeElement()
+	const disabled = Flux.signal(false)
+	const swipes, releases = {}, {}
+	const handle = Swipe.new(target, {
+		disabled = disabled,
+		onSwipe = function(direction)
+			table.insert(swipes, direction)
+		end,
+		onRelease = function(velocity, delta)
+			table.insert(releases, { velocity, delta })
+		end,
+	})
+	const input, finish, move = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(150, 50))
+	target.InputBegan:Fire(input)
+	move(Vector2.new(90, 50))
+	target.InputChanged:Fire(input)
+	disabled:set(true)
+	finish()
+	expect.eq(releases, { { Vector2.zero, Vector2.zero } }, "a dragged sheet hears that it should settle back")
+	expect.eq(swipes, {})
+	handle:Destroy()
+end)
+
+test("swipe · a press heard twice is judged once", function()
+	const target = fakeElement()
+	local judged = 0
+	const handle = Swipe.new(target, {
+		onSwipe = function() end,
+		filter = function()
+			judged += 1
+			return false
+		end,
+	})
+	const input = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(150, 50))
+	target.InputBegan:Fire(input)
+	target.InputBegan:Fire(input)
+	expect.eq(judged, 1)
+	nextGesture()
+	target.InputBegan:Fire(input)
+	expect.eq(judged, 2, "Roblox may reuse the input for a later press")
+	handle:Destroy()
+end)
+
 test("swipe · mouse movement tracking with allowMouse works via InputChanged", function()
 	const target = fakeElement()
 	const received = {}
@@ -596,4 +640,71 @@ test("swipe · descendantClaims ignores Interactable == false on self or ancesto
 		false,
 		"descendant under Interactable == false ancestor does not claim swipe"
 	)
+end)
+
+test("swipe · cross-axis, disabled, and debounced TouchSwipe never poison tracker.swiped", function()
+	const target = fakeElement()
+	const disabled = Flux.signal(false)
+	const swipes: { string } = {}
+	const drags: { Vector2 } = {}
+	const handle = Swipe.new(target :: any, {
+		axis = "x",
+		minDistance = 25,
+		maxDuration = 0.5,
+		debounce = 0.25,
+		disabled = disabled,
+		onSwipe = function(dir)
+			table.insert(swipes, dir)
+		end,
+		onDrag = function(delta)
+			table.insert(drags, delta)
+		end,
+	})
+
+	-- 1. Cross-axis TouchSwipe (Up on axis="x") must not poison onDrag or release detection.
+	const input1, finish1, move1 = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(40, 50))
+	target.InputBegan:Fire(input1)
+	target.TouchSwipe:Fire(Enum.SwipeDirection.Up, 1)
+	expect.eq(swipes, {}, "cross-axis TouchSwipe does not fire onSwipe")
+
+	move1(Vector2.new(60, 50))
+	target.InputChanged:Fire(input1)
+	expect.eq(#drags, 1, "onDrag still runs after ignored cross-axis TouchSwipe")
+
+	finish1()
+	expect.eq(swipes, { "left" }, "release still triggers horizontal swipe after cross-axis TouchSwipe")
+
+	-- 2. Debounced TouchSwipe within debounce window must not poison onDrag or subsequent release after cooldown.
+	const dragsBefore2 = #drags
+	const input2, finish2, move2 = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(40, 50))
+	target.InputBegan:Fire(input2)
+	target.TouchSwipe:Fire(Enum.SwipeDirection.Left, 1)
+	expect.eq(swipes, { "left" }, "debounced TouchSwipe does not fire onSwipe")
+
+	move2(Vector2.new(60, 50))
+	target.InputChanged:Fire(input2)
+	expect.eq(#drags, dragsBefore2 + 1, "onDrag still runs after debounced TouchSwipe")
+
+	nextGesture()
+	finish2()
+	expect.eq(swipes, { "left", "left" }, "release still fires once debounce elapses")
+
+	-- 3. Disabled TouchSwipe must not poison tracker.swiped when re-enabled mid-gesture.
+	nextGesture()
+	const dragsBefore3 = #drags
+	const input3, finish3, move3 = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(40, 50))
+	target.InputBegan:Fire(input3)
+	disabled:set(true)
+	target.TouchSwipe:Fire(Enum.SwipeDirection.Left, 1)
+	expect.eq(#swipes, 2, "disabled TouchSwipe does not fire onSwipe")
+
+	disabled:set(false)
+	move3(Vector2.new(60, 50))
+	target.InputChanged:Fire(input3)
+	expect.eq(#drags, dragsBefore3 + 1, "onDrag still runs after re-enabling following disabled TouchSwipe")
+
+	finish3()
+	expect.eq(swipes, { "left", "left", "left" }, "release fires after re-enabling following disabled TouchSwipe")
+
+	handle:Destroy()
 end)

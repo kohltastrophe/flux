@@ -11,6 +11,102 @@ const flush = Flux.flush
 const Async = Flux.async
 const untrackFn = Flux.untrack
 
+test("async · closing a gate invalidates successes and failures before flush", function()
+	for _, reject in { false, true } do
+		const gate = Flux.signal(true)
+		local pending
+		const a = Async(gate, function()
+			pending = coroutine.running()
+			coroutine.yield()
+			if reject then
+				error("stale")
+			end
+			return "stale"
+		end)
+		flush()
+		gate:set(false)
+		assert(coroutine.resume(pending))
+		flush()
+		expect(a.state() == "unresolved" and a.data() == nil and a.error() == nil, "gated result discarded")
+		a:Destroy()
+		gate:Destroy()
+	end
+end)
+
+test("async · synchronous self-write disabling source discards stale result", function()
+	const gate = Flux.signal(true)
+	const a = Async(gate, function()
+		gate:set(false)
+		return "stale"
+	end)
+	flush()
+	flush()
+	expect(a.state() == "unresolved" and a.data() == nil and a.error() == nil, "sync self-write gated result discarded")
+	a:Destroy()
+	gate:Destroy()
+end)
+
+test("async · refetch and suspended fetchers retain the resource context", function()
+	const context = Flux.context("root")
+	local pending
+	const resource = context:provide("resource", function()
+		return Async(function()
+			return context:get()
+		end, function(key)
+			pending = coroutine.running()
+			coroutine.yield()
+			return key .. "/" .. context:get()
+		end)
+	end)
+	flush()
+	expect(context:get() == "root", "pending fetcher leaves the caller's context alone")
+	assert(coroutine.resume(pending))
+	expect(resource.data() == "resource/resource", "both callbacks see the resource context")
+	context:provide("caller", function()
+		resource:refetch()
+		assert(coroutine.resume(pending))
+		expect(context:get() == "caller", "refetch restores its caller's context")
+	end)
+	expect(resource.data() == "resource/resource", "manual refetch keeps the original context")
+	resource:Destroy()
+end)
+
+test("async · refetch before flush tracks a getter without comparing fresh table identities", function()
+	const source = Flux.signal(1)
+	local reads, fetches = 0, 0
+	const a = Async(function()
+		reads += 1
+		return { id = source() }
+	end, function(input)
+		fetches += 1
+		return input.id
+	end)
+	a:refetch()
+	flush()
+	expect(reads == 1 and fetches == 1 and a.data() == 1, "no redundant source reads or fetches")
+	source:set(2)
+	flush()
+	expect(fetches == 2 and a.data() == 2, "source dependency remains tracked")
+	a:Destroy()
+	source:Destroy()
+end)
+
+test("async · refetch consumes a queued source change with its payload exactly once", function()
+	const src = Flux.signal(1)
+	local runs = 0
+	const a = Async(src, function(input, _, payload)
+		runs += 1
+		return `{input}:{payload}`
+	end)
+	flush()
+	src:set(2)
+	a:refetch("retry")
+	flush()
+	expect(runs == 2 and a.data() == "2:retry", "manual request replaces automatic refresh")
+	a:Destroy()
+	src:Destroy()
+end)
+
 test("async · source change re-triggers; the fetcher's own reads are untracked", function()
 	-- dependencies arrive only through the SOURCE; nothing the (untracked) fetcher
 	-- reads becomes a dependency, avoiding the "which reads happened pre-yield?" trap
@@ -112,6 +208,32 @@ test("async · refetch re-runs with the live source value, a node's or a functio
 	fromFn:refetch()
 	expect(seen[#seen] == 20, "a function source is re-evaluated on refetch")
 	fromFn:Destroy()
+end)
+
+test("async · mutate keeps its value while the source is failing", function()
+	const id = Flux.signal(1)
+	local fetches = 0
+	const user = Async(function()
+		if id() == 2 then
+			error("source failed")
+		end
+		return id()
+	end, function(value)
+		fetches += 1
+		return value
+	end)
+	flush()
+	expect(user.data:get() == 1 and fetches == 1, "fetches the first value")
+	id:set(2)
+	user:mutate(99)
+	expect(user.data:get() == 99 and user.state:get() == "ready", "the value is written")
+	env.warnings(flush)
+	expect(user.data:get() == 99, "the failing source doesn't drop it")
+	expect(not pcall(user.refetch, user) or fetches == 1, "a refetch can't use a failing source")
+	id:set(3)
+	flush()
+	expect(user.data:get() == 3 and fetches == 2, "a working source fetches normally again")
+	user:Destroy()
 end)
 
 test("async · refetch, mutate and an in-flight fetch after Destroy are safe no-ops", function()
@@ -365,7 +487,7 @@ test("gate · gating the source off drops an in-flight fetch", function()
 	flush() -- spawns the fetch, which parks at the yield
 	expect(a.loading() == true, "loading while the fetch is in flight")
 
-	gate(false) -- gate off while the fetch is still parked
+	gate:set(false) -- gate off while the fetch is still parked
 	flush()
 	coroutine.resume(fetchThread) -- the now-stale fetch resolves
 
@@ -382,7 +504,7 @@ test("gate · gating off after an error clears the error", function()
 	flush() -- the synchronous fetcher throws
 	expect(a.state() == "errored", "errored after the fetcher throws")
 
-	gate(false)
+	gate:set(false)
 	flush()
 	expect(a.error() == nil, "error cleared when gated off")
 	expect(a.state() == "unresolved", "gated-off node reads as unresolved, not errored")
@@ -471,7 +593,7 @@ const asyncLifecycleSpec = {
 			run = function(sut, val)
 				const state = sut.state
 				const beforeSeq = state.requestSeq
-				sut.source(val)
+				sut.source:set(val)
 				flush()
 				return state.requestSeq > beforeSeq
 			end,
@@ -494,9 +616,9 @@ const asyncLifecycleSpec = {
 				const state = sut.state
 				const beforeSeq = state.requestSeq
 				if gatedOff then
-					sut.source(false)
+					sut.source:set(false)
 				else
-					sut.source(state.sourceVal)
+					sut.source:set(state.sourceVal)
 				end
 				flush()
 				return state.requestSeq > beforeSeq
@@ -730,7 +852,7 @@ test("async · overlapping fetches never overwrite a later mutate or resolve aft
 		return coroutine.yield() or v
 	end, "init")
 	flush()
-	src(2)
+	src:set(2)
 	flush()
 	expect(#parked == 2, "two overlapping fetches parked")
 
@@ -747,7 +869,7 @@ test("async · overlapping fetches never overwrite a later mutate or resolve aft
 		return coroutine.yield() or v
 	end, "init")
 	flush()
-	src2(2)
+	src2:set(2)
 	flush()
 	expect(#parked2 == 2, "two overlapping fetches parked before Destroy")
 	b:Destroy()
@@ -851,7 +973,7 @@ test("async · post-Destroy node reads return nil and refetch/mutate/in-flight f
 		"initial fetch resolves"
 	)
 
-	src(2)
+	src:set(2)
 	flush()
 	expect(#parked == 1 and res.loading() == true and res.state() == "refreshing", "second fetch parked in flight")
 
@@ -882,4 +1004,294 @@ test("async · post-Destroy node reads return nil and refetch/mutate/in-flight f
 	)
 
 	src:Destroy()
+end)
+
+test("async · 4th isStale callback tracks supersession and Destroy", function()
+	const src = new(1)
+	const threads: { thread } = {}
+	const staleChecks: { () -> boolean } = {}
+	const res = Async(src, function(id, _prev, _refetching, isStale)
+		threads[#threads + 1] = coroutine.running()
+		staleChecks[#staleChecks + 1] = isStale
+		expect(not isStale(), "isStale() starts false for active fetch")
+		coroutine.yield()
+		return `v{id}:{if isStale() then "stale" else "fresh"}`
+	end)
+	flush()
+	expect(#threads == 1 and not staleChecks[1](), "fetch #1 is active")
+
+	src:set(2)
+	flush()
+	expect(#threads == 2 and staleChecks[1]() == true, "fetch #1 becomes stale when superseded by fetch #2")
+	expect(staleChecks[2]() == false, "fetch #2 is fresh")
+
+	coroutine.resume(threads[1])
+	coroutine.resume(threads[2])
+	expect(res.data() == "v2:fresh", "fresh fetch #2 resolves cleanly")
+
+	src:set(3)
+	flush()
+	expect(#threads == 3 and staleChecks[3]() == false, "fetch #3 is active")
+	res:Destroy()
+	expect(staleChecks[3]() == true, "Destroy marks in-flight fetch #3 stale")
+	coroutine.resume(threads[3])
+	src:Destroy()
+end)
+
+test("async · yielding fetcher over written signal resolves while unrelated live computed is dirty", function()
+	const src = new(0)
+	src:set(1)
+	const unrelated = new(10)
+	const liveComp = Flux.computed(function()
+		return unrelated() * 2
+	end)
+	const liveEff = Flux.effect(function()
+		liveComp()
+	end)
+	flush()
+
+	local fetchThread: thread? = nil
+	const res = Async(src, function(v)
+		fetchThread = coroutine.running()
+		coroutine.yield()
+		return v * 10
+	end)
+	flush()
+	expect(res.loading() == true and fetchThread ~= nil, "fetch started and yielded")
+
+	-- Dirty unrelated live computed so Graph heapMin ~= INF before fetcher resumes.
+	unrelated:set(20)
+	coroutine.resume(fetchThread :: thread)
+	expect(res.loading() == false and res.state() == "ready" and res.data() == 10, "async resolves without crashing")
+
+	flush()
+	res:Destroy()
+	liveEff:Destroy()
+	liveComp:Destroy()
+	unrelated:Destroy()
+	src:Destroy()
+end)
+
+test("async · throwing or re-entrant __tostring on error object settles safely", function()
+	-- 1. Throwing __tostring falls back to "<error>" without crashing
+	const badErr = setmetatable({}, {
+		__tostring = function()
+			error("tostring-kaboom")
+		end,
+	})
+	const a1 = Async(function()
+		error(badErr)
+	end)
+	flush()
+	expect.eq(a1.state(), "errored", "throwing __tostring still transitions to errored")
+	expect.eq(a1.loading(), false, "loading clears on fallback error")
+	expect.eq(a1.error(), "<error>", "fallback error string is used")
+	a1:Destroy()
+
+	-- 2. Re-entrant mutate() inside __tostring is not overwritten by stale errored status
+	local a2: any = nil
+	const reentrantErr = setmetatable({}, {
+		__tostring = function()
+			a2:mutate("from-tostring")
+			return "ignored-err"
+		end,
+	})
+	a2 = Async(function()
+		error(reentrantErr)
+	end)
+	flush()
+	expect.eq(a2.state(), "ready", "re-entrant mutate inside __tostring wins over errored status")
+	expect.eq(a2.data(), "from-tostring", "mutated data is preserved")
+	expect.eq(a2.error(), nil, "error remains cleared after re-entrant mutate")
+	expect.eq(a2.loading(), false, "loading remains false")
+	a2:Destroy()
+end)
+
+test("async · explicit nil source stays gated off on initial flush and manual refetch", function()
+	local gatedCalls = 0
+	const gated = Async(nil, function()
+		gatedCalls += 1
+		return "should-not-run"
+	end)
+	flush()
+	expect.eq(gatedCalls, 0, "Flux.async(nil, fetcher) does not fetch on initial flush")
+	expect.eq(gated.state(), "unresolved", "explicit nil source stays unresolved")
+	expect.eq(gated.loading(), false, "explicit nil source is not loading")
+
+	gated:refetch()
+	flush()
+	expect.eq(gatedCalls, 0, "Flux.async(nil, fetcher) refetch() stays gated off")
+	expect.eq(gated.state(), "unresolved", "state remains unresolved after refetch")
+	gated:Destroy()
+
+	-- 1-arg source-free Flux.async(fetcher) still runs normally on flush and refetch
+	local freeCalls = 0
+	const free = Async(function()
+		freeCalls += 1
+		return freeCalls
+	end)
+	flush()
+	expect.eq(freeCalls, 1, "1-arg Flux.async(fetcher) fetches on initial flush")
+	expect.eq(free.data(), 1, "1-arg fetcher resolves data")
+
+	free:refetch()
+	flush()
+	expect.eq(freeCalls, 2, "1-arg Flux.async(fetcher) refetch() runs again")
+	expect.eq(free.data(), 2, "1-arg fetcher updates data on refetch")
+	free:Destroy()
+end)
+
+test("async · isStale detects pre-flush source changes and eager fetcher validation", function()
+	-- 1. Signal source write before next flush makes in-flight isStale() immediately true
+	const src = new(1)
+	local staleFn: (() -> boolean)? = nil
+	local th: thread? = nil
+	const res = Async(src, function(id, _prev, _refetching, isStale)
+		th = coroutine.running()
+		staleFn = isStale
+		coroutine.yield()
+		return `v{id}`
+	end)
+	flush()
+	expect(staleFn ~= nil and not (staleFn :: () -> boolean)(), "isStale() is false before source write")
+
+	-- Write source WITHOUT flushing yet
+	const first = th :: thread
+	src:set(2)
+	expect((staleFn :: () -> boolean)(), "isStale() immediately returns true after signal write before flush")
+	coroutine.resume(first)
+	flush()
+	expect(res.data() == nil, "stale fetch #1 result was dropped")
+	-- Finish fetch #2 cleanly
+	if th ~= nil and coroutine.status(th) == "suspended" then
+		coroutine.resume(th)
+	end
+	expect.eq(res.data(), "v2", "fetch #2 resolves after flush")
+	res:Destroy()
+	src:Destroy()
+
+	-- 2. Computed source write before next flush makes in-flight isStale() immediately true
+	const base = new(1)
+	local compEvalCount = 0
+	const derived = Flux.computed(function()
+		compEvalCount += 1
+		return base() * 10
+	end)
+	local compStale: (() -> boolean)? = nil
+	local compTh: thread? = nil
+	const resComp = Async(derived, function(v, _prev, _refetching, isStale)
+		compTh = coroutine.running()
+		compStale = isStale
+		coroutine.yield()
+		return v
+	end)
+	flush()
+	expect(compStale ~= nil and not (compStale :: () -> boolean)(), "computed source isStale() starts false")
+	const evalsBefore, firstComp = compEvalCount, compTh :: thread
+	base:set(2)
+	expect(
+		(compStale :: () -> boolean)(),
+		"isStale() returns true immediately when computed source changed before flush"
+	)
+	flush()
+	expect.eq(compEvalCount, evalsBefore + 1, "the source runs once for the check and the flush")
+	coroutine.resume(firstComp)
+	resComp:Destroy()
+	derived:Destroy()
+	base:Destroy()
+
+	-- 3. Eager fetcher validation rejects non-function fetchers at call time
+	expect.throws(function()
+		Async(123 :: any)
+	end, "expects a fetcher function", "1-arg Async rejects non-function fetcher eagerly")
+	const s = new(1)
+	expect.throws(function()
+		Async(s, "not-a-fn" :: any)
+	end, "expects a fetcher function", "2-arg Async rejects non-function fetcher eagerly")
+	s:Destroy()
+end)
+
+test("async · a source write that changes nothing keeps the running fetch", function()
+	const count = new(0)
+	const region = Flux.computed(function()
+		return count() // 10
+	end)
+	local pending: any = nil
+	local runs = 0
+	const a = Async(function()
+		return { region = region() }
+	end, function(query: any)
+		runs += 1
+		pending = coroutine.running()
+		coroutine.yield()
+		return `region {query.region}`
+	end)
+	flush()
+	count:set(1)
+	coroutine.resume(pending)
+	flush()
+	expect.eq(`{a.state()} {a.loading()} {a.data()} {runs}`, "ready false region 0 1")
+	a:Destroy()
+end)
+
+test("async · isStale stays false when a write leaves the source as it was", function()
+	const count = new(0)
+	const region = Flux.computed(function()
+		return count() // 10
+	end)
+	const threads: { thread } = {}
+	const a = Async(region, function(value, _previous, _refetching, isStale): any
+		table.insert(threads, coroutine.running())
+		coroutine.yield()
+		return if isStale() then nil else `region {value}`
+	end)
+	flush()
+	count:set(1)
+	coroutine.resume(threads[1])
+	flush()
+	expect.eq(`{a.state()} {a.data()} {#threads}`, "ready region 0 1", "the result is kept")
+	a:refetch()
+	count:set(10)
+	coroutine.resume(threads[2])
+	flush()
+	expect.eq(`{a.state()} {a.data()} {#threads}`, "refreshing region 0 3", "a real change starts one newer fetch")
+	coroutine.resume(threads[3])
+	expect.eq(`{a.state()} {a.data()}`, "ready region 1")
+	a:Destroy()
+end)
+
+test("async · a source that fails partway leaves the running fetch alone", function()
+	const id = new(0)
+	for _, asks in { false, true } do
+		id:set(0)
+		local pending: any = nil
+		const a = Async(function()
+			if id() == 1 then
+				error("no id", 0)
+			end
+			return id()
+		end, function(value, _previous, _refetching, isStale): any
+			pending = coroutine.running()
+			coroutine.yield()
+			return if asks and isStale() then nil else `user {value}`
+		end)
+		flush()
+		id:set(1)
+		local ok, err
+		const warnings = env.warnings(function()
+			ok, err = coroutine.resume(pending)
+			flush()
+		end)
+		expect(ok, err)
+		expect.eq(`{a.state()} {a.data()}`, "ready user 0", "the result is kept")
+		expect(
+			#warnings == 1 and string.find(warnings[1], "no id", 1, true) ~= nil,
+			"the source's error is reported once"
+		)
+		id:set(2)
+		flush()
+		coroutine.resume(pending)
+		expect.eq(`{a.state()} {a.data()}`, "ready user 2", "it follows the source again")
+		a:Destroy()
+	end
 end)

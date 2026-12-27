@@ -79,7 +79,7 @@ end
 
 Computeds, Effects, Scopes, and event handlers declared inside `Flux.new` or `Flux.edit` capture the active context automatically.
 
-When you register a callback **outside** Flux (such as a manual `RBXScriptSignal:Connect`, a `task.delay` timer, or a callback handed to a third-party module), wrap it with `Flux.bindContext(fn)` or [`Flux.withOwner`](/guide/concepts/scopes#capturing-the-active-scope). That captures the context active at the wrap site. If you wrap a callback at root with no active `provide`, it isolates `fn` to context defaults even when called inside another `provide`.
+When you register a callback **outside** Flux (such as a manual `RBXScriptSignal:Connect`, a `task.delay` timer, or a callback handed to a third-party module), wrap it with `Flux.bindContext(fn)`. Each handler keeps the context it captured, even when two handlers yield and resume in a different order. Use [`Flux.withOwner`](/guide/concepts/scopes#capturing-the-active-scope) for synchronous work that needs a specific owner. If you wrap a callback at root with no active `provide`, it isolates `fn` to context defaults even when called inside another `provide`.
 
 ```luau
 const onDelayedOpen = Flux.bindContext(function()

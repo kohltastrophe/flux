@@ -29,12 +29,13 @@ Flux leans on Luau's type checker so your editor does the heavy lifting. When yo
 
 ## Do more <span>with less</span>
 
-Every reactive node supports `__call` reads and **operator overloading**, while writable signals and motion nodes also support call-writing (`count(1)`). Call `count()` to read and `count(1)` to write. Arithmetic and string interpolation track dependencies automatically, so reactive expressions read like normal Luau (use explicit `count() == 0` or `count() < 5` reads in comparisons).
+Call `count()` to read and `count:set(value)` to write. Use `count:update(fn)` to transform the previous value without subscribing. Nodes overload arithmetic operators, but `count == 0` compares the node itself. Read the value explicitly in comparisons like `count() == 0` and `count() < 5`.
 
 ```luau
 const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Flux = require(ReplicatedStorage.Flux)
 const new = Flux.new
+const playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 
 const count = Flux.signal(0)
 
@@ -44,7 +45,7 @@ new "ScreenGui" {
 	new "TextButton" {
 		Size = UDim2.fromOffset(200, 50),
 		Text = function() return `Clicks: {count()}` end,
-		Activated = function() count(count() + 1) end,
+		Activated = function() count:set(count() + 1) end,
 	},
 }
 ```

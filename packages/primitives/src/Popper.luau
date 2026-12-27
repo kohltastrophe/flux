@@ -6,7 +6,12 @@ and edge shift, and an arrow pointing at the anchor. `Popper.compute` performs p
 subscribes to live instance geometry and returns reactive placement nodes.
 
 ```luau
-local placement = Popper.compute({ anchor = anchorRect, size = floatSize, viewport = screen, side = "bottom" })
+const placement = Popper.compute({
+	anchor = { x = 100, y = 40, width = 80, height = 24 },
+	size = { width = 160, height = 120 },
+	viewport = { x = 0, y = 0, width = 1280, height = 720 },
+	side = "bottom",
+})
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -128,9 +133,13 @@ Computed coordinates, resolved `side` and `align`, optional arrow base offset, a
 [Open Documentation](https://flux.kohl.gg/api/Popper#placement)
 ]]
 export type Placement = {
+	-- Left edge of the floating element, in the units of `Options.anchor`.
 	x: number,
+	-- Top edge of the floating element, in the units of `Options.anchor`.
 	y: number,
+	-- Side of the anchor it is on, opposite `Options.side` when flipped.
 	side: Side,
+	-- Alignment along that side.
 	align: Align,
 	--[[
 	Arrow base position relative to the floating element's top-left corner, when `Options.arrow` is provided.
@@ -259,25 +268,25 @@ Reactive positioning options passed to `Popper.attach`.
 ]]
 export type AttachOptions = {
 	--[[
-	Reactive preferred anchor side.
+	Reactive preferred anchor side (default `"bottom"`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
 	side: Flux.Reactive<Side>?,
 	--[[
-	Reactive alignment along `side`.
+	Reactive alignment along `side` (default `"center"`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
 	align: Flux.Reactive<Align>?,
 	--[[
-	Reactive pixel gap between anchor and floating element.
+	Reactive pixel gap between anchor and floating element (default `0`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
 	offset: Flux.Reactive<number>?,
 	--[[
-	Reactive pixel shift along the aligned edge.
+	Reactive pixel shift along the aligned edge (default `0`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
@@ -295,7 +304,7 @@ export type AttachOptions = {
 	]]
 	shift: Flux.Reactive<boolean>?,
 	--[[
-	Reactive minimum pixel margin from viewport edges.
+	Reactive minimum pixel margin from viewport edges (default `0`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Popper#attachoptions)
 	]]
@@ -413,27 +422,7 @@ const function viewportFor(element: GuiObject, origin: Vector2, scale: number): 
 	const view = rectIn(frame, origin, scale)
 	const keyboard = TouchControls.keyboardNow()
 	if keyboard then
-		local screenOrigin: Vector2
-		if LayerHost.currentRoot() == nil then
-			const collector: Instance? = if frame:IsA("LayerCollector")
-				then frame
-				else frame:FindFirstAncestorWhichIsA("LayerCollector")
-			if
-				collector ~= nil
-				and collector:IsA("ScreenGui")
-				and (
-					collector.IgnoreGuiInset
-					or (Compat.Enum ~= nil and collector.ScreenInsets == Compat.Enum.ScreenInsets.None)
-				)
-			then
-				screenOrigin = Vector2.zero
-			else
-				screenOrigin = TouchControls.origin()
-			end
-		else
-			screenOrigin = TouchControls.origin()
-		end
-		const at = frame.AbsolutePosition + screenOrigin
+		const at = frame.AbsolutePosition + TouchControls.origin()
 		const size = frame.AbsoluteSize
 		if keyboard.right > at.X and keyboard.left < at.X + size.X and keyboard.bottom > at.Y then
 			view.height = math.clamp((keyboard.top - at.Y) / scale, 0, view.height)
@@ -458,8 +447,8 @@ end
 
 --[[
 Subscribes to live geometry on `anchor` and `element`, returning reactive `placement`, `position`, `anchorPoint`,
-`anchored`, and `ready` nodes in the element parent's coordinate units. Tears down on owning scope disposal or
-`element` destruction.
+`anchored`, `anchorVisible`, and `ready` nodes in the element parent's coordinate units. Tears down on owning scope
+disposal or `element` destruction.
 
 [Open Documentation](https://flux.kohl.gg/api/Popper#attach)
 ]]

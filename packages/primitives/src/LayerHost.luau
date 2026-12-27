@@ -1,10 +1,11 @@
 --!strict
+--!optimize 2
 --[[
 Hosts for floating UI: one `ScreenGui` per category under `PlayerGui`, created on first use with `DisplayOrder` bound
 to the layer's base offset plus a 3-bucket stride (`0` content, `1` topbar, `2` overlays).
 
 ```luau
-local menu = LayerHost.portal("dropdown", Flux.new "Frame" { ... }) -- mounts into the host and follows LayerHost.root
+const menu = LayerHost.portal("dropdown", Flux.new "Frame" { ... }) -- mounts into the host and follows LayerHost.root
 ```
 
 Set `LayerHost.root` (or `LayerHost.provide`) to render inside a plugin widget or `SurfaceGui`: hosts become full-size
@@ -18,6 +19,7 @@ frames ordered by `ZIndex`, since `LayerCollector`s cannot nest. Hosts scale by 
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
 const Handles = require("./Handles")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 
@@ -68,11 +70,11 @@ export type Options = {
 }
 
 --[[
-Edge inset distances in pixels (`left`, `top`, `right`, `bottom`).
+Edge distances in pixels, the same shape as `Reserve`.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#edges)
 ]]
-export type Edges = { left: number, top: number, right: number, bottom: number }
+export type Edges = Reserve
 
 --[[
 Scoped options passed to `LayerHost.provide`.
@@ -85,7 +87,7 @@ export type ProvideOptions = {
 
 	[Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
 	]]
-	base: Flux.Reactive<number>?,
+	read base: Flux.Reactive<number>?,
 }
 
 --[[
@@ -127,7 +129,7 @@ const LAYERS: { [LayerName]: number } = table.freeze({
 	toast = 400,
 	tooltip = 500,
 	drag = 600,
-}) :: any
+}) :: { [LayerName]: number }
 
 const LayerHost = {
 	--[[
@@ -135,7 +137,7 @@ const LayerHost = {
 
 	[Open Documentation](https://flux.kohl.gg/api/LayerHost#layers)
 	]]
-	LAYERS = LAYERS,
+	LAYERS = LAYERS :: { [LayerName]: number },
 }
 
 --[[
@@ -145,23 +147,13 @@ Global root `Instance` where hosts are created (`nil` uses the local player's `P
 ]]
 LayerHost.root = Flux.withOwner(nil, function(): Flux.State<Instance?>
 	return Flux.signal(nil :: Instance?)
-end)
+end) :: Flux.State<Instance?>
 
 -- Scoped root override for embedded surfaces such as Studio `DockWidgetPluginGui`s or `SurfaceGui`s.
 const RootContext: Flux.Context<Instance?> = Flux.context(nil :: Instance?)
 
 -- Scoped base order override (e.g. a design system's theme layerBase).
 const BaseContext: Flux.Context<Flux.Reactive<number>?> = Flux.context(nil :: Flux.Reactive<number>?)
-
-const function provideWithArgs<T, R..., A...>(ctx: Flux.Context<T>, value: T, fn: (A...) -> R..., ...: A...): R...
-	if select("#", ...) == 0 then
-		return ctx:provide(value, fn :: () -> R...)
-	end
-	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
-	return ctx:provide(value, function(): R...
-		return (fn :: any)(table.unpack(args, 1, args.n))
-	end)
-end
 
 --[[
 Provides a scoped host `root` (and optional `base` order) while calling `fn(...)`, then restores the previous context
@@ -172,16 +164,14 @@ values.
 function LayerHost.provide<R..., A...>(root: Instance?, fn: (A...) -> R..., options: ProvideOptions?, ...: A...): R...
 	const base = if options ~= nil then options.base else nil
 	if base == nil then
-		return provideWithArgs(RootContext, root, fn, ...)
+		return Internal.provideWithArgs(RootContext, root, fn, ...)
 	end
-	if select("#", ...) == 0 then
-		return RootContext:provide(root, function(): R...
-			return BaseContext:provide(base, fn :: () -> R...)
-		end)
-	end
-	const args = (table.pack :: (...any) -> { n: number, [number]: any })(...)
+	const args = if select("#", ...) > 0 then (table.pack :: (...any) -> { n: number, [number]: any })(...) else nil
 	return RootContext:provide(root, function(): R...
 		return BaseContext:provide(base, function(): R...
+			if args == nil then
+				return (fn :: () -> R...)()
+			end
 			return (fn :: any)(table.unpack(args, 1, args.n))
 		end)
 	end)
@@ -211,7 +201,7 @@ Provides a scoped base order offset `base` while calling `fn(...)`, then restore
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#providebase)
 ]]
 function LayerHost.provideBase<R..., A...>(base: Flux.Reactive<number>, fn: (A...) -> R..., ...: A...): R...
-	return provideWithArgs(BaseContext, base, fn, ...)
+	return Internal.provideWithArgs(BaseContext, base, fn, ...)
 end
 
 --[[
@@ -231,8 +221,7 @@ end
 
 --[[
 Returns `(freeRect, guiOrigin)` for Roblox's topbar where layers render: `GuiService.TopbarInset` (or `nil` in VR or
-when absent) and the top-left `GuiInset` origin. Under a custom root, returns the scoped display override's topbar
-relative to the root's corner.
+when absent) and the top-left `GuiInset` origin. Under a custom root, `freeRect` is `nil`.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#topbar)
 ]]
@@ -264,20 +253,70 @@ function LayerHost.topbar(): (Rect?, Vector2)
 	return if inset.Width > 0 and inset.Height > 0 then inset else nil, corner
 end
 
---[[
-Computes fullscreen overlay bounds that expand seamlessly into Roblox's topbar while reporting the left/right CoreGui
-button clearance (`topbarLeft`, `topbarRight`) and effective `topbarHeight` (clamped to at least `minTopbarHeight`,
-default `44`).
+--- @ignore
+type RootViewportEntry = {
+	node: Flux.Node<Vector2>,
+	stop: () -> (),
+	destroy: () -> (),
+}
+const rootViewports: { [Instance]: RootViewportEntry } = {}
 
-[Open Documentation](https://flux.kohl.gg/api/LayerHost#fullscreenbounds)
+const function viewportForRoot(root: Instance): Flux.Node<Vector2>
+	const isA = (root :: any).IsA
+	if type(isA) == "function" and root:IsA("GuiBase2d") then
+		return Geometry.measure(root)
+	end
+	return Geometry.viewport(root)
+end
+
+const function rootViewportNode(root: Instance): Flux.Node<Vector2>
+	const existing = rootViewports[root]
+	if existing ~= nil then
+		return existing.node
+	end
+	const node: Flux.Node<Vector2> = Flux.untrack(function(): Flux.Node<Vector2>
+		return Flux.withOwner(nil, function(): Flux.Node<Vector2>
+			return viewportForRoot(root)
+		end)
+	end)
+	local entry: RootViewportEntry
+	local cleaned = false
+	const function cleanupEntry()
+		if cleaned then
+			return
+		end
+		cleaned = true
+		if rootViewports[root] == entry then
+			rootViewports[root] = nil
+		end
+		entry.stop()
+		node:Destroy()
+	end
+	const stop = Handles.onDestroying(root, cleanupEntry)
+	entry = { node = node, stop = stop, destroy = cleanupEntry }
+	rootViewports[root] = entry
+	return node
+end
+
+const function viewportOf(root: Instance?): Vector2
+	return if root ~= nil then rootViewportNode(root):get() else Flux.Responsive.viewport:get()
+end
+
+--[[
+Computes fullscreen overlay bounds in `LayerHost`'s `ScreenInsets.None` host coordinates (`position = Vector2.zero`,
+`size` matching the active host viewport or custom `LayerHost.root`) while reporting the left/right CoreGui button
+clearance (`topbarLeft`, `topbarRight`) and effective `topbarHeight` (clamped to at least `minTopbarHeight`, default
+`44`).
+
+[Open Documentation](https://flux.kohl.gg/api/LayerHost#fullscreenbounds-1)
 ]]
 function LayerHost.fullscreenBounds(minTopbarHeight: number?): FullscreenBounds
-	const vp = Flux.Responsive.viewport:get()
+	const root = LayerHost.currentRoot()
+	const vp = viewportOf(root)
 	const free, origin = LayerHost.topbar()
 	const minH = minTopbarHeight or 44
-	const topY = -origin.Y
 	const fullW = math.max(1, vp.X)
-	const fullH = math.max(1, vp.Y + origin.Y)
+	const fullH = math.max(1, vp.Y)
 	local topbarH = math.max(minH, origin.Y)
 	local topbarL = 0
 	local topbarR = 0
@@ -287,7 +326,7 @@ function LayerHost.fullscreenBounds(minTopbarHeight: number?): FullscreenBounds
 		topbarR = math.max(0, fullW - free.Max.X)
 	end
 	return table.freeze({
-		position = Vector2.new(0, topY),
+		position = Vector2.zero,
 		size = Vector2.new(fullW, fullH),
 		topbarHeight = topbarH,
 		topbarLeft = topbarL,
@@ -303,7 +342,7 @@ Writable signal controlling the default `Enum.ScreenInsets` mode applied to non-
 ]]
 LayerHost.insets = Flux.withOwner(nil, function(): Flux.State<Enum.ScreenInsets>
 	return Flux.signal((if Enum ~= nil then Enum.ScreenInsets.CoreUISafeInsets else nil) :: any)
-end)
+end) :: Flux.State<Enum.ScreenInsets>
 
 const NO_RESERVE: Reserve = table.freeze({ top = 0, bottom = 0, left = 0, right = 0 }) :: any
 --[[
@@ -316,7 +355,7 @@ LayerHost.reserve = Flux.withOwner(nil, function(): Flux.State<Reserve>
 	return Flux.signal(NO_RESERVE, function(a: Reserve, b: Reserve): boolean
 		return a.top == b.top and a.bottom == b.bottom and a.left == b.left and a.right == b.right
 	end)
-end)
+end) :: Flux.State<Reserve>
 
 const TV_SAFE = 0.05
 const VR_SAFE = 0.05
@@ -371,15 +410,17 @@ function LayerHost.viewport(target: Instance?): Flux.Node<Vector2>
 	if target ~= nil then
 		return Geometry.viewport(target)
 	end
-	const root = LayerHost.currentRoot()
-	if root ~= nil and root:IsA("GuiBase2d") then
-		return Geometry.measure(root)
+	const scoped = LayerHost.scopedRoot()
+	if scoped ~= nil then
+		return viewportForRoot(scoped)
 	end
-	return Geometry.viewport(root)
+	return Flux.computed(function(): Vector2
+		return viewportOf(LayerHost.root:get())
+	end)
 end
 
 -- root → baseNum → layerKey → host
-const hosts: { [Instance]: { [number]: { [string]: Instance } } } = Handles.new() :: any
+const hosts: { [Instance]: { [number]: { [string]: Frame } } } = Handles.new() :: any
 const isHost = Handles.new<<Instance, boolean>>()
 const pinned = Handles.new<<Instance, boolean>>()
 const ownGui = Handles.new<<Instance, boolean>>()
@@ -433,7 +474,7 @@ end
 const function playerGui(): Instance
 	const player = game:GetService("Players").LocalPlayer
 	if not player then
-		error("LayerHost needs a LocalPlayer or a LayerHost.root", 3)
+		error("[FluxPrimitives] LayerHost: needs a LocalPlayer or a LayerHost.root", 4)
 	end
 	const existing = player:FindFirstChildOfClass("PlayerGui")
 	if existing ~= nil then
@@ -441,8 +482,8 @@ const function playerGui(): Instance
 	end
 	if Flux.getOwner() ~= nil or Flux.isTracking() or not coroutine.isyieldable() then
 		error(
-			"LayerHost: PlayerGui is not ready yet; use LayerHost.portal or set LayerHost.root inside reactive scopes",
-			3
+			"[FluxPrimitives] LayerHost: PlayerGui is not ready yet; use LayerHost.portal or set LayerHost.root inside reactive scopes",
+			4
 		)
 	end
 	return player:WaitForChild("PlayerGui")
@@ -499,18 +540,17 @@ const function removeHostEntry(root: Instance, baseNum: number, key: string, hos
 	end
 end
 
+const function clearDisplayWatch(entry: Canvas)
+	if entry.displayWatch ~= nil then
+		entry.displayWatch:Destroy()
+		entry.displayWatch = nil
+	end
+end
+
 const function watchCustomRoot(root: Instance)
 	if not isBasePlayerGui(root) and pluginWatches[root] == nil then
-		const syncPlugin, stopPlugin = PluginHost.watch(root)
-		local ancestryConn: any = nil
-		const okAncestry, connOrErr = pcall(function()
-			const ancestrySig = (root :: any).AncestryChanged
-			return if ancestrySig ~= nil then ancestrySig:Connect(syncPlugin) else nil
-		end)
-		if okAncestry then
-			ancestryConn = connOrErr
-		end
-		local destroyingConn: any = nil
+		const stopAncestry = PluginHost.watchAncestry(root)
+		local stopDestroying: (() -> ())? = nil
 		local stopped = false
 		const function stop()
 			if stopped then
@@ -518,29 +558,14 @@ const function watchCustomRoot(root: Instance)
 			end
 			stopped = true
 			pluginWatches[root] = nil
-			if ancestryConn ~= nil then
-				ancestryConn:Disconnect()
-				ancestryConn = nil
+			if stopDestroying ~= nil then
+				const sd = stopDestroying
+				stopDestroying = nil
+				sd()
 			end
-			if destroyingConn ~= nil then
-				destroyingConn:Disconnect()
-				destroyingConn = nil
-			end
-			stopPlugin()
+			stopAncestry()
 		end
-		const okDestroy, destroyConn = pcall(function()
-			const destroySig = (root :: any).Destroying
-			if destroySig ~= nil then
-				const onceFn: any = destroySig.Once
-				return if type(onceFn) == "function"
-					then (onceFn :: (any, () -> ()) -> any)(destroySig, stop)
-					else destroySig:Connect(stop)
-			end
-			return nil
-		end)
-		if okDestroy then
-			destroyingConn = destroyConn
-		end
+		stopDestroying = Handles.onDestroying(root, stop)
 		pluginWatches[root] = stop
 	end
 end
@@ -584,12 +609,13 @@ const function collector(root: Instance, layer: string, baseNum: number): Screen
 		DisplayOrder = baseNum + (if kind == "topbar" then 1 elseif kind == "overlays" then 2 else 0),
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		ResetOnSpawn = false,
-		ScreenInsets = Flux.computed(function(): Enum.ScreenInsets
-			return if kind ~= "topbar"
-				then Enum.ScreenInsets.None
-				elseif Flux.Responsive.platform:get() == "vr" then Enum.ScreenInsets.DeviceSafeInsets
-				else Enum.ScreenInsets.TopbarSafeInsets
-		end),
+		ScreenInsets = (if kind ~= "topbar"
+			then Enum.ScreenInsets.None
+			else function(): Enum.ScreenInsets
+				return if Flux.Responsive.platform:get() == "vr"
+					then Enum.ScreenInsets.DeviceSafeInsets
+					else Enum.ScreenInsets.TopbarSafeInsets
+			end) :: Flux.PropValue<Enum.ScreenInsets>,
 		SafeAreaCompatibility = Enum.SafeAreaCompatibility.None,
 		ClipToDeviceSafeArea = false,
 		Parent = root,
@@ -658,7 +684,7 @@ const function place(entry: Canvas)
 			return Flux.read(entry.display :: Flux.Reactive<Testing.DisplayOverride?>)
 		end)
 		else nil
-	const safe: Edges = if display ~= nil and display.safe ~= nil then display.safe else NO_RESERVE
+	const safe: Reserve = if display ~= nil and display.safe ~= nil then display.safe else NO_RESERVE
 	local top = safe.top
 	if display ~= nil and display.topbarHeight ~= nil and insets == Enum.ScreenInsets.CoreUISafeInsets then
 		top = math.max(top, display.topbarHeight)
@@ -728,10 +754,7 @@ const function placeAll()
 			place(entry)
 			table.insert(live, entry)
 		else
-			if entry.displayWatch ~= nil then
-				entry.displayWatch:Destroy()
-				entry.displayWatch = nil
-			end
+			clearDisplayWatch(entry)
 		end
 	end
 	placingAll = false
@@ -766,10 +789,7 @@ const function watchHostDestroy(frame: Frame, entry: Canvas, root: Instance, bas
 	end
 	const function onDestroy()
 		entry.dead = true
-		if entry.displayWatch ~= nil then
-			entry.displayWatch:Destroy()
-			entry.displayWatch = nil
-		end
+		clearDisplayWatch(entry)
 		isHost[frame] = nil
 		pinned[frame] = nil
 		activePortalHosts[frame] = nil
@@ -782,12 +802,7 @@ const function watchHostDestroy(frame: Frame, entry: Canvas, root: Instance, bas
 			end
 		end
 	end
-	const onceFn: any = destroySig.Once
-	if type(onceFn) == "function" then
-		(onceFn :: (any, () -> ()) -> any)(destroySig, onDestroy)
-	else
-		destroySig:Connect(onDestroy)
-	end
+	Handles.onDestroying(frame, onDestroy)
 end
 
 const function canvas(
@@ -799,7 +814,8 @@ const function canvas(
 	baseNum: number,
 	root: Instance,
 	key: string,
-	displayOverride: Flux.Reactive<Testing.DisplayOverride?>?
+	displayOverride: Flux.Reactive<Testing.DisplayOverride?>?,
+	backdrop: boolean?
 ): Frame
 	const frame = Flux.new "Frame" {
 		{ BackgroundTransparency = 1, BorderSizePixel = 0 },
@@ -811,13 +827,14 @@ const function canvas(
 		frame = frame,
 		layer = layer,
 		custom = custom == true,
+		backdrop = backdrop == true,
 		gui = gui,
 		insets = insets,
 		baseNum = baseNum,
 		display = displaySource,
 		displayWatch = nil,
 	}
-	if custom and displaySource ~= nil and Flux.isReactive(displaySource) then
+	if not backdrop and custom and displaySource ~= nil and Flux.isReactive(displaySource) then
 		local initialized = false
 		entry.displayWatch = Flux.withOwner(nil, function(): Flux.Node<nil>
 			return Flux.effect(function()
@@ -833,7 +850,9 @@ const function canvas(
 	end
 	watchHostDestroy(frame, entry, root, baseNum, key)
 	table.insert(canvases, entry)
-	place(entry)
+	if not backdrop then
+		place(entry)
+	end
 	follow()
 	return frame
 end
@@ -871,15 +890,21 @@ const function warnGlobal(root: Instance)
 		warned[found] = true
 		warn(
 			`[FluxPrimitives] LayerHost.root is inside {found:GetFullName()}, whose ZIndexBehavior is Global: page content `
-				.. "will paint over dialogs, drawers and scrims. Set its ZIndexBehavior to Sibling."
+				.. "will paint over dialogs, drawers, and scrims. Set its ZIndexBehavior to Sibling."
 		)
 	end
 end
 
-const function createHost(root: Instance, layer: LayerName, baseNum: number, insets: Enum.ScreenInsets?): Instance
+const function createHost(
+	root: Instance,
+	layer: LayerName,
+	baseNum: number,
+	insets: Enum.ScreenInsets?,
+	errorLevel: number
+): Frame
 	const layerOrder = LAYERS[layer]
 	if layerOrder == nil then
-		error(`unknown layer "{layer}"`, 4)
+		error(`[FluxPrimitives] LayerHost: unknown layer "{layer}"`, errorLevel)
 	end
 	const isCustom = not root:IsA("BasePlayerGui")
 	const displaySource = if isCustom then Testing.currentDisplaySource() else nil
@@ -887,7 +912,7 @@ const function createHost(root: Instance, layer: LayerName, baseNum: number, ins
 		warnGlobal(root)
 		watchCustomRoot(root)
 	end
-	return Flux.withOwner(nil, function(): Instance
+	return Flux.withOwner(nil, function(): Frame
 		const order = baseNum + layerOrder
 		const key = if insets then `{layer}.{insets.Name}` else layer
 		if not isCustom then
@@ -912,46 +937,30 @@ const function createHost(root: Instance, layer: LayerName, baseNum: number, ins
 	end)
 end
 
-const function createBackdrop(root: Instance, layer: LayerName, baseNum: number): Instance
+const function createBackdrop(root: Instance, layer: LayerName, baseNum: number): Frame
 	const layerOrder = LAYERS[layer]
 	if layerOrder == nil then
-		error(`unknown layer "{layer}"`, 4)
+		error(`[FluxPrimitives] LayerHost: unknown layer "{layer}"`, 3)
 	end
-	if not root:IsA("BasePlayerGui") then
+	const isCustom = not root:IsA("BasePlayerGui")
+	if isCustom then
 		watchCustomRoot(root)
 	end
-	return Flux.withOwner(nil, function(): Instance
-		const below = baseNum + layerOrder - 1
-		const custom = not root:IsA("BasePlayerGui")
-		const gui = if custom then nil else collector(root, layer, baseNum)
-		const frame = Flux.new "Frame" {
+	return Flux.withOwner(nil, function(): Frame
+		const gui = if isCustom then nil else collector(root, layer, baseNum)
+		return canvas(layer, {
 			Name = `FluxPrimitives.{layer}.Backdrop`,
-			ZIndex = below,
+			ZIndex = baseNum + layerOrder - 1,
 			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
 			Parent = gui or root,
-		} :: Frame
-		isHost[frame] = true
-		const entry: Canvas = {
-			frame = frame,
-			layer = layer,
-			custom = custom,
-			backdrop = true,
-			gui = gui,
-			baseNum = baseNum,
-		}
-		watchHostDestroy(frame, entry, root, baseNum, `{layer}.backdrop`)
-		table.insert(canvases, entry)
-		follow()
-		return frame
+		}, isCustom, gui, nil, baseNum, root, `{layer}.backdrop`, nil, true)
 	end)
 end
 
 const function slotWithRoot(
 	root: Instance,
 	explicitBase: Flux.Reactive<number>?
-): (Instance, number, { [string]: Instance })
+): (Instance, number, { [string]: Frame })
 	const _, baseNum = readBase(resolveBase(explicitBase))
 	local byBase = hosts[root]
 	if not byBase then
@@ -966,7 +975,7 @@ const function slotWithRoot(
 	return root, baseNum, byLayer
 end
 
-const function slot(explicitBase: Flux.Reactive<number>?): (Instance, number, { [string]: Instance })
+const function slot(explicitBase: Flux.Reactive<number>?): (Instance, number, { [string]: Frame })
 	return slotWithRoot(LayerHost.currentRoot() or playerGui(), explicitBase)
 end
 
@@ -974,15 +983,16 @@ const function acquireHostForRoot(
 	root: Instance,
 	layer: LayerName,
 	options: Options?,
-	pin: boolean
-): (Instance, Instance, number, string)
+	pin: boolean,
+	errorLevel: number
+): (Frame, Instance, number, string)
 	const opts: Options = options or {}
 	const resolvedRoot, baseNum, byLayer = slotWithRoot(root, opts.base)
 	const insets = opts.insets
 	const key = if insets then `{layer}.{insets.Name}` else layer
 	local host = byLayer[key]
 	if not host or host.Parent == nil then
-		host = createHost(resolvedRoot, layer, baseNum, insets)
+		host = createHost(resolvedRoot, layer, baseNum, insets, errorLevel)
 		byLayer[key] = host
 	end
 	if pin then
@@ -991,8 +1001,9 @@ const function acquireHostForRoot(
 	return host, resolvedRoot, baseNum, key
 end
 
-const function acquireHost(layer: LayerName, options: Options?, pin: boolean): (Instance, Instance, number, string)
-	return acquireHostForRoot(LayerHost.currentRoot() or playerGui(), layer, options, pin)
+const function acquireHost(layer: LayerName, options: Options?, pin: boolean): (Frame, Instance, number, string)
+	const host, root, baseNum, key = acquireHostForRoot(LayerHost.currentRoot() or playerGui(), layer, options, pin, 5)
+	return host, root, baseNum, key
 end
 
 const function acquireHostNonYielding(layer: LayerName, options: Options?): (Instance?, Instance?, number, string)
@@ -1000,7 +1011,7 @@ const function acquireHostNonYielding(layer: LayerName, options: Options?): (Ins
 	if root == nil then
 		return nil, nil, 0, ""
 	end
-	return acquireHostForRoot(root, layer, options, false)
+	return acquireHostForRoot(root, layer, options, false, 2)
 end
 
 const function hostEmpty(host: Instance): boolean
@@ -1027,10 +1038,7 @@ const function pruneHost(host: Instance, root: Instance, baseNum: number, key: s
 	isHost[host] = nil
 	for index, entry in canvases do
 		if entry.frame == host then
-			if entry.displayWatch ~= nil then
-				entry.displayWatch:Destroy()
-				entry.displayWatch = nil
-			end
+			clearDisplayWatch(entry)
 			table.remove(canvases, index)
 			break
 		end
@@ -1052,10 +1060,11 @@ end
 
 --[[
 Acquires and pins a full-bleed backdrop frame placed one `ZIndex` below `layer` (`base + LAYERS[layer] - 1`).
+Reads `base` once.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#backdrop)
 ]]
-function LayerHost.backdrop(layer: LayerName, base: Flux.Reactive<number>?): Instance
+function LayerHost.backdrop(layer: LayerName, base: Flux.Reactive<number>?): Frame
 	const root, baseNum, byLayer = slot(base)
 	const key = `{layer}.backdrop`
 	local host = byLayer[key]
@@ -1073,18 +1082,18 @@ Acquires and pins a host canvas for `layer`. Reads `options.base` when creating 
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#get)
 ]]
-function LayerHost.get(layer: LayerName, options: Options?): Instance
+function LayerHost.get(layer: LayerName, options: Options?): Frame
 	const host = acquireHost(layer, options, true)
 	return host
 end
 
 --[[
-Mounts `children` into the host canvas for `layer` via `Flux.portal`, following reactive `LayerHost.root`,
-`options.base`, and scoped display overrides and pruning empty unpinned hosts when removed.
+Mounts `children` into the host canvas for `layer` via `Flux.portal`, following reactive `LayerHost.root` and
+`options.base`, and removes the host once it is empty and unpinned.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#portal)
 ]]
-function LayerHost.portal(layer: LayerName, children: Flux.Child | Flux.Children, options: Options?): Flux.Portal
+function LayerHost.portal(layer: LayerName, children: Flux.PortalChild?, options: Options?): Flux.Portal
 	const opts: Options = options or {}
 	const scopedBase = resolveBase(opts.base)
 	const scopedRoot = RootContext:get()
@@ -1160,16 +1169,21 @@ const function reset()
 		topbarNode:Destroy()
 		topbarNode = nil
 	end
+	const viewportEntries: { RootViewportEntry } = {}
+	for _, entry in rootViewports do
+		table.insert(viewportEntries, entry)
+	end
+	table.clear(rootViewports)
+	for _, entry in viewportEntries do
+		entry.destroy()
+	end
 	clearPlayerGuiWatch()
 	if playerGuiSignal ~= nil then
 		playerGuiSignal:Destroy()
 		playerGuiSignal = nil
 	end
 	for _, entry in canvases do
-		if entry.displayWatch ~= nil then
-			entry.displayWatch:Destroy()
-			entry.displayWatch = nil
-		end
+		clearDisplayWatch(entry)
 	end
 	table.clear(canvases)
 	const stops: { () -> () } = {}

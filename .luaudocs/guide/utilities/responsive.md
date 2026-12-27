@@ -20,7 +20,7 @@ Flux.new "ScreenGui" {
 }
 ```
 
-All nodes listen live on the Roblox client and in **Studio edit mode** (so UI storybooks and Studio plugins react as you resize panes or switch input devices). Unobserved `:peek()` / `:get()` reads also refresh engine-backed values on demand without keeping idle connections alive, so early startup reads never stay stuck at initial `(1, 1)` viewport snapshots. On the server and in headless Luau, they hold static defaults (`1920×1080`, `"desktop"`, `"Medium"` display/text size, `"pc"`, `"keyboard"`, `reducedMotion = false`, and `preferredTransparency = 1`).
+All nodes listen live on the Roblox client and in **Studio edit mode** (so UI storybooks and Studio plugins react as you resize panes or switch input devices). A read from anywhere else refreshes the value on demand, so early startup reads never stay stuck at an initial `(1, 1)` viewport. A node connects to the engine when something observes it, and stays connected after a computed or effect reads it. On the server and in headless Luau, they hold static defaults (`1920×1080`, `"desktop"`, `"Medium"` display/text size, `"pc"`, `"keyboard"`, `reducedMotion = false`, and `preferredTransparency = 1`).
 
 For safe areas (the Roblox topbar, device notches, and rounded corners), configure Roblox's built-in [`ScreenGui.ScreenInsets`](https://create.roblox.com/docs/reference/engine/classes/ScreenGui#ScreenInsets) (`CoreUISafeInsets` or `DeviceSafeInsets`) and `ScreenGui.SafeAreaCompatibility`.
 
@@ -28,7 +28,7 @@ For safe areas (the Roblox topbar, device notches, and rounded corners), configu
 
 ### Viewport {#viewport}
 
-`Flux.Responsive.viewport` (`Node<Vector2>`) tracks `workspace.CurrentCamera.ViewportSize` live on the client and in Studio edit mode (defaulting to `1920×1080` on the server or headless CLI):
+`Flux.Responsive.viewport` (`State<Vector2>`) tracks `workspace.CurrentCamera.ViewportSize` on the client and in Studio edit mode. It defaults to `1920×1080` on the server and in the headless CLI. Read it with `viewport()` and use `viewport:set(size)` for a test override. A later camera change can replace that value.
 
 ```luau
 const isPortrait = Flux.computed(function()
@@ -101,7 +101,7 @@ end)
 
 ### Reduced Motion {#reduced-motion}
 
-`Flux.Responsive.reducedMotion` (`Node<boolean>`) tracks [`GuiService.ReducedMotionEnabled`](https://create.roblox.com/docs/reference/engine/classes/GuiService#ReducedMotionEnabled). By default (`Flux.Flags.reducedMotion = true`), [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) automatically snap directly to their target when `reducedMotion()` is `true`; pass `reducedMotion = false` as the 5th argument to `Flux.spring` or in `TweenConfig` for subtle opacity fades that should remain animated.
+`Flux.Responsive.reducedMotion` (`Node<boolean>`) tracks [`GuiService.ReducedMotionEnabled`](https://create.roblox.com/docs/reference/engine/classes/GuiService#ReducedMotionEnabled). By default (`Flux.Flags.reducedMotion = true`), [`Flux.spring`](/guide/motion/spring) and [`Flux.tween`](/guide/motion/tween) automatically snap directly to their target (or to their start value, for a tween with `Reverses`) when `reducedMotion()` is `true`; pass `reducedMotion = false` as the 5th argument to `Flux.spring` or in `TweenConfig` for subtle opacity fades that should remain animated.
 
 ### Preferred Transparency {#preferred-transparency}
 
@@ -117,7 +117,7 @@ Flux.new "Frame" {
 
 ## Configuration {#configuration}
 
-`Flux.Responsive.config` and `config.breakpoints` are reactive proxies, so mutating them updates `Flux.Responsive.scale`, `Flux.Responsive.breakpoint`, and derived nodes automatically whenever fields change (partial `breakpoints` tables keep default thresholds for omitted keys, assigning `nil` restores `{ phone = 600, tablet = 1024 }`, and numeric thresholds/clamps must be finite):
+`Flux.Responsive.config` and `config.breakpoints` are reactive proxies, so mutating them updates `Flux.Responsive.scale`, `Flux.Responsive.breakpoint`, and derived nodes automatically whenever fields change (partial `breakpoints` tables keep default thresholds for omitted keys, assigning `nil` to a config field restores its default, assigning `breakpoints` without a threshold restores that one, and numeric thresholds/clamps must be finite):
 
 ```luau
 Flux.Responsive.config.reference = Vector2.new(1280, 720)
@@ -129,7 +129,7 @@ Flux.Responsive.config.breakpoints = { phone = 700, tablet = 1100 }
 
 ### Per-Surface Overrides {#per-surface-overrides}
 
-Use `Flux.Responsive.scaleOf(partialConfig?)` and `Flux.Responsive.breakpointOf(partialConfig?)` to create derived nodes with custom thresholds or a custom `viewport` source (such as a `SurfaceGui` or Studio `DockWidgetPluginGui`). All supplied `PartialConfig` fields (`reference`, `mode`, `min`, `max`, `breakpoints`) are validated on creation with the same finite-number rules as `Flux.Responsive.config`:
+Use `Flux.Responsive.scaleOf(partialConfig?)` and `Flux.Responsive.breakpointOf(partialConfig?)` to create derived nodes with custom thresholds or a custom `viewport` source (such as a `SurfaceGui` or Studio `DockWidgetPluginGui`). All supplied `Flux.ResponsivePartialConfig` fields (`reference`, `mode`, `min`, `max`, `breakpoints`) are validated on creation with the same finite-number rules as `Flux.Responsive.config`:
 
 ```luau
 const dockSize = Flux.property(dockWidget, "AbsoluteSize")

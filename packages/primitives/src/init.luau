@@ -1,9 +1,10 @@
 --!strict
+--!optimize 2
 --[[
 FluxPrimitives: headless UI primitives and shared Roblox coordinators for Flux.
 
 ```luau
-local press = FluxPrimitives.Pressable.new(button, { onPress = save })
+const press = FluxPrimitives.Pressable.new(button, { onPress = save })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -37,35 +38,11 @@ const Visible = require("@self/Visible")
 const WindowManager = require("@self/WindowManager")
 
 --[[
-Read-only Flux reactive node holding a `T`.
+Drag handle returned by `Adjust.drag`.
 
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#node)
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustdrag)
 ]]
-export type Node<T> = Flux.Node<T>
---[[
-Plain `T`, `Node<T>`, or `() -> T` getter function accepted by reactive options.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#reactive)
-]]
-export type Reactive<T> = Flux.Reactive<T>
---[[
-Writable Flux signal node holding a `T`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#state)
-]]
-export type State<T> = Flux.State<T>
---[[
-Alias for `State<T>`: a writable Flux signal node holding a `T`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#signal)
-]]
-export type Signal<T> = Flux.Signal<T>
---[[
-Portal handle returned by `Flux.portal`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#portal)
-]]
-export type Portal = Flux.Portal
+export type AdjustDrag = Adjust.Drag
 --[[
 Pointer drag options accepted by `Adjust.drag`.
 
@@ -85,11 +62,23 @@ Reactive controllable state handle returned by `Controllable.value` and `Control
 ]]
 export type Controllable<T> = Controllable.Controllable<T>
 --[[
+Prop descriptor accepted by `Controllable.value`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#controllableprops)
+]]
+export type ControllableProps<T> = Controllable.Props<T>
+--[[
 Boolean open-state handle returned by `Controllable.open`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#controllableopen)
 ]]
 export type ControllableOpen = Controllable.Open
+--[[
+Prop descriptor accepted by `Controllable.open`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#controllableopenprops)
+]]
+export type ControllableOpenProps = Controllable.OpenProps
 --[[
 Draft text controller handle returned by `Controllable.draft`.
 
@@ -169,12 +158,6 @@ Screen edge (`"left" | "right" | "top" | "bottom"`) a dragged element parks agai
 ]]
 export type DragEdge = Drag.Edge
 --[[
-Axis constraint type re-exported from `Drag.Axis`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dragaxis)
-]]
-export type DragAxis = Drag.Axis
---[[
 Focus scope handle returned by `Focus.scope`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#focusscope)
@@ -231,9 +214,9 @@ export type Hotkey = Hotkeys.Binding
 --[[
 Options accepted by `Hotkeys.bind`.
 
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#hotkeysoptions)
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#hotkeyoptions)
 ]]
-export type HotkeysOptions = Hotkeys.Options
+export type HotkeyOptions = Hotkeys.Options
 --[[
 Parsed key-combination descriptor from `Hotkeys.parse`.
 
@@ -307,7 +290,7 @@ Provider options accepted by `LayerHost.provide`.
 ]]
 export type LayerProvideOptions = LayerHost.ProvideOptions
 --[[
-Reserved screen inset margins `{ top, bottom, left, right }` computed by `LayerHost`.
+Reserved screen inset margins `{ top, bottom, left, right }` passed to `LayerHost.reserve`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#layerreserve)
 ]]
@@ -349,6 +332,18 @@ Options accepted by `Overlay.holdModal`.
 ]]
 export type OverlayHoldModalOptions = Overlay.HoldModalOptions
 --[[
+Options accepted by `Overlay.float`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlayfloatoptions)
+]]
+export type OverlayFloatOptions = Overlay.FloatOptions
+--[[
+Options accepted by `Overlay.closeFloats`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlayclosefloatsoptions)
+]]
+export type OverlayCloseFloatsOptions = Overlay.CloseFloatsOptions
+--[[
 Axis constraint (`"x" | "y"`) accepted by `Pointer.follow`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#pointeraxis)
@@ -361,7 +356,7 @@ Options accepted by `Pointer.follow`.
 ]]
 export type PointerFollowOptions = Pointer.FollowOptions
 --[[
-Computed floating element placement `{ x, y, side, align, arrow }` returned by `Popper`.
+Computed floating element placement `{ x, y, side, align, arrow, fits }` returned by `Popper`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popperplacement)
 ]]
@@ -516,6 +511,12 @@ Stateless layout calculation options accepted by `Virtualizer.layout`.
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizerlayoutoptions)
 ]]
 export type VirtualizerLayoutOptions = Virtualizer.LayoutOptions
+--[[
+Shared configuration shape parameterized by uniform `Size` or variable `RowSize` for `VirtualizerOptions`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizermountoptions)
+]]
+export type VirtualizerMountOptions<Size, RowSize> = Virtualizer.MountOptions<Size, RowSize>
 --[[
 Reactive virtualizer options accepted by `Virtualizer.mount`.
 
@@ -705,7 +706,7 @@ const FluxPrimitives = table.freeze({
 	]]
 	TouchControls = TouchControls,
 	--[[
-	Virtualized scrolling list and grid range/offset calculator.
+	Virtualized scrolling list and grid layout solver and pooled `ScrollingFrame` mounter.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizer-1)
 	]]
@@ -723,12 +724,5 @@ const FluxPrimitives = table.freeze({
 	]]
 	WindowManager = WindowManager,
 })
-
---[[
-Exact type of the `FluxPrimitives` module namespace (`typeof(FluxPrimitives)`).
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#namespace)
-]]
-export type Namespace = typeof(FluxPrimitives)
 
 return FluxPrimitives

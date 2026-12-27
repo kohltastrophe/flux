@@ -338,11 +338,11 @@ test("show · a branch can take back an instance before the owner's frames are d
 	lent.Name = "Lent"
 	const s = Flux.scope(function()
 		const branch = Flux.show(true, function()
+			const holder = Flux.new("Frame")({ Name = "Holder" })
+			lent.Parent = holder
 			Flux.cleanup(function()
 				lent.Parent = nil
 			end)
-			const holder = Flux.new("Frame")({ Name = "Holder" })
-			lent.Parent = holder
 			return holder
 		end)
 		Flux.new("Frame")({ Name = "Root", branch })
@@ -1611,6 +1611,35 @@ flickerTest("conditional & list layout · transitions settle cleanly without vis
 	expect(Layout.settle(screen, settleOpts) <= 30, "post-transition layout settled")
 end)
 
+test("selector · a cached computation can gain a reader after its key was pruned", function()
+	const active = Flux.signal(1)
+	const selected = Flux.selector(active)
+	local runs = 0
+	const first = Flux.computed(function()
+		runs += 1
+		return selected(1)
+	end)
+	expect(first(), "first read is selected")
+	expect(first() and runs == 1, "unobserved reads share the cached result")
+	flush()
+	local seen = false
+	const observer = Flux.effect(function()
+		seen = first()
+	end)
+	flush()
+	expect(seen, "live reader sees the cached selection")
+	active:set(2)
+	flush()
+	expect(not seen, "live reader reconnects and updates when the key changes")
+	observer:Destroy()
+	active:set(1)
+	flush()
+	expect(first(), "a dormant reader stays current after the live reader leaves")
+	first:Destroy()
+	selected:Destroy()
+	active:Destroy()
+end)
+
 local pendingSweepState: any = nil
 sert.model("selector · subscription lifecycle and cache sweeping evicts unobserved keys and preserves active keys", {
 	init = function()
@@ -1724,7 +1753,6 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 			run = function(sut)
 				sut.probeCounter += 1
 				const probeKey = `probe_{sut.probeCounter}`
-				(sut.sel :: any)._sweepAt = 0
 				const c = Flux.computed(function()
 					return sut.sel(probeKey)
 				end)
@@ -1758,7 +1786,7 @@ sert.model("selector · subscription lifecycle and cache sweeping evicts unobser
 				sert.eq(sut.sel:get(k), want, `untracked sel:get({k})`)
 			end
 			if state.sweptSinceUnsub then
-				sert.eq((sut.sel :: any)._count, activeCount, "swept _count matches active subscriber count")
+				sert.eq((sut.sel :: any)[5], activeCount, "swept count matches active subscriber count")
 			end
 		end,
 	},
@@ -2095,7 +2123,10 @@ test(
 			mapped()
 			flush()
 		end)
-		expect(#warned == 1 and string.find(warned[1], "Flux.forKey", 1, true) ~= nil, "duplicate keys warn accurately")
+		expect(
+			#warned == 1 and string.find(warned[1], "[Flux] forKey:", 1, true) ~= nil,
+			"duplicate keys warn accurately"
+		)
 		expect(unmounted == 2, "leaving key 'a' unmounts and runs row cleanups")
 
 		-- Item with nil key falls back to item identity, and itemNode destroys on eviction and mapper Destroy
@@ -2233,7 +2264,6 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 	const selSrc = Flux.signal(1)
 	const sel = Flux.selector(selSrc)
 	const obsScopes = {}
-	local destroyedKeys = 0
 	for i = 1, 20 do
 		const k = i
 		obsScopes[i] = Flux.scope(function()
@@ -2254,12 +2284,11 @@ test("conditional · show/presence error recovery, stale exit done guard, and se
 	end
 	selSrc:set(2)
 	flush()
-	expect(sel(2) == true and sel(1) == false, "observed keys stay accurate across >SWEEP_MIN sweep");
-	(sel :: any)._nodes[2]:onDestroy(function()
-		destroyedKeys += 1
-	end)
+	expect(sel(2) == true and sel(1) == false, "observed keys stay accurate after temporary readers detach")
+	const keyInner = (sel :: any)._nodes[2]
+	expect(keyInner ~= nil and keyInner[4] ~= nil, "active key has live internal signal before Destroy")
 	sel:Destroy()
-	expect(destroyedKeys == 1, "selector:Destroy destroys internal per-key nodes")
+	expect(keyInner[4] == nil and (sel :: any)._nodes == nil, "selector:Destroy destroys internal per-key nodes")
 	for _, pair in obsScopes do
 		pair:Destroy()
 	end
@@ -3196,7 +3225,7 @@ test("show / showKeyed / switch / presence · mount synchronously on frame 0 wit
 	presVis:Destroy()
 end)
 
-test("conditional · 0.6.0 regressions: presence narrowed value arg and forKey nil item skip", function()
+test("conditional · presence narrowed value arg and forKey nil item skip", function()
 	const user = Flux.signal({ name = "Alice" } :: { name: string }?)
 	local lastSeen = ""
 	local finishExit: (() -> ())? = nil
@@ -3757,8 +3786,43 @@ test("presence · lastValid lifecycle, stale done() isolation, mid-build Destroy
 	pBad:Destroy()
 end)
 
+test("selector · tracked table keys follow their equality metamethod", function()
+	const mt = {
+		__metatable = false,
+		__eq = function(a, b)
+			return a.id == b.id
+		end,
+	}
+	const first = setmetatable({ id = 1 }, mt)
+	const equivalent = setmetatable({ id = 1 }, mt)
+	const different = setmetatable({ id = 2 }, mt)
+	const source = Flux.signal(first)
+	const selected = Flux.selector(source)
+	const observed = Flux.computed(function()
+		return selected(equivalent)
+	end)
+
+	flush()
+	expect(observed() and selected(equivalent), "both reads select an equivalent table initially")
+
+	source:set(different)
+	flush()
+	expect(not observed() and not selected(equivalent), "both reads deselect an equivalent table")
+
+	source:set("plain key")
+	flush()
+	expect(not observed() and not selected(equivalent), "switching to a plain key leaves the table deselected")
+
+	source:set(first)
+	flush()
+	expect(observed() and selected(equivalent), "both reads select the equivalent table again")
+
+	observed:Destroy()
+	selected:Destroy()
+end)
+
 test(
-	"selector · NaN transitions, force-write short-circuit, destroyed message, and sweep threshold scaling",
+	"selector · NaN transitions, force-write short-circuit, destroyed message, and cleanup after the last reader detaches",
 	function()
 		-- 1. Default selector handles 1 -> NaN -> 1 and ignores equal force-write
 		const src = Flux.signal(1 :: number)
@@ -3790,110 +3854,39 @@ test(
 			sel:get(1)
 		end)
 		expect(
-			not okRead and string.find(tostring(errRead), "Cannot read a destroyed selector", 1, true) ~= nil,
+			not okRead
+				and string.find(tostring(errRead), "Flux.selector: cannot read a destroyed selector", 1, true)
+					~= nil,
 			"reading a destroyed selector raises the explicit destroyed-selector error"
 		)
 		src:Destroy()
 
-		-- 2. Sweep removes unobserved key nodes and scales next threshold to math.max(32, 2 * liveCount)
+		-- 2. Only keys with active subscribers should invoke the custom matcher.
 		const src2 = Flux.signal(0)
 		local eqCalls = 0
 		const sel2 = Flux.selector(src2, function(a, b)
 			eqCalls += 1
 			return a == b
 		end)
-		const liveEffects: { any } = {}
-		const tempEffects: { any } = {}
-		for i = 1, 20 do
-			table.insert(
-				liveEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		for i = 21, 32 do
-			table.insert(
-				tempEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		flush()
-		for _, e in tempEffects do
-			e:Destroy()
-		end
-		table.clear(tempEffects)
-
-		-- 33rd key sees _count == SWEEP_MIN (32) and triggers sweep #1 leaving 21 live keys -> _sweepAt = max(32, 42) = 42
-		table.insert(
-			liveEffects,
-			Flux.effect(function()
-				const _ = sel2:get(33)
+		const readers = {}
+		for i = 1, 1000 do
+			readers[i] = Flux.effect(function()
+				const _ = sel2:get(i)
 			end)
-		)
+		end
 		flush()
+		for i = 2, 1000 do
+			readers[i]:Destroy()
+		end
 		eqCalls = 0
 		src2:set(1)
 		flush()
-		expect(eqCalls == 21, `sweep #1 removed unobserved entries, expected 21 equals calls, got {eqCalls}`)
-
-		-- Add 15 temp keys (total count 36 >= 32, < 42), dispose them, add 1 live key (count 37 < 42): must NOT sweep yet
-		for i = 101, 115 do
-			table.insert(
-				tempEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		flush()
-		for _, e in tempEffects do
-			e:Destroy()
-		end
-		table.clear(tempEffects)
-		table.insert(
-			liveEffects,
-			Flux.effect(function()
-				const _ = sel2:get(116)
-			end)
-		)
-		flush()
+		expect(eqCalls == 1, `expected one observed key, got {eqCalls} calls`)
+		readers[1]:Destroy()
 		eqCalls = 0
 		src2:set(2)
 		flush()
-		expect(eqCalls == 37, `sweep threshold scales to 2 * liveCount (42), expected 37 equals calls, got {eqCalls}`)
-
-		-- Add 5 more temp keys (reaches 42), dispose them, add 1 live key (sees 42 >= 42) -> sweep #2 leaves 23 live keys
-		for i = 121, 125 do
-			table.insert(
-				tempEffects,
-				Flux.effect(function()
-					const _ = sel2:get(i)
-				end)
-			)
-		end
-		flush()
-		for _, e in tempEffects do
-			e:Destroy()
-		end
-		table.clear(tempEffects)
-		table.insert(
-			liveEffects,
-			Flux.effect(function()
-				const _ = sel2:get(126)
-			end)
-		)
-		flush()
-		eqCalls = 0
-		src2:set(3)
-		flush()
-		expect(eqCalls == 23, `sweep #2 triggers at scaled threshold, expected 23 equals calls, got {eqCalls}`)
-
-		for _, e in liveEffects do
-			e:Destroy()
-		end
+		expect(eqCalls == 0, "no stale keys remain after the last reader detaches")
 		sel2:Destroy()
 		src2:Destroy()
 	end
@@ -4274,4 +4267,1462 @@ test("selector · custom equals never receives internal UNSET sentinel after err
 	sel:Destroy()
 	src:Destroy()
 	boom:Destroy()
+end)
+
+test("selector · default __eq table keys stay consistent between tracked effects and direct reads", function()
+	const eqMT = {
+		__eq = function(a: any, b: any): boolean
+			return a.id == b.id
+		end,
+	}
+	const function makeKey(id: number): any
+		return setmetatable({ id = id }, eqMT)
+	end
+	const a, b, c = makeKey(1), makeKey(1), makeKey(2)
+	const source = Flux.signal(a)
+	const sel = Flux.selector(source)
+
+	local observed = false
+	const eff = Flux.effect(function()
+		observed = sel(b)
+	end)
+	flush()
+	expect(observed == true and sel(b) == true, "initial tracked and direct reads both match via __eq")
+
+	source:set(c)
+	flush()
+	expect(observed == false and sel(b) == false, "changing source deselects __eq-equal key consistently")
+
+	source:set(a)
+	flush()
+	expect(observed == true and sel(b) == true, "returning to __eq-equal source re-selects key consistently")
+
+	eff:Destroy()
+	sel:Destroy()
+	source:Destroy()
+end)
+
+test("selector · SelectorMT.get untracks custom equals and table __eq and restores tracking on throw", function()
+	const probe = Flux.signal(0)
+	const source = Flux.signal(1)
+	local shouldThrow = false
+
+	-- 1. Custom equals must not subscribe caller to signals read inside comparator
+	const customSel = Flux.selector(source, function(a: number, b: number): boolean
+		probe()
+		if shouldThrow then
+			error("custom eq boom", 0)
+		end
+		return a == b
+	end)
+	local customRuns = 0
+	const customEff = Flux.effect(function()
+		customRuns += 1
+		customSel(1)
+	end)
+	flush()
+	expect(customRuns == 1, "initial custom selector run")
+	probe:set(1)
+	flush()
+	expect(customRuns == 1, "probe read inside custom equals must not subscribe calling effect")
+
+	-- 2. Table __eq must not subscribe caller to signals read inside __eq
+	const keyMT = {
+		__eq = function(x: any, y: any): boolean
+			probe()
+			if shouldThrow then
+				error("table eq boom", 0)
+			end
+			return x.id == y.id
+		end,
+	}
+	const t1 = setmetatable({ id = 1 }, keyMT)
+	const t2 = setmetatable({ id = 1 }, keyMT)
+	const tSrc = Flux.signal(t1)
+	const tSel = Flux.selector(tSrc)
+	local tRuns = 0
+	const tEff = Flux.effect(function()
+		tRuns += 1
+		tSel(t2)
+	end)
+	flush()
+	expect(tRuns == 1, "initial __eq selector run")
+	probe:set(2)
+	flush()
+	expect(tRuns == 1, "probe read inside __eq must not subscribe calling effect")
+
+	-- 3. Throwing inside custom equals restores caller tracking cleanly
+	shouldThrow = true
+	const afterSig = Flux.signal(10)
+	local afterVal = 0
+	const recoverEff = Flux.effect(function()
+		pcall(function()
+			customSel(2)
+		end)
+		afterVal = afterSig()
+	end)
+	flush()
+	expect(afterVal == 10, "effect read afterSig after catching comparator error")
+	afterSig:set(20)
+	flush()
+	expect(afterVal == 20, "caller tracking remains intact after comparator throws")
+
+	recoverEff:Destroy()
+	afterSig:Destroy()
+	tEff:Destroy()
+	tSel:Destroy()
+	tSrc:Destroy()
+	customEff:Destroy()
+	customSel:Destroy()
+	source:Destroy()
+	probe:Destroy()
+end)
+
+test("switch · transitions between distinct __eq-equal table keys matching map identity", function()
+	const eqMT = {
+		__eq = function(x: any, y: any): boolean
+			return x.id == y.id
+		end,
+	}
+	const a: any = setmetatable({ id = 1 }, eqMT)
+	const b: any = setmetatable({ id = 1 }, eqMT)
+	const src = Flux.signal(a, false)
+	const out = Flux.switch(src)({
+		[a] = function()
+			return "branch-a"
+		end,
+		[b] = function()
+			return "branch-b"
+		end,
+	})
+	flush()
+	expect(out() == "branch-a", "initial branch matches key a")
+
+	src:set(b)
+	flush()
+	expect(out() == "branch-b", "switching to distinct __eq-equal key b mounts branch-b")
+
+	out:Destroy()
+	src:Destroy()
+end)
+
+test("forKey · validated flatArrays metadata tracks id/prevId/matchedPrefix without retaining prevOut", function()
+	const items = Flux.signal({ { id = "a" }, { id = "b" }, { id = "c" } } :: any)
+	const rows = Flux.forKey(items, function(r)
+		return r.id
+	end, function(idx, item)
+		return Flux.new("Frame")({
+			Name = Flux.raw(item).id,
+			LayoutOrder = idx,
+		})
+	end, function()
+		return Flux.new("Frame")({ Name = "empty", LayoutOrder = 1 })
+	end)
+
+	const host = Flux.new("Frame")({ rows })
+	flush()
+
+	const function sortedNames(parent: Instance): string
+		const out = {}
+		for _, c in parent:GetChildren() do
+			table.insert(out, c.Name)
+		end
+		table.sort(out)
+		return table.concat(out, ",")
+	end
+
+	expect.eq(sortedNames(host), "a,b,c", "initial forKey mount")
+
+	if not env.IS_ROBLOX then
+		const GraphMod: any = require("../../src/Graph")
+		const flatArrays = GraphMod._internal.flatArrays
+
+		const out1 = rows:peek()
+		const m1 = flatArrays[out1]
+		expect(m1 ~= nil and type(m1.id) == "number" and m1.prevId == nil, "gen 1 has numeric id and nil prevId")
+		expect(m1.len == 3 and m1.matchedPrefix == 0 and m1.pureReorder == false, "gen 1 metadata fields")
+
+		const id1 = m1.id
+
+		-- Append: matchedPrefix == 3, prevId == id1
+		items:set({ { id = "a" }, { id = "b" }, { id = "c" }, { id = "d" } })
+		flush()
+		const out2 = rows:peek()
+		const m2 = flatArrays[out2]
+		expect.eq(sortedNames(host), "a,b,c,d", "append mounted d")
+		expect(
+			m2 ~= nil and m2.id > id1 and m2.prevId == id1 and m2.matchedPrefix == 3 and m2.pureReorder == false,
+			"append publishes prevId and matchedPrefix == 3"
+		)
+
+		-- Pure reorder (swap indices 3 and 4): matchedPrefix == 2, pureReorder == true
+		const id2 = m2.id
+		items:set({ { id = "a" }, { id = "b" }, { id = "d" }, { id = "c" } })
+		flush()
+		const out3 = rows:peek()
+		const m3 = flatArrays[out3]
+		expect.eq(sortedNames(host), "a,b,c,d", "pure reorder preserves mounted children")
+		expect(
+			m3 ~= nil and m3.id > id2 and m3.prevId == id2 and m3.matchedPrefix == 2 and m3.pureReorder == true,
+			"swap publishes pureReorder == true, prevId == id2, matchedPrefix == 2"
+		)
+
+		-- Shrink (keep prefix [a, b]): matchedPrefix == 2, pureReorder == false
+		const id3 = m3.id
+		items:set({ { id = "a" }, { id = "b" } })
+		flush()
+		const out4 = rows:peek()
+		const m4 = flatArrays[out4]
+		expect.eq(sortedNames(host), "a,b", "shrink unparents d and c")
+		expect(
+			m4 ~= nil and m4.id > id3 and m4.prevId == id3 and m4.matchedPrefix == 2 and m4.pureReorder == false,
+			"shrink publishes matchedPrefix == 2 and prevId == id3"
+		)
+
+		-- Empty fallback clears lastFlatId so next non-empty list has prevId == nil
+		items:set({})
+		flush()
+		expect.eq(sortedNames(host), "empty", "empty list renders fallback")
+
+		items:set({ { id = "a" }, { id = "b" } })
+		flush()
+		const out5 = rows:peek()
+		const m5 = flatArrays[out5]
+		expect.eq(sortedNames(host), "a,b", "recovery after fallback mounts rows")
+		expect(m5 ~= nil and m5.prevId == nil, "prevId resets to nil after fallback transition")
+	end
+
+	-- Separate GC check confirming intermediate forKey output tables are collectible
+	if not env.IS_ROBLOX and type((_G :: any).collectgarbage) == "function" then
+		const collect = (_G :: any).collectgarbage
+		const weakMid: { any } = setmetatable({}, { __mode = "v" })
+		do
+			items:set({ { id = "a" }, { id = "b" }, { id = "c" } })
+			flush()
+			weakMid[1] = rows:peek()
+		end
+		items:set({ { id = "c" }, { id = "b" }, { id = "a" } })
+		flush()
+		collect("collect")
+		collect("collect")
+		expect(weakMid[1] == nil, "previous forKey output table is GC'd (no prevOut retention chain)")
+	end
+
+	host:Destroy()
+	rows:Destroy()
+	items:Destroy()
+end)
+
+test("forValue · dense array fast path handles append, swap, reverse, holes, NaN, and custom __eq", function()
+	const eqMT = {
+		__eq = function()
+			return true
+		end,
+	}
+	const a = setmetatable({ name = "a" }, eqMT)
+	const b = setmetatable({ name = "b" }, eqMT)
+	const c = setmetatable({ name = "c" }, eqMT)
+	const d = setmetatable({ name = "d" }, eqMT)
+
+	const list = new({ a, b, c } :: { any })
+	local mounts = 0
+	const idxNodes: { [any]: any } = {}
+	const mapped = For.value(list, function(indexNode, item: any)
+		mounts += 1
+		if item == item then
+			idxNodes[item] = indexNode
+		end
+		return { item = item, id = mounts }
+	end)
+
+	const r1 = mapped:get()
+	expect.eq(#r1, 3, "initial mount builds all 3 distinct __eq tables")
+	expect(r1[1].item == a and r1[2].item == b and r1[3].item == c, "distinct __eq tables preserve identity order")
+	expect(idxNodes[a]:peek() == 1 and idxNodes[b]:peek() == 2 and idxNodes[c]:peek() == 3, "initial indices")
+
+	-- Append (prefix fast path)
+	list:set({ a, b, c, d })
+	const r2 = mapped:get()
+	expect.eq(mounts, 4, "append mounts only new item")
+	expect(r2[1] == r1[1] and r2[2] == r1[2] and r2[3] == r1[3] and r2[4].item == d, "append keeps prefix rows")
+	expect(idxNodes[d]:peek() == 4, "appended item gets index 4")
+
+	-- Swap 2 (clonedPrev + tail scan + batched index updates)
+	list:set({ a, d, c, b })
+	const r3 = mapped:get()
+	expect.eq(mounts, 4, "swap mounts nothing")
+	expect(r3[2].item == d and r3[4].item == b, "swap moves d and b")
+	expect(
+		idxNodes[a]:peek() == 1 and idxNodes[d]:peek() == 2 and idxNodes[c]:peek() == 3 and idxNodes[b]:peek() == 4,
+		"swap updates moved index signals"
+	)
+
+	-- Full reverse (batched setIndexSignals)
+	list:set({ b, c, d, a })
+	const r4 = mapped:get()
+	expect.eq(mounts, 4, "reverse mounts nothing")
+	expect(
+		rawequal(r4[1].item, b)
+			and rawequal(r4[2].item, c)
+			and rawequal(r4[3].item, d)
+			and rawequal(r4[4].item, a)
+			and idxNodes[b]:peek() == 1
+			and idxNodes[c]:peek() == 2
+			and idxNodes[d]:peek() == 3
+			and idxNodes[a]:peek() == 4,
+		"reverse updates all index signals via batch"
+	)
+
+	-- Swap two distinct __eq-equal tables at the same index (rawequal must NOT treat them as identical)
+	const a2 = setmetatable({ name = "a2" }, eqMT)
+	list:set({ a2, c, d, a })
+	const r5 = mapped:get()
+	expect.eq(mounts, 5, "distinct table with __eq=true mounts a new row")
+	expect(rawequal(r5[1].item, a2), "slot 1 holds a2 by rawequal identity")
+
+	-- Interior nil hole followed by rebuild must not crash prefix/tail scans
+	local r6: any
+	const sparse: { any } = { a, b, c }
+	sparse[2] = nil
+	const holeWarnings = env.warnings(function()
+		list:set(sparse)
+		r6 = mapped:get()
+	end)
+	expect(r6[1] == r1[1] and r6[3] == r1[3] and #holeWarnings >= 1, "nil hole warns and maps non-nil entries")
+	list:set({ a, b, c })
+	const r7 = mapped:get()
+	expect(
+		rawequal(r7[1].item, a) and rawequal(r7[2].item, b) and rawequal(r7[3].item, c),
+		"recovery after nil hole succeeds"
+	)
+
+	-- NaN key stability
+	const nan = 0 / 0
+	list:set({ a, nan })
+	const r8 = mapped:get()
+	const nanRow = r8[2]
+	list:set({ nan, a })
+	const r9 = mapped:get()
+	expect(r9[1] == nanRow and rawequal(r9[2].item, a), "NaN item reuses its mapped row across reorder")
+
+	mapped:Destroy()
+	list:Destroy()
+end)
+
+test("forKey / forValue · a large cut or growth keeps the rows that stay", function()
+	const function range(n: number): { number }
+		const out = table.create(n)
+		for i = 1, n do
+			out[i] = i
+		end
+		return out
+	end
+	for _, mode in { "forKey", "forValue" } do
+		const list = Flux.signal(range(100))
+		local mounts, gone = 0, 0
+		const function row(index: any): any
+			mounts += 1
+			Flux.cleanup(function()
+				gone += 1
+			end)
+			return { index = index }
+		end
+		const mapped = if mode == "forKey"
+			then Flux.forKey(list, function(v)
+				return v
+			end, row)
+			else Flux.forValue(list, row)
+		const full = mapped:get()
+		list:set(range(20))
+		const cut = mapped:get()
+		expect(#cut == 20 and gone == 80 and mounts == 100, `{mode}: cutting 100 rows to 20 destroys only the other 80`)
+		list:set(range(100))
+		const grown = mapped:get()
+		expect(#grown == 100 and gone == 80 and mounts == 180, `{mode}: growing back mounts only the 80 new rows`)
+		for i = 1, 20 do
+			expect(cut[i] == full[i] and grown[i] == full[i], `{mode}: row {i} survives both changes`)
+		end
+		expect(grown[100].index:peek() == 100, `{mode}: the last new row has its index`)
+		mapped:Destroy()
+		list:Destroy()
+	end
+end)
+
+test(
+	"forKey and forValue · interior sparse holes drop destroyed rows without resurrection and duplicate shrinkage trims output",
+	function()
+		for _, mode in { "forKey", "forValue" } do
+			-- 1. Interior nil hole: { "a", "b", "c" } -> t[2] = nil -> repopulate index 2
+			const src = Flux.signal({ "a", "b", "c" } :: { any })
+			const destroyedRows: { [any]: boolean } = {}
+			local mounts = 0
+			const mapped = if mode == "forKey"
+				then Flux.forKey(src, function(v)
+					return v
+				end, function(_idx, item)
+					mounts += 1
+					const inst = Flux.new("TextLabel")({ Name = tostring(item:peek()) })
+					inst.Destroying:Connect(function()
+						destroyedRows[inst] = true
+					end)
+					return inst
+				end)
+				else Flux.forValue(src, function(_idx, v)
+					mounts += 1
+					const inst = Flux.new("TextLabel")({ Name = tostring(v) })
+					inst.Destroying:Connect(function()
+						destroyedRows[inst] = true
+					end)
+					return inst
+				end)
+
+			const r1 = mapped:get()
+			expect.eq(mounts, 3, `{mode}: initial 3 items mount once each`)
+			const instA, instB, instC = r1[1], r1[2], r1[3]
+
+			local r2: any
+			const sparse: { any } = { "a", "b", "c" }
+			sparse[2] = nil
+			const holeWarns = env.warnings(function()
+				src:set(sparse)
+				r2 = mapped:get()
+			end)
+			expect(#holeWarns >= 1, `{mode}: interior nil hole emits warning`)
+			expect(r2[1] == instA and r2[3] == instC, `{mode}: surviving items keep their instances`)
+			expect(r2[2] == nil, `{mode}: interior nil hole does not leak destroyed instance from prev`)
+			expect(destroyedRows[instB] == true, `{mode}: skipped row at hole is destroyed`)
+
+			-- Repopulating index 2 must mount a fresh instance, never resurrect destroyed instB
+			src:set({ "a", "b", "c" })
+			const r3 = mapped:get()
+			expect.eq(mounts, 4, `{mode}: repopulating hole mounts a fresh row`)
+			expect(r3[1] == instA and r3[3] == instC, `{mode}: outer items stay reused on repopulation`)
+			expect(
+				r3[2] ~= instB and not destroyedRows[r3[2]],
+				`{mode}: repopulated index 2 is fresh and not destroyed`
+			)
+
+			-- 2. Interior nil hole AFTER an earlier replacement (clonedPrev path): { "a", "b", "c", "d" } -> { "a", "X", nil, "d" }
+			src:set({ "a", "b", "c", "d" })
+			const r4 = mapped:get()
+			const dInst = r4[4]
+			const cInst = r4[3]
+			local r5: any
+			const sparseAfterEdit: { any } = { "a", "X", "c", "d" }
+			sparseAfterEdit[3] = nil
+			env.warnings(function()
+				src:set(sparseAfterEdit)
+				r5 = mapped:get()
+			end)
+			expect(r5[1] == instA and r5[4] == dInst, `{mode}: clonedPrev hole keeps outer entries`)
+			expect(
+				r5[2] ~= nil and (r5[2] :: TextLabel).Name == "X",
+				`{mode}: clonedPrev hole mounts replacement at index 2`
+			)
+			expect(r5[3] == nil, `{mode}: clonedPrev hole clears cloned prev[3] instead of leaking destroyed instance`)
+			expect(destroyedRows[cInst] == true, `{mode}: hole entry c is destroyed`)
+
+			-- 3. Duplicate shrinkage: { "a", "a" } -> { "a" } must not return oversized stale array
+			local rDup: any
+			env.warnings(function()
+				src:set({ "a", "a" })
+				rDup = mapped:get()
+			end)
+			expect(#rDup == 2 and rDup[1] == instA and rDup[2] == instA, `{mode}: duplicate list has length 2`)
+
+			src:set({ "a" })
+			const rShrunk = mapped:get()
+			expect(
+				#rShrunk == 1 and rShrunk[1] == instA and rShrunk[2] == nil,
+				`{mode}: shrinking duplicate list returns length-1 array instead of stale oversized prev`
+			)
+
+			mapped:Destroy()
+			src:Destroy()
+		end
+	end
+)
+
+test("conditional · mapper mid-rebuild error invalidates dense cache and recovers cleanly", function()
+	for _, mode in { "forKey", "forValue" } do
+		const src = Flux.signal({ { id = "a" }, { id = "b" }, { id = "c" } })
+		local failOn = nil :: string?
+		const destroyed: { [any]: boolean } = {}
+		const function mapItem(_idx: () -> number, itemOrGetter: any): TextLabel
+			const item = if mode == "forKey" then itemOrGetter() else itemOrGetter
+			if failOn == item.id then
+				error("mid-rebuild boom")
+			end
+			const lbl = Flux.new("TextLabel")({ Name = item.id })
+			Flux.cleanup(function()
+				destroyed[lbl] = true
+			end)
+			return lbl
+		end
+		const mapped = if mode == "forKey"
+			then Flux.forKey(src, function(x)
+				return x.id
+			end, mapItem)
+			else Flux.forValue(src, mapItem)
+
+		const r1 = mapped:get()
+		expect.eq(#r1, 3, `{mode}: initial build has 3 instances`)
+		const instA, instB, instC = r1[1], r1[2], r1[3]
+
+		-- Trigger an error mid-rebuild while introducing a new item and removing c
+		failOn = "bad"
+		src:set({ { id = "a" }, { id = "bad" }, { id = "b" } })
+		expect.throws(function()
+			mapped:get()
+		end, "mid%-rebuild boom", `{mode}: mid-rebuild error propagates`)
+
+		-- Recover on next rebuild with a different prefix/order
+		failOn = nil
+		const newD = { id = "d" }
+		src:set({ { id = "b" }, newD })
+		const r2 = mapped:get()
+		expect.eq(#r2, 2, `{mode}: recovered rebuild has exact length 2`)
+		expect(r2[1] == instB or (r2[1] :: TextLabel).Name == "b", `{mode}: recovered slot 1 is b`)
+		expect((r2[2] :: TextLabel).Name == "d", `{mode}: recovered slot 2 is d`)
+		expect(not destroyed[r2[1]] and not destroyed[r2[2]], `{mode}: recovered outputs are live, not destroyed`)
+		expect(destroyed[instA] == true and destroyed[instC] == true, `{mode}: removed items destroyed on recovery`)
+
+		mapped:Destroy()
+		src:Destroy()
+	end
+end)
+
+test("conditional · show/showKeyed/switch/presence return strictly read-only nodes", function()
+	const cond = Flux.signal(true)
+	const keySig = Flux.signal("a")
+	const s = Flux.scope(function()
+		const nodes = {
+			show = Flux.show(cond, function()
+				return "shown"
+			end),
+			showKeyed = Flux.showKeyed(keySig, function(v)
+				return v()
+			end),
+			switch = Flux.switch(keySig)({
+				a = function()
+					return "A"
+				end,
+				[Flux.otherwise] = function()
+					return "other"
+				end,
+			}),
+			presence = Flux.presence(cond, function(_exiting, done)
+				return done
+			end),
+		}
+		flush()
+		for label, node in nodes do
+			expect(Flux.isNode(node), `{label} returns a Flux node`)
+			expect.throws(function()
+				(node :: any):set("hack")
+			end, "read%-only", `{label}:set throws read-only`)
+			expect.throws(function()
+				(node :: any):update(function()
+					return "hack"
+				end)
+			end, "read%-only", `{label}:update throws read-only`)
+			expect.throws(function()
+				(node :: any)("hack")
+			end, "read%-only", `{label}(val) throws read-only`)
+		end
+		expect.eq(nodes.show(), "shown", "show still reads")
+		expect.eq(nodes.showKeyed(), "a", "showKeyed still reads")
+		expect.eq(nodes.switch(), "A", "switch still reads")
+		expect(type(nodes.presence()) == "function", "presence still reads")
+	end)
+	s:Destroy()
+	cond:Destroy()
+	keySig:Destroy()
+end)
+
+test("conditional · mapper argument validation names the exact helper", function()
+	const src = Flux.signal({ 1, 2 })
+	expect.throws(function()
+		Flux.forKey(src, function(v)
+			return v
+		end, "bad" :: any)
+	end, "Flux%.forKey: mapFn", "forKey invalid mapFn names Flux.forKey")
+	expect.throws(function()
+		Flux.forKey(src, function(v)
+			return v
+		end, function(v)
+			return v
+		end, "bad" :: any)
+	end, "Flux%.forKey: fallback", "forKey invalid fallback names Flux.forKey")
+	expect.throws(function()
+		Flux.forValue(src, "bad" :: any)
+	end, "Flux%.forValue: mapFn", "forValue invalid mapFn names Flux.forValue")
+	expect.throws(function()
+		Flux.forValue(src, function(v)
+			return v
+		end, 123 :: any)
+	end, "Flux%.forValue: fallback", "forValue invalid fallback names Flux.forValue")
+	expect.throws(function()
+		Flux.forIndex(src, "bad" :: any)
+	end, "Flux%.forIndex: mapFn", "forIndex invalid mapFn names Flux.forIndex")
+	expect.throws(function()
+		Flux.forIndex(src, function(v)
+			return v
+		end, true :: any)
+	end, "Flux%.forIndex: fallback", "forIndex invalid fallback names Flux.forIndex")
+	src:Destroy()
+end)
+
+test(
+	"conditional · forKey dense reconciliation: same-length clone, shrink, >64 dirty moves, mutated key, nil holes, NaN, destroy mid-build",
+	function()
+		-- 1. Instance list: prefix match + middle swap (clonedPrev) + shrink + mutated keyFn + non-owned Instance.new
+		const a = { id = "a", label = "A1" }
+		const b = { id = "b", label = "B1" }
+		const c = { id = "c", label = "C1" }
+		const d = { id = "d", label = "D1" }
+		const src = Flux.signal({ a, b, c, d })
+		local mounts = 0
+		const mapped = Flux.forKey(src, function(x)
+			return x.id
+		end, function(idx, item)
+			mounts += 1
+			return Flux.new("TextLabel")({
+				Name = function()
+					return item().id
+				end,
+				Text = function()
+					return `{idx()}:{item().label}`
+				end,
+			})
+		end)
+		const host = Flux.new("Frame")({ mapped })
+		flush()
+		expect.eq(mounts, 4, "initial 4 mounts")
+		const r1 = mapped()
+		expect.eq(#r1, 4, "initial 4 outputs")
+		expect.eq((r1[2] :: TextLabel).Text, "2:B1", "initial item 2 text")
+
+		-- Same-length partial update: prefix [a] matches, [b] replaced with [b2] (same key, new value), [c,d] unchanged after clone
+		const b2 = { id = "b", label = "B2" }
+		const e = { id = "e", label = "E1" }
+		src:set({ a, e, c, d })
+		flush()
+		const r2 = mapped()
+		expect.eq(#r2, 4, "same-length replace preserves length")
+		expect(r2[1] == r1[1] and r2[3] == r1[3] and r2[4] == r1[4], "unchanged prefix & suffix reused via clonedPrev")
+		expect.eq((r2[2] :: TextLabel).Name, "e", "slot 2 replaced")
+
+		-- Same key, updated value table + shrink to 2 items (triggers shrunk + shrunkRows + flatArrays[shrunk])
+		src:set({ a, b2 })
+		flush()
+		const r3 = mapped()
+		expect.eq(#r3, 2, "shrunk to 2")
+		expect(r3[1] == r1[1], "prefix kept on shrink")
+		expect.eq((r3[2] :: TextLabel).Text, "2:B2", "updated value propagated")
+
+		-- Mutate key of same table object in place so prefix loop hits cand[R_KEY] ~= rk
+		a.id = "a_mut"
+		src:set({ a, b2 })
+		flush()
+		const r4 = mapped()
+		expect.eq((r4[1] :: TextLabel).Name, "a_mut", "mutated key remounted row")
+
+		-- Non-instance outputs with prefix match, same-length middle replace, shrink, and append
+		const primSrc = Flux.signal({ { id = 1, v = "x" }, { id = 2, v = "y" }, { id = 3, v = "z" } })
+		const primMap = Flux.forKey(primSrc, function(it)
+			return it.id
+		end, function(idx, it)
+			return { id = it:peek().id, idx = idx, it = it }
+		end)
+		const p1 = primMap()
+		expect.eq(#p1, 3, "non-instance initial length")
+		primSrc:set({ { id = 1, v = "x" }, { id = 4, v = "w" }, { id = 3, v = "z" } })
+		const p2 = primMap()
+		expect.eq(#p2, 3, "non-instance same-length replace")
+		expect(p2[1] == p1[1] and p2[3] == p1[3], "non-instance prefix and suffix reused")
+		primSrc:set({ { id = 1, v = "x" } })
+		const p3 = primMap()
+		expect.eq(#p3, 1, "non-instance shrink")
+		expect(p3[1] == p1[1], "non-instance prefix kept on shrink")
+
+		-- >64 moved items + new item added after moves (exercises dirtyIdxN > 64 table.clear AND flushDirtyIdx before mount)
+		const bigItems: { { id: number } } = {}
+		for i = 1, 70 do
+			bigItems[i] = { id = i }
+		end
+		const bigSrc = Flux.signal(bigItems)
+		const idxTracker: { [number]: number } = {}
+		const bigMap = Flux.forKey(bigSrc, function(it)
+			return it.id
+		end, function(idx, it)
+			const id = it:peek().id
+			Flux.effect(function()
+				idxTracker[id] = idx()
+			end)
+			return Flux.new("Frame")({ Name = tostring(id) })
+		end)
+		bigMap()
+		flush()
+		expect.eq(idxTracker[1], 1, "big item 1 initial idx")
+		expect.eq(idxTracker[70], 70, "big item 70 initial idx")
+		-- Reverse all 70 items and append item 71 so 70 dirty moves flush before mounting 71 and >64 clear runs
+		const revItems: { { id: number } } = {}
+		for i = 1, 70 do
+			revItems[i] = bigItems[71 - i]
+		end
+		revItems[71] = { id = 71 }
+		bigSrc:set(revItems)
+		bigMap()
+		flush()
+		expect.eq(idxTracker[70], 1, "reversed item 70 moved to index 1")
+		expect.eq(idxTracker[1], 70, "reversed item 1 moved to index 70")
+		expect.eq(idxTracker[71], 71, "appended item 71 mounted at index 71")
+
+		-- Dense array with nil hole, NaN key, nil key returning NaN item, and duplicate keys
+		const nan = 0 / 0
+		const edgeSrc = Flux.signal({ { k = "ok" }, nil :: any, { k = nan }, { k = nil } } :: { any })
+		const edgeMap = Flux.forKey(edgeSrc, function(it)
+			return it.k
+		end, function(_idx, it)
+			return it:peek()
+		end)
+		const edgeWarnings = env.warnings(function()
+			const out = edgeMap()
+			expect(
+				out[1] ~= nil and out[2] == nil and out[3] ~= nil and out[4] ~= nil,
+				"nil hole skipped, NaN/nil keys mapped"
+			)
+		end)
+		expect(#edgeWarnings >= 2, "warned for nil hole and NaN key")
+
+		-- Destroy mapper inside keyFn AND inside mapFn (must abort cleanly and dispose built instance)
+		local abortInst: Frame? = nil
+		local selfRef: any = nil
+		const abortSrc = Flux.signal({ { id = "stay" }, { id = "kill" } })
+		selfRef = Flux.forKey(abortSrc, function(it)
+			return it.id
+		end, function(_idx, it)
+			const f = Flux.new("Frame")({ Name = it:peek().id })
+			if it:peek().id == "kill" then
+				abortInst = f
+				selfRef:Destroy()
+			end
+			return f
+		end)
+		const abortedOut = selfRef()
+		expect(abortedOut == nil or #abortedOut == 0, "aborted build returns empty or nil")
+		expect(
+			abortInst ~= nil and (abortInst :: any)._destroyed == true,
+			"instance created on aborting build is disposed"
+		)
+
+		-- Destroy inside keyFn during prefix scan
+		local selfRef2: any = nil
+		const abortKeySrc = Flux.signal({ { id = "k1" }, { id = "k2" } })
+		local killInKey = false
+		selfRef2 = Flux.forKey(abortKeySrc, function(it)
+			if killInKey and it.id == "k2" then
+				selfRef2:Destroy()
+			end
+			return it.id
+		end, function(_idx, it)
+			return Flux.new("Frame")({ Name = it:peek().id })
+		end)
+		selfRef2()
+		killInKey = true
+		abortKeySrc:set({ { id = "k1" }, { id = "k2" } })
+		const abortedKeyOut = selfRef2()
+		expect(abortedKeyOut == nil or #abortedKeyOut == 0, "destroy inside keyFn during prefix scan aborts cleanly")
+
+		-- Raw Instance.new returned from forKey is tracked (flags == 1) and disposed on row removal
+		const rawReturned = env.Instance.new("Frame")
+		rawReturned.Name = "RawReturned"
+		const borrowSrc = Flux.signal({ { id = 1 } })
+		const borrowMap = Flux.forKey(borrowSrc, function(it)
+			return it.id
+		end, function()
+			return rawReturned
+		end)
+		expect(borrowMap()[1] == rawReturned, "raw instance returned")
+		borrowSrc:set({})
+		expect.eq(#borrowMap(), 0, "raw instance row removed")
+		expect((rawReturned :: any)._destroyed == true, "raw returned instance disposed on row removal")
+
+		host:Destroy()
+		mapped:Destroy()
+		src:Destroy()
+		primMap:Destroy()
+		primSrc:Destroy()
+		bigMap:Destroy()
+		bigSrc:Destroy()
+		edgeMap:Destroy()
+		edgeSrc:Destroy()
+		abortSrc:Destroy()
+		abortKeySrc:Destroy()
+		borrowMap:Destroy()
+		borrowSrc:Destroy()
+	end
+)
+
+test("conditional · forValue dense & dict reconciliation, forKey dict/iter, and forIndex sparse/dict", function()
+	-- 1. forValue dense instances: clonedPrev, shrink, >64 dirty moves, nil hole, duplicate, NaN, non-instance, abort
+	const vSrc = Flux.signal({ "a", "b", "c", "d" })
+	const vMap = Flux.forValue(vSrc, function(idx, val)
+		return Flux.new("TextLabel")({
+			Name = tostring(val),
+			Text = function()
+				return `{idx()}:{tostring(val)}`
+			end,
+		})
+	end)
+	const vHost = Flux.new("Frame")({ vMap })
+	flush()
+	const vr1 = vMap()
+	expect.eq(#vr1, 4, "forValue initial 4")
+	vSrc:set({ "a", "x", "c", "d" })
+	flush()
+	const vr2 = vMap()
+	expect(vr2[1] == vr1[1] and vr2[3] == vr1[3] and vr2[4] == vr1[4], "forValue clonedPrev reuses unchanged slots")
+	vSrc:set({ "a", "x" })
+	flush()
+	const vr3 = vMap()
+	expect.eq(#vr3, 2, "forValue shrink to 2")
+	expect(vr3[1] == vr1[1] and vr3[2] == vr2[2], "forValue shrink keeps prefix")
+
+	-- forValue >64 moves + new mount
+	const bigVals: { number } = {}
+	for i = 1, 68 do
+		bigVals[i] = i
+	end
+	const bigVSrc = Flux.signal(bigVals)
+	const vIdx: { [number]: number } = {}
+	const bigVMap = Flux.forValue(bigVSrc, function(idx, val)
+		Flux.effect(function()
+			vIdx[val] = idx()
+		end)
+		return Flux.new("Frame")({ Name = tostring(val) })
+	end)
+	bigVMap()
+	flush()
+	const revVals: { number } = {}
+	for i = 1, 68 do
+		revVals[i] = 69 - i
+	end
+	revVals[69] = 69
+	bigVSrc:set(revVals)
+	bigVMap()
+	flush()
+	expect.eq(vIdx[68], 1, "forValue big reverse moved 68 to 1")
+	expect.eq(vIdx[1], 68, "forValue big reverse moved 1 to 68")
+	expect.eq(vIdx[69], 69, "forValue big reverse mounted 69")
+
+	-- forValue nil hole + NaN + duplicate in dense array + non-instance outputs
+	const nan = 0 / 0
+	const vEdgeSrc = Flux.signal({ "p", nil :: any, nan, "p", "q" } :: { any })
+	const vEdgeMap = Flux.forValue(vEdgeSrc, function(idx, val)
+		return { idx = idx, val = val }
+	end)
+	const vWarns = env.warnings(function()
+		const vo = vEdgeMap()
+		expect(
+			vo[1] ~= nil and vo[2] == nil and vo[3] ~= nil and vo[4] == vo[1] and vo[5] ~= nil,
+			"forValue hole/NaN/dup"
+		)
+	end)
+	expect(#vWarns >= 2, "forValue warned for nil hole and duplicate")
+
+	-- forValue destroy mid-build
+	local vAbortSelf: any = nil
+	local vAbortFrame: Frame? = nil
+	const vAbortSrc = Flux.signal({ "ok", "boom" })
+	vAbortSelf = Flux.forValue(vAbortSrc, function(_idx, val)
+		const f = Flux.new("Frame")({ Name = val })
+		if val == "boom" then
+			vAbortFrame = f
+			vAbortSelf:Destroy()
+		end
+		return f
+	end)
+	const vAborted = vAbortSelf()
+	expect(vAborted == nil or #vAborted == 0, "forValue abort returns empty or nil")
+	expect(vAbortFrame ~= nil and (vAbortFrame :: any)._destroyed == true, "forValue abort disposes built instance")
+
+	-- 2. forKey on dictionary (non-dense path L1091-1193): string key changes, value updates, duplicate key, custom __iter
+	const d1 = { id = "k1", v = 1 }
+	const d2 = { id = "k2", v = 2 }
+	const dictSrc = Flux.signal({ alpha = d1, beta = d2 } :: { [string]: any })
+	const keyTracker: { [string]: any } = {}
+	const valTracker: { [string]: any } = {}
+	const dictMap = Flux.forKey(dictSrc, function(it)
+		return it.id
+	end, function(kNode, vNode)
+		const id = vNode:peek().id
+		Flux.effect(function()
+			keyTracker[id] = kNode()
+			valTracker[id] = vNode().v
+		end)
+		return Flux.new("Frame")({ Name = id })
+	end)
+	dictMap()
+	flush()
+	expect.eq(keyTracker.k1, "alpha", "forKey dict initial key")
+	expect.eq(valTracker.k1, 1, "forKey dict initial val")
+	-- Move k1 from alpha -> gamma and update value; also emit duplicate key warning
+	dictSrc:set({ gamma = { id = "k1", v = 10 }, beta = d2 })
+	dictMap()
+	flush()
+	expect.eq(keyTracker.k1, "gamma", "forKey dict updated string index signal")
+	expect.eq(valTracker.k1, 10, "forKey dict updated item signal")
+	const dupDictWarns = env.warnings(function()
+		dictSrc:set({ x = { id = "k1", v = 10 }, y = { id = "k1", v = 11 } })
+		dictMap()
+	end)
+	expect(#dupDictWarns >= 1, "forKey dict warns on duplicate keys")
+
+	-- forKey with custom __iter
+	const makeIter = function(pairsList: { { any } })
+		return setmetatable({}, {
+			__iter = function()
+				local i = 0
+				return function()
+					i += 1
+					const p = pairsList[i]
+					if p then
+						return p[1], p[2]
+					end
+					return nil
+				end
+			end,
+		})
+	end
+	const iterSrc = Flux.signal(makeIter({ { 1, { id = "i1", v = "a" } }, { 2, { id = "i2", v = "b" } } }))
+	const iterIdx: { [string]: number } = {}
+	const iterMap = Flux.forKey(iterSrc, function(it)
+		return it.id
+	end, function(kNode, vNode)
+		const id = vNode:peek().id
+		Flux.effect(function()
+			iterIdx[id] = kNode()
+		end)
+		return id
+	end)
+	const ir1 = iterMap()
+	flush()
+	expect.eq(ir1[1], "i1", "custom __iter slot 1")
+	expect.eq(iterIdx.i1, 1, "custom __iter initial numeric index")
+	iterSrc:set(makeIter({ { 2, { id = "i1", v = "a" } }, { 1, { id = "i2", v = "b" } } }))
+	iterMap()
+	flush()
+	expect.eq(iterIdx.i1, 2, "custom __iter updated numeric index via signalSet")
+
+	-- 3. forValue on dictionary + forIndex on sparse array & dictionary (L1194-1258)
+	const vdSrc = Flux.signal({ left = "L", right = "R" } :: { [string]: string })
+	const vdIdx: { [string]: string } = {}
+	const vdMap = Flux.forValue(vdSrc, function(kNode, val)
+		Flux.effect(function()
+			vdIdx[val] = kNode()
+		end)
+		return val
+	end)
+	vdMap()
+	flush()
+	expect.eq(vdIdx.L, "left", "forValue dict initial key")
+	vdSrc:set({ top = "L", right = "R" })
+	vdMap()
+	flush()
+	expect.eq(vdIdx.L, "top", "forValue dict moved key updates signal")
+	const vdDupWarns = env.warnings(function()
+		vdSrc:set({ a = "L", b = "L" })
+		vdMap()
+	end)
+	expect(#vdDupWarns >= 1, "forValue dict duplicate value warns")
+
+	const sparseSrc = Flux.signal({ [1] = "one", [3] = "three" } :: { [number]: string })
+	local seenThree = ""
+	const sparseMap = Flux.forIndex(sparseSrc, function(idx, valNode)
+		if idx == 3 then
+			Flux.effect(function()
+				seenThree = valNode()
+			end)
+		end
+		return `{idx}`
+	end)
+	const sr1 = sparseMap()
+	flush()
+	expect.eq(sr1[1], "1", "forIndex sparse key 1")
+	expect.eq(sr1[3], "3", "forIndex sparse key 3")
+	expect.eq(seenThree, "three", "forIndex sparse tracked value")
+	-- Nothing subscribes to slot 1, and an effect subscribes to slot 3.
+	sparseSrc:set({ [1] = "ONE", [3] = "THREE" })
+	sparseMap()
+	flush()
+	expect.eq(seenThree, "THREE", "forIndex sparse updated subscribed slot")
+
+	vHost:Destroy()
+	vMap:Destroy()
+	vSrc:Destroy()
+	bigVMap:Destroy()
+	bigVSrc:Destroy()
+	vEdgeMap:Destroy()
+	vEdgeSrc:Destroy()
+	vAbortSrc:Destroy()
+	dictMap:Destroy()
+	dictSrc:Destroy()
+	iterMap:Destroy()
+	iterSrc:Destroy()
+	vdMap:Destroy()
+	vdSrc:Destroy()
+	sparseMap:Destroy()
+	sparseSrc:Destroy()
+end)
+
+test("conditional · selector value-equality keys, cold sweep, NaN/nil keys, and Destroy lifecycle", function()
+	-- 1. Value-equality keys (Vector2 / Color3 / custom __eq tables) without custom equals
+	const makeEq = function(n: number)
+		return setmetatable({ v = n }, {
+			__eq = function(a, b)
+				return type(b) == "table" and a.v == b.v
+			end,
+		})
+	end
+	const k1a, k1b = makeEq(1), makeEq(1)
+	const k2a, k2b = makeEq(2), makeEq(2)
+	const src = Flux.signal(k1a :: any)
+	const sel = Flux.selector(src)
+
+	-- Untracked reads with value-eq, primitive, nil, NaN
+	expect.eq(sel(k1b), true, "untracked value-eq match")
+	expect.eq(sel(k2b), false, "untracked value-eq mismatch")
+	expect.eq(sel(nil), false, "untracked nil mismatch")
+	expect.eq(sel(0 / 0), false, "untracked NaN mismatch")
+
+	-- Subscribe two value-eq keys (exercises _eqCount 1 -> 2 and _eqSlots reuse) + primitive + nil + NaN
+	local hit1, hit2, hitPrim, hitNil, hitNan = false, false, false, false, false
+	const e1 = Flux.effect(function()
+		hit1 = sel(k1b)
+	end)
+	const e2 = Flux.effect(function()
+		hit2 = sel(k2b)
+	end)
+	const ePrim = Flux.effect(function()
+		hitPrim = sel("hello")
+	end)
+	const eNil = Flux.effect(function()
+		hitNil = sel(nil)
+	end)
+	const eNan = Flux.effect(function()
+		hitNan = sel(0 / 0)
+	end)
+	flush()
+	expect(hit1 and not hit2 and not hitPrim and not hitNil and not hitNan, "initial value-eq selection")
+
+	src:set(k2a)
+	flush()
+	expect(not hit1 and hit2, "switched to second value-eq key")
+
+	src:set(nil)
+	flush()
+	expect(not hit2 and hitNil, "switched to nil key under _eqCount > 0")
+
+	src:set(0 / 0)
+	flush()
+	expect(not hitNil and not hitNan, "NaN never matches NaN under _eqCount > 0")
+
+	src:set("hello")
+	flush()
+	expect(not hitNan and hitPrim, "switched to primitive key under _eqCount > 0")
+
+	-- Evict both value-eq subscriptions so _eqCount returns to 0 and fast O(1) path resumes
+	e1:Destroy()
+	e2:Destroy()
+	src:set("other")
+	flush()
+	expect(not hitPrim, "primitive deselected after value-eq keys evicted")
+	src:set("hello")
+	flush()
+	expect(hitPrim, "primitive re-selected on fast path after _eqCount == 0")
+
+	-- Cold computed read triggers pending sweep via _sweepSignal
+	const cold = Flux.computed(function()
+		return sel("cold_key")
+	end)
+	expect.eq(cold(), false, "cold computed reads selector")
+	flush()
+	src:set("cold_key")
+	flush()
+	expect.eq(cold(), true, "cold computed recomputes after sweep")
+	cold:Destroy()
+
+	-- Destroy selector: subsequent evictions are safe no-ops and updates stop
+	sel:Destroy()
+	src:set("hello")
+	flush()
+	expect.eq(hitPrim, false, "destroyed selector stops firing")
+	ePrim:Destroy()
+	eNil:Destroy()
+	eNan:Destroy()
+	src:Destroy()
+end)
+
+test("conditional · presence error clears output, re-entry cancels exit, and falsy-to-falsy no-ops", function()
+	const cond = Flux.signal(false :: any)
+	local mounts = 0
+	local lastDone: (() -> ())? = nil
+	local lastExit: any = nil
+	local shouldThrow = false
+	const p = Flux.presence(cond, function(exiting, done, val)
+		mounts += 1
+		if shouldThrow then
+			error("presence boom")
+		end
+		lastExit = exiting
+		lastDone = done
+		return { v = val, exiting = exiting }
+	end)
+	flush()
+	expect(p() == nil, "initially unmounted")
+	expect.eq(mounts, 0, "no mount on initial false")
+
+	-- Falsy -> falsy while unmounted does nothing
+	cond:set(nil)
+	flush()
+	expect.eq(mounts, 0, "falsy to falsy stays unmounted")
+
+	-- Mount with truthy value, then update truthy value without remounting
+	cond:set("first")
+	flush()
+	expect.eq(mounts, 1, "mounted once")
+	expect.eq(p().v(), "first", "initial value")
+	cond:set("second")
+	flush()
+	expect.eq(mounts, 1, "truthy update does not remount")
+	expect.eq(p().v(), "second", "updated value tracked")
+
+	-- Begin exit, then cancel exit by turning truthy again before done()
+	cond:set(false)
+	flush()
+	expect.eq(lastExit(), true, "entered exiting state")
+	cond:set("reentered")
+	flush()
+	expect.eq(mounts, 1, "re-entry during exit did not remount")
+	expect.eq(lastExit(), false, "re-entry flipped exiting back to false")
+
+	-- Stale done() call while not exiting does not unmount; real exit + done() unmounts
+	const doneFn = lastDone :: () -> ()
+	doneFn()
+	flush()
+	expect(p() ~= nil, "done() while active does not unmount")
+	cond:set(false)
+	flush()
+	expect.eq(lastExit(), true, "exiting again")
+	doneFn()
+	flush()
+	expect(p() == nil, "done() while exiting unmounts cleanly")
+
+	-- Throwing during presence build sets output to nil
+	shouldThrow = true
+	cond:set("fail")
+	const warns = env.warnings(flush)
+	expect(#warns >= 1, "presence build error warned")
+	expect(p() == nil, "presence output cleared to nil on build error")
+
+	p:Destroy()
+	cond:Destroy()
+end)
+
+test("selector & forValue · first-class createSignal fast path", function()
+	const selected, setSelected = Flux.createSignal(1)
+	const isSelected = Flux.selector(selected)
+	local runs1, runs2, runs3 = 0, 0, 0
+	local v1, v2, v3 = false, false, false
+
+	const s = Flux.scope(function()
+		Flux.createEffect(function()
+			runs1 += 1
+			v1 = isSelected(1)
+		end)
+		Flux.createEffect(function()
+			runs2 += 1
+			v2 = isSelected(2)
+		end)
+		Flux.createEffect(function()
+			runs3 += 1
+			v3 = isSelected(3)
+		end)
+	end)
+	flush()
+	expect(v1 == true and v2 == false and v3 == false)
+	expect(runs1 == 1 and runs2 == 1 and runs3 == 1)
+
+	setSelected(2)
+	flush()
+	expect(v1 == false and v2 == true and v3 == false)
+	expect(
+		runs1 == 2 and runs2 == 2 and runs3 == 1,
+		"selector(createSignal) updates O(1): untouched key 3 did not rerun"
+	)
+
+	-- forValue accepts a createSignal getter directly
+	const list, setList = Flux.createSignal({ "a", "b" })
+	const mapped = Flux.forValue(list, function(idx, item)
+		return `{item}:{idx()}`
+	end)
+	expect.eq(#mapped(), 2)
+	setList({ "b", "a", "c" })
+	expect.eq(#mapped(), 3)
+
+	mapped:Destroy()
+	isSelected:Destroy()
+	s:Destroy()
+end)
+
+do
+	const function rows(): (any, Instance, any)
+		const list = Flux.signal({ "a", "b", "c" })
+		const parent = env.Instance.new("Folder")
+		const scope = Flux.scope(function()
+			Flux.edit(parent) {
+				Flux.forKey(list, function(value)
+					return value
+				end, function(value)
+					return Flux.new "TextLabel" { Text = value }
+				end),
+			}
+		end)
+		flush()
+		return list, parent, scope
+	end
+	const function expectCleared(list: any, parent: Instance, scope: any)
+		expect.eq(#parent:GetChildren(), 0, "every row is gone")
+		list:set({ "d" })
+		flush()
+		expect.eq(#parent:GetChildren(), 1, "the list still updates")
+		scope:Destroy()
+	end
+	test("forKey · a row whose Destroy throws is reported and doesn't stop the others", function()
+		const list, parent, scope = rows()
+		const row = parent:GetChildren()[2]
+		rawset(row :: any, "Destroy", function()
+			error("can't destroy")
+		end)
+		const warnings = env.warnings(function()
+			list:set({})
+			flush()
+		end)
+		expect.eq(#warnings, 1, "the failure is reported once")
+		expect.contains(warnings[1], "[Flux] cleanup error", "the list's own update isn't aborted")
+		rawset(row :: any, "Destroy", nil)
+		row:Destroy()
+		expectCleared(list, parent, scope)
+	end)
+	sert.test.roblox("forKey · a list emptied while the engine destroys one of its rows drops them all", function()
+		const list, parent, scope = rows()
+		const row = parent:GetChildren()[2]
+		row.Destroying:Connect(function()
+			list:set({})
+			flush()
+		end)
+		const warnings = env.warnings(function()
+			row:Destroy()
+		end)
+		expect.eq(warnings, {}, "destroying the row again is not an error")
+		expectCleared(list, parent, scope)
+	end)
+end
+
+test("for* · a row's cleanup can still read its item and index", function()
+	const makers: { [string]: (list: any, map: (any, any) -> any) -> any } = {
+		forValue = Flux.forValue,
+		forIndex = Flux.forIndex,
+		forKey = function(list, map)
+			return Flux.forKey(list, function(item)
+				return item
+			end, map)
+		end,
+	}
+	for name, make in makers do
+		const list, seen = Flux.signal({ "a", "b" }), {}
+		const rows = make(list, function(first, second)
+			Flux.cleanup(function()
+				table.insert(seen, `{Flux.read(first)}{Flux.read(second)}`)
+			end)
+			return true
+		end)
+		rows:peek()
+		list:set({ "a" })
+		rows:peek()
+		expect.eq(#seen, 1, `{name}: a removed row`)
+		expect(string.find(seen[1], "b", 1, true) ~= nil and string.find(seen[1], "2", 1, true) ~= nil, seen[1])
+		rows:Destroy()
+		expect.eq(#seen, 2, name)
+		expect(string.find(seen[2], "a", 1, true) ~= nil and string.find(seen[2], "1", 1, true) ~= nil, seen[2])
+	end
+end)
+
+test("presence · a branch's cleanup can still read its value and exiting", function()
+	for _, how in { "done", "Destroy" } do
+		const source, seen = Flux.signal("item" :: string?), {}
+		local finish: any
+		const node = Flux.presence(source, function(exiting, done, value: any)
+			finish = done
+			Flux.cleanup(function()
+				table.insert(seen, { value(), exiting() })
+			end)
+			return true
+		end)
+		node:peek()
+		if how == "done" then
+			source:set(nil)
+			flush()
+			finish()
+			flush()
+		else
+			node:Destroy()
+		end
+		expect.eq(seen, { { "item", how == "done" } }, how)
+		node:Destroy()
+	end
+end)
+
+test("forIndex · a computed nothing observes follows its row's item", function()
+	const source = Flux.signal({ 1, 2 })
+	const list = Flux.forIndex(source, function(_index, item)
+		return Flux.computed(function()
+			return item() * 10
+		end)
+	end)
+	const rows: any = list:peek()
+	expect.eq({ rows[1]:peek(), rows[2]:peek() }, { 10, 20 })
+	source:set({ 3, 2 })
+	list:peek()
+	expect.eq({ rows[1]:peek(), rows[2]:peek() }, { 30, 20 })
+	list:Destroy()
+end)
+
+test("forKey / forValue / forIndex · a callback that runs its own list again leaves the newest list shown", function()
+	const source: any = Flux.signal({ 7 })
+	local list: any, runsAgain, cleansAgain, mounted = nil, false, false, 0
+	const function runAgain()
+		if runsAgain then
+			runsAgain = false
+			source:set({ 9, 1, 5, 2 })
+			list:peek()
+		end
+	end
+	const function row(_index: any, item: any): any
+		mounted += 1
+		Flux.cleanup(function()
+			mounted -= 1
+			if cleansAgain then
+				cleansAgain, runsAgain = false, true
+				runAgain()
+			end
+		end)
+		runAgain()
+		return Flux.computed(function()
+			return Flux.read(item)
+		end)
+	end
+	const kinds: { [string]: () -> any } = {
+		forKey = function()
+			return Flux.forKey(source, function(item: any)
+				return item
+			end, row)
+		end,
+		["forKey from keyOf"] = function()
+			return Flux.forKey(source, function(item: any)
+				runAgain()
+				return item
+			end, row)
+		end,
+		forValue = function()
+			return Flux.forValue(source, row)
+		end,
+		forIndex = function()
+			return Flux.forIndex(source, row)
+		end,
+	}
+	const function check(name: string, items: { number })
+		const shown = {}
+		for index, node in list:peek() do
+			shown[index] = node:peek()
+		end
+		expect.eq(shown, items, name)
+		expect.eq(mounted, #items, `{name}: every mounted row is shown`)
+	end
+	for name, make in kinds do
+		source:set({ 7 })
+		list = make()
+		check(name, { 7 })
+		runsAgain = true
+		source:set({ 6, 4, 3 })
+		check(name, { 9, 1, 5, 2 })
+		for _, items in { { 6 }, { 9 }, { 9, 8 } } do
+			source:set(items)
+			check(name, items)
+		end
+		cleansAgain = true
+		source:set({ 9 })
+		check(name, { 9, 1, 5, 2 })
+		cleansAgain = true
+		source:set(nil)
+		check(name, { 9, 1, 5, 2 })
+		list:Destroy()
+		expect.eq(mounted, 0, name)
+	end
+end)
+
+test("forKey / forValue / forIndex · an overtaken run takes the newest run's list or error", function()
+	const makers: { (source: any, row: (item: any) -> any) -> any } = {
+		function(source, row)
+			return Flux.forKey(source, function(item: any)
+				return item
+			end, function(_index, item: any)
+				return row(item:peek())
+			end)
+		end,
+		function(source, row)
+			return Flux.forValue(source, function(_index, value: any)
+				return row(value)
+			end)
+		end,
+		function(source, row)
+			return Flux.forIndex(source, function(_index, item: any)
+				return row(item:peek())
+			end)
+		end,
+	}
+	const function shown(make: any, nextItems: any): (boolean, any)
+		const source: any = Flux.signal({ 1 })
+		local list: any = nil
+		list = make(source, function(item: any): any
+			if item == 3 then
+				source:set(nextItems)
+				pcall(list.peek, list)
+			elseif item == 6 then
+				error("row failed", 0)
+			end
+			return item
+		end)
+		list:peek()
+		source:set({ 1, 3 })
+		const ok, items = pcall(list.peek, list)
+		source:set({ 1, 2 })
+		expect.eq(#list:peek(), 2, "the next change shows")
+		list:Destroy()
+		return ok, items
+	end
+	for _, make in makers do
+		const hasGap: any = { 1 }
+		hasGap[3] = 5
+		for _, items in { { 1, 5, 5 }, hasGap } do
+			env.warnings(function()
+				const _, got = shown(make, items)
+				expect.eq(got, items, "a list with a repeated or missing item shows")
+			end)
+		end
+		const ok, err = shown(make, { 1, 6 })
+		expect(not ok and string.find(tostring(err), "row failed", 1, true) ~= nil, "the newest run's error surfaces")
+	end
 end)

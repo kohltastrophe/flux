@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 Scaled UI geometry measurement and synchronous refresh coordinator. Reads `UIScale` multipliers, tracks absolute
 properties synchronously, and returns consistently caller-owned `measure` and `viewport` nodes.
@@ -7,16 +8,19 @@ properties synchronously, and returns consistently caller-owned `measure` and `v
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 
 const warn: (string) -> () = (warn :: any) or print
+const compatTypeof = Flux.Compat.typeof
 const Vector2 = Flux.Compat.Vector2
 
 --- @ignore
 type Tracked = { object: Instance, property: string? }
 
 const tracked: { [any]: Tracked } = setmetatable({}, { __mode = "k" }) :: any
-const syncs: { [() -> ()]: true } = {}
+const syncs: { [() -> ()]: number } = {}
 local scaleNode: Flux.Node<number>? = nil
 const scratchNodes: { any } = {}
 const scratchValues: { any } = {}
@@ -31,36 +35,15 @@ Returns the combined `UIScale` multiplier on `object` and its ancestors up to it
 [Open Documentation](https://flux.kohl.gg/api/Geometry#scaleof)
 ]]
 function Geometry.scaleOf(object: Instance): number
-	if game == nil or object:IsA("LayerCollector") then
+	if game == nil then
 		return 1
 	end
-	const uiScale = object:FindFirstChildWhichIsA("UIScale")
 	local scale = 1
-	if uiScale then
-		scale *= (uiScale :: UIScale).Scale
-	end
-	const parent = object.Parent
-	if parent == nil or parent:IsA("LayerCollector") then
-		return scale
-	end
-	const findAncestor = (parent :: any).FindFirstAncestorWhichIsA
-	if type(findAncestor) == "function" then
-		const collector = parent:FindFirstAncestorWhichIsA("LayerCollector")
-		local current: Instance? = parent
-		while current ~= nil and current ~= collector do
-			const childScale = current:FindFirstChildWhichIsA("UIScale")
-			if childScale then
-				scale *= (childScale :: UIScale).Scale
-			end
-			current = current.Parent
-		end
-		return scale
-	end
-	local current: Instance? = parent
+	local current: Instance? = object
 	while current ~= nil and not current:IsA("LayerCollector") do
-		const childScale = current:FindFirstChildWhichIsA("UIScale")
-		if childScale then
-			scale *= (childScale :: UIScale).Scale
+		const uiScale = current:FindFirstChildWhichIsA("UIScale")
+		if uiScale then
+			scale *= (uiScale :: UIScale).Scale
 		end
 		current = current.Parent
 	end
@@ -74,6 +57,10 @@ Registers the host scale node that scaled `measure` computeds react to.
 ]]
 function Geometry.bindScale(node: Flux.Node<number>?)
 	scaleNode = node
+end
+
+const function readProp(object: any, property: string): any
+	return object[property]
 end
 
 const function readTracked(entry: Tracked): any
@@ -95,9 +82,16 @@ const function runSync()
 		end
 	end
 	for index = 1, count do
-		pcall(nodes[index].set, nodes[index], values[index])
+		const node = nodes[index]
+		const value = values[index]
 		nodes[index] = nil
 		values[index] = nil
+		if tracked[node] ~= nil then
+			const ok, problem = pcall(node.set, node, value)
+			if not ok then
+				warn(`[FluxPrimitives] Geometry.sync node update failed: {problem}`)
+			end
+		end
 	end
 	local cbCount = 0
 	for callback in syncs do
@@ -143,14 +137,15 @@ cleaned up with the caller's scope if present).
 [Open Documentation](https://flux.kohl.gg/api/Geometry#onsync)
 ]]
 function Geometry.onSync(callback: () -> ()): () -> ()
-	syncs[callback] = true
+	syncs[callback] = (syncs[callback] or 0) + 1
 	local active = true
 	const function remove()
 		if not active then
 			return
 		end
 		active = false
-		syncs[callback] = nil
+		const remaining = (syncs[callback] or 1) - 1
+		syncs[callback] = if remaining > 0 then remaining else nil
 	end
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(remove)
@@ -158,18 +153,123 @@ function Geometry.onSync(callback: () -> ()): () -> ()
 	return remove
 end
 
+const function createPropertySignal(object: Instance, property: string, caller: string): (Flux.State<unknown>, () -> ())
+	if compatTypeof(object) ~= "Instance" then
+		error(`[FluxPrimitives] {caller} expects an Instance, got {compatTypeof(object)}`, 3)
+	elseif type(property) ~= "string" then
+		error(`[FluxPrimitives] {caller} expects a property name, got {compatTypeof(property)}`, 3)
+	end
+	const rawInst: any = object
+	const raw = Flux.signal(rawInst[property] :: unknown)
+	local stopped = false
+	local syncingProp = false
+	local propConn: RBXScriptConnection? = nil
+	local ancestryConn: RBXScriptConnection? = nil
+	local postLayoutConn: RBXScriptConnection? = nil
+	local destroyConn: (() -> ())? = nil
+
+	const function stop()
+		if stopped then
+			return
+		end
+		stopped = true
+		tracked[raw] = nil
+		if propConn ~= nil then
+			propConn:Disconnect()
+			propConn = nil
+		end
+		if ancestryConn ~= nil then
+			ancestryConn:Disconnect()
+			ancestryConn = nil
+		end
+		if postLayoutConn ~= nil then
+			postLayoutConn:Disconnect()
+			postLayoutConn = nil
+		end
+		if destroyConn ~= nil then
+			const stopDestroy = destroyConn
+			destroyConn = nil
+			stopDestroy()
+		end
+	end
+
+	const function syncProp()
+		if stopped or syncingProp then
+			return
+		end
+		if
+			game ~= nil
+			and typeof(object) == "Instance"
+			and (property == "AbsoluteSize" or property == "AbsolutePosition")
+			and not object:IsDescendantOf(game)
+		then
+			return
+		end
+		syncingProp = true
+		const ok, value = pcall(readProp, rawInst, property)
+		syncingProp = false
+		if ok and not stopped then
+			raw:set(value)
+		end
+	end
+
+	const getSig = rawInst.GetPropertyChangedSignal
+	if type(getSig) == "function" then
+		const sig = object:GetPropertyChangedSignal(property)
+		if sig ~= nil then
+			propConn = sig:Connect(syncProp)
+		end
+	end
+
+	if
+		game ~= nil
+		and typeof(object) == "Instance"
+		and (property == "AbsoluteSize" or property == "AbsolutePosition")
+	then
+		const runService = game:GetService("RunService")
+		const function scheduleSync()
+			if postLayoutConn ~= nil then
+				postLayoutConn:Disconnect()
+				postLayoutConn = nil
+			end
+			if stopped or not object:IsDescendantOf(game) then
+				return
+			end
+			syncProp()
+			if not stopped and postLayoutConn == nil then
+				postLayoutConn = runService.Heartbeat:Once(function()
+					postLayoutConn = nil
+					if not stopped then
+						syncProp()
+					end
+				end)
+			end
+		end
+		ancestryConn = object.AncestryChanged:Connect(scheduleSync)
+		if object:IsDescendantOf(game) then
+			scheduleSync()
+		end
+	end
+
+	destroyConn = Handles.onDestroying(object, stop)
+
+	tracked[raw] = { object = object, property = property }
+	raw:onDestroy(stop)
+	return raw, stop
+end
+
 const function track(object: Instance, property: string): Flux.Node<unknown>
-	const node = Flux.property(object, property)
-	if game ~= nil then
-		tracked[node] = { object = object, property = property }
-	end
-	node:onDestroy(function()
-		tracked[node] = nil
+	const raw, stop = Flux.withOwner(nil, function(): (Flux.State<unknown>, () -> ())
+		return createPropertySignal(object, property, "Geometry.track")
 	end)
-	if Flux.getOwner() ~= nil then
-		Flux.cleanup(node)
-	end
-	return node
+	const exposed = Flux.computed(function(): unknown
+		return raw:get()
+	end)
+	exposed:onDestroy(function()
+		stop()
+		raw:Destroy()
+	end)
+	return exposed
 end
 
 --[[
@@ -183,73 +283,7 @@ const function watchScales(object: Instance, onScaleChange: () -> ()): () -> ()
 	if game == nil or object:IsA("LayerCollector") then
 		return function() end
 	end
-	const scaleConns: { RBXScriptConnection } = {}
-	local stopped = false
-	const function clearScaleConns()
-		for _, conn in scaleConns do
-			conn:Disconnect()
-		end
-		table.clear(scaleConns)
-	end
-	local rewatch: () -> ()
-	rewatch = function()
-		clearScaleConns()
-		if stopped then
-			return
-		end
-		local current: Instance? = object
-		while current ~= nil and not current:IsA("LayerCollector") do
-			const ancestor = current
-			table.insert(
-				scaleConns,
-				ancestor.ChildAdded:Connect(function(child: Instance)
-					if not stopped and child:IsA("UIScale") then
-						rewatch()
-						onScaleChange()
-					end
-				end)
-			)
-			table.insert(
-				scaleConns,
-				ancestor.ChildRemoved:Connect(function(child: Instance)
-					if not stopped and child:IsA("UIScale") then
-						rewatch()
-						onScaleChange()
-					end
-				end)
-			)
-			for _, child in ancestor:GetChildren() do
-				if child:IsA("UIScale") then
-					table.insert(scaleConns, child:GetPropertyChangedSignal("Scale"):Connect(onScaleChange))
-				end
-			end
-			current = ancestor.Parent
-		end
-	end
-	rewatch()
-	local ancestryConn: RBXScriptConnection? = nil
-	const ancestrySig = (object :: any).AncestryChanged
-	if ancestrySig ~= nil then
-		ancestryConn = (
-			ancestrySig:Connect(function()
-				if not stopped then
-					rewatch()
-					onScaleChange()
-				end
-			end) :: any
-		) :: RBXScriptConnection
-	end
-	return function()
-		if stopped then
-			return
-		end
-		stopped = true
-		if ancestryConn ~= nil then
-			ancestryConn:Disconnect()
-			ancestryConn = nil
-		end
-		clearScaleConns()
-	end
+	return Internal.watchScale(object, onScaleChange)
 end
 
 --[[
@@ -258,30 +292,33 @@ multiplier into inner offset units.
 
 [Open Documentation](https://flux.kohl.gg/api/Geometry#measure)
 ]]
-function Geometry.measure(object: Instance, property: string?): Flux.Node<Vector2>
+function Geometry.measure(
+	object: Instance,
+	property: ("AbsoluteSize" | "AbsoluteWindowSize" | "AbsoluteCanvasSize" | "AbsoluteContentSize")?
+): Flux.Node<Vector2>
 	const propName: string = property or "AbsoluteSize"
-	const absolute: Flux.Node<Vector2>, committedUnit: Flux.State<number>, stopScaleWatch: () -> () = Flux.withOwner(
+	const absolute: Flux.State<Vector2>, stopProp: () -> (), committedUnit: Flux.State<number>, stopScaleWatch: () -> () = Flux.withOwner(
 		nil,
-		function(): (Flux.Node<Vector2>, Flux.State<number>, () -> ())
-			const abs = Flux.property(object, propName) :: Flux.Node<Vector2>
+		function(): (Flux.State<Vector2>, () -> (), Flux.State<number>, () -> ())
+			const abs, stopAbsolute = createPropertySignal(object, propName, "Geometry.measure")
 			const unit = Flux.signal(Geometry.scaleOf(object))
 			local stopWatch: () -> () = function() end
 			if game ~= nil then
-				tracked[abs] = { object = object, property = propName }
 				tracked[unit] = { object = object }
 				stopWatch = watchScales(object, function()
 					unit:set(Geometry.scaleOf(object))
 				end)
 			end
-			abs:onDestroy(function()
-				tracked[abs] = nil
-			end)
 			unit:onDestroy(function()
 				tracked[unit] = nil
 			end)
-			return abs, unit, stopWatch
+			return abs :: Flux.State<Vector2>, stopAbsolute, unit, stopWatch
 		end
 	)
+	const stopDestroying = Handles.onDestroying(object, function()
+		tracked[committedUnit] = nil
+		stopScaleWatch()
+	end)
 	const measured = Flux.computed(function(): Vector2
 		if scaleNode ~= nil then
 			scaleNode:get()
@@ -293,7 +330,9 @@ function Geometry.measure(object: Instance, property: string?): Flux.Node<Vector
 		return if scale == 1 then size else size / scale
 	end)
 	measured:onDestroy(function()
+		stopDestroying()
 		stopScaleWatch()
+		stopProp()
 		absolute:Destroy()
 		committedUnit:Destroy()
 	end)
@@ -325,13 +364,80 @@ Returns a caller-owned node tracking the unscaled viewport size of `target`'s en
 [Open Documentation](https://flux.kohl.gg/api/Geometry#viewport)
 ]]
 function Geometry.viewport(target: Instance?): Flux.Node<Vector2>
-	const collector = collectorOf(target)
-	if collector ~= nil then
-		return Geometry.measure(collector)
+	if target == nil then
+		return Flux.computed(function(): Vector2
+			return Flux.Responsive.viewport:get()
+		end)
 	end
-	return Flux.computed(function(): Vector2
+	const isA = (target :: any).IsA
+	if type(isA) == "function" and target:IsA("LayerCollector") then
+		return Geometry.measure(target)
+	end
+	local activeCollector: LayerCollector? = collectorOf(target)
+	local measureNode: Flux.Node<Vector2>? = if activeCollector ~= nil
+		then Flux.withOwner(nil, function(): Flux.Node<Vector2>
+			return Geometry.measure(activeCollector :: LayerCollector)
+		end)
+		else nil
+	const sourceNode = Flux.withOwner(nil, function(): Flux.State<Flux.Node<Vector2>?>
+		return Flux.signal(measureNode)
+	end)
+	local destroyed = false
+	local ancestryConn: RBXScriptConnection? = nil
+	const function disconnectAncestry()
+		if ancestryConn ~= nil then
+			ancestryConn:Disconnect()
+			ancestryConn = nil
+		end
+	end
+	const function syncCollector()
+		if destroyed then
+			return
+		end
+		const nextCollector = collectorOf(target)
+		if nextCollector == activeCollector then
+			return
+		end
+		const prev = measureNode
+		activeCollector = nextCollector
+		measureNode = if nextCollector ~= nil
+			then Flux.withOwner(nil, function(): Flux.Node<Vector2>
+				return Geometry.measure(nextCollector)
+			end)
+			else nil
+		sourceNode:set(measureNode)
+		if prev ~= nil then
+			prev:Destroy()
+		end
+	end
+	const ancestrySig = (target :: any).AncestryChanged
+	if ancestrySig ~= nil then
+		ancestryConn = (ancestrySig:Connect(syncCollector) :: any) :: RBXScriptConnection
+	end
+	const stopDestroying = Handles.onDestroying(target, disconnectAncestry)
+	const viewportNode = Flux.computed(function(): Vector2
+		const current = sourceNode:get()
+		if current ~= nil then
+			return current:get()
+		end
 		return Flux.Responsive.viewport:get()
 	end)
+	viewportNode:onDestroy(function()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		stopDestroying()
+		disconnectAncestry()
+		const prev = measureNode
+		measureNode = nil
+		activeCollector = nil
+		if prev ~= nil then
+			prev:Destroy()
+		end
+		sourceNode:Destroy()
+	end)
+	return viewportNode
 end
 
 --[[
@@ -345,9 +451,7 @@ function Geometry.viewportNow(target: Instance?): Vector2
 	if collector ~= nil then
 		const size = (collector :: any).AbsoluteSize
 		if size ~= nil then
-			const rawScale = Geometry.scaleOf(collector)
-			const scale = if rawScale > 0 then rawScale else 1
-			return if scale == 1 then size else size / scale
+			return size
 		end
 	end
 	return Flux.Responsive.viewport:peek() or Vector2.zero

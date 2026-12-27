@@ -3,7 +3,7 @@
 
 Tiers, lowest first:
 
-    Base (Flux, Testing)
+    Base (Flux, Internal, Testing)
     < Pure (LookupCache)
     < Core (Handles, Visible, Controllable, Ticker, CoreGui, TextMeasure,
             Geometry, Input, PluginHost, InteractHit, Interact, LayoutReady, Pointer)
@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 
 TIERS = [
     ("Barrel", ["init.luau"]),
-    ("Base", ["Flux.luau", "Testing.luau"]),
+    ("Base", ["Flux.luau", "Internal.luau", "Testing.luau"]),
     ("Pure", ["LookupCache.luau"]),
     (
         "Core",

@@ -7,6 +7,7 @@
 
 const Flux = require("./Flux")
 const Input = require("./Input")
+const Internal = require("./Internal")
 
 const PluginHost = {}
 
@@ -74,9 +75,7 @@ function PluginHost.selectionChangedSignal(object: unknown): any
 		if not inst:IsA("GuiBase2d") then
 			return nil
 		end
-		const ok, sig = pcall(function()
-			return (inst :: any).SelectionChanged
-		end)
+		const ok, sig = Internal.readProp(inst, "SelectionChanged")
 		return if ok then sig else nil
 	end
 	if type(object) == "table" then
@@ -86,7 +85,7 @@ function PluginHost.selectionChangedSignal(object: unknown): any
 end
 
 -- Watches `target`'s `PluginGui` host, returning `(sync, stop)` where `sync` updates the watch after reparenting.
-function PluginHost.watch(target: unknown): (() -> (), () -> ())
+function PluginHost.watch(target: unknown, onChange: ((PluginGui?) -> ())?): (() -> (), () -> ())
 	local currentPlugin: PluginGui? = nil
 	local pluginWatch: (() -> ())? = nil
 	const function sync()
@@ -101,6 +100,9 @@ function PluginHost.watch(target: unknown): (() -> (), () -> ())
 				pluginWatch = Flux.withOwner(nil, function(): () -> ()
 					return Input.watchPluginGui(nextPlugin)
 				end)
+			end
+			if onChange ~= nil then
+				onChange(nextPlugin)
 			end
 		end
 	end
@@ -117,13 +119,18 @@ end
 
 -- Watches `target`'s `PluginGui` host and automatically resyncs on `target.AncestryChanged`, returning an idempotent
 -- stop callback.
-function PluginHost.watchAncestry(target: unknown): () -> ()
-	const sync, stopWatch = PluginHost.watch(target)
+function PluginHost.watchAncestry(target: unknown, onChange: ((PluginGui?) -> ())?): () -> ()
+	const sync, stopWatch = PluginHost.watch(target, onChange)
 	local ancestryConn: RBXScriptConnection? = nil
 	if isInstanceLike(target) then
-		const sig = (target :: any).AncestryChanged
-		if sig ~= nil then
-			ancestryConn = sig:Connect(sync) :: RBXScriptConnection
+		const ok, sig = Internal.readProp(target, "AncestryChanged")
+		if ok and sig ~= nil then
+			const okConn, conn = pcall(function()
+				return sig:Connect(sync)
+			end)
+			if okConn then
+				ancestryConn = conn :: RBXScriptConnection
+			end
 		end
 	end
 	local stopped = false

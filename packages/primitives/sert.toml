@@ -22,6 +22,7 @@ codegen = false
 min = 90
 include = [
 	"src/Controllable.luau",
+	"src/CoreGui.luau",
 	"src/Handles.luau",
 	"src/Hotkeys.luau",
 	"src/InteractHit.luau",
@@ -32,6 +33,7 @@ include = [
 	"src/TextMeasure.luau",
 	"src/Ticker.luau",
 	"src/Virtualizer.luau",
+	"src/WindowManager.luau",
 	"src/Testing.luau",
 	"src/init.luau",
 ]

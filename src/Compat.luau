@@ -25,7 +25,17 @@ Read-only cross-runtime datatypes and `isRoblox`/`typeof` helpers exposed as `Fl
 [Open Documentation](https://flux.kohl.gg/guide/tips/testing)
 ]]
 export type Datatypes = {
+	--[[
+	`true` inside Roblox, `false` in standalone Luau.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
+	]]
 	read isRoblox: boolean,
+	--[[
+	Returns the Roblox type name of `value`.
+
+	[Open Documentation](https://flux.kohl.gg/guide/tips/testing)
+	]]
 	read typeof: (value: any) -> string,
 	read Color3: typeof(Color3),
 	read UDim: typeof(UDim),
@@ -51,9 +61,8 @@ type Compat = Datatypes & {
 	warn: (...any) -> (),
 	setWarnHook: (((string) -> ())?) -> (),
 	task: Task,
-	clock: () -> number,
 	getService: (string) -> any,
-	requireRoblox: (string) -> (),
+	requireRoblox: (string, number?) -> (),
 	services: { [string]: any },
 	Instance: any,
 	Public: Datatypes,
@@ -118,8 +127,6 @@ const Compat: any = {
 	isRoblox = IS_ROBLOX,
 	--- @ignore
 	warn = warn,
-	--- @ignore
-	clock = Clock.now,
 	--- @ignore
 	typeof = typeof,
 	--- @ignore
@@ -243,9 +250,9 @@ function Compat.getService(name: string): any
 	return Compat.services[name]
 end
 --- @ignore
-function Compat.requireRoblox(name: string)
+function Compat.requireRoblox(name: string, level: number?)
 	if Compat.Instance == nil then
-		error(`{name} requires a Roblox environment`, 3)
+		error(`{name} requires a Roblox environment`, level or 3)
 	end
 end
 

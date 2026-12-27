@@ -1,12 +1,13 @@
 --!strict
+--!optimize 2
 --[[
 Shared refcounted owner for Roblox's CoreGui, topbar, chat, reset button, and touch controls. Snapshots the engine
 state on the first request and restores it when the last holder releases. Off a client, counts still update without
 calling core scripts.
 
 ```luau
-local release = CoreGui.hide({ all = true, topbar = true, chat = true })
-local hold = CoreGui.hide({ touchControls = true }) -- modal dialog: hides thumbstick and jump, then restores
+const release = CoreGui.hide({ all = true, topbar = true, chat = true })
+const hold = CoreGui.hide({ touchControls = true }) -- modal dialog: hides thumbstick and jump, then restores
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -32,7 +33,8 @@ export type Request = {
 	topbar: boolean?,
 	-- The TextChatService chat window (`ChatWindowConfiguration.Enabled`) and input bar (`ChatInputBarConfiguration.Enabled`).
 	chat: boolean?,
-	-- The reset button (`SetCore("ResetButtonCallback", false)`).
+	-- The reset button (`SetCore("ResetButtonCallback", false)`). Release sets the callback to `true`, so a game
+	-- with its own `BindableEvent` callback must set it again.
 	resetButton: boolean?,
 	-- Touch thumbstick and jump button (`GuiService.TouchControlsEnabled`).
 	touchControls: boolean?,
@@ -52,15 +54,48 @@ export type Snapshot = {
 }
 
 -- `Enum.CoreGuiType.All` is an AND mask over the others, not a type of its own, so it is never set or read.
-const TYPES: { Enum.CoreGuiType } = table.freeze({
-	Enum.CoreGuiType.PlayerList,
-	Enum.CoreGuiType.Health,
-	Enum.CoreGuiType.Backpack,
-	Enum.CoreGuiType.Chat,
-	Enum.CoreGuiType.EmotesMenu,
-	Enum.CoreGuiType.SelfView,
-	Enum.CoreGuiType.Captures,
-})
+const TYPES: { Enum.CoreGuiType } = (function(): { Enum.CoreGuiType }
+	const enumType: any = if Enum ~= nil then Enum.CoreGuiType else nil
+	if enumType == nil then
+		return table.freeze({} :: { Enum.CoreGuiType })
+	end
+	const allItem = enumType.All
+	const out: { Enum.CoreGuiType } = {}
+	if type(enumType.GetEnumItems) == "function" then
+		const ok, items = pcall(enumType.GetEnumItems, enumType)
+		if ok and type(items) == "table" and #items > 0 then
+			for _, item in items do
+				if item ~= allItem then
+					table.insert(out, item)
+				end
+			end
+			if #out > 0 then
+				return table.freeze(out)
+			end
+		end
+	end
+	for _, name in
+		{
+			"PlayerList",
+			"Health",
+			"Backpack",
+			"Chat",
+			"EmotesMenu",
+			"SelfView",
+			"Captures",
+			"AvatarSwitcher",
+			"ExperienceShop",
+		}
+	do
+		const ok, item = pcall(function(): any
+			return enumType[name]
+		end)
+		if ok and item ~= nil and item ~= allItem then
+			table.insert(out, item :: Enum.CoreGuiType)
+		end
+	end
+	return table.freeze(out)
+end)()
 
 -- SetCore can throw while the core scripts are still starting; a few frames is long enough for them to be ready.
 const RETRIES = 30
@@ -114,9 +149,23 @@ local savedChatWindow = true
 local savedChatInputBar = true
 local requests = 0
 local generation = 0
+local starterGuiOverride: any = nil
+local guiServiceOverride: any = nil
+
+const function isClientActive(): boolean
+	return NATIVE_CLIENT or starterGuiOverride ~= nil or guiServiceOverride ~= nil
+end
 
 const function services(): (StarterGui, GuiService)
-	return game:GetService("StarterGui"), game:GetService("GuiService")
+	const sg = if starterGuiOverride ~= nil
+		then starterGuiOverride
+		elseif game ~= nil then game:GetService("StarterGui")
+		else nil
+	const gs = if guiServiceOverride ~= nil
+		then guiServiceOverride
+		elseif game ~= nil then game:GetService("GuiService")
+		else nil
+	return sg :: StarterGui, gs :: GuiService
 end
 
 --[[
@@ -126,7 +175,7 @@ end
 const pending: { [any]: () -> () } = {}
 
 const function attempt(key: any, call: () -> ())
-	if not NATIVE_CLIENT then
+	if not isClientActive() then
 		return
 	end
 	pending[key] = call
@@ -134,10 +183,14 @@ const function attempt(key: any, call: () -> ())
 		pending[key] = nil
 		return
 	end
-	task.spawn(function()
+	const taskLib: any = task
+	if taskLib == nil then
+		return
+	end
+	taskLib.spawn(function()
 		for _ = 2, RETRIES do
 			-- real time: retries until the engine's CoreGui accepts the call.
-			task.wait()
+			taskLib.wait()
 			if pending[key] ~= call then
 				return
 			end
@@ -151,13 +204,27 @@ const function attempt(key: any, call: () -> ())
 	end)
 end
 
--- A core value through `GetCore`, or `fallback` while the core scripts can't answer.
+-- A core value through `GetCore`, or `fallback` while the core scripts can't answer or would yield.
 const function readCore(name: string, fallback: boolean): boolean
 	const StarterGui = services()
-	const ok, value = pcall(function(): any
+	const co = coroutine.create(function(): any
 		return StarterGui:GetCore(name)
 	end)
-	return if ok and type(value) == "boolean" then value else fallback
+	const ok, value = coroutine.resume(co)
+	if not ok then
+		return fallback
+	end
+	if coroutine.status(co) == "suspended" then
+		const taskLib: any = task
+		if taskLib ~= nil and taskLib.cancel ~= nil then
+			const _ok = pcall(taskLib.cancel, co)
+		end
+		if coroutine.status(co) == "suspended" then
+			const _ok = pcall(coroutine.close, co)
+		end
+		return fallback
+	end
+	return if type(value) == "boolean" then value else fallback
 end
 
 -- Whether the touch controls are on (`GuiService.TouchControlsEnabled`), or on where it can't be read.
@@ -170,6 +237,9 @@ const function readTouchControls(): boolean
 end
 
 const function readTextChatConfigs(): (ChatWindowConfiguration?, ChatInputBarConfiguration?)
+	if game == nil then
+		return nil, nil
+	end
 	const okService, textChatService = pcall(game.GetService :: any, game, "TextChatService")
 	if not okService or textChatService == nil then
 		return nil, nil
@@ -208,7 +278,7 @@ end
 const function readSnapshot(): (Snapshot, boolean, boolean)
 	const types: { [Enum.CoreGuiType]: boolean } = {}
 	-- GetCore yields forever on a server, even in a pcall.
-	if not NATIVE_CLIENT then
+	if not isClientActive() then
 		for _, kind in TYPES do
 			types[kind] = true
 		end
@@ -255,7 +325,7 @@ local applied: Applied = { types = {} }
 const function apply()
 	local StarterGui: StarterGui = nil :: any
 	local GuiService: GuiService = nil :: any
-	if NATIVE_CLIENT then
+	if isClientActive() then
 		StarterGui, GuiService = services()
 	end
 	const snapshot = saved
@@ -289,17 +359,37 @@ const function apply()
 	if chat ~= (if applied.chat == nil then snapshot.chat else applied.chat) then
 		const targetWin = if chat then savedChatWindow else false
 		const targetBar = if chat then savedChatInputBar else false
-		attempt("TextChatService", function()
-			const win, bar = readTextChatConfigs()
-			if win ~= nil then
-				win.Enabled = targetWin
+		if isClientActive() then
+			const currentApplied = applied
+			local call: () -> ()
+			call = function()
+				if saved ~= snapshot or pending["TextChatService"] ~= call then
+					return
+				end
+				const win, bar = readTextChatConfigs()
+				if win == nil and bar == nil then
+					error("TextChatService configs unavailable")
+				end
+				if saved ~= snapshot or pending["TextChatService"] ~= call then
+					return
+				end
+				if win ~= nil then
+					win.Enabled = targetWin
+				end
+				if bar ~= nil then
+					bar.Enabled = targetBar
+				end
+				if applied == currentApplied then
+					currentApplied.chat = chat
+				end
 			end
-			if bar ~= nil then
-				bar.Enabled = targetBar
-			end
-		end)
+			attempt("TextChatService", call)
+		else
+			applied.chat = chat
+		end
+	else
+		pending["TextChatService"] = nil
 	end
-	applied.chat = chat
 	const reset = snapshot.resetButton and held.resetButton == 0
 	if reset ~= (if applied.resetButton == nil then snapshot.resetButton else applied.resetButton) then
 		attempt("ResetButtonCallback", function()
@@ -388,7 +478,8 @@ end
 
 --[[
 Hides the elements named in `request` and returns an idempotent `release` callback. The engine's original state is
-snapshotted on the first request and restored once the last request releases.
+snapshotted on the first request and restored once the last request releases. A request also releases when the active scope
+is destroyed.
 
 [Open Documentation](https://flux.kohl.gg/api/CoreGui#hide)
 ]]
@@ -473,9 +564,22 @@ function CoreGui.resync()
 	apply()
 end
 
+const function resetForTest()
+	CoreGui.releaseAll()
+	starterGuiOverride = nil
+	guiServiceOverride = nil
+end
+
 Testing.register("CoreGui", {
 	types = TYPES,
-	reset = CoreGui.releaseAll,
+	setServices = function(sg: any, gs: any)
+		starterGuiOverride = sg
+		guiServiceOverride = gs
+	end,
+	pendingCall = function(key: any): (() -> ())?
+		return pending[key]
+	end,
+	reset = resetForTest,
 })
 
 return table.freeze(CoreGui)

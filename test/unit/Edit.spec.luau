@@ -23,7 +23,7 @@ end
 test("new · rejects a non-string className", function()
 	expectError(function()
 		Flux.new(123 :: any)
-	end, "String expected, got number")
+	end, "Flux.new expects a class name string, got number")
 end)
 
 test("edit · Flux.tag takes a string, an array, a node, a function or a mixed array; reactive tags swap", function()
@@ -104,6 +104,43 @@ test("edit · a Flux.tag node bound without an owner stops when the instance is 
 	expect.eq(tagsOf(frame), "Running", "the binding ends with the instance")
 end)
 
+test("edit · single-arg Flux.tag shares override and claim semantics with named tags", function()
+	const f1 = Flux.new("Frame")({ Flux.tag("Active"), Flux.tag("Active", false) })
+	expect.eq(f1:HasTag("Active"), false, "later Flux.tag(name, false) overrides earlier single-arg Flux.tag(name)")
+
+	const f2 = Flux.new("Frame")({ { Flux.tag("Active") }, { Flux.tag("Active", false) } })
+	expect.eq(
+		f2:HasTag("Active"),
+		false,
+		"later nested Flux.tag(name, false) overrides earlier nested single-arg Flux.tag(name)"
+	)
+
+	const f3 = Flux.new("Frame")({ Flux.tag("Active"), Flux.tag("Active", Flux.signal(false)) })
+	expect.eq(
+		f3:HasTag("Active"),
+		false,
+		"later reactive Flux.tag(name, signal(false)) overrides earlier single-arg Flux.tag(name)"
+	)
+
+	const f4 = Flux.new("Frame")({ Flux.tag("Active") })
+	expect.eq(f4:HasTag("Active"), true, "single-arg Flux.tag(name) applies tag")
+	Flux.edit(f4)({ Flux.tag("Active", false) })
+	expect.eq(
+		f4:HasTag("Active"),
+		false,
+		"subsequent Flux.edit with Flux.tag(name, false) drops prior single-arg Flux.tag(name) claim"
+	)
+
+	const f5 = Flux.new("Frame")({ Flux.tag({ "Active", Active = false }) })
+	expect.eq(f5:HasTag("Active"), false, "explicit named key overrides numeric tag string in Flux.tag table")
+
+	f1:Destroy()
+	f2:Destroy()
+	f3:Destroy()
+	f4:Destroy()
+	f5:Destroy()
+end)
+
 test("edit · Flux.changed rejects a node, a non-function value, empty names, or an event key", function()
 	const label = Instance.new("TextButton")
 	const mirror = Flux.signal(nil)
@@ -154,7 +191,25 @@ test("edit · Flux.changed rejects a node, a non-function value, empty names, or
 	end, "expects a tag name")
 	expectError(function()
 		Flux.ref(123 :: any)
-	end, "expects a writable state node or callback")
+	end, "expects a writable signal node or callback")
+	expectError(function()
+		Flux.edit(label)({ Flux.attr({ [""] = 1 }) })
+	end, "attribute name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.tag({ "" }) })
+	end, "tag name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.tag({ [""] = true }) })
+	end, "tag name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed.tag({ [""] = function() end }) })
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed.attr({ [""] = function() end }) })
+	end, "name cannot be empty")
+	expectError(function()
+		Flux.edit(label)({ Flux.changed({ [""] = function() end }) })
+	end, "name cannot be empty")
 	label:Destroy()
 end)
 
@@ -300,8 +355,8 @@ test("new · a node or a function value binds a property, and edit binds one on 
 	flush()
 	expect(label.Text == "hello" and counter.Text == "Count: 1", "bound to the initial values")
 	expect(existing.Name == "Edited" and existing.Text == "hello", "edit applies static props and bindings")
-	text("world")
-	count(2)
+	text:set("world")
+	count:set(2)
 	flush()
 	expect(label.Text == "world" and counter.Text == "Count: 2", "properties track their node and function")
 	expect(existing.Text == "world", "and so does the existing instance's")
@@ -360,6 +415,92 @@ test("new · array flattening binds a node child (Flux.show)", function()
 	flush()
 	expect(parent:FindFirstChild("Shown") == nil, "node child unmounts when its source goes falsy")
 	s:Destroy()
+end)
+
+test("edit · synchronous tag replacement releases the initial claim", function()
+	const frame = Instance.new("Frame")
+	frame.Parent = workspace
+	const first, replacement = Flux.signal(true), Flux.signal(false)
+	const connection = env.Compat.getService("CollectionService"):GetInstanceAddedSignal("ReplacedTag"):Once(function()
+		Flux.edit(frame)({ Flux.tag("ReplacedTag", replacement) })
+	end)
+	Flux.edit(frame)({ Flux.tag("ReplacedTag", Flux.model(first)) })
+	settle()
+	expect(not frame:HasTag("ReplacedTag"), "the replacement owns the tag")
+	replacement:set(true)
+	flush()
+	expect(frame:HasTag("ReplacedTag"), "the replacement remains live")
+	first:set(false)
+	flush()
+	expect(frame:HasTag("ReplacedTag"), "the displaced model cannot remove the new tag")
+	connection:Disconnect()
+	frame:Destroy()
+	first:Destroy()
+	replacement:Destroy()
+end)
+
+test("edit · destroying the owner stops both directions of a Parent model", function()
+	const a, b, child = Instance.new("Frame"), Instance.new("Frame"), Instance.new("Frame")
+	const parent = Flux.signal(a :: Instance?)
+	const scope = Flux.scope(function()
+		Flux.edit(child)({ Parent = Flux.model(parent) })
+	end)
+	expect(child.Parent == a, "initial binding is live")
+	scope:Destroy()
+	child.Parent = nil
+	settle()
+	expect(parent() == a, "external changes no longer update the signal")
+	parent:set(b)
+	flush()
+	expect(child.Parent == nil, "signal changes no longer move the child")
+	parent:Destroy()
+	child:Destroy()
+	a:Destroy()
+	b:Destroy()
+end)
+
+test("new · Parent models follow reparenting and release both directions on replacement", function()
+	const a, b = Instance.new("Frame"), Instance.new("Frame")
+	const parent = Flux.signal(a :: Instance?)
+	const child = Flux.new("Frame")({ Parent = Flux.model(parent) })
+	expect(child.Parent == a, "the initial parent comes from the model")
+	parent:set(b)
+	flush()
+	expect(child.Parent == b, "the model moves the instance")
+	child.Parent = nil
+	settle()
+	expect(parent() == nil, "unparenting clears the model")
+	Flux.edit(child)({ Parent = a })
+	settle()
+	expect(parent() == nil, "a static parent releases the reverse listener")
+	parent:set(b)
+	flush()
+	expect(child.Parent == a, "the old model cannot move the instance")
+	parent:Destroy()
+	a:Destroy()
+	b:Destroy()
+end)
+
+test("edit · replacing a model during its initial write prevents stale write-back", function()
+	const box = Instance.new("TextBox")
+	const text, level = Flux.signal("initial"), Flux.signal(1)
+	box:GetPropertyChangedSignal("Text"):Once(function()
+		Flux.edit(box)({ Text = "replacement" })
+	end)
+	box:GetAttributeChangedSignal("Level"):Once(function()
+		Flux.edit(box)({ Flux.attr("Level", 2) })
+	end)
+	Flux.edit(box)({ Text = Flux.model(text), Flux.attr("Level", Flux.model(level)) })
+	settle()
+	expect(box.Text == "replacement" and box:GetAttribute("Level") == 2, "the inner edits win")
+	expect(text() == "initial" and level() == 1, "the replacement does not seed the displaced models")
+	box.Text = "external"
+	box:SetAttribute("Level", 3)
+	settle()
+	expect(text() == "initial" and level() == 1, "no stale reverse listener remains")
+	box:Destroy()
+	text:Destroy()
+	level:Destroy()
 end)
 
 test("new · Flux.model two-way binds a property", function()
@@ -590,8 +731,9 @@ test("new & edit · Flux.tag map sets static, node, function, and Flux.model tag
 	flush()
 	expect(not frame:HasTag("Stunned"), "Flux.model Flux.tag map entry removes tag when node is set to false")
 
-	-- Array refcount keeps tag alive even when sibling false map entry exists
+	-- Explicit named key wins over numeric tag string in the same table, while a separate managed array ref stays alive
 	const shared = Instance.new("Frame")
+	const separate = Instance.new("Frame")
 	const s2 = Flux.scope(function()
 		Flux.edit(shared)({
 			Flux.tag({
@@ -599,9 +741,13 @@ test("new & edit · Flux.tag map sets static, node, function, and Flux.model tag
 				Shared = false,
 			}),
 		})
+		Flux.edit(separate)({ Flux.tag({ "Shared" }) })
+		Flux.edit(separate)({ Flux.tag({ Shared = false }) })
 	end)
-	expect(shared:HasTag("Shared"), "managed array Flux.tag ref is preserved alongside map false")
+	expect(not shared:HasTag("Shared"), "explicit map false overrides numeric tag in the same Flux.tag table")
+	expect(separate:HasTag("Shared"), "separate managed array Flux.tag ref is preserved alongside map false")
 	shared:Destroy()
+	separate:Destroy()
 	s2:Destroy()
 	s:Destroy()
 end)
@@ -706,7 +852,7 @@ test("edit · Flux.tag(name, val) replaces prior static, reactive, and Flux.mode
 	const s = Flux.scope(function()
 		btn = Flux.new("TextButton")({
 			Parent = workspace,
-			Flux.tag("Kept"),
+			Flux.tag(Flux.signal("Kept")),
 			Flux.tag("Kept", true),
 			Flux.tag("Static", true),
 			Flux.tag("Reactive", sig1),
@@ -1440,6 +1586,57 @@ test("edit · a later edit replaces a property's binding instead of stacking it"
 	expect.eq(getterRuns, runsAtOverride, "the replaced getter node was disposed, not recomputed")
 
 	s:Destroy()
+end)
+
+test("edit · CornerRadius with an explicit side replaces a bound CornerRadius", function()
+	const radius = Flux.signal(UDim.new(0, 8))
+	local corner: any
+	const s = Flux.scope(function()
+		corner = Flux.new("UICorner")({ CornerRadius = radius })
+	end)
+	flush()
+	expect.eq(corner.CornerRadius, UDim.new(0, 8), "binding applied")
+
+	Flux.edit(corner)({ CornerRadius = UDim.new(0, 4), TopLeftRadius = UDim.new(0, 2) })
+	const after = corner.CornerRadius
+	radius:set(UDim.new(0, 20))
+	flush()
+	expect.eq(corner.CornerRadius, after, "the old source no longer writes CornerRadius")
+	expect.eq(corner.TopLeftRadius, UDim.new(0, 2), "explicit side stays")
+	expect.eq(corner.BottomRightRadius, UDim.new(0, 4), "other sides keep the edited radius")
+	s:Destroy()
+end)
+
+test("edit · one that waits in a ref and then fails leaves an edit in progress alone", function()
+	const waiting = Instance.new("Frame")
+	const frame = Instance.new("Frame")
+	const label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.Parent = frame
+	const thread = coroutine.create(function()
+		Flux.edit(waiting)({
+			Flux.ref(function()
+				coroutine.yield()
+				error("late")
+			end),
+		})
+	end)
+	coroutine.resume(thread)
+
+	-- Headless property listeners run at once, so the failing ref resumes while `frame` is being edited.
+	frame:GetPropertyChangedSignal("ZIndex"):Once(function()
+		coroutine.resume(thread)
+	end)
+	Flux.edit(frame)({
+		ZIndex = 5,
+		{ Name = "Edited", LayoutOrder = 3 },
+		Flux.Find.Child "Label" { Name = "Found", LayoutOrder = 8 },
+	})
+	expect.eq(frame.Name, "Edited", "outer edit keeps its properties")
+	expect.eq(label.Name, "Found", "nested edit keeps Name")
+	expect.eq(label.LayoutOrder, 8, "nested edit keeps LayoutOrder")
+	frame:Destroy()
+	waiting:Destroy()
 end)
 
 test("edit · attribute and Parent overrides replace their bindings", function()
@@ -2731,7 +2928,7 @@ test(
 	end
 )
 
-test("edit · 0.6.0 regressions: takeChildren filtering + mixed orderFrom and tag model initial push", function()
+test("edit · takeChildren filtering + mixed orderFrom and tag model initial push", function()
 	-- 1. takeChildren keeps Find selectors, directives, action functions, and plain prop tables in rest
 	const kid = Flux.new("Frame")({ Name = "Kid" })
 	const cond = Flux.signal(true)
@@ -2846,7 +3043,7 @@ test("edit · Defaults, own, split, and takeChildren edge cases", function()
 	-- 2. Flux.own validation
 	expectError(function()
 		Flux.own(123 :: any)
-	end, "Flux.own expected table")
+	end, "Flux.own expects table")
 
 	-- 3. Flux.split isKeyList, unfrozen schemas, metatable cloning, and 3-group / nil-group splits
 	const idxSchema = { [1] = Flux.prop() }
@@ -3638,7 +3835,7 @@ test("edit · Flux.ref callback runs untracked and nested Defaults are not doubl
 	end)
 	flush()
 	expect.eq(effRuns, 1, "initial effect run builds frame")
-	tracked(2)
+	tracked:set(2)
 	flush()
 	expect.eq(effRuns, 1, "Flux.ref callback reads must not subscribe outer effect")
 	eff:Destroy()
@@ -3654,4 +3851,2041 @@ test("edit · Flux.ref callback runs untracked and nested Defaults are not doubl
 	expect.eq(label.BackgroundColor3, Color3.new(0, 0, 0), "earlier nested table wins over Flux.Defaults")
 	expect.eq(label.BorderSizePixel, 0, "unoverridden Flux.Defaults still apply")
 	label:Destroy()
+end)
+
+test("edit · ref cleanup runs when the ref destroys its instance synchronously", function()
+	local cleaned = 0
+	Flux.new "Frame" {
+		Flux.ref(function(frame)
+			frame:Destroy()
+			return function()
+				cleaned += 1
+			end
+		end),
+	}
+	settle()
+	expect.eq(cleaned, 1, "destroyed refs run their returned cleanup once")
+end)
+
+test("edit · callback members assign directly with context instead of binding as reactive getters", function()
+	const Ctx = Flux.context("default")
+	local invokedWith: any = nil
+	local capturedCtx: any = nil
+
+	if env.IS_ROBLOX then
+		const bf = Ctx:provide("from-scope", function()
+			return Flux.new("BindableFunction")({
+				OnInvoke = function(arg: any)
+					invokedWith = arg
+					capturedCtx = Ctx:get()
+					return arg * 2
+				end,
+			})
+		end) :: BindableFunction
+		expect.eq(bf:Invoke(21), 42, "BindableFunction.OnInvoke assigned directly and returns result")
+		expect.eq(invokedWith, 21, "OnInvoke receives invocation argument")
+		expect.eq(capturedCtx, "from-scope", "OnInvoke preserves Flux context from creation scope")
+		bf:Destroy()
+		return
+	end
+
+	-- Headless mock simulating Roblox write-only callback member error on read
+	const backing = Instance.new("Folder")
+	local storedCallback: ((...any) -> ...any)? = nil
+	const mockBindable: any = setmetatable({}, {
+		__type = "Instance",
+		__index = function(_self: any, key: any)
+			if key == "OnInvoke" then
+				error(
+					"OnInvoke is a callback member of BindableFunction; you can only set the callback value, get is not available",
+					2
+				)
+			elseif key == "ClassName" then
+				return "BindableFunction"
+			end
+			return (backing :: any)[key]
+		end,
+		__newindex = function(_self: any, key: any, val: any)
+			if key == "OnInvoke" then
+				storedCallback = val
+				return
+			end
+			(backing :: any)[key] = val
+		end,
+	})
+	Ctx:provide("headless-ctx", function()
+		Flux.edit(mockBindable)({
+			OnInvoke = function(x: number)
+				invokedWith = x
+				capturedCtx = Ctx:get()
+				return x + 1
+			end,
+		})
+	end)
+	expect(type(storedCallback) == "function", "callback member is assigned directly as a function")
+	expect(invokedWith == nil, "callback member is not invoked eagerly as a reactive getter")
+	expect.eq((storedCallback :: any)(41), 42, "assigned callback executes and returns value")
+	expect.eq(invokedWith, 41, "assigned callback receives arguments")
+	expect.eq(capturedCtx, "headless-ctx", "assigned callback preserves Flux context")
+	backing:Destroy()
+end)
+
+test("edit · GC'd instances self-dispose bindNamedTag and bindTag reactive effects", function()
+	const collect = if env.IS_ROBLOX then nil else (_G :: any).collectgarbage
+	if type(collect) ~= "function" then
+		return
+	end
+	const namedSrc = Flux.signal(true)
+	local namedEvals = 0
+	const namedComp = Flux.computed(function()
+		namedEvals += 1
+		return namedSrc()
+	end)
+	const listSrc = Flux.signal("TagA")
+	local listEvals = 0
+	const listComp = Flux.computed(function()
+		listEvals += 1
+		return listSrc()
+	end)
+	const weak: { any } = setmetatable({}, { __mode = "v" })
+	do
+		const iso = env.sert.env.new({ isClient = true })
+		const frame = iso.Instance.new("Frame")
+		weak[1] = frame
+		Flux.edit(frame)({
+			Flux.tag("NamedTag", namedComp),
+			Flux.tag(listComp),
+		})
+		flush()
+	end
+	collect("collect")
+	collect("collect")
+	expect(weak[1] == nil, "abandoned tagged Frame is garbage collected")
+	-- First update triggers both effects to observe nil weak ref and self-dispose
+	namedSrc:set(false)
+	listSrc:set("TagB")
+	flush()
+	const namedAfterDispose, listAfterDispose = namedEvals, listEvals
+	-- Second update must NOT re-evaluate either computed because both effects self-disposed
+	namedSrc:set(true)
+	listSrc:set("TagC")
+	flush()
+	expect.eq(namedEvals, namedAfterDispose, "bindNamedTag self-disposes once weak instance ref is nil")
+	expect.eq(listEvals, listAfterDispose, "bindTag self-disposes once weak instance ref is nil")
+	namedComp:Destroy()
+	listComp:Destroy()
+	namedSrc:Destroy()
+	listSrc:Destroy()
+end)
+
+test("edit · construction error cleans up bindings, fn probe, and half-built instance", function()
+	const labelSig = Flux.signal("A")
+	local fnRuns = 0
+	const s = Flux.scope(function()
+		-- Error inside a reactive property function mid-construction (aborts fn probe + disposes earlier signal binding).
+		const okFn = pcall(function()
+			Flux.new("TextLabel")({
+				Name = labelSig,
+				Text = function()
+					fnRuns += 1
+					error("boom in prop fn", 0)
+				end,
+			})
+		end)
+		expect(not okFn, "error inside reactive prop function surfaces from Flux.new")
+
+		-- Error on invalid property after attaching signal + reactive fn + child.
+		const child = Flux.new("TextLabel")({ Name = "C", Text = labelSig })
+		const okProp = pcall(function()
+			Flux.new("Frame")({
+				Name = labelSig,
+				BackgroundTransparency = function()
+					fnRuns += 1
+					return 0.5
+				end,
+				child,
+				NotARealProperty = 123,
+			} :: any)
+		end)
+		expect(not okProp, "invalid property error surfaces from Flux.new")
+	end)
+
+	const runsAfterFail = fnRuns
+	labelSig:set("B")
+	flush()
+	expect.eq(fnRuns, runsAfterFail, "failed Flux.new bindings do not continue firing on subsequent updates")
+
+	-- Subsequent construction works cleanly after probe/clean abort.
+	const live = Flux.new("TextLabel")({
+		Name = "Recovered",
+		Text = function()
+			return labelSig()
+		end,
+	})
+	flush()
+	expect.eq(live.Text, "B", "Flux.new reactive fn probe works cleanly after a failed construction")
+
+	live:Destroy()
+	s:Destroy()
+	labelSig:Destroy()
+end)
+
+test("edit · unsupported child entries fall back cleanly without double-binding signals", function()
+	local clickCount = 0
+	const textSig = Flux.signal("Init")
+	const showSig = Flux.signal(true)
+	local host1: Frame, host2: Frame, host3: Frame
+
+	const s = Flux.scope(function()
+		-- Seed recentInst with >1 siblings so key == 1 fallback branch runs with recentN > 1.
+		const _sibA = Flux.new("Frame")({ Name = "SibA" })
+		const _sibB = Flux.new("Frame")({ Name = "SibB" })
+		host1 = Flux.new("Frame")({
+			Name = "FallbackKey1",
+			Text = nil,
+			Flux.show(showSig, function()
+				return Flux.new("TextLabel")({ Name = "Shown1", Text = textSig })
+			end),
+		} :: any)
+
+		-- Fallback on key == 2 after a valid sequential Instance child + signal binding + event.
+		const lead = Flux.new("TextLabel")({ Name = "Lead", Text = textSig })
+		host2 = Flux.new("TextButton")({
+			Name = "FallbackKey2",
+			Text = textSig,
+			Activated = function()
+				clickCount += 1
+			end,
+			lead,
+			{ BackgroundTransparency = 0.25 },
+		})
+
+		-- Fallback on non-sequential / directive entry after sparse numeric child keys.
+		const sparseA = Flux.new("Frame")({ Name = "SparseA" })
+		const sparseB = Flux.new("Frame")({ Name = "SparseB" })
+		host3 = Flux.new("Frame")({
+			Name = "FallbackSparse",
+			[1] = sparseA,
+			[5] = sparseB,
+			[9] = Flux.attr("TagAttr", "ok"),
+		})
+	end)
+	flush()
+
+	expect(host1:FindFirstChild("Shown1") ~= nil, "key == 1 reactive child fallback mounts Shown1")
+	expect.eq(host2.Text, "Init", "key == 2 fallback preserves reactive Text binding")
+	expect.eq(host2.BackgroundTransparency, 0.25, "key == 2 fallback applies nested preset table")
+	expect(host2:FindFirstChild("Lead") ~= nil, "key == 2 fallback keeps earlier sequential child")
+	expect.eq(host3:GetAttribute("TagAttr"), "ok", "sparse child fallback applies directive cleanly")
+	expect(host3:FindFirstChild("SparseA") ~= nil and host3:FindFirstChild("SparseB") ~= nil, "sparse children mounted")
+
+	textSig:set("Next")
+	showSig:set(false)
+	flush()
+	expect(host1:FindFirstChild("Shown1") == nil, "reactive child cleans up after fallback mount")
+	expect.eq(host2.Text, "Next", "reactive prop updates after fallback")
+	const leadAfter = host2:FindFirstChild("Lead") :: TextLabel
+	expect.eq(leadAfter.Text, "Next", "child reactive prop updates once after fallback")
+	expect.eq(clickCount, 0, "event callback not prematurely invoked")
+
+	s:Destroy()
+	textSig:Destroy()
+	showSig:Destroy()
+end)
+
+test("Flux.new binds derived node metatables (__type == Node) reactively instead of assigning raw tables", function()
+	const inner = Flux.signal("First")
+	const derivedMT: any = table.clone(getmetatable(inner :: any))
+	derivedMT.__index = derivedMT
+	const derived: any = setmetatable({ rawget(inner :: any, 1) }, derivedMT)
+
+	const s, label = Flux.scope(function()
+		return Flux.new("TextLabel")({
+			Text = derived,
+		})
+	end)
+	flush()
+	expect.eq(label.Text, "First", "initial value bound instead of raw table")
+
+	inner:set("Second")
+	flush()
+	expect.eq(label.Text, "Second", "reactive update propagates through derived node metatable")
+
+	s:Destroy()
+	inner:Destroy()
+end)
+
+test(
+	"new · re-entrant AncestryChanged during scoped adoption does not double-recycle clean or leak instances",
+	function()
+		-- 1. Deferred adoption path (runNew): re-entrant Flux.edit (flushRecent) + re-entrant Flux.new
+		const textA = Flux.signal("A1")
+		const textB = Flux.signal("B1")
+		const textExtra = Flux.signal("E1")
+		local leakedFrame: Instance? = nil
+		local leakedDestroyed = false
+		local childA: TextLabel
+		local childB: TextLabel
+		local siblingUnrelated: TextLabel
+		local extraLabel: TextLabel
+
+		const s1 = Flux.scope(function()
+			const target = Flux.new("Frame")({ Name = "EditTarget" })
+			siblingUnrelated = Flux.new("TextLabel")({ Name = "Sibling", Text = textA })
+			childA = Flux.new("TextLabel")({ Name = "ChildA", Text = textA })
+			childB = Flux.new("TextLabel")({ Name = "ChildB", Text = textB })
+
+			-- First child's AncestryChanged triggers flushRecent() via Flux.edit AND creates a new scoped instance
+			local fired = false
+			childA.AncestryChanged:Connect(function()
+				if not fired then
+					fired = true
+					Flux.edit(target)({ Name = "EditedDuringAdopt" })
+					leakedFrame = Flux.new("Frame")({ Name = "CreatedInAncestry" })
+					if leakedFrame ~= nil then
+						leakedFrame.Destroying:Connect(function()
+							leakedDestroyed = true
+						end)
+					end
+				end
+			end)
+
+			local _parent = Flux.new("Frame")({
+				Name = "DeferredParent",
+				childA,
+				childB,
+			})
+			-- Allocate another bound instance right after to catch any freeCleans double-recycle collision
+			extraLabel = Flux.new("TextLabel")({ Name = "AfterAdopt", Text = textExtra })
+		end)
+		flush()
+
+		textA:set("A2")
+		textB:set("B2")
+		textExtra:set("E2")
+		flush()
+		expect.eq(childA.Text, "A2", "deferred: childA binding intact after re-entrant Flux.edit/Flux.new")
+		expect.eq(childB.Text, "B2", "deferred: childB binding intact after re-entrant Flux.edit/Flux.new")
+		expect.eq(siblingUnrelated.Text, "A2", "deferred: earlier sibling flushed cleanly")
+		expect.eq(extraLabel.Text, "E2", "deferred: subsequent bound instance does not collide with child clean")
+		expect(leakedFrame ~= nil, "deferred: re-entrant Flux.new instance was created")
+
+		s1:Destroy()
+		expect(
+			leakedDestroyed,
+			"deferred: re-entrant Flux.new instance is not truncated/leaked and destroys with scope"
+		)
+
+		-- 2. Non-deferred adoption path (adoptNonDeferred): re-entrant Flux.new must not be overwritten in fns or truncated
+		const textND = Flux.signal("ND1")
+		local ndExtraDestroyed = false
+		local ndChild: TextLabel
+		local ndParent: Frame
+
+		const s2 = Flux.scope(function()
+			-- Force non-deferred owner by registering a cleanup first
+			Flux.cleanup(function() end)
+			const target2 = Flux.new("Frame")({ Name = "NDTarget" })
+			ndChild = Flux.new("TextLabel")({ Name = "NDChild", Text = textND })
+			local fired = false
+			ndChild.AncestryChanged:Connect(function()
+				if not fired then
+					fired = true
+					const spawned = Flux.new("Frame")({ Name = "NDSpawned" })
+					spawned.Destroying:Connect(function()
+						ndExtraDestroyed = true
+					end)
+					Flux.edit(target2)({ Name = "NDEdited" })
+				end
+			end)
+			ndParent = Flux.new("Frame")({
+				Name = "NDParent",
+				ndChild,
+			})
+		end)
+		flush()
+
+		textND:set("ND2")
+		flush()
+		expect.eq(ndChild.Text, "ND2", "non-deferred: child binding intact after re-entrant adoption")
+		expect.eq(ndChild.Parent, ndParent, "non-deferred: child parented cleanly")
+
+		s2:Destroy()
+		expect(ndExtraDestroyed, "non-deferred: re-entrant Flux.new instance destroys with scope")
+
+		-- 3. Slow adoption path (adoptChildrenSlow): sparse child keys with re-entrant AncestryChanged
+		const textSlow = Flux.signal("S1")
+		local slowExtraDestroyed = false
+		local slowChild: TextLabel
+
+		const s3 = Flux.scope(function()
+			slowChild = Flux.new("TextLabel")({ Name = "SlowChild", Text = textSlow })
+			local fired = false
+			slowChild.AncestryChanged:Connect(function()
+				if not fired then
+					fired = true
+					const spawned = Flux.new("Frame")({ Name = "SlowSpawned" })
+					spawned.Destroying:Connect(function()
+						slowExtraDestroyed = true
+					end)
+				end
+			end)
+			Flux.new("Frame")({
+				Name = "SlowParent",
+				[5] = slowChild,
+			})
+		end)
+		flush()
+
+		textSlow:set("S2")
+		flush()
+		expect.eq(slowChild.Text, "S2", "slow path: child binding intact after re-entrant AncestryChanged")
+		s3:Destroy()
+		expect(slowExtraDestroyed, "slow path: re-entrant Flux.new instance destroys with scope")
+
+		textA:Destroy()
+		textB:Destroy()
+		textExtra:Destroy()
+		textND:Destroy()
+		textSlow:Destroy()
+	end
+)
+
+test("new · restores graph owner and node state when Parent or callback assignment throws", function()
+	const dep = Flux.signal(1)
+	local runs = 0
+	local cleanupRan = false
+
+	const s = Flux.scope(function()
+		const c = Flux.computed(function()
+			runs += 1
+			const before = dep:get()
+			-- Invalid Parent throws inside finishNewSlow's suspend/restore block
+			const okParent = pcall(function()
+				Flux.new("Frame")({
+					Parent = 123 :: any,
+				})
+			end)
+			expect(not okParent, "invalid Parent assignment throws")
+			-- Owner and active computed node must still be active after the caught throw
+			Flux.cleanup(function()
+				cleanupRan = true
+			end)
+			return before + dep:get()
+		end)
+		expect.eq(c:get(), 2, "computed still tracks dependencies after caught Parent error")
+		dep:set(5)
+		expect.eq(c:get(), 10, "computed recomputes because curNode was restored")
+		expect(runs == 2, "computed ran twice with active dependency tracking")
+	end)
+	s:Destroy()
+	expect(cleanupRan, "owner was restored so Flux.cleanup registered on current scope")
+
+	-- Also verify callback prop throw restores owner/node state in headless mode
+	if not env.IS_ROBLOX then
+		const Compat = require("../../src/Compat") :: any
+		const origInst = Compat.Instance
+		const backing = Instance.new("Folder")
+		Compat.Instance = {
+			new = function(_cls: string)
+				return setmetatable({}, {
+					__type = "Instance",
+					__index = function(_self: any, key: any)
+						if key == "OnInvoke" then
+							error("OnInvoke is a callback member; get is not available", 2)
+						elseif key == "ClassName" then
+							return "ThrowingBindableFunction"
+						end
+						return (backing :: any)[key]
+					end,
+					__newindex = function(_self: any, key: any, val: any)
+						if key == "OnInvoke" then
+							error("callback assignment failed", 2)
+						end
+						(backing :: any)[key] = val
+					end,
+				})
+			end,
+		}
+		local cbCleanupRan = false
+		local cbOk, cbErr = pcall(function()
+			const s2 = Flux.scope(function()
+				const okCb = pcall(function()
+					Flux.new("ThrowingBindableFunction")({
+						OnInvoke = function() end,
+					})
+				end)
+				expect(not okCb, "throwing callback prop propagates error")
+				Flux.cleanup(function()
+					cbCleanupRan = true
+				end)
+			end)
+			s2:Destroy()
+		end)
+		Compat.Instance = origInst
+		backing:Destroy()
+		if not cbOk then
+			error(cbErr, 0)
+		end
+		expect(cbCleanupRan, "owner was restored after caught callback prop error")
+	end
+
+	dep:Destroy()
+end)
+
+test(
+	"new · scoped child adoption preserves imperatively set non-zero LayoutOrder across all adoption paths",
+	function()
+		-- 1. Deferred fast path (runNew)
+		local d1: TextLabel, d2: TextLabel, d3: TextLabel
+		const s1 = Flux.scope(function()
+			d1 = Flux.new("TextLabel")({ Name = "D1" })
+			d2 = Flux.new("TextLabel")({ Name = "D2" })
+			d3 = Flux.new("TextLabel")({ Name = "D3" })
+			d2.LayoutOrder = 99
+			Flux.new("Frame")({ d1, d2, d3 })
+		end)
+		expect.eq(d1.LayoutOrder, 1, "deferred: first auto child gets LayoutOrder 1")
+		expect.eq(d2.LayoutOrder, 99, "deferred: imperatively set non-zero LayoutOrder is preserved")
+		expect.eq(d3.LayoutOrder, 2, "deferred: next auto child continues numbering at 2")
+		s1:Destroy()
+
+		-- 2. Non-deferred fast path (adoptNonDeferred)
+		local n1: TextLabel, n2: TextLabel, n3: TextLabel
+		const s2 = Flux.scope(function()
+			Flux.cleanup(function() end)
+			n1 = Flux.new("TextLabel")({ Name = "N1" })
+			n2 = Flux.new("TextLabel")({ Name = "N2" })
+			n3 = Flux.new("TextLabel")({ Name = "N3" })
+			n2.LayoutOrder = 42
+			Flux.new("Frame")({ n1, n2, n3 })
+		end)
+		expect.eq(n1.LayoutOrder, 1, "non-deferred: first auto child gets LayoutOrder 1")
+		expect.eq(n2.LayoutOrder, 42, "non-deferred: imperatively set non-zero LayoutOrder is preserved")
+		expect.eq(n3.LayoutOrder, 2, "non-deferred: next auto child continues numbering at 2")
+		s2:Destroy()
+
+		-- 3. Slow adoption path (adoptChildrenSlow)
+		local k1: TextLabel, k2: TextLabel, k3: TextLabel
+		const s3 = Flux.scope(function()
+			k1 = Flux.new("TextLabel")({ Name = "K1" })
+			k2 = Flux.new("TextLabel")({ Name = "K2" })
+			k3 = Flux.new("TextLabel")({ Name = "K3" })
+			k2.LayoutOrder = 77
+			Flux.new("Frame")({ [10] = k1, [20] = k2, [30] = k3 })
+		end)
+		expect.eq(k1.LayoutOrder, 1, "slow path: first auto child gets LayoutOrder 1")
+		expect.eq(k2.LayoutOrder, 77, "slow path: imperatively set non-zero LayoutOrder is preserved")
+		expect.eq(k3.LayoutOrder, 2, "slow path: next auto child continues numbering at 2")
+		s3:Destroy()
+	end
+)
+
+test("edit · reactive Flux.tag ignores empty string values in both scalar and list forms", function()
+	const tagVal = Flux.signal("" :: any)
+	const frame = Flux.new("Frame")({
+		Flux.tag(tagVal),
+	})
+	flush()
+	expect.eq(tagsOf(frame), "", "initial empty string tag is ignored")
+
+	tagVal:set({ "", "Alpha", "", "Beta" })
+	flush()
+	expect.eq(tagsOf(frame), "Alpha,Beta", "empty strings inside reactive tag array are ignored")
+
+	tagVal:set("")
+	flush()
+	expect.eq(tagsOf(frame), "", "switching back to empty string removes prior tags without adding empty tag")
+
+	tagVal:set("Gamma")
+	flush()
+	expect.eq(tagsOf(frame), "Gamma", "valid reactive scalar tag applies cleanly after empty string")
+
+	frame:Destroy()
+	tagVal:Destroy()
+end)
+
+test(
+	"edit · non-deferred adoption inside effect preserves LayoutOrder, merges clean lists, and guards re-entrant AncestryChanged",
+	function()
+		const s1 = Flux.signal("a")
+		const s2 = Flux.signal("b")
+		const s3 = Flux.signal(false)
+		local c0: TextLabel, c1: TextLabel, c2: TextLabel, c3: TextLabel
+		local root: Frame? = nil
+		local reentrantCreated: Frame? = nil
+		const eff = Flux.effect(function()
+			c0 = Flux.new("TextLabel")({ Text = s1 })
+			c1 = Flux.new("TextLabel")({
+				Text = s1,
+				AncestryChanged = function()
+					if reentrantCreated == nil then
+						reentrantCreated = Flux.new("Frame")({ Name = "Reentrant" })
+					end
+				end,
+			})
+			c2 = Flux.new("TextLabel")({ Text = s1, Name = s2 })
+			c3 = Flux.new("TextLabel")({ Text = s1, Name = s2, Visible = s3 })
+			c2.LayoutOrder = 55
+			root = Flux.new("Frame")({ c0, c1, c2, c3 })
+		end)
+		flush()
+		expect(root ~= nil, "effect created root frame")
+		expect.eq(c0.LayoutOrder, 1, "non-deferred effect adoption assigns LayoutOrder 1")
+		expect.eq(c1.LayoutOrder, 2, "non-deferred effect adoption assigns LayoutOrder 2")
+		expect.eq(c2.LayoutOrder, 55, "non-deferred effect adoption preserves imperative LayoutOrder")
+		expect.eq(c3.LayoutOrder, 3, "non-deferred effect adoption continues numbering at 3")
+		expect(reentrantCreated ~= nil, "re-entrant AncestryChanged ran during non-deferred adoption")
+
+		s1:set("a2")
+		s2:set("b2")
+		s3:set(true)
+		flush()
+		expect.eq(c1.Text, "a2", "1-bind child stayed bound after non-deferred adoption")
+		expect.eq(c2.Name, "b2", "2-bind child stayed bound after non-deferred adoption")
+		expect.eq(c3.Text, "a2", "3-bind child stayed bound after non-deferred adoption")
+		expect.eq(c3.Visible, true, "3rd bind on child stayed bound after non-deferred adoption")
+
+		eff:Destroy()
+		expect((root :: Frame).Parent == nil, "root cleaned up with effect")
+		expect(
+			reentrantCreated ~= nil
+				and ((reentrantCreated :: any)._destroyed == true or (reentrantCreated :: Frame).Parent == nil),
+			"re-entrant child did not leak"
+		)
+		s1:Destroy()
+		s2:Destroy()
+		s3:Destroy()
+	end
+)
+
+test("edit · child adoption rollback leaks zero unparented children across all 4 paths", function()
+	const function checkRollback(label: string, makeHost: (c1: Frame, bad: Frame, c3: Frame) -> ())
+		local c1: Frame, bad: Frame, c3: Frame
+		const s = Flux.scope(function()
+			c1 = Flux.new("Frame")({ Name = "C1" })
+			bad = Flux.new("Frame")({ Name = "Bad" })
+			c3 = Flux.new("Frame")({ Name = "C3" })
+			bad:Destroy() -- locks Parent so child.Parent = inst throws mid-batch!
+			const ok = pcall(makeHost, c1, bad, c3)
+			expect(not ok, `{label}: parenting destroyed child throws`)
+		end)
+		s:Destroy()
+		expect((c1 :: any)._destroyed == true, `{label}: c1 destroyed on rollback/scope teardown`)
+		expect((c3 :: any)._destroyed == true, `{label}: unparented c3 destroyed by owner scope (no leak)`)
+	end
+
+	-- 1. runNew recDeferred fast path (pure static children)
+	checkRollback("runNew deferred", function(c1, bad, c3)
+		Flux.new("Frame")({ c1, bad, c3 })
+	end)
+
+	-- 2. adoptNonDeferred path (preceding non-deferred child or explicit LayoutOrder)
+	checkRollback("adoptNonDeferred", function(c1, bad, c3)
+		Flux.new("Frame")({ LayoutOrder = 1, c1, bad, c3 })
+	end)
+
+	-- 3. adoptChildrenSlow path (sparse numeric child keys)
+	checkRollback("adoptChildrenSlow", function(c1, bad, c3)
+		Flux.new("Frame")({ [1] = c1, [5] = bad, [10] = c3 })
+	end)
+
+	-- 4. applyChildren path (directive forces runEdit path)
+	checkRollback("applyChildren", function(c1, bad, c3)
+		Flux.new("Frame")({ Flux.attr("Mode", "Edit"), c1, bad, c3 })
+	end)
+end)
+
+test("edit · Flux.ref rejects computed and read-only nodes at call time", function()
+	const box = Flux.new("Frame")({})
+	const comp = Flux.computed(function()
+		return box
+	end)
+	const propNode = Flux.property(box, "Name")
+	const attrNode = Flux.attr(box, "Kind")
+	const tagNode = Flux.tag(box, "Active")
+	const showNode = Flux.show(true, function()
+		return box
+	end)
+	for label, ro in
+		{
+			computed = comp,
+			property = propNode,
+			attr = attrNode,
+			tag = tagNode,
+			show = showNode,
+		}
+	do
+		expect.throws(function()
+			Flux.ref(ro :: any)
+		end, "read%-only", `Flux.ref rejects {label} node immediately`)
+	end
+	showNode:Destroy()
+	tagNode:Destroy()
+	attrNode:Destroy()
+	propNode:Destroy()
+	comp:Destroy()
+	box:Destroy()
+end)
+
+test(
+	"edit · runNew fallback avoids getter double-eval, isolates connectModel, and enforces Font/FontFace defaults",
+	function()
+		-- 1. Mixed string getter + sparse numeric directive (triggers runNew -> fallbackNew): getter runs ONCE!
+		local evals = 0
+		const textSig = Flux.signal("Hello")
+		const lbl = Flux.new("TextLabel")({
+			Text = function()
+				evals += 1
+				return textSig()
+			end,
+			[2] = Flux.attr("Tag", "Primary"),
+		})
+		flush()
+		expect.eq(evals, 1, "getter evaluated exactly once across runNew -> fallbackNew")
+		expect.eq(lbl.Text, "Hello", "getter value applied")
+		expect.eq(lbl:GetAttribute("Tag"), "Primary", "directive applied")
+		lbl:Destroy()
+
+		-- 2. connectModel isolates Bind.from so destroying the instance disconnects even while enclosing scope is alive
+		const modelSig = Flux.signal("Initial")
+		local modelBox: TextBox
+		const s = Flux.scope(function()
+			modelBox = Flux.new("TextBox")({
+				Text = Flux.model(modelSig),
+				[2] = Flux.attr("TwoWay", true),
+			})
+		end)
+		flush()
+		expect.eq(modelBox.Text, "Initial", "model initialized")
+		modelBox.Text = "FromUI"
+		expect.eq(modelSig(), "FromUI", "model writes back to signal")
+		modelBox:Destroy()
+		modelSig:set("AfterDestroy")
+		flush()
+		expect.eq(modelSig(), "AfterDestroy", "signal unaffected after instance destroy while scope stays open")
+		s:Destroy()
+
+		-- 3. FontFace in runNew suppresses Defaults.TextLabel.Font
+		const customFont = Font.fromEnum(Enum.Font.GothamBold)
+		const ffLbl = Flux.new("TextLabel")({ FontFace = customFont })
+		expect.eq(ffLbl.FontFace, customFont, "runNew preserves FontFace without Defaults.Font clobbering it")
+		ffLbl:Destroy()
+		textSig:Destroy()
+		modelSig:Destroy()
+	end
+)
+
+test("edit · Flux.ref(signal) rolls back on parent error and 0.6 magic keys emit migration hints", function()
+	const destroyedParent = Flux.new("Frame")({})
+	destroyedParent:Destroy()
+
+	const refSig = Flux.signal(nil :: Frame?)
+	expect.throws(function()
+		Flux.new("Frame")({
+			Flux.ref(refSig),
+			Parent = destroyedParent,
+		})
+	end, nil, "invalid destroyed parent throws")
+	expect(refSig() == nil, "ref signal rolled back to nil instead of retaining destroyed Frame")
+
+	const existing = Flux.new("Frame")({ Name = "Existing" })
+	refSig:set(existing)
+	expect.throws(function()
+		Flux.new("Frame")({
+			Flux.ref(refSig),
+			Parent = destroyedParent,
+		})
+	end, nil, "second failed parent throws")
+	expect(refSig() == existing, "ref signal restored to prior valid value on rollback")
+	existing:Destroy()
+	refSig:Destroy()
+
+	-- Zero-cost 0.6 magic-key migration hints
+	for _, pair in
+		{
+			{ "__ATTR", "Flux.attr" },
+			{ "__TAG", "Flux.tag" },
+			{ "__EVENT", "Flux.changed" },
+			{ "__REF", "Flux.ref" },
+			{ "__CLEAN", "Flux.clean" },
+		}
+	do
+		const badProps: any = {}
+		badProps[pair[1]] = {}
+		expect.throws(function()
+			Flux.new("Frame")(badProps)
+		end, pair[2], `0.6 magic key {pair[1]} emits 0.7 migration hint ({pair[2]})`)
+	end
+
+	-- bindTag cycle guard prevents stack overflow on cyclic tag tables
+	const cyclicTags: any = { "TagA" }
+	cyclicTags[2] = cyclicTags
+	const tagged = Flux.new("Frame")({ Flux.tag(cyclicTags) })
+	expect(tagged:HasTag("TagA"), "cyclic tag table applies static tags without stack overflow")
+	tagged:Destroy()
+end)
+
+test(
+	"edit · headless proxy-cache refreshes Instance.new across scratch envs and deferred re-entrant Flux.new preserves siblings",
+	function()
+		-- 1. Headless Compat.Instance.new proxy-caching regression:
+		-- Creating a class while a temporary scratch env is active must NOT permanently cache scratchEnv.Instance.new.
+		if not env.IS_ROBLOX and sert.roblox ~= nil and sert.roblox.newEnv ~= nil then
+			const scratch = sert.roblox.newEnv({ headless = true })
+			const okScratch, errScratch = pcall(function()
+				scratch:withActive(function()
+					const tmp = Flux.new("TextLabel")({ Name = "ScratchLabel", Text = "Tmp" })
+					expect.eq(tmp.Text, "Tmp", "scratch env TextLabel constructed")
+					tmp:Destroy()
+				end)
+			end)
+			scratch:shutdown()
+			if okScratch then
+				const liveSig = Flux.signal("Live1")
+				const sLive = Flux.scope(function()
+					const live = Flux.new("TextLabel")({ Name = "LiveLabel", Text = liveSig })
+					flush()
+					expect.eq(live.Text, "Live1", "live env TextLabel constructed after scratch shutdown")
+					liveSig:set("Live2")
+					flush()
+					expect.eq(live.Text, "Live2", "live env TextLabel binding updates after scratch shutdown")
+					expect(
+						rawget(live :: any, "_destroyed") ~= true,
+						"live TextLabel is not attached to shut-down scratch env"
+					)
+				end)
+				sLive:Destroy()
+				liveSig:Destroy()
+			else
+				-- Ensure error wasn't hidden if scratch API exists with a different signature
+				expect(type(errScratch) == "string", "scratch env error captured")
+			end
+		end
+
+		-- 2. Deferred adoption path: re-entrant AncestryChanged calls Flux.new WITHOUT flushRecent (recentN > expectedRecN)
+		const sigA = Flux.signal("DA1")
+		const sigB = Flux.signal("DB1")
+		const sigRe = Flux.signal("DR1")
+		local childA: TextLabel, childB: TextLabel
+		local reentrantLbl: TextLabel? = nil
+		local reentrantDestroyed = false
+		const sDef = Flux.scope(function()
+			childA = Flux.new("TextLabel")({ Name = "DefA", Text = sigA })
+			childB = Flux.new("TextLabel")({ Name = "DefB", Text = sigB })
+			local fired = false
+			childA.AncestryChanged:Connect(function()
+				if not fired then
+					fired = true
+					-- Push another deferred child in the SAME owner without flushing
+					const spawned = Flux.new("TextLabel")({ Name = "DefReentrant", Text = sigRe })
+					reentrantLbl = spawned
+					spawned.Destroying:Connect(function()
+						reentrantDestroyed = true
+					end)
+				end
+			end)
+			const host = Flux.new("Frame")({ Name = "DefHost", childA, childB })
+			expect.eq(childA.Parent, host, "deferred re-entrant: childA parented")
+			expect.eq(childB.Parent, host, "deferred re-entrant: childB parented")
+		end)
+		flush()
+		sigA:set("DA2")
+		sigB:set("DB2")
+		sigRe:set("DR2")
+		flush()
+		expect.eq(childA.Text, "DA2", "deferred re-entrant: childA binding intact")
+		expect.eq(childB.Text, "DB2", "deferred re-entrant: childB binding intact")
+		expect(
+			reentrantLbl ~= nil and (reentrantLbl :: TextLabel).Text == "DR2",
+			"deferred re-entrant: spawned label bound"
+		)
+		sDef:Destroy()
+		expect(reentrantDestroyed, "deferred re-entrant: spawned label destroyed with scope (not truncated)")
+		sigA:Destroy()
+		sigB:Destroy()
+		sigRe:Destroy()
+	end
+)
+
+test(
+	"edit · Flux.edit rolls back ref on error, releases prior bindings on static overwrite, and handles named tag replacement",
+	function()
+		-- 1. Flux.edit (runProtectedEdit path) rolls back Flux.ref on parent error without destroying edited instance
+		const deadParent = Flux.new("Frame")({})
+		deadParent:Destroy()
+		const existing = Flux.new("TextLabel")({ Name = "KeepMe", Text = "Init" })
+		const prior = Flux.new("Frame")({ Name = "Prior" })
+		const refSig = Flux.signal(prior :: Instance?)
+		expect.throws(function()
+			Flux.edit(existing)({
+				Flux.ref(refSig),
+				Parent = deadParent,
+			})
+		end, nil, "Flux.edit with destroyed Parent throws")
+		expect(refSig() == prior, "Flux.edit rolled back ref signal to prior value")
+		expect(rawget(existing :: any, "_destroyed") ~= true, "Flux.edit error does not destroy existing instance")
+
+		-- 2. Flux.edit static overwrite releases prior reactive binding (kills releaseBinding & instClean mutants)
+		const s1 = Flux.signal("First")
+		const s2 = Flux.signal("Second")
+		const s = Flux.scope(function()
+			Flux.edit(existing)({ Text = s1 })
+			flush()
+			expect.eq(existing.Text, "First", "first Flux.edit bound Text")
+
+			-- Replace reactive binding with a static value
+			Flux.edit(existing)({ Text = "StaticText" })
+			flush()
+			expect.eq(existing.Text, "StaticText", "static Flux.edit overwrote Text")
+			s1:set("ShouldNotApply")
+			flush()
+			expect.eq(existing.Text, "StaticText", "prior reactive binding was released by static overwrite")
+
+			-- Replace with a second reactive binding, then dispose scope
+			Flux.edit(existing)({ Text = s2 })
+			flush()
+			expect.eq(existing.Text, "Second", "second reactive binding active")
+			s2:set("Second2")
+			flush()
+			expect.eq(existing.Text, "Second2", "second reactive binding updates")
+		end)
+		s:Destroy()
+		s2:set("AfterScope")
+		flush()
+		expect.eq(existing.Text, "Second2", "second reactive binding cleaned up when scope destroyed")
+
+		-- 3. Named tag toggle on/off and replacement via Flux.edit
+		const tagA = Flux.signal(true)
+		const tagB = Flux.signal(true)
+		const sTag = Flux.scope(function()
+			Flux.edit(existing)({ Flux.tag("Hero", tagA) })
+			flush()
+			expect(existing:HasTag("Hero"), "named tag applied")
+			-- Replace named tag claim on same instance
+			Flux.edit(existing)({ Flux.tag("Hero", tagB) })
+			flush()
+			tagA:set(false)
+			flush()
+			expect(existing:HasTag("Hero"), "replaced tag claim ignores old signal")
+			tagB:set(false)
+			flush()
+			expect(not existing:HasTag("Hero"), "active tag claim removes tag when false")
+		end)
+		sTag:Destroy()
+
+		existing:Destroy()
+		prior:Destroy()
+		refSig:Destroy()
+		s1:Destroy()
+		s2:Destroy()
+		tagA:Destroy()
+		tagB:Destroy()
+	end
+)
+
+test("template · one builder makes independent rows from typed props", function()
+	type RowProps = {
+		order: number?,
+		name: any,
+		color: any,
+		rarity: string?,
+		isNew: any,
+		onPick: (() -> ())?,
+		label: any,
+		badge: Instance?,
+	}
+	local builds = 0
+	const theme = Flux.signal(Color3.new(1, 0, 0))
+	const clicks: { string } = {}
+	const Row = Flux.template(function(props: RowProps)
+		builds += 1
+		return Flux.new "TextButton" {
+			Name = "Row",
+			Size = UDim2.new(1, 0, 0, 28),
+			LayoutOrder = props.order,
+			BackgroundColor3 = props.color,
+			BorderColor3 = theme,
+			MouseEnter = function()
+				table.insert(clicks, "hover")
+			end,
+			Activated = props.onPick,
+			Flux.attr("Rarity", props.rarity),
+			Flux.attr({ Kind = "Item" }),
+			Flux.tag("New", props.isNew),
+			props.badge :: any,
+			-- Two children share a name, and one of them changes it, so rows can't be found by name alone.
+			Flux.new "TextLabel" { Text = "x" },
+			Flux.new "TextLabel" { Text = props.name, Flux.ref(props.label :: any) },
+			Flux.new "Folder" { Flux.new "TextLabel" { Name = "Deep", Text = props.name, TextTransparency = 0.5 } },
+		}
+	end)
+	const function labels(row: Instance): (TextLabel, TextLabel, TextLabel)
+		const list = {}
+		for _, child in row:GetChildren() do
+			if child.ClassName == "TextLabel" then
+				table.insert(list, child)
+			end
+		end
+		return list[1] :: any, list[2] :: any, (row:FindFirstChildOfClass("Folder") :: any).Deep
+	end
+
+	const nameA, isNewA, labelRef = Flux.signal("Sword"), Flux.signal(true), Flux.signal(nil :: Instance?)
+	const badge = Instance.new("ImageLabel")
+	local a: TextButton, b: TextButton
+	const scope = Flux.scope(function()
+		a = Row({
+			order = 3,
+			name = nameA,
+			rarity = "Rare",
+			isNew = isNewA,
+			label = labelRef,
+			badge = badge,
+			onPick = function()
+				table.insert(clicks, "a")
+			end,
+		})
+		b = Row({
+			name = function()
+				return `{nameA()} copy`
+			end,
+		})
+	end)
+	flush()
+	expect.eq(builds, 1, "the builder runs once")
+	const plainA, nameLabelA, deepA = labels(a)
+	const plainB, nameLabelB, deepB = labels(b)
+	expect.eq(a.Size, UDim2.new(1, 0, 0, 28), "fixed values come with the copy")
+	expect.eq(a.LayoutOrder, 3)
+	expect.eq(b.LayoutOrder, 0, "a prop left out keeps the built value")
+	expect(plainA.Text == "x" and plainB.Text == "x", "the other child with that name is untouched")
+	expect(nameLabelA.Text == "Sword" and deepA.Text == "Sword", "a prop can be used more than once")
+	expect(nameLabelB.Text == "Sword copy" and deepB.Text == "Sword copy", "each row keeps its own value")
+	expect.eq(deepB.TextTransparency, 0.5)
+	expect(a:GetAttribute("Rarity") == "Rare" and b:GetAttribute("Rarity") == nil, "attributes take props")
+	expect(a:GetAttribute("Kind") == "Item" and b:GetAttribute("Kind") == "Item")
+	expect(a:HasTag("New") and not b:HasTag("New"), "tags take props")
+	expect(labelRef() == nameLabelA, "Flux.ref takes a prop")
+	expect(badge.Parent == a, "a child can be a prop")
+	expect(a.BorderColor3 == theme() and b.BorderColor3 == theme(), "every row follows a signal the builder used")
+
+	nameA:set("Axe")
+	isNewA:set(false)
+	theme:set(Color3.new(0, 1, 0))
+	flush()
+	expect(nameLabelA.Text == "Axe" and nameLabelB.Text == "Axe copy" and not a:HasTag("New"), "rows stay reactive")
+	expect(a.BorderColor3 == Color3.new(0, 1, 0) and b.BorderColor3 == Color3.new(0, 1, 0))
+	if not env.IS_ROBLOX then
+		(a.Activated :: any):Fire();
+		(b.Activated :: any):Fire();
+		(a.MouseEnter :: any):Fire();
+		(b.MouseEnter :: any):Fire()
+		expect.eq(table.concat(clicks, ","), "a,hover,hover", "handlers belong to each row")
+	end
+	scope:Destroy()
+	expect(a.Parent == nil and nameLabelA.Parent == nil, "a row belongs to the scope that made it")
+end)
+
+test("template · builders reuse prefabs, components, and other templates", function()
+	const prefab = Flux.new "Frame" { Name = "Card", Flux.new "TextLabel" { Name = "Title", Text = "prefab" } }
+	const Card = Flux.template(function(props: { title: string })
+		return Flux.edit(prefab:Clone()) {
+			Flux.Find.Child "Title" { Text = props.title },
+		}
+	end)
+	const Badge = Flux.template(function(props: { text: string })
+		return Flux.new "TextLabel" { Name = "Badge", Text = props.text }
+	end)
+	const function Panel(props: { title: string, children: { Instance } }): Frame
+		return Flux.new "Frame" { Name = props.title, props.children }
+	end
+	const Row = Flux.template(function(props: { title: string, count: string })
+		return Panel({ title = props.title, children = { Badge({ text = props.count }) } })
+	end)
+	const Twice = Flux.template(function(props: { first: string, second: string })
+		const label = Flux.new "TextLabel" { Name = props.first, Text = props.first, RichText = true }
+		return Flux.edit(label) { Text = props.second, RichText = false }
+	end)
+	const twice = Twice({ first = "one", second = "two" })
+	expect(twice.Name == "one" and twice.Text == "two" and not twice.RichText, "a later edit in the builder wins")
+	twice:Destroy()
+	const card: any = Card({ title = "Shop" })
+	const row: any = Row({ title = "Potions", count = "12" })
+	expect.eq(card.Title.Text, "Shop")
+	expect.eq((prefab :: any).Title.Text, "prefab", "the prefab isn't changed")
+	expect.eq(row.Name, "Potions")
+	expect.eq(row.Badge.Text, "12", "a nested template passes the prop on to each row")
+	card:Destroy()
+	row:Destroy()
+	prefab:Destroy()
+end)
+
+-- A child passed to a row used to be ordered as if the row had no children yet.
+test("template · children from props keep the place the builder gives them", function()
+	const function frame(name: string): any
+		return Flux.new "Frame" { Name = name }
+	end
+	const shapes: { [string]: (child: any) -> { any } } = {
+		after = function(child)
+			return { frame("A"), frame("B"), child }
+		end,
+		before = function(child)
+			return { child, frame("A"), frame("B") }
+		end,
+		between = function(child)
+			return { frame("A"), child, frame("B") }
+		end,
+		["in a nested table"] = function(child)
+			return { { frame("A"), child }, frame("B") }
+		end,
+	}
+	const children: { [string]: () -> any } = {
+		["one instance"] = function()
+			return frame("X1")
+		end,
+		["an array"] = function()
+			return { frame("X1"), frame("X2"), frame("X3") }
+		end,
+		["a node"] = function()
+			return Flux.computed(function()
+				return { frame("X1"), frame("X2") }
+			end)
+		end,
+	}
+	const function names(parent: Instance): string
+		const list = parent:GetChildren()
+		table.sort(list, function(a: any, b: any)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
+		const out, seen = {}, {}
+		for index, child: any in list do
+			expect(not seen[child.LayoutOrder], `{child.Name} shares its order`)
+			seen[child.LayoutOrder], out[index] = true, child.Name
+		end
+		return table.concat(out, " ")
+	end
+	for shapeName, shape in shapes do
+		for childName, make in children do
+			const Row = Flux.template(function(props: { child: any })
+				return Flux.new "Frame"(shape(props.child) :: any)
+			end)
+			const Outer = Flux.template(function(props: { child: any })
+				return Row({ child = props.child })
+			end)
+			const scope = Flux.scope(function()
+				const plain = Flux.new "Frame"(shape(make()) :: any)
+				const first, second, nested =
+					Row({ child = make() }), Row({ child = make() }), Outer({ child = make() })
+				flush()
+				const expected = names(plain)
+				expect(string.find(expected, "X1", 1, true) ~= nil, "the child is there")
+				expect.eq(names(first), expected, `{childName} {shapeName}`)
+				expect.eq(names(second), expected, `{childName} {shapeName}, second row`)
+				expect.eq(names(nested), expected, `{childName} {shapeName}, through another template`)
+			end)
+			scope:Destroy()
+		end
+	end
+
+	const Badge = Flux.template(function(props: { icon: any })
+		return Flux.new "Frame" { props.icon }
+	end)
+	const Card = Flux.template(function(_props: {})
+		return Badge({ icon = frame("Icon") })
+	end)
+	const a: any, b: any = Card({}), Card({})
+	expect(a:FindFirstChild("Icon") ~= nil and b:FindFirstChild("Icon") ~= nil, "each row gets a copy of a fixed child")
+	a:Destroy()
+	b:Destroy()
+end)
+
+test("template · a row that fails or is destroyed lets go of its bindings and refs", function()
+	const text, unread = Flux.signal("a"), Flux.computed(function()
+		return "b"
+	end)
+	local reads = 0
+	const counted = Flux.computed(function()
+		reads += 1
+		return text()
+	end)
+	const Row = Flux.template(function(props: { text: any, ref: any, parent: any })
+		return Flux.new "TextLabel" { Text = props.text, Flux.ref(props.ref), Parent = props.parent }
+	end)
+	const scope = Flux.scope(function()
+		const row = Row({ text = counted } :: any)
+		-- A second binding turns the node's shared effect on, which only a listener on the row can stop.
+		const other = Row({ text = counted } :: any)
+		flush()
+		row:Destroy()
+		other:Destroy()
+		const before = reads
+		text:set("c")
+		flush()
+		expect.eq(reads, before, "destroying the rows stops reading the node, though their scope lives on")
+	end)
+	scope:Destroy()
+
+	const destroyed = Flux.new "Folder" {}
+	destroyed:Destroy()
+	const ref = Flux.signal(nil :: Instance?)
+	expectError(function()
+		Row({ text = unread, ref = ref, parent = destroyed })
+	end, "locked", "a parent that can't take the row fails it")
+	expect(ref() == nil, "a ref doesn't keep a row that failed")
+end)
+
+test("template · changed listeners can be props, and a child can name its parent", function()
+	const seen: { string } = {}
+	const Field = Flux.template(function(props: { onText: ((string) -> ())? })
+		return Flux.new "TextBox" {
+			Flux.changed("Text", props.onText :: any),
+			Flux.changed.attr("Kind", props.onText :: any),
+		}
+	end)
+	const a = Field({
+		onText = function(value)
+			table.insert(seen, value)
+		end,
+	})
+	const b = Field({})
+	a.Text = "typed"
+	b.Text = "ignored"
+	flush()
+	expect.eq(table.concat(seen, ","), "typed", "only the row with a listener reports changes")
+
+	const Row = Flux.template(function(props: { text: string })
+		const box = Flux.new "Frame" { Name = "Box" }
+		Flux.new "TextLabel" { Name = "Label", Text = props.text, Parent = box }
+		return Flux.new "Frame" { box }
+	end)
+	const first: any, second: any = Row({ text = "1" }), Row({ text = "2" })
+	expect(first.Box.Label.Text == "1" and second.Box.Label.Text == "2", "each row gets its own child")
+	for _, inst in { a, b, first, second } do
+		inst:Destroy()
+	end
+end)
+
+test("template · a builder that yields fails at that line and records nothing afterwards", function()
+	const thread = coroutine.create(function()
+		return pcall(Flux.template, function()
+			coroutine.yield()
+			return Flux.new "Frame" {}
+		end)
+	end)
+	const _, ok, err = coroutine.resume(thread)
+	expect(ok == false and string.find(tostring(err), "can't yield", 1, true) ~= nil, "says why")
+	const text = Flux.signal("a")
+	const label = Flux.new "TextLabel" { Text = text }
+	expect.eq(label.Text, "a", "an instance made later is built normally")
+	label:Destroy()
+end)
+
+test("template · values a builder captured are neither copied nor walked", function()
+	const destroyed: { any } = {}
+	const captured: any = {
+		Destroy = function(self: any)
+			table.insert(destroyed, self)
+		end,
+	}
+	captured.itself = captured
+	const Row = Flux.template(function(props: { text: string })
+		return Flux.new "TextLabel" { Text = props.text, Flux.clean(captured), Flux.attr({ Label = props.text }) }
+	end)
+	const row = Row({ text = "x" })
+	expect.eq(row:GetAttribute("Label"), "x")
+	row:Destroy()
+	expect(#destroyed == 1 and destroyed[1] == captured, "the row cleans up the captured object itself")
+end)
+
+test("new · an instance that fails inside a list row reports its own error", function()
+	const items = Flux.signal({ 1 })
+	local instance: Instance?
+	const scope = Flux.scope(function()
+		Flux.forValue(items, function(_, item)
+			local ok, err = pcall(function()
+				return Flux.new "Frame" {
+					Flux.ref(function(inst: Instance)
+						instance = inst
+					end),
+					Text = "not a Frame property",
+					Name = function()
+						error(`item {item} failed`)
+					end,
+				} :: any
+			end)
+			expect(not ok and string.find(tostring(err), "nil", 1, true) == nil, `the real error: {err}`)
+			return Flux.new "Frame" { Name = "Fallback" }
+		end)()
+		flush()
+	end)
+	scope:Destroy()
+	expect(instance == nil or instance.Parent == nil, "the failed instance is gone")
+	const later = Flux.signal(0)
+	local runs = 0
+	const effect = Flux.effect(function()
+		later()
+		runs += 1
+	end)
+	flush()
+	later:set(1)
+	flush()
+	expect.eq(runs, 2, "later updates still run")
+	effect:Destroy()
+end)
+
+test("template · misuse in a builder explains what to do", function()
+	const uses: { [string]: (props: any) -> any } = {
+		["calling a prop"] = function(props)
+			return props.label()
+		end,
+		["reading a field"] = function(props)
+			return props.label.text
+		end,
+		["joining text"] = function(props)
+			return props.label .. "!"
+		end,
+		["doing math"] = function(props)
+			return props.label + 1
+		end,
+	}
+	for what, use in uses do
+		expectError(function()
+			Flux.template(function(props: any)
+				return Flux.new "TextLabel" { Text = use(props) }
+			end)
+		end, "`label` has no value yet")
+		expect(what ~= "")
+	end
+	expectError(function()
+		Flux.template(function(props: any)
+			for _ in props do
+				break
+			end
+			return Flux.new "Frame" {}
+		end)
+	end, "can't loop over its props")
+	expectError(function()
+		Flux.template(function()
+			return Flux.new "Frame" { Flux.show(true, function()
+				return Flux.new "Frame" {}
+			end) }
+		end)
+	end, "share a reactive child")
+	expectError(function()
+		Flux.template(function()
+			return nil :: any
+		end)
+	end, "must return an Instance")
+	expectError(function()
+		Flux.template("Frame" :: any)
+	end, "expects a builder function")
+	-- A failed builder leaves normal construction alone.
+	const label = Flux.new "TextLabel" { Text = "after" }
+	expect.eq(label.Text, "after")
+	label:Destroy()
+end)
+
+test("mount · mounts lists fast, keeps borrowed children, and unmounts owned rows", function()
+	const Row = Flux.template(function(props: { name: string, order: any })
+		return Flux.new "Frame" { Name = props.name, LayoutOrder = props.order }
+	end)
+	const mountTarget = Instance.new("Folder")
+	const borrowed = Instance.new("Frame")
+	borrowed.Name = "Borrowed"
+	const items, setItems = Flux.createSignal({ { id = 1 }, { id = 2 } })
+	const unmount = Flux.mount(function()
+		return {
+			borrowed,
+			Flux.forValue(items, function(idx, item)
+				return Row({ name = `Item_{item.id}`, order = idx })
+			end),
+		}
+	end, mountTarget)
+	flush()
+	expect(mountTarget:FindFirstChild("Item_1") ~= nil and mountTarget:FindFirstChild("Item_2") ~= nil)
+	expect(borrowed.Parent == mountTarget)
+	unmount()
+	expect(mountTarget:FindFirstChild("Item_1") == nil and mountTarget:FindFirstChild("Item_2") == nil)
+	expect(borrowed.Parent == nil, "mount unmount unparents borrowed child without destroying it")
+	setItems({ { id = 3 } })
+	flush()
+	expect(mountTarget:FindFirstChild("Item_3") == nil, "unmounted forValue does not remount after unmount")
+
+	borrowed:Destroy()
+	mountTarget:Destroy()
+end)
+
+test("edit · rollbackRefs warns on unexpected failure and suppresses disposed/destroyed errors", function()
+	const destroyedParent = Flux.new("Frame")({})
+	destroyedParent:Destroy()
+
+	-- 1. Ref whose rollback set throws an unexpected error emits a warning while propagating the parent error
+	local calls = 0
+	const flaky = Flux.signal(nil :: Frame?, function(a: Frame?, b: Frame?): boolean
+		calls += 1
+		if calls == 2 then
+			error("unexpected rollback boom", 0)
+		end
+		return a == b
+	end)
+
+	const warned = env.warnings(function()
+		expectError(function()
+			Flux.new("Frame")({
+				Flux.ref(flaky),
+				Parent = destroyedParent,
+			})
+		end, "locked", "invalid parent error still propagates when rollbackRefs fails")
+	end)
+	expect.eq(calls, 2, "flaky ref signal ran both initial set and rollback set")
+	expect.eq(#warned, 1, "unexpected rollbackRefs error emits one warning")
+	expect(
+		string.find(warned[1], "Flux.ref rollback failed", 1, true) ~= nil
+			and string.find(warned[1], "unexpected rollback boom", 1, true) ~= nil,
+		`warning reports rollback failure details: {warned[1]}`
+	)
+	flaky:Destroy()
+
+	-- 2. Ref whose rollback set throws an expected destroyed/disposed error does NOT warn
+	local deadCalls = 0
+	const deadRef = Flux.signal(nil :: Frame?, function(a: Frame?, b: Frame?): boolean
+		deadCalls += 1
+		if deadCalls == 2 then
+			error("target node was destroyed", 0)
+		end
+		return a == b
+	end)
+
+	const quietWarned = env.warnings(function()
+		expectError(function()
+			Flux.new("Frame")({
+				Flux.ref(deadRef),
+				Parent = destroyedParent,
+			})
+		end, "locked", "parent error propagates when ref reports destroyed")
+	end)
+	expect.eq(deadCalls, 2, "dead ref signal ran both initial set and rollback set")
+	expect.eq(#quietWarned, 0, "expected destroyed/disposed rollback error is suppressed silently")
+	deadRef:Destroy()
+
+	-- 3. Flux.clean accepts direct Flux handle expressions (spring, Clock.slot, scope) and tears them down
+	const sp = Flux.spring(0)
+	const sl = Flux.Clock.slot()
+	local innerCleaned = 0
+	const subScope = Flux.scope(function()
+		Flux.cleanup(function()
+			innerCleaned += 1
+		end)
+	end)
+	const holder = Flux.new("Frame")({
+		Flux.clean(sp, sl, subScope),
+	})
+	holder:Destroy()
+	expect.eq(innerCleaned, 1, "Flux.clean disposes Flux handles on instance destroy")
+end)
+
+test(
+	"UICorner · CornerRadius expands only to unset individual corners across new, edit, Find, template, and Defaults",
+	function()
+		const UDim = env.UDim
+		const function px(offset: number): UDim
+			return UDim.new(0, offset)
+		end
+
+		-- 1. Flux.new static, reactive signal, getter (evaluated once), single-target getter, and all-4 override
+		const rSig = Flux.signal(px(12))
+		local getterCalls = 0
+		const rFn = function()
+			getterCalls += 1
+			return rSig()
+		end
+		local skippedCalls = 0
+		const skippedFn = function()
+			skippedCalls += 1
+			return px(99)
+		end
+
+		const s = Flux.scope(function()
+			const cStatic = Flux.new("UICorner")({
+				CornerRadius = px(10),
+				BottomLeftRadius = px(2),
+			})
+			expect.eq(cStatic.TopLeftRadius, px(10), "static new sets TopLeftRadius")
+			expect.eq(cStatic.TopRightRadius, px(10), "static new sets TopRightRadius")
+			expect.eq(cStatic.BottomRightRadius, px(10), "static new sets BottomRightRadius")
+			expect.eq(cStatic.BottomLeftRadius, px(2), "static new preserves BottomLeftRadius")
+
+			const cSig = Flux.new("UICorner")({
+				CornerRadius = rSig,
+				BottomLeftRadius = px(3),
+			})
+			const cFn = Flux.new("UICorner")({
+				CornerRadius = rFn,
+				BottomLeftRadius = px(4),
+			})
+			const cOne = Flux.new("UICorner")({
+				CornerRadius = rSig,
+				TopLeftRadius = px(1),
+				TopRightRadius = px(2),
+				BottomLeftRadius = px(3),
+			})
+			const cAll = Flux.new("UICorner")({
+				CornerRadius = skippedFn,
+				TopLeftRadius = px(1),
+				TopRightRadius = px(2),
+				BottomLeftRadius = px(3),
+				BottomRightRadius = px(4),
+			})
+			flush()
+
+			expect.eq(getterCalls, 1, "multi-corner getter evaluates once on init")
+			expect.eq(skippedCalls, 0, "getter skipped when all 4 corners are explicit")
+			expect.eq(cSig.TopLeftRadius, px(12), "signal new initializes TopLeftRadius")
+			expect.eq(cSig.BottomLeftRadius, px(3), "signal new keeps BottomLeftRadius")
+			expect.eq(cFn.TopRightRadius, px(12), "getter new initializes TopRightRadius")
+			expect.eq(cFn.BottomLeftRadius, px(4), "getter new keeps BottomLeftRadius")
+			expect.eq(cOne.BottomRightRadius, px(12), "single unset corner tracks signal")
+			expect.eq(cOne.TopLeftRadius, px(1), "single-unset preserves TopLeftRadius")
+			expect.eq(cAll.BottomRightRadius, px(4), "all-4 override keeps BottomRightRadius")
+
+			rSig:set(px(20))
+			flush()
+			expect.eq(getterCalls, 2, "multi-corner getter evaluates once per update")
+			expect.eq(cSig.TopLeftRadius, px(20), "signal update writes TopLeftRadius")
+			expect.eq(cSig.TopRightRadius, px(20), "signal update writes TopRightRadius")
+			expect.eq(cSig.BottomRightRadius, px(20), "signal update writes BottomRightRadius")
+			expect.eq(cSig.BottomLeftRadius, px(3), "signal update never overwrites BottomLeftRadius")
+			expect.eq(cFn.TopLeftRadius, px(20), "getter update writes TopLeftRadius")
+			expect.eq(cFn.BottomLeftRadius, px(4), "getter update never overwrites BottomLeftRadius")
+			expect.eq(cOne.BottomRightRadius, px(20), "single unset corner updates")
+			expect.eq(cOne.BottomLeftRadius, px(3), "single-unset keeps BottomLeftRadius")
+
+			-- 2. Nested prop tables in all merge positions
+			const n1 = Flux.new("UICorner")({ { CornerRadius = px(14) }, BottomLeftRadius = px(1) })
+			const n2 = Flux.new("UICorner")({ CornerRadius = px(14), { BottomLeftRadius = px(1) } })
+			const n3 =
+				Flux.new("UICorner")({ { TopLeftRadius = px(5) }, { BottomLeftRadius = px(6) }, CornerRadius = px(14) })
+			expect.eq(n1.TopLeftRadius, px(14), "nested inner CornerRadius applies to unset TL")
+			expect.eq(n1.BottomLeftRadius, px(1), "nested outer BottomLeftRadius wins")
+			expect.eq(n2.TopRightRadius, px(14), "nested outer CornerRadius applies to unset TR")
+			expect.eq(n2.BottomLeftRadius, px(1), "nested inner BottomLeftRadius wins")
+			expect.eq(n3.TopLeftRadius, px(5), "nested leftmost TopLeftRadius preserved")
+			expect.eq(n3.BottomLeftRadius, px(6), "nested inner BottomLeftRadius preserved")
+			expect.eq(n3.TopRightRadius, px(14), "nested outer CornerRadius fills TR")
+			expect.eq(n3.BottomRightRadius, px(14), "nested outer CornerRadius fills BR")
+
+			-- 3. Flux.model reverse-syncs from TopLeftRadius when unset, else first unset corner
+			const m1 = Flux.signal(px(8))
+			const cm1 = Flux.new("UICorner")({ CornerRadius = Flux.model(m1), BottomLeftRadius = px(2) })
+			expect.eq(cm1.TopLeftRadius, px(8), "model writes unset TopLeftRadius")
+			expect.eq(cm1.BottomLeftRadius, px(2), "model keeps BottomLeftRadius")
+			cm1.TopLeftRadius = px(18)
+			settle()
+			flush()
+			expect.eq(m1(), px(18), "model reverse-syncs from TopLeftRadius")
+			expect.eq(cm1.TopRightRadius, px(18), "model propagates to unset TopRightRadius")
+			expect.eq(cm1.BottomLeftRadius, px(2), "model reverse-sync preserves BottomLeftRadius")
+
+			const m2 = Flux.signal(px(9))
+			const cm2 = Flux.new("UICorner")({ CornerRadius = Flux.model(m2), TopLeftRadius = px(1) })
+			cm2.TopRightRadius = px(15)
+			settle()
+			flush()
+			expect.eq(m2(), px(15), "model falls back to first unset corner (TopRightRadius)")
+			expect.eq(cm2.BottomRightRadius, px(15), "model fallback propagates to BottomRightRadius")
+			expect.eq(cm2.TopLeftRadius, px(1), "model fallback keeps TopLeftRadius")
+
+			-- 4. Flux.edit releases prior CornerRadius / individual corner bindings cleanly
+			const prevR = Flux.signal(px(6))
+			const blSig = Flux.signal(px(2))
+			const nextR = Flux.signal(px(10))
+			const edited = Flux.new("UICorner")({})
+			Flux.edit(edited)({ CornerRadius = prevR })
+			flush()
+			Flux.edit(edited)({ CornerRadius = nextR, BottomLeftRadius = blSig })
+			flush()
+			expect.eq(edited.TopLeftRadius, px(10), "edit replaces CornerRadius binding with expanded binding")
+			expect.eq(edited.BottomLeftRadius, px(2), "edit binds BottomLeftRadius")
+			prevR:set(px(30))
+			flush()
+			expect.eq(edited.TopLeftRadius, px(10), "previous CornerRadius binding was released")
+			expect.eq(edited.BottomLeftRadius, px(2), "previous CornerRadius binding cannot clobber BottomLeftRadius")
+
+			Flux.edit(edited)({ CornerRadius = px(4) })
+			flush()
+			expect.eq(edited.CornerRadius, px(4), "direct CornerRadius edit sets CornerRadius")
+			if env.IS_ROBLOX then
+				expect.eq(edited.TopLeftRadius, px(4), "direct CornerRadius edit sets TopLeftRadius")
+				expect.eq(edited.BottomLeftRadius, px(4), "direct CornerRadius edit sets BottomLeftRadius")
+			end
+			const tlAfterReset, blAfterReset = edited.TopLeftRadius, edited.BottomLeftRadius
+			nextR:set(px(25))
+			blSig:set(px(26))
+			flush()
+			expect.eq(
+				edited.TopLeftRadius,
+				tlAfterReset,
+				"direct CornerRadius edit released expanded TopLeftRadius binding"
+			)
+			expect.eq(
+				edited.BottomLeftRadius,
+				blAfterReset,
+				"direct CornerRadius edit released BottomLeftRadius binding"
+			)
+
+			-- 5. Flux.Find selector goes through Flux.edit
+			const host = Flux.new("Frame")({ Flux.new("UICorner")({}) })
+			Flux.edit(host)({
+				Find.ChildClass("UICorner")({
+					CornerRadius = rSig,
+					BottomLeftRadius = px(5),
+				}),
+			})
+			flush()
+			const foundCorner = host:FindFirstChildOfClass("UICorner") :: UICorner
+			expect.eq(foundCorner.TopLeftRadius, px(20), "Find.ChildClass applies expanded CornerRadius")
+			expect.eq(foundCorner.BottomLeftRadius, px(5), "Find.ChildClass keeps BottomLeftRadius")
+
+			-- 6. Flux.template expands a CornerRadius prop only to corners without their own radius
+			type CornerProps = { radius: any, corner: UDim? }
+			const Corner = Flux.template(function(props: CornerProps)
+				return Flux.new("UICorner")({ CornerRadius = props.radius, BottomLeftRadius = px(2) })
+			end)
+			const Card = Flux.template(function(props: CornerProps)
+				return Flux.new("Frame")({
+					Flux.new("UICorner")({ CornerRadius = props.radius, BottomLeftRadius = props.corner }),
+				})
+			end)
+			const corner = Corner({ radius = rSig })
+			const cardCorner = Card({ radius = rSig, corner = px(3) }):FindFirstChildOfClass("UICorner") :: UICorner
+			flush()
+			expect(
+				corner.TopLeftRadius == px(20) and corner.BottomLeftRadius == px(2),
+				"a fixed corner keeps its radius"
+			)
+			expect(
+				cardCorner.TopRightRadius == px(20) and cardCorner.BottomLeftRadius == px(3),
+				"so does one from a prop"
+			)
+			rSig:set(px(16))
+			flush()
+			expect(corner.TopRightRadius == px(16) and corner.BottomLeftRadius == px(2))
+			expect(cardCorner.TopRightRadius == px(16) and cardCorner.BottomLeftRadius == px(3))
+		end)
+
+		-- 7. Custom Flux.Defaults.UICorner.CornerRadius respects explicit and default individual corners
+		const prevDefault = Flux.Defaults.UICorner
+		const okDef, errDef = pcall(function()
+			Flux.Defaults.UICorner = { CornerRadius = px(12) }
+			const d1 = Flux.new("UICorner")({ BottomLeftRadius = px(0) })
+			expect.eq(d1.TopLeftRadius, px(12), "default CornerRadius applies to unset TopLeftRadius")
+			expect.eq(d1.TopRightRadius, px(12), "default CornerRadius applies to unset TopRightRadius")
+			expect.eq(d1.BottomRightRadius, px(12), "default CornerRadius applies to unset BottomRightRadius")
+			expect.eq(d1.BottomLeftRadius, px(0), "default CornerRadius preserves explicit BottomLeftRadius")
+
+			const dNested = Flux.new("UICorner")({ { BottomLeftRadius = px(0) } })
+			expect.eq(dNested.TopLeftRadius, px(12), "default CornerRadius applies with nested BottomLeftRadius")
+			expect.eq(dNested.BottomLeftRadius, px(0), "default CornerRadius preserves nested BottomLeftRadius")
+
+			Flux.Defaults.UICorner = { CornerRadius = px(12), TopLeftRadius = px(4) }
+			const dBoth = Flux.new("UICorner")({})
+			expect.eq(dBoth.TopLeftRadius, px(4), "default CornerRadius preserves default TopLeftRadius")
+			expect.eq(dBoth.TopRightRadius, px(12), "default CornerRadius fills default TopRightRadius")
+		end)
+		Flux.Defaults.UICorner = prevDefault
+		s:Destroy()
+		if not okDef then
+			error(errDef, 0)
+		end
+
+		-- 8. In headless mode, simulate Roblox's exact UICorner.CornerRadius coupling (writes all 4, reads TopLeftRadius)
+		if not env.IS_ROBLOX then
+			const Compat = require("../../src/Compat") :: any
+			const origInst = Compat.Instance
+			const function makeCoupledCorner()
+				const backing = origInst.new("UICorner")
+				return setmetatable({}, {
+					__type = "Instance",
+					__index = function(_self: any, key: any)
+						if key == "CornerRadius" then
+							return backing.TopLeftRadius
+						elseif key == "Clone" then
+							return function(_s: any)
+								const copy = makeCoupledCorner()
+								copy.TopLeftRadius = backing.TopLeftRadius
+								copy.TopRightRadius = backing.TopRightRadius
+								copy.BottomLeftRadius = backing.BottomLeftRadius
+								copy.BottomRightRadius = backing.BottomRightRadius
+								return copy
+							end
+						elseif key == "Destroy" then
+							return function(_s: any)
+								backing:Destroy()
+							end
+						elseif key == "IsA" then
+							return function(_s: any, cls: string)
+								return backing:IsA(cls)
+							end
+						end
+						return backing[key]
+					end,
+					__newindex = function(_self: any, key: any, val: any)
+						if key == "CornerRadius" then
+							backing.TopLeftRadius = val
+							backing.TopRightRadius = val
+							backing.BottomLeftRadius = val
+							backing.BottomRightRadius = val
+							return
+						end
+						backing[key] = val
+					end,
+				})
+			end
+			Compat.Instance = {
+				new = function(cls: string)
+					if cls == "UICorner" then
+						return makeCoupledCorner()
+					end
+					return origInst.new(cls)
+				end,
+			}
+			const okSim, errSim = pcall(function()
+				const sc = Flux.scope(function()
+					const cr = Flux.signal(px(10))
+					const c = Flux.new("UICorner")({
+						CornerRadius = cr,
+						BottomLeftRadius = px(2),
+					})
+					flush()
+					expect.eq(c.TopLeftRadius, px(10), "coupled new sets TL")
+					expect.eq(c.BottomLeftRadius, px(2), "coupled new preserves BL")
+					cr:set(px(18))
+					flush()
+					expect.eq(c.TopRightRadius, px(18), "coupled reactive update sets TR")
+					expect.eq(c.BottomLeftRadius, px(2), "coupled reactive update preserves BL")
+
+					Flux.edit(c)({ CornerRadius = px(4) })
+					flush()
+					expect.eq(c.TopLeftRadius, px(4), "coupled direct edit resets TL")
+					expect.eq(c.BottomLeftRadius, px(4), "coupled direct edit resets BL")
+					cr:set(px(30))
+					flush()
+					expect.eq(c.TopLeftRadius, px(4), "coupled direct edit released old expanded binding")
+				end)
+				sc:Destroy()
+			end)
+			Compat.Instance = origInst
+			if not okSim then
+				error(errSim, 0)
+			end
+		end
+	end
+)
+
+test("edit · a model tag replaced by an immediate listener during its first write stays released", function()
+	const added: any = env.Compat.services.CollectionService:GetInstanceAddedSignal("Swapped")
+	rawset(added, "Fire", added.FireImmediate)
+	const old, new = Flux.signal(true), Flux.signal(true)
+	const inst = Flux.new("Frame")({ Parent = workspace })
+	local swapped = false
+	const conn = added:Connect(function()
+		if not swapped then
+			swapped = true
+			Flux.edit(inst)({ Flux.tag("Swapped", Flux.model(new)) })
+		end
+	end)
+	Flux.edit(inst)({ Flux.tag("Swapped", Flux.model(old)) })
+	flush()
+	settle()
+	expect(swapped, "the listener replaces the binding while the first write is running")
+	new:set(false)
+	flush()
+	settle()
+	expect(not inst:HasTag("Swapped"), "the replaced model no longer holds the tag")
+	conn:Disconnect()
+	rawset(added, "Fire", nil)
+	inst:Destroy()
+end)
+
+test("new · destroying an instance whose cleanup disposes its owner destroys it once", function()
+	local owner: any = nil
+	local destroys = 0
+	const scope, frame = Flux.scope(function()
+		return Flux.new "Frame" {
+			-- A tag listener makes Flux watch Destroying itself instead of leaving teardown to the scope.
+			Flux.changed.tag("Any", function() end),
+			Flux.clean(function()
+				owner:Destroy()
+			end),
+		}
+	end)
+	owner = scope
+	const inst: any = frame
+	const destroy = inst.Destroy
+	const okPatch = pcall(rawset, inst, "Destroy", function(self: any)
+		destroys += 1
+		return destroy(self)
+	end)
+	inst:Destroy()
+	expect(not okPatch or destroys == 1, `Destroy ran {destroys} times`)
+end)
+
+-- The engine locks `Parent` while it destroys an instance, so a cleanup that disposes the scope that made it can't
+-- destroy it again. The headless engine allows that, so this needs Roblox.
+sert.test.roblox("new · a scope disposed while the engine destroys its instance neither throws nor warns", function()
+	const text = Flux.signal("a")
+	const Template = Flux.template(function()
+		return Flux.new "TextLabel" { Text = text }
+	end)
+	const makers = {
+		["without bindings"] = function()
+			return Flux.new "Frame" {}
+		end,
+		bound = function()
+			return Flux.new "TextLabel" { Text = text }
+		end,
+		["with a ref callback"] = function()
+			return Flux.new "TextLabel" { Text = text, Flux.ref(function() end) }
+		end,
+		["after a sibling"] = function()
+			Flux.new "TextLabel" { Text = text }
+			return Flux.new "TextLabel" { Text = text }
+		end,
+		["from a template"] = Template,
+	}
+	const disposers = {
+		["Flux.clean"] = function(inst: Instance, stop: () -> ())
+			Flux.edit(inst) { Flux.clean(stop) }
+		end,
+		Destroying = function(inst: Instance, stop: () -> ())
+			inst.Destroying:Connect(stop)
+		end,
+		["a child's Destroying"] = function(inst: Instance, stop: () -> ())
+			const child = Instance.new("Frame")
+			child.Parent = inst
+			child.Destroying:Connect(stop)
+		end,
+	}
+	for made, make in makers do
+		for via, connect in disposers do
+			for _, destroyParent in { false, true } do
+				const case = `{made}, via {via}, destroying {if destroyParent then "its parent" else "it"}`
+				const holder = Instance.new("Folder")
+				local inst: any, thrown: any, cleaned = nil, nil, 0
+				const scope = Flux.scope(function()
+					inst = make()
+					Flux.cleanup(function()
+						cleaned += 1
+					end)
+				end)
+				inst.Parent = holder
+				connect(inst, function()
+					const ok, err = pcall(scope.Destroy, scope)
+					if not ok then
+						thrown = err
+					end
+				end)
+				const warnings = env.warnings(function()
+					(if destroyParent then holder else inst):Destroy()
+				end)
+				expect.eq(thrown, nil, `{case}: disposing the scope doesn't throw`)
+				expect.eq(warnings, {}, `{case}: no cleanup error`)
+				expect.eq(cleaned, 1, `{case}: the scope's other cleanups run once`)
+				expect.eq(inst.Parent, nil, `{case}: the instance is gone`)
+			end
+		end
+	end
+end)
+
+test("template · keeps every nested handler and what each side of a clash wins", function()
+	const function build(props: any)
+		return Flux.new "TextButton" {
+			Name = "Row",
+			Activated = props.outer,
+			{ Activated = props.inner },
+			Flux.attr("Kind", props.kind),
+			Flux.attr("Kind", "fixed"),
+			Flux.attr("Outer", "outer"),
+			{ Flux.attr("Outer", props.kind), Flux.attr("Nested", props.kind) },
+			Flux.tag("On", props.off),
+			Flux.tag("On"),
+			Flux.attr({ Mapped = props.kind, Both = props.kind }),
+			Flux.attr({ Mapped = "fixed" }),
+			Flux.tag({ props.kind, { Listed = props.on, Off = props.off } }),
+		}
+	end
+	const template = Flux.template(build)
+	for name, make in { new = build, template = template } :: { [string]: any } do
+		const calls = {}
+		const button: any = make({
+			outer = function()
+				calls.outer = true
+			end,
+			inner = function()
+				calls.inner = true
+			end,
+			kind = "row",
+			on = true,
+			off = false,
+		})
+		if not env.IS_ROBLOX then
+			button.Activated:Fire()
+			env.settle()
+			expect.eq(calls, { outer = true, inner = true }, `{name}: both handlers run`)
+		end
+		expect.eq(button:GetAttribute("Kind"), "fixed", `{name}: the rightmost attribute wins`)
+		expect.eq(button:GetAttribute("Outer"), "outer", `{name}: the outer attribute wins`)
+		expect.eq(button:GetAttribute("Nested"), "row", `{name}: a nested one still applies`)
+		expect(button:HasTag("On"), `{name}: the rightmost tag wins`)
+		expect.eq(button:GetAttribute("Mapped"), "fixed", `{name}: the rightmost map wins`)
+		expect.eq(button:GetAttribute("Both"), "row", `{name}: the rest of a map still applies`)
+		expect(button:HasTag("row") and button:HasTag("Listed"), `{name}: tags in lists apply`)
+		button:Destroy()
+	end
+end)
+
+test("template · CornerRadius fills around corners set in a nested table", function()
+	const function build(props: any)
+		return Flux.new "UICorner" { CornerRadius = props.radius, { TopLeftRadius = UDim.new(0, 4) } }
+	end
+	for name, make in { new = build, template = Flux.template(build) } :: { [string]: any } do
+		const corner: any = make({ radius = UDim.new(0, 20) })
+		expect.eq(corner.TopLeftRadius, UDim.new(0, 4), `{name}: the corner with its own radius`)
+		expect.eq(corner.TopRightRadius, UDim.new(0, 20), `{name}: the rest`)
+		corner:Destroy()
+	end
+end)
+
+test("template · directives don't move children in a template built from another", function()
+	const function build(props: any)
+		return Flux.new "Frame" {
+			Flux.new "Frame" { Name = "a" },
+			{ Flux.attr("X", props.x), Flux.attr("Y", props.x) },
+			props.b,
+			{ Flux.attr("Z", props.x), Flux.new "Frame" { Name = "c" } },
+			props.d,
+			Flux.new "Frame" { Name = "e" },
+		}
+	end
+	const inner = Flux.template(build)
+	const outer = Flux.template(function(props: any)
+		return inner({ x = props.x, b = props.b, d = props.d })
+	end)
+	for name, make in { new = build, template = inner, nested = outer } :: { [string]: any } do
+		const frame: any = make({
+			x = 1,
+			b = Flux.new "Frame" { Name = "b" },
+			d = Flux.new "Frame" { Name = "d" },
+		})
+		const children = frame:GetChildren()
+		table.sort(children, function(a: any, b: any)
+			return a.LayoutOrder < b.LayoutOrder
+		end)
+		const names = {}
+		for index, child in children do
+			names[index] = child.Name
+		end
+		expect.eq(table.concat(names), "abcde", name)
+		frame:Destroy()
+	end
+end)
+
+test("new · what a child's own listener reads isn't tracked by the effect that builds it", function()
+	const builders: { [string]: (Instance) -> Instance } = {
+		new = function(child)
+			return Flux.new "Frame" { child }
+		end,
+		nested = function(child)
+			return Flux.new "Frame" { { child } }
+		end,
+		edit = function(child)
+			return Flux.edit(Instance.new("Frame")) { child }
+		end,
+	}
+	for name, make in builders do
+		const value, runs = Flux.signal(0), { 0 }
+		const effect = Flux.effect(function()
+			runs[1] += 1
+			const child = Instance.new("Frame")
+			for _, event in { child.AncestryChanged, child:GetPropertyChangedSignal("LayoutOrder") } :: { any } do
+				event:Connect(function()
+					value()
+				end)
+			end
+			make(child)
+		end)
+		flush()
+		env.settle()
+		value:set(1)
+		flush()
+		expect.eq(runs[1], 1, name)
+		effect:Destroy()
+	end
+end)
+
+test("edit · a ref set inside Flux.Find goes back when the edit fails", function()
+	const ref = Flux.signal(nil :: Instance?)
+	const frame, child, dead = Instance.new("Frame"), Instance.new("Frame"), Instance.new("Frame")
+	child.Name, child.Parent = "Child", frame
+	dead:Destroy()
+	const ok = pcall(function()
+		Flux.edit(frame) { Flux.Find.Child "Child" { Flux.ref(ref) }, dead }
+	end)
+	expect(not ok, "a destroyed child can't be parented")
+	expect.eq(ref:peek(), nil)
+	frame:Destroy()
+end)
+
+test("new · a missing property table says what was expected", function()
+	const _, newErr = pcall(function()
+		(Flux.new "Frame" :: any)()
+	end)
+	expect.contains(tostring(newErr), 'Flux.new "Frame" expects a table of properties, got nil')
+	expect.contains(tostring(newErr), "Edit.spec")
+	const _, editErr = pcall(function()
+		(Flux.edit(Instance.new("Frame")) :: any)()
+	end)
+	expect.contains(tostring(editErr), "Flux.edit expects a table of properties, got nil")
+end)
+
+test("children · a list drops a child that another list held before it was removed or moved", function()
+	const card = Flux.new "Frame" {}
+	const hand, board = Flux.signal({} :: any), Flux.signal({} :: any)
+	const p = Flux.new "Frame" { board }
+	const scope = Flux.scope(function()
+		Flux.edit(p) {
+			Flux.computed(function()
+				return hand()
+			end),
+		}
+	end)
+	flush()
+	hand:set({ card })
+	flush()
+	scope:Destroy()
+	expect(card.Parent == nil, "the removed list lets go of it")
+	board:set({ card })
+	flush()
+	expect(card.Parent == p, "the other list places it")
+	const warned = env.warnings(function()
+		board:set({})
+		flush()
+	end)
+	expect(card.Parent == nil and #warned == 0, `it leaves with that list: {warned[1]}`)
+
+	const a, b = Flux.new "Frame" {}, Flux.new "Frame" {}
+	const l1, l2 = Flux.signal({} :: any), Flux.signal({} :: any)
+	const first, second = Flux.new "Frame" { l1, l2 }, Flux.new "Frame" {}
+	flush()
+	l1:set({ a })
+	flush()
+	Flux.edit(second) { l1 }
+	flush()
+	expect(a.Parent == second, "the list moved with its child")
+	l2:set({ b, a })
+	flush()
+	expect(a.Parent == first, "the other list takes it back")
+	l2:set({ b })
+	flush()
+	expect(a.Parent == nil, "and drops it")
 end)

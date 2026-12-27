@@ -104,3 +104,168 @@ ptest("coregui · chat hide uses TextChatService Window & InputBar Enabled and r
 		bar.Enabled = prevBar :: boolean
 	end
 end)
+
+test("coregui · TYPES populates dynamically from Enum.CoreGuiType excluding All", function()
+	CoreGui.releaseAll()
+	const types = Testing.seam("CoreGui").types
+	expect.eq(table.isfrozen(types), true, "TYPES table is frozen")
+	expect.eq(table.find(types, Compat.Enum.CoreGuiType.All), nil, "Enum.CoreGuiType.All is excluded from TYPES")
+
+	const enumType: any = Compat.Enum.CoreGuiType
+	if type(enumType.GetEnumItems) == "function" then
+		for _, item in enumType:GetEnumItems() do
+			if item ~= enumType.All then
+				expect(table.find(types, item) ~= nil, `TYPES includes Enum.CoreGuiType.{item.Name}`)
+			end
+		end
+	end
+	for _, optionalName in { "AvatarSwitcher", "ExperienceShop" } do
+		const okItem, item = pcall(function()
+			return enumType[optionalName]
+		end)
+		if okItem and item ~= nil then
+			expect(table.find(types, item) ~= nil, `TYPES includes Enum.CoreGuiType.{optionalName}`)
+		end
+	end
+
+	const release = CoreGui.hide({ all = true })
+	const snap = CoreGui.state:get()
+	for _, kind in types do
+		expect.eq(snap.types[kind], true, `hide(\{ all = true \}) hides {kind.Name}`)
+	end
+	expect.eq(snap.types[enumType.All], nil, "hide({ all = true }) never writes All into snapshot.types")
+	release()
+	Testing.seam("CoreGui").reset()
+end)
+
+test("coregui · yielding GetCore mock does not yield CoreGui.hide or resync and falls back cleanly", function()
+	const CoreGuiSeam = Testing.seam("CoreGui")
+	CoreGuiSeam.reset()
+
+	local getCoreCalls = 0
+	const setCoreLog: { { name: string, value: any } } = {}
+	const setEnabledLog: { { kind: any, enabled: boolean } } = {}
+	local touchEnabled = true
+
+	const yieldingStarterGui: any = {
+		GetCore = function(_self: any, _name: string)
+			getCoreCalls += 1
+			coroutine.yield("would-yield")
+			return false
+		end,
+		SetCore = function(_self: any, name: string, value: any)
+			table.insert(setCoreLog, { name = name, value = value })
+		end,
+		GetCoreGuiEnabled = function(_self: any, _kind: any)
+			return true
+		end,
+		SetCoreGuiEnabled = function(_self: any, kind: any, enabled: boolean)
+			table.insert(setEnabledLog, { kind = kind, enabled = enabled })
+		end,
+	}
+	const mockGuiService: any = setmetatable({}, {
+		__index = function(_self: any, key: string)
+			if key == "TouchControlsEnabled" then
+				return touchEnabled
+			end
+			return nil
+		end,
+		__newindex = function(_self: any, key: string, value: any)
+			if key == "TouchControlsEnabled" then
+				touchEnabled = value
+			end
+		end,
+	})
+
+	CoreGuiSeam.setServices(yieldingStarterGui, mockGuiService)
+
+	-- Run CoreGui.hide inside a coroutine to prove it finishes synchronously without yielding.
+	local release: (() -> ())? = nil
+	const hideCo = coroutine.create(function()
+		release = CoreGui.hide({ topbar = true, touchControls = true, resetButton = true })
+		CoreGui.resync()
+	end)
+	const ok, err = coroutine.resume(hideCo)
+	expect.eq(ok, true, `CoreGui.hide/resync succeeded without error: {tostring(err)}`)
+	expect.eq(coroutine.status(hideCo), "dead", "yielding GetCore must not yield CoreGui.hide or CoreGui.resync")
+	expect.eq(getCoreCalls, 2, "readCore probed GetCore during hide and resync")
+	expect.eq(CoreGui.state:get().topbar, true, "yielding GetCore falls back to topbar = true so topbar hides")
+	expect.eq(touchEnabled, false, "TouchControlsEnabled disabled while held")
+
+	assert(release ~= nil)
+	release()
+	expect.eq(CoreGui.hidden:get(), false)
+	expect.eq(touchEnabled, true, "TouchControlsEnabled restored on release")
+
+	-- Non-yielding GetCore returning false is honored (topbar already off -> not reported hidden by CoreGui).
+	yieldingStarterGui.GetCore = function(_self: any, _name: string)
+		return false
+	end
+	const r2 = CoreGui.hide({ topbar = true })
+	expect.eq(CoreGui.state:get().topbar, false, "non-yielding GetCore returning false is preserved")
+	r2()
+
+	-- Throwing GetCore falls back cleanly.
+	yieldingStarterGui.GetCore = function()
+		error("core scripts not ready")
+	end
+	const r3 = CoreGui.hide({ topbar = true })
+	expect.eq(CoreGui.state:get().topbar, true, "throwing GetCore falls back to topbar = true")
+	r3()
+
+	-- Chat hide when TextChatService configs are nil on client active mock stays clean without throwing.
+	const rChat = CoreGui.hide({ chat = true })
+	expect.eq(CoreGui.state:get().chat, true, "chat hide reflects logical state when TextChatService configs are nil")
+	rChat()
+	expect.eq(CoreGui.state:get().chat, false)
+
+	CoreGuiSeam.reset()
+end)
+
+test("core gui · releasing chat hide clears pending TextChatService retry and guards stale retry callbacks", function()
+	const CoreGuiSeam = Testing.seam("CoreGui")
+	CoreGuiSeam.reset()
+	local capturedCo: thread? = nil
+	const mockStarterGui: any = {
+		GetCore = function()
+			capturedCo = coroutine.running()
+			coroutine.yield()
+			return true
+		end,
+		SetCore = function() end,
+		GetCoreGuiEnabled = function()
+			return true
+		end,
+		SetCoreGuiEnabled = function() end,
+	}
+	const mockGuiService: any = { TouchControlsEnabled = true }
+	CoreGuiSeam.setServices(mockStarterGui, mockGuiService)
+
+	-- readCore cancels/closes suspended GetCore coroutine cleanly to "dead".
+	const r1 = CoreGui.hide({ chat = true })
+	expect(capturedCo ~= nil, "readCore invoked GetCore in a child coroutine")
+	expect.eq(coroutine.status(capturedCo :: thread), "dead", "readCore cancels and closes suspended coroutine")
+
+	const retry1 = CoreGuiSeam.pendingCall("TextChatService")
+	expect(retry1 ~= nil, "failed initial TextChatService attempt records a pending retry callback")
+
+	-- Releasing before retry succeeds clears pending["TextChatService"] so an orphaned retry cannot fire later.
+	r1()
+	expect.eq(CoreGuiSeam.pendingCall("TextChatService"), nil, "release clears pending TextChatService retry")
+
+	-- Invoking the stale orphaned retry callback directly after release is a safe no-op.
+	const okStale1, errStale1 = pcall(retry1 :: () -> ())
+	expect.eq(okStale1, true, `stale retry after release is a no-op: {tostring(errStale1)}`)
+
+	-- Even after a fresh hide() creates a new snapshot/applied table, the stale retry from r1 is ignored.
+	const r2 = CoreGui.hide({ chat = true })
+	const retry2 = CoreGuiSeam.pendingCall("TextChatService")
+	expect(retry2 ~= nil and retry2 ~= retry1, "fresh hide records a distinct retry callback")
+	const okStale2, errStale2 = pcall(retry1 :: () -> ())
+	expect.eq(okStale2, true, `stale retry from prior snapshot is ignored under new hide: {tostring(errStale2)}`)
+	expect.eq(CoreGuiSeam.pendingCall("TextChatService"), retry2, "stale retry never clobbers fresh pending retry")
+
+	r2()
+	expect.eq(CoreGuiSeam.pendingCall("TextChatService"), nil)
+	CoreGuiSeam.reset()
+end)

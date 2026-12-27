@@ -29,8 +29,8 @@ const list = Flux.new "Frame" {
 		function(row: Row)
 			return row.id
 		end,
-		function(index, row: Flux.Node<Row>)
-			const id = row:peek().id
+		function(index: () -> number, row: () -> Row)
+			const id = Flux.raw(row).id
 			return Flux.new "TextButton" {
 				LayoutOrder = index,
 				Text = function()
@@ -42,7 +42,7 @@ const list = Flux.new "Frame" {
 						else Color3.fromRGB(40, 40, 45)
 				end,
 				Activated = function()
-					selectedId(id)
+					selectedId:set(id)
 				end,
 			}
 		end
@@ -52,7 +52,7 @@ const list = Flux.new "Frame" {
 
 ## Creating a Selector
 
-Call `Flux.selector(source, equals?)` where `source` is a reactive Node, a getter function `() -> S`, or a plain value. Leave a 1-argument `const isSelected = Flux.selector(selectedId)` unannotated so Luau infers the key type automatically. Created inside a [`Flux.scope`](/guide/concepts/scopes), the selector cleans up automatically when the scope is destroyed.
+Call `Flux.selector(source, equals?)` where `source` is a reactive Node, a getter function `() -> S`, or a plain value. A 1-argument `Flux.selector(selectedId)` infers `Flux.Selector<Unwrap<S>>` directly from `source`, while a 2-argument `equals` matcher infers `K` from its second parameter. Created inside a [`Flux.scope`](/guide/concepts/scopes), the selector cleans up automatically when the scope is destroyed.
 
 ## Reading a Selection
 
@@ -66,7 +66,7 @@ Per-key boolean nodes allocate lazily when a key is read inside a reactive conte
 
 ## Custom Matchers
 
-Pass a custom `equals(sourceValue, key)` comparator as the second argument when selection is a predicate rather than `==`:
+Pass a custom `equals(sourceValue, key)` comparator as the second argument when selection is a predicate instead of `==`:
 
 ```luau
 const range = Flux.signal({ min = 2, max = 5 })
@@ -76,7 +76,7 @@ const inRange = Flux.selector(range, function(value, key: number)
 end)
 ```
 
-The default `==` path updates at most **two** per-key nodes per change (`O(1)`). Because a custom comparator can match any subset of keys, it re-tests every currently observed key on each source change (`O(observed keys)`).
+The default `==` path updates at most **two** per-key nodes per change (`O(1)`). Keys compared by value, such as `Vector3` or `Color3`, are the exception. For those, and with a custom comparator, Flux re-tests every currently observed key on each source change (`O(observed keys)`).
 
 ## Cleaning Up
 

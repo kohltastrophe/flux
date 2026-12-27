@@ -19,14 +19,14 @@ Flux.edit(existingButton) {
 		return `Count: {count()}`
 	end,
 	Activated = function()
-		count(count() + 1)
+		count:set(count() + 1)
 	end,
 }
 ```
 
 ## The `Flux.edit` Function
 
-`Flux.edit(instance)` returns a function that applies a properties table to `instance` and returns `instance`. Unlike `Flux.new`, `Flux.edit` never applies class [defaults](/guide/roblox/defaults). It only touches the properties, events, and children you specify.
+`Flux.edit(instance)` returns a function that applies a properties table to `instance` and returns `instance`. Unlike `Flux.new`, `Flux.edit` never applies class [defaults](/guide/roblox/defaults). It only touches the properties, events, and children you specify. On `UICorner`, combining `CornerRadius` with individual `*Radius` properties applies `CornerRadius` only to the unset corners (both initially and on reactive updates); passing `CornerRadius` without any `*Radius` keys resets all four corners and releases any existing bindings on them.
 
 - All bindings and event connections clean up automatically when `instance.Destroying` fires.
 - If you call `Flux.edit` inside a [`Flux.scope`](/guide/concepts/scopes), that scope also owns the bindings and disconnects them when `scope:Destroy()` runs (without destroying `instance` itself).
@@ -50,7 +50,7 @@ Flux.edit(character) {
 }
 ```
 
-Pass `Flux.attr("Name", nil)` to clear an attribute. To read an existing attribute as a reactive node, call `Flux.attr(character, "Health")`.
+Pass `Flux.attr("Name", nil)` to clear an attribute. To read an existing attribute as a read-only `Node<unknown>`, call `Flux.attr(character, "Health")` and narrow the value before use.
 
 ### `Flux.tag` (`CollectionService` Tags)
 
@@ -98,11 +98,11 @@ Flux.edit(existingTextBox) {
 }
 ```
 
-`Flux.changed` only accepts change callbacks; passing a `Node` or `RBXScriptSignal` throws an error. Connect `RBXScriptSignal` events (`Activated`, `FocusLost`, etc.) directly at the top level of the table. To two-way bind a property, attribute, or tag to a signal node, use [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) (`Text = Flux.model(textNode)`, `Flux.attr("Score", Flux.model(scoreNode))`, or `Flux.tag("Selected", Flux.model(selectedNode))`). To follow an instance property, attribute, or tag as a read-only node, use [`Flux.property(instance, prop)`](/guide/concepts/signals#binding-from-an-instance-property), `Flux.attr(instance, name)`, or `Flux.tag(instance, tag)`.
+`Flux.changed` only accepts change callbacks; passing a `Node` or `RBXScriptSignal` throws an error. Connect `RBXScriptSignal` events (`Activated`, `FocusLost`, etc.) directly at the top level of the table. To two-way bind a property, attribute, or tag to a writable signal node, use [`Flux.model(node)`](/guide/roblox/creation#flux-model-two-way-binding-in-one-key) (`Text = Flux.model(textNode)`, `Flux.attr("Score", Flux.model(scoreNode))`, or `Flux.tag("Selected", Flux.model(selectedNode))`). To follow an instance property, attribute, or tag as a read-only node (writes throw at runtime), use [`Flux.property(instance, prop)`](/guide/concepts/signals#binding-from-an-instance-property), `Flux.attr(instance, name)` (`Node<unknown>`), or `Flux.tag(instance, tag)` (`Node<boolean>`).
 
 ### `Flux.ref` (Instance Reference)
 
-Capture the target instance into a writable state node or pass it to a synchronous callback (runs after children and listeners are wired, before `Parent` is set). Passing a signal node writes the instance on mount and leaves the node's value untouched on destroy. If a `Flux.ref` callback returns a `Cleanable` (a connection, function, instance, or array), Flux ties that cleanup to the instance's lifetime:
+Capture the target instance into a writable signal node (read-only nodes throw at runtime) or pass it to a synchronous callback (runs after children and listeners are wired, before `Parent` is set). Passing a signal node writes the instance on mount and leaves the node's value untouched on destroy. If a `Flux.ref` callback returns a `Cleanable` (a connection, function, instance, or array), Flux ties that cleanup to the instance's lifetime:
 
 ```luau
 const frameRef = Flux.signal(nil :: Frame?)
@@ -129,12 +129,15 @@ Flux.edit(existingFrame) {
 
 ## Array Elements (Children, Directives & Deferred Actions)
 
-Elements at numeric indices inside `Flux.edit` (or `Flux.new`) run in order:
-1. **Directives** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`) apply attributes and tags (outer and rightmost entries win), wire change listeners, capture refs, and attach cleanups.
-2. **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`) are parented to the target instance with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
-3. **Nested property or directive tables** flatten into the enclosing `Flux.edit` / `Flux.new` table (outer and rightmost keys win when both set the same property, attribute, or named tag, while `Flux.changed`, `Flux.ref`, and `Flux.clean` accumulate).
-4. **Functions** `(instance) -> ()` schedule via `Flux.Clock.defer` to run with the target instance after `Parent` is set.
-5. **`Flux.Find` selectors** locate related instances and apply nested `Flux.edit` tables to them.
+Elements at numeric indices inside `Flux.edit` (or `Flux.new`) can be:
+
+- **Directives** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), which set attributes and tags (outer and rightmost entries win), listen for changes, capture refs, and attach cleanups.
+- **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`), which are parented to the target with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
+- **Nested property or directive tables**, which flatten into the enclosing table (outer and rightmost keys win when both set the same property, attribute, or named tag, while `Flux.changed`, `Flux.ref`, and `Flux.clean` accumulate).
+- **Functions** `(instance) -> ()`, which `Flux.Clock.defer` runs with the target after `Parent` is set.
+- **`Flux.Find` selectors**, which locate related instances and apply nested `Flux.edit` tables to them.
+
+Attributes and tags apply first, then children and `Flux.Find` in index order, then events, `Flux.changed`, `Flux.ref`, `Parent`, and last the deferred functions.
 
 ## Instance Selectors (`Flux.Find`)
 
@@ -156,7 +159,7 @@ Flux.edit(settingsMenu) {
 	Find.Descendant "MuteToggle" {
 		BackgroundColor3 = Flux.pick(isMuted, Color3.new(1, 0.3, 0.3), Color3.new(0.2, 0.8, 0.4)),
 		Activated = function()
-			isMuted(not isMuted())
+			isMuted:set(not isMuted())
 		end,
 	},
 
@@ -186,4 +189,4 @@ Flux.edit(settingsMenu) {
 | **`Find.Query(selector)`** | `instance:QueryDescendants(selector)` (applies to all matches) |
 | **`Find.QueryFirst(selector)`** | `instance:QueryDescendants(selector)[1]` |
 
-Class-typed selectors (`ChildClass`, `ChildIsA`, `AncestorClass`, `AncestorIsA`) preserve strict `EditProperties<ClassName>` checking on their property table, while name, path, and query selectors accept any property table. When a single-target selector resolves to `nil`, Flux logs a warning (`Find.Query` silently skips when `0` descendants match).
+Class-typed selectors (`ChildClass`, `ChildIsA`, `AncestorClass`, `AncestorIsA`) preserve strict `Flux.Props<ClassName>` checking on their property table, while name, path, and query selectors accept any property table. When a single-target selector resolves to `nil`, Flux logs a warning (`Find.Query` silently skips when `0` descendants match).

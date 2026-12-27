@@ -175,7 +175,7 @@ end)
 
 test("motion · scope teardown unregisters a spring from the engine", function()
 	const sc, ms = springs(1, 0, 1, 1)
-	ms(100)
+	ms:set(100)
 	advance(0.01)
 	const moved = ms:get()
 	expect(moved > 0, "the spring is live and being stepped")
@@ -184,29 +184,29 @@ test("motion · scope teardown unregisters a spring from the engine", function()
 	expect(ms:get() == nil and Motion.NodeToMotion[ms] == nil, "scope teardown destroys and unregisters the spring")
 end)
 
-test("motion · :set() and call-write on a destroyed motion warn and return early", function()
+test("motion · writes to a destroyed motion warn and return early", function()
 	const spr = Flux.spring(0)
 	spr:Destroy()
 	const warnings = env.warnings(function()
 		spr:set(100)
-		spr(200)
+		spr:set(200)
 	end)
 	expect(#warnings == 2, `warned twice on destroyed motion writes, got {#warnings}`)
-	expect(spr:get() == nil, "destroyed motion node remains stripped after :set() and call-write")
+	expect(spr:get() == nil, "destroyed motion node remains stripped after repeated writes")
 end)
 
 test("motion · waking a sleeping motion inside step callback does not corrupt iteration", function()
 	const b = Flux.tween(0, info(0, "Linear"))
-	const a = Flux.tween(0, info(0, "Linear"))
+	const a = Flux.tween(Compat.NumberRange.new(0), info(0, "Linear"))
 	const motionA = Motion.NodeToMotion[a]
 	const origUnpack = motionA.unpack
 	motionA.unpack = function(arr)
 		b:set(50)
 		return origUnpack(arr)
 	end
-	a:set(10)
+	a:set(Compat.NumberRange.new(10))
 	advance(0)
-	sert.near(a:get(), 10, nil, "first tween completed")
+	expect.eq(a:get(), Compat.NumberRange.new(10), "first tween completed")
 	advance(0)
 	sert.near(b:get(), 50, nil, "woken second tween completed on subsequent step")
 	a:Destroy()
@@ -230,7 +230,7 @@ prop("motion · a spring stepped by a then b lands where one step of a + b does"
 	)
 	const function run(steps: { number }): number
 		const scope, spring = springs(1, start, frequency, ratio)
-		spring(goal)
+		spring:set(goal)
 		spring:setVelocity(velocity)
 		for _, dt in steps do
 			advance(dt)
@@ -249,7 +249,7 @@ prop("motion · from rest, an underdamped spring crosses the target at its first
 	const goal = away(g, start)
 	const side = if start > goal then 1 else -1
 	const scope, spring = springs(1, start, frequency, ratio)
-	spring(goal)
+	spring:set(goal)
 	advance(math.pi / (math.tau * frequency * math.sqrt(1 - ratio * ratio)))
 	expect((spring:get() - goal) * side < 0, `did not overshoot: {spring:get()}`)
 	scope:Destroy()
@@ -278,10 +278,10 @@ prop("motion · a vector spring moves like three independent number springs", fu
 	end)
 	expect(vec:get() == origin, `a resting vector spring is lossless, got {tostring(vec:get())}`)
 
-	vec(vector.create(goal[1], goal[2], goal[3]))
+	vec:set(vector.create(goal[1], goal[2], goal[3]))
 	vec:setVelocity(vector.create(velocity[1], velocity[2], velocity[3]))
 	for i = 1, 3 do
-		numbers[i](goal[i])
+		numbers[i]:set(goal[i])
 		numbers[i]:setVelocity(velocity[i])
 	end
 	advance(g:float(1 / 240, 0.25))
@@ -323,8 +323,8 @@ prop("motion · setVelocity replaces every earlier impulse", function(g)
 		return g:float(-2000, 2000)
 	end, 1, 5)
 	const scope, kicked, clean = springs(2, start, frequency, ratio)
-	kicked(goal)
-	clean(goal)
+	kicked:set(goal)
+	clean:set(goal)
 	for _, kick in kicks do
 		kicked:impulse(kick)
 	end
@@ -823,6 +823,12 @@ test("color · readable picks the more legible text colour", function()
 	expect(Color.readable(black) == white, "white text on black")
 	const navy = Color3.new(0.05, 0.05, 0.3)
 	expect(Color.readable(Color3.new(0.95, 0.95, 0.8), navy, white) == navy, "picks the higher-contrast candidate")
+	expect(Color.readable(white, navy) == navy, "uses the supplied dark candidate without light")
+	expect(Color.readable(black, nil, white) == white, "uses the supplied light candidate without dark")
+	expect(
+		rawequal(Color.readable(white, navy, Color3.new(navy.R, navy.G, navy.B)), navy),
+		"ties prefer the original dark candidate"
+	)
 end)
 
 prop("color · gamut clip lands in range, keeps hue, and leaves in-gamut colours alone", function(g)
@@ -1097,7 +1103,7 @@ prop(
 		const ensured = Color.ensureContrast(c1, c2, 4.5)
 		checkColor3(ensured, "Color.ensureContrast")
 		expect(
-			Color.contrast(ensured, c2) >= 4.45,
+			Color.contrast(ensured, c2) >= 4.5 - 1e-6,
 			`ensureContrast reaches target ratio: {Color.contrast(ensured, c2)}`
 		)
 		if Color.contrast(c1, c2) >= 4.5 then
@@ -1130,6 +1136,222 @@ prop(
 	end,
 	{ runs = 120 }
 )
+
+test(
+	"color · ensureContrast handles defaults, bounds, NaN, unreachable targets, extreme lightness, and hue",
+	function()
+		const white = Color3.new(1, 1, 1)
+		const black = Color3.new(0, 0, 0)
+		const midGray = Color3.new(0.5, 0.5, 0.5)
+		const darkMidGray = Color3.new(0.4, 0.4, 0.4)
+
+		-- Omitted default (4.5)
+		const defLight = Color.ensureContrast(midGray, white)
+		expect(Color.contrast(defLight, white) >= 4.5 - 1e-6, "omitted minContrast defaults to 4.5 on light bg")
+		const defDark = Color.ensureContrast(midGray, black)
+		expect(Color.contrast(defDark, black) >= 4.5 - 1e-6, "omitted minContrast defaults to 4.5 on dark bg")
+		near(Color.ensureContrast(black, white), black, 1e-6, "already-readable color is returned unchanged")
+
+		-- minContrast = 1 and <= 1 return color unchanged
+		near(Color.ensureContrast(midGray, midGray, 1), midGray, 1e-6, "minContrast = 1 returns color unchanged")
+		near(Color.ensureContrast(midGray, midGray, 0.5), midGray, 1e-6, "minContrast = 0.5 returns color unchanged")
+		near(Color.ensureContrast(midGray, midGray, 0), midGray, 1e-6, "minContrast = 0 returns color unchanged")
+		near(Color.ensureContrast(midGray, midGray, -3), midGray, 1e-6, "negative minContrast returns color unchanged")
+
+		-- NaN falls back to 4.5
+		const nanEnsured = Color.ensureContrast(midGray, white, 0 / 0)
+		expect(Color.contrast(nanEnsured, white) >= 4.5 - 1e-6, "NaN minContrast falls back to 4.5")
+
+		-- Explicit 3.0 and 7.0 targets
+		const aaLarge = Color.ensureContrast(Color3.new(0.8, 0.8, 0.8), white, 3.0)
+		expect(Color.contrast(aaLarge, white) >= 3.0 - 1e-6, "minContrast = 3.0 meets 3.0")
+		expect(Color.contrast(aaLarge, white) < 4.0, "minContrast = 3.0 stops near 3.0 instead of 4.5")
+		const aaaLight = Color.ensureContrast(midGray, white, 7.0)
+		expect(Color.contrast(aaaLight, white) >= 7.0 - 1e-6, "minContrast = 7.0 meets AAA on white")
+		const aaaDark = Color.ensureContrast(midGray, black, 7.0)
+		expect(Color.contrast(aaaDark, black) >= 7.0 - 1e-6, "minContrast = 7.0 meets AAA on black")
+
+		-- Unreachable 21 against mid-grays falls back to extreme black/white
+		near(
+			Color.ensureContrast(midGray, midGray, 21),
+			black,
+			1e-6,
+			"unreachable 21 on light mid-gray falls back to black"
+		)
+		near(
+			Color.ensureContrast(darkMidGray, darkMidGray, 21),
+			white,
+			1e-6,
+			"unreachable 21 on dark mid-gray falls back to white"
+		)
+
+		-- Extreme lightness chroma guards (baseL <= 0.01 and baseL >= 0.99)
+		const fromDark = Color.ensureContrast(black, Color3.new(0.05, 0.05, 0.05), 4.5)
+		expect(
+			fromDark.R == fromDark.R and fromDark.G == fromDark.G and fromDark.B == fromDark.B,
+			"extreme dark baseL produces finite RGB"
+		)
+		expect(Color.contrast(fromDark, Color3.new(0.05, 0.05, 0.05)) >= 4.5 - 1e-6, "extreme dark baseL meets 4.5")
+		const fromLight = Color.ensureContrast(white, Color3.new(0.95, 0.95, 0.95), 4.5)
+		expect(
+			fromLight.R == fromLight.R and fromLight.G == fromLight.G and fromLight.B == fromLight.B,
+			"extreme light baseL produces finite RGB"
+		)
+		expect(Color.contrast(fromLight, Color3.new(0.95, 0.95, 0.95)) >= 4.5 - 1e-6, "extreme light baseL meets 4.5")
+
+		-- Hue preservation on light and dark backgrounds
+		const pastelBlue = Color3.fromRGB(140, 155, 225)
+		const ensuredBlue = Color.ensureContrast(pastelBlue, white, 4.5)
+		expect(Color.contrast(ensuredBlue, white) >= 4.5 - 1e-6, "chromatic color reaches 4.5 on white")
+		const baseBlueLab = Oklab.fromRGB(pastelBlue)
+		const adjBlueLab = Oklab.fromRGB(ensuredBlue)
+		const hueDiffBlue = math.abs(math.atan2(adjBlueLab.Z, adjBlueLab.Y) - math.atan2(baseBlueLab.Z, baseBlueLab.Y))
+		expect(hueDiffBlue < 0.05, `hue preserved on light bg (diff={hueDiffBlue})`)
+
+		const deepTeal = Color3.fromRGB(20, 65, 70)
+		const ensuredTeal = Color.ensureContrast(deepTeal, black, 4.5)
+		expect(Color.contrast(ensuredTeal, black) >= 4.5 - 1e-6, "chromatic color reaches 4.5 on black")
+		const baseTealLab = Oklab.fromRGB(deepTeal)
+		const adjTealLab = Oklab.fromRGB(ensuredTeal)
+		const hueDiffTeal = math.abs(math.atan2(adjTealLab.Z, adjTealLab.Y) - math.atan2(baseTealLab.Z, baseTealLab.Y))
+		expect(hueDiffTeal < 0.05, `hue preserved on dark bg (diff={hueDiffTeal})`)
+	end
+)
+
+test("color · ensureContrast preserves light/dark polarity when reachable and falls back cleanly", function()
+	const white = Color3.new(1, 1, 1)
+	const black = Color3.new(0, 0, 0)
+
+	-- Mid-gray slightly above WCAG midpoint (bgLum ~= 0.223 > 0.1791): both poles reach 3.0
+	const lightMidBg = Color3.new(0.51, 0.51, 0.51)
+	const lightMidBgLum = Color.luminance(lightMidBg)
+	expect(lightMidBgLum > 0.21 and lightMidBgLum < 0.24, `lightMidBg luminance ~0.22 (got {lightMidBgLum})`)
+
+	-- Lighter input on lightMidBg preserves light polarity at target 3.0
+	const lighterGray = Color3.new(0.65, 0.65, 0.65)
+	const lighterGrayEnsured = Color.ensureContrast(lighterGray, lightMidBg, 3.0)
+	expect(
+		Color.luminance(lighterGrayEnsured) > lightMidBgLum,
+		"lighter color on light mid-gray stays lighter when white reaches target"
+	)
+	expect(Color.contrast(lighterGrayEnsured, lightMidBg) >= 3.0 - 1e-6, "lighter color on light mid-gray meets 3.0")
+	expect(Color.contrast(lighterGrayEnsured, lightMidBg) < 3.2, "lighter color on light mid-gray converges near 3.0")
+
+	const lighterBlue = Color3.fromRGB(165, 195, 225)
+	const lighterBlueEnsured = Color.ensureContrast(lighterBlue, lightMidBg, 3.0)
+	expect(
+		Color.luminance(lighterBlueEnsured) > lightMidBgLum,
+		"lighter chromatic color on light mid-gray stays lighter"
+	)
+	expect(
+		Color.contrast(lighterBlueEnsured, lightMidBg) >= 3.0 - 1e-6,
+		"lighter chromatic color on light mid-gray meets 3.0"
+	)
+
+	-- Mid-gray slightly below WCAG midpoint (bgLum ~= 0.147 < 0.1791): both poles reach 3.0
+	const darkMidBg = Color3.new(0.42, 0.42, 0.42)
+	const darkMidBgLum = Color.luminance(darkMidBg)
+	expect(darkMidBgLum > 0.13 and darkMidBgLum < 0.16, `darkMidBg luminance ~0.15 (got {darkMidBgLum})`)
+
+	-- Darker input on darkMidBg preserves dark polarity at target 3.0
+	const darkerGray = Color3.new(0.3, 0.3, 0.3)
+	const darkerGrayEnsured = Color.ensureContrast(darkerGray, darkMidBg, 3.0)
+	expect(
+		Color.luminance(darkerGrayEnsured) < darkMidBgLum,
+		"darker color on dark mid-gray stays darker when black reaches target"
+	)
+	expect(Color.contrast(darkerGrayEnsured, darkMidBg) >= 3.0 - 1e-6, "darker color on dark mid-gray meets 3.0")
+	expect(Color.contrast(darkerGrayEnsured, darkMidBg) < 3.2, "darker color on dark mid-gray converges near 3.0")
+
+	const darkerNavy = Color3.fromRGB(50, 75, 105)
+	const darkerNavyEnsured = Color.ensureContrast(darkerNavy, darkMidBg, 3.0)
+	expect(Color.luminance(darkerNavyEnsured) < darkMidBgLum, "darker chromatic color on dark mid-gray stays darker")
+	expect(
+		Color.contrast(darkerNavyEnsured, darkMidBg) >= 3.0 - 1e-6,
+		"darker chromatic color on dark mid-gray meets 3.0"
+	)
+
+	-- Equal luminance uses higher-contrast pole
+	const eqLight = Color.ensureContrast(lightMidBg, lightMidBg, 3.0)
+	expect(Color.luminance(eqLight) < lightMidBgLum, "equal luminance on light mid-gray chooses dark pole")
+	expect(Color.contrast(eqLight, lightMidBg) >= 3.0 - 1e-6, "equal luminance on light mid-gray meets 3.0")
+
+	const eqDark = Color.ensureContrast(darkMidBg, darkMidBg, 3.0)
+	expect(Color.luminance(eqDark) > darkMidBgLum, "equal luminance on dark mid-gray chooses light pole")
+	expect(Color.contrast(eqDark, darkMidBg) >= 3.0 - 1e-6, "equal luminance on dark mid-gray meets 3.0")
+
+	-- Lighter color on very light bg where white cannot reach 4.5 or 7.0 falls back to dark pole
+	const veryLightBg = Color3.new(0.88, 0.88, 0.88)
+	const veryLightBgLum = Color.luminance(veryLightBg)
+	const nearWhite = Color3.new(0.96, 0.96, 0.96)
+	const fallbackDark45 = Color.ensureContrast(nearWhite, veryLightBg, 4.5)
+	expect(
+		Color.luminance(fallbackDark45) < veryLightBgLum,
+		"lighter color on very light bg falls back to dark pole for 4.5"
+	)
+	expect(Color.contrast(fallbackDark45, veryLightBg) >= 4.5 - 1e-6, "fallback to dark pole meets 4.5")
+	expect(
+		Color.contrast(fallbackDark45, veryLightBg) < 4.7,
+		"fallback to dark pole converges to lightest dark color meeting 4.5"
+	)
+
+	const fallbackDark70 = Color.ensureContrast(nearWhite, veryLightBg, 7.0)
+	expect(
+		Color.luminance(fallbackDark70) < veryLightBgLum,
+		"lighter color on very light bg falls back to dark pole for 7.0"
+	)
+	expect(Color.contrast(fallbackDark70, veryLightBg) >= 7.0 - 1e-6, "fallback to dark pole meets 7.0")
+	expect(
+		Color.contrast(fallbackDark70, veryLightBg) < 7.2,
+		"fallback to dark pole converges to lightest dark color meeting 7.0"
+	)
+
+	-- Darker color on very dark bg where black cannot reach 4.5 or 7.0 falls back to light pole
+	const veryDarkBg = Color3.new(0.14, 0.14, 0.14)
+	const veryDarkBgLum = Color.luminance(veryDarkBg)
+	const nearBlack = Color3.new(0.06, 0.06, 0.06)
+	const fallbackLight45 = Color.ensureContrast(nearBlack, veryDarkBg, 4.5)
+	expect(
+		Color.luminance(fallbackLight45) > veryDarkBgLum,
+		"darker color on very dark bg falls back to light pole for 4.5"
+	)
+	expect(Color.contrast(fallbackLight45, veryDarkBg) >= 4.5 - 1e-6, "fallback to light pole meets 4.5")
+	expect(
+		Color.contrast(fallbackLight45, veryDarkBg) < 4.7,
+		"fallback to light pole converges to darkest light color meeting 4.5"
+	)
+
+	const fallbackLight70 = Color.ensureContrast(nearBlack, veryDarkBg, 7.0)
+	expect(
+		Color.luminance(fallbackLight70) > veryDarkBgLum,
+		"darker color on very dark bg falls back to light pole for 7.0"
+	)
+	expect(Color.contrast(fallbackLight70, veryDarkBg) >= 7.0 - 1e-6, "fallback to light pole meets 7.0")
+	expect(
+		Color.contrast(fallbackLight70, veryDarkBg) < 7.2,
+		"fallback to light pole converges to darkest light color meeting 7.0"
+	)
+
+	-- Unreachable target with asymmetric color/bg still returns the higher-contrast pole
+	near(
+		Color.ensureContrast(darkerGray, lightMidBg, 7.0),
+		black,
+		1e-6,
+		"unreachable 7.0 with darker color on light mid-gray returns higher-contrast black"
+	)
+	near(
+		Color.ensureContrast(lighterGray, darkMidBg, 7.0),
+		white,
+		1e-6,
+		"unreachable 7.0 with lighter color on dark mid-gray returns higher-contrast white"
+	)
+	near(
+		Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), Color3.new(0.95, 0.95, 0.95), 21),
+		black,
+		1e-6,
+		"unreachable 21 on near-white bg with darker input returns black"
+	)
+end)
 
 sert.laws.differential(
 	"motion · spring step matches closed-form damped harmonic oscillator ODE across damping regimes",
@@ -1636,12 +1858,15 @@ test("motion · tween:snap and 0-arg :snap jump to target and reset repeats", fu
 	spr:Destroy()
 end)
 
-test("motion · :set and call return goal and mid-flight :update reads target untracked", function()
+test("motion · :set returns the goal and mid-flight :update reads target untracked", function()
 	const spr = Flux.spring(0, 10, 1)
 	const setRet = spr:set(100)
 	expect(setRet == 100, "spring:set returns goal")
-	const callRet = spr(200)
-	expect(callRet == 200, "spring(goal) returns goal")
+	expect(not pcall(function()
+		spr(nil, true)
+	end), "forced call-write is invalid")
+	const goal = spr:set(200)
+	expect(goal == 200, "spring:set returns the new goal")
 
 	advance(0.05)
 	const midVal = spr:peek()
@@ -1675,7 +1900,7 @@ test("motion · :set and call return goal and mid-flight :update reads target un
 		return curTarget + 25
 	end)
 	expect(twSeen == 100 and twUpd == tw, "mid-flight tween:update reads target and returns self")
-	expect(tw(300) == 300, "tween(goal) returns goal")
+	expect(tw:set(300) == 300, "tween:set(goal) returns goal")
 
 	eff:Destroy()
 	spr:Destroy()
@@ -2200,7 +2425,7 @@ test("motion · nil fallback cleans up with owning scope and unwraps nodes in sn
 end)
 
 test(
-	"motion · 0.6.0 regressions: reducedMotion, NaN spring params, snap+force tween, idle config wake, reverse easing, Color clamp",
+	"motion · reducedMotion, NaN spring params, snap+force tween, idle config wake, reverse easing, Color clamp",
 	function()
 		const Responsive = Flux.Responsive
 		const prevFlag = Flux.Flags.reducedMotion
@@ -2844,7 +3069,7 @@ test(
 		revHdrSdr:Destroy()
 
 		-- 4. DelayTime returns false from stepTween without calling unpack/writing node
-		const delayTw = Flux.tween(0, { Time = 0.2, EasingStyle = "Linear", DelayTime = 0.5 })
+		const delayTw = Flux.tween(Compat.NumberRange.new(0), { Time = 0.2, EasingStyle = "Linear", DelayTime = 0.5 })
 		const delayMotion = Motion.NodeToMotion[delayTw]
 		local unpackCalls = 0
 		const origUnpack = delayMotion.unpack
@@ -2852,9 +3077,11 @@ test(
 			unpackCalls += 1
 			return origUnpack(arr, m)
 		end
-		delayTw:set(100)
+		delayTw:set(Compat.NumberRange.new(100))
 		advance(0.2)
-		expect(unpackCalls == 0 and delayTw:peek() == 0, "tween inside DelayTime skips unpack and node writes")
+		expect(unpackCalls == 0 and delayTw:peek().Max == 0, "tween inside DelayTime skips unpack and node writes")
+		advance(0.5)
+		expect(unpackCalls == 1 and delayTw:peek().Max > 0, "the tween moves once the delay is over")
 		delayTw:Destroy()
 
 		-- 5. math.huge step: finite RepeatCount=0 completes & deactivates; infinite forward/reversing jump & stay active
@@ -2922,16 +3149,24 @@ test(
 		const zInfMotion = Motion.NodeToMotion[zInfDel]
 		zInfDel:set(10)
 		advance(0.9)
-		const t0 = zInfMotion.startTime
+		expect(
+			math.abs(zInfMotion.elapsed) < 1e-6,
+			"infinite zero-duration lands at elapsed 0 when initial delay completes"
+		)
 		advance(0.4)
-		expect(zInfMotion.startTime == t0, "infinite zero-duration does not advance startTime before delay")
+		expect(
+			zInfMotion.elapsed > 0 and zInfMotion.elapsed < 0.9,
+			"infinite zero-duration stays in cycle before repeat delay elapses"
+		)
 		advance(0.5)
-		expect(zInfMotion.startTime > t0, "infinite zero-duration advances startTime once delay elapses")
-		const t1 = zInfMotion.startTime
+		expect(math.abs(zInfMotion.elapsed) < 1e-6, "infinite zero-duration wraps elapsed once repeat delay elapses")
 		advance(0.3)
 		advance(0.3)
 		advance(0.3)
-		expect(zInfMotion.startTime > t1, "infinite zero-duration honors TIME_EPSILON on float-accumulated delay")
+		expect(
+			math.abs(zInfMotion.elapsed) < 1e-5,
+			"infinite zero-duration honors TIME_EPSILON on float-accumulated delay"
+		)
 		zInfDel:Destroy()
 
 		-- 7. Multi-cycle fullCycles skip for finite and infinite repeating tweens
@@ -3335,6 +3570,23 @@ test("motion · abandoned resting springs and tweens collect without ephemeron l
 	expect.eq(retained, 0, "abandoned resting springs and tweens must be garbage collected")
 end)
 
+test("motion · changes to a store-backed TweenConfig retime the same table", function()
+	const config = Flux.store({ Time = 1, EasingStyle = "Linear" })
+	const tween = Flux.tween(0, function()
+		return config
+	end)
+	flush()
+	tween:set(100)
+	advance(0.25)
+	near(tween:peek(), 25, 1e-6, "one quarter through the original duration")
+
+	config.Time = 0.5
+	flush()
+	advance(0.25)
+	near(tween:peek(), 62.5, 1e-6, "halfway through the retimed tween from 25")
+	tween:Destroy()
+end)
+
 test("motion · reactive config getter touching another motion does not clobber tempArray", function()
 	const otherVec = Flux.spring(vector.create(1, 2, 3), 4)
 	const s = Flux.spring(100, function()
@@ -3347,4 +3599,333 @@ test("motion · reactive config getter touching another motion does not clobber 
 	expect(s:peek() > 99 and s:peek() < 105, `spring stays near 100 instead of clobbered value, got {s:peek()}`)
 	s:Destroy()
 	otherVec:Destroy()
+end)
+
+test("motion · default tweenInfo and userdata TweenInfo proxies never crash on reducedMotion", function()
+	expect.eq(type(Engine.DEFAULT_TWEEN_INFO), "table", "Engine.DEFAULT_TWEEN_INFO is a normalized table")
+	expect(table.isfrozen(Engine.DEFAULT_TWEEN_INFO), "Engine.DEFAULT_TWEEN_INFO is frozen")
+	expect.eq(Engine.DEFAULT_TWEEN_INFO.Time, 0.3, "default Time is 0.3")
+	expect.eq(Engine.DEFAULT_TWEEN_INFO.reducedMotion, nil, "default reducedMotion is nil")
+
+	-- Default Flux.tween(sig) without explicit tweenInfo
+	const target = Flux.signal(0)
+	const defaultTw = Flux.tween(target)
+	target:set(10)
+	flush()
+	advance(0.15)
+	expect(defaultTw:peek() > 0 and defaultTw:peek() < 10, "default tween advances smoothly")
+	advance(0.2)
+	expect(near(defaultTw:peek(), 10, 1e-4), "default tween reaches target")
+	defaultTw:Destroy()
+
+	-- Userdata-like TweenInfo proxy whose __index throws on "reducedMotion" (mirrors Roblox TweenInfo userdata)
+	const function makeStrictTweenInfoProxy(duration: number)
+		const proxy = newproxy(true)
+		const mt = getmetatable(proxy)
+		const fields: { [string]: any } = {
+			Time = duration,
+			EasingStyle = if Enum ~= nil then Enum.EasingStyle.Linear else "Linear",
+			EasingDirection = if Enum ~= nil then Enum.EasingDirection.Out else "Out",
+			RepeatCount = 0,
+			Reverses = false,
+			DelayTime = 0,
+		}
+		mt.__index = function(_self: any, k: string)
+			if fields[k] ~= nil then
+				return fields[k]
+			end
+			error(`{k} is not a valid member of TweenInfo`, 2)
+		end
+		return proxy
+	end
+
+	const infoSig: any = Flux.signal(nil)
+	const goal = Flux.signal(0)
+	const tw = Flux.tween(goal, infoSig)
+	goal:set(100)
+	flush()
+	advance(0.15)
+	expect(tw:peek() > 0 and tw:peek() < 100, "reactive tweenInfo starts with nil default")
+
+	-- Toggle to strict userdata proxy
+	infoSig:set(makeStrictTweenInfoProxy(0.4))
+	flush()
+	advance(0.1)
+	expect(tw:peek() > 0 and tw:peek() <= 100, "toggling reactive tweenInfo to userdata proxy succeeds")
+
+	-- Toggle back to nil
+	infoSig:set(nil)
+	flush()
+	advance(0.5)
+	expect(near(tw:peek(), 100, 1e-4), "toggling reactive tweenInfo back to nil succeeds and settles")
+
+	-- Toggle to table config with reducedMotion and back to userdata proxy
+	infoSig:set({ Time = 0.2, EasingStyle = "Linear", reducedMotion = true })
+	flush()
+	goal:set(200)
+	flush()
+	expect.eq(tw:peek(), 200, "reducedMotion table snaps retarget immediately")
+
+	infoSig:set(makeStrictTweenInfoProxy(0.2))
+	flush()
+	goal:set(300)
+	flush()
+	advance(0.1)
+	expect(tw:peek() > 200 and tw:peek() < 300, "toggling back to userdata proxy animates again")
+	advance(0.2)
+	expect(near(tw:peek(), 300, 1e-4), "userdata proxy tween reaches target")
+
+	tw:Destroy()
+	infoSig:Destroy()
+	goal:Destroy()
+	target:Destroy()
+end)
+
+test(
+	"motion · zero-duration repeating tween skips intermediate delay fires and Color clamps HDR luminance/ensureContrast",
+	function()
+		-- 1. Zero-duration repeating tween with DelayTime > 0 does not notify every frame during delay
+		const zTw = Flux.tween(0, { Time = 0, RepeatCount = -1, DelayTime = 0.5 })
+		zTw:set(10)
+		const zMot = Motion.NodeToMotion[zTw]
+		expect(zTw:peek() == 0, "starts at 0 before delay")
+		advance(0.25)
+		expect(zTw:peek() == 0, "still 0 mid-delay")
+		advance(0.25) -- hits 0.5: fires once
+		expect(zTw:peek() == 10, "fires at delay boundary")
+		near(zMot.elapsed, 0, 1e-6, "resets elapsed at delay boundary")
+		advance(0.1)
+		advance(0.1)
+		near(zMot.elapsed, 0.2, 1e-6, "does not advance cycle mid-delay")
+		zTw:Destroy()
+
+		-- 2. Color.luminance clamps HDR (>1) and negative (<0) channels to [0, 1]
+		const hdrWhite = Color3.new(2.5, 2.5, 2.5)
+		const white = Color3.new(1, 1, 1)
+		const black = Color3.new(0, 0, 0)
+		near(Color.luminance(hdrWhite), Color.luminance(white), 1e-6, "HDR luminance clamped to white (1.0)")
+		near(Color.luminance(Color3.new(-0.5, -1, 0)), 0, 1e-6, "negative sRGB luminance clamped to 0")
+		near(Color.contrast(hdrWhite, black), 21, 1e-3, "HDR white vs black contrast clamped to WCAG max 21:1")
+
+		-- 3. Color.ensureContrast clamps baseL for HDR inputs and hits dark/light/already-readable/NaN branches
+		const fixedHdr = Color.ensureContrast(hdrWhite, white, 4.5)
+		expect(Color.contrast(fixedHdr, white) >= 4.5, "ensureContrast darkens HDR white against white to >= 4.5")
+		expect(
+			fixedHdr.R >= 0
+				and fixedHdr.R <= 1
+				and fixedHdr.G >= 0
+				and fixedHdr.G <= 1
+				and fixedHdr.B >= 0
+				and fixedHdr.B <= 1,
+			"ensureContrast output stays within sRGB [0, 1]"
+		)
+		const already = Color.ensureContrast(black, white, 4.5)
+		expect(already == black, "already-readable color returned unchanged")
+		const nanDefault = Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), white, 0 / 0)
+		expect(Color.contrast(nanDefault, white) >= 4.5, "NaN minContrast defaults to 4.5")
+		const midOnMid = Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), Color3.new(0.5, 0.5, 0.5), 4.5)
+		expect(
+			Color.contrast(midOnMid, Color3.new(0.5, 0.5, 0.5)) >= 4.5,
+			"equal-luminance foreground/background resolves contrast"
+		)
+		const impossible = Color.ensureContrast(Color3.new(0.5, 0.5, 0.5), Color3.new(0.5, 0.5, 0.5), 21)
+		expect(
+			Color.contrast(impossible, Color3.new(0.5, 0.5, 0.5)) > 3,
+			"unreachable target falls back to higher-contrast extreme"
+		)
+
+		-- 4. Achromatic saturate/desaturate & hue rotation edge cases
+		const gray = Color3.new(0.5, 0.5, 0.5)
+		const satGray = Color.saturate(gray, 0.2)
+		near(satGray.R, 0.5, 1e-3, "saturating achromatic gray keeps neutral")
+		const rotGray = Color.rotateHue(gray, 90)
+		near(rotGray.R, 0.5, 1e-3, "rotating achromatic gray keeps neutral")
+		expect(Color.readable(white) == black, "readable on white picks black")
+		expect(Color.readable(black) == white, "readable on black picks white")
+	end
+)
+
+test(
+	"motion · reversing tween resets lastGoal on completion and reduced-motion snap so peak retrigger replays",
+	function()
+		-- 1. Normal reversing tween completion resets lastGoal so force-retrigger to peak goal replays
+		const goal = Flux.signal(0)
+		const tw = Flux.tween(goal, { Time = 0.2, EasingStyle = "Linear", Reverses = true })
+		goal:set(10)
+		flush()
+		advance(0.1)
+		near(tw:peek(), 5, 1e-3, "first run reaches midpoint forward")
+		advance(0.1)
+		near(tw:peek(), 10, 1e-3, "first run reaches peak")
+		advance(0.25)
+		near(tw:peek(), 0, 1e-4, "first run reverses back to start and completes")
+
+		-- Retriggering the same peak goal with force = true replays cleanly
+		goal:set(10, true)
+		flush()
+		advance(0.1)
+		near(tw:peek(), 5, 1e-3, "retriggered reversing tween replays forward after completion")
+		advance(0.1)
+		near(tw:peek(), 10, 1e-3, "retriggered reversing tween reaches peak again")
+		advance(0.25)
+		near(tw:peek(), 0, 1e-4, "retriggered reversing tween reverses back to 0")
+
+		-- Setting goal back to start value after completion does not start a spurious 0->0 tween
+		goal:set(0)
+		flush()
+		expect(not Motion.Engine.isActive(Motion.NodeToMotion[tw]), "setting goal back to start stays idle")
+		near(tw:peek(), 0, 1e-4, "value remains 0")
+
+		tw:Destroy()
+		goal:Destroy()
+
+		-- 2. Reduced-motion snap of a reversing tween also clears lastGoal so disabling reduced motion replays cleanly
+		const rmGoal = Flux.signal(0)
+		const infoSig =
+			Flux.signal({ Time = 0.2, EasingStyle = "Linear", Reverses = true, reducedMotion = true } :: any)
+		const rmTw = Flux.tween(rmGoal, infoSig)
+		rmGoal:set(10)
+		flush()
+		near(rmTw:peek(), 0, 1e-4, "reduced-motion reversing tween snaps to start")
+
+		infoSig:set({ Time = 0.2, EasingStyle = "Linear", Reverses = true, reducedMotion = false })
+		flush()
+		rmGoal:set(10, true)
+		flush()
+		advance(0.1)
+		near(rmTw:peek(), 5, 1e-3, "force-retrigger replays after reduced-motion reversing snap")
+		advance(0.35)
+		near(rmTw:peek(), 0, 1e-4, "retriggered tween completes back to 0")
+
+		rmTw:Destroy()
+		infoSig:Destroy()
+		rmGoal:Destroy()
+	end
+)
+
+test("motion · a finished tween that later turns on Reverses rests where it ended", function()
+	const config = Flux.signal({ Time = 0.2, EasingStyle = "Linear" } :: any)
+	const tween = Flux.tween(0, config)
+	tween:set(10)
+	advance(0.3)
+	config:set({ Time = 0.2, Reverses = true, reducedMotion = true })
+	flush()
+	tween:set(20)
+	expect.eq(tween:peek(), 10, "a reversing tween under reduced motion stays at the value it last rested on")
+	tween:Destroy()
+	config:Destroy()
+end)
+
+test("motion · a retarget away from a NaN or infinite value animates finite values again", function()
+	for _, bad in { 0 / 0, math.huge, -math.huge } do
+		for _, repeats in { 0, -1 } do
+			const tween = Flux.tween(0, { Time = 1, EasingStyle = "Linear", RepeatCount = repeats })
+			tween:set(bad)
+			tween:snap()
+			tween:set(5)
+			advance(0.25)
+			expect.eq(tween:peek(), 5, `a tween from {bad} with RepeatCount {repeats} holds the new target`)
+			tween:Destroy()
+		end
+		const spring = Flux.spring(bad, 4)
+		spring:set(5)
+		for _ = 1, 3 do
+			advance(1 / 60)
+			expect.eq(spring:peek(), 5, `a spring from {bad} holds the new target`)
+		end
+		spring:Destroy()
+	end
+end)
+
+const engineTest = if env.engine ~= nil then test else sert.test.skip
+engineTest("motion · a retarget sees a reduced motion change made while everything was at rest", function()
+	const GuiService = env.Compat.services.GuiService
+	const optedOut, plain = Flux.spring(0, 4, 1, nil, false), Flux.spring(0, 4)
+	GuiService.ReducedMotionEnabled = true
+	env.settle()
+	optedOut:set(10)
+	plain:set(10)
+	const reduced = { optedOut:peek(), plain:peek() }
+	flush()
+	GuiService.ReducedMotionEnabled = false
+	env.settle()
+	plain:set(0)
+	const restored = plain:peek()
+	optedOut:Destroy()
+	plain:Destroy()
+	expect.eq(reduced, { 0, 10 }, "only the opted-out spring animates")
+	expect.eq(restored, 10, "turning the setting back off animates again")
+end)
+
+test("motion · an infinite axis jumps and leaves the finite one moving", function()
+	const Vector2 = Compat.Vector2
+	for _, from in { 50, math.huge } do
+		for _, to in { 400, math.huge } do
+			const tween = Flux.tween(Vector2.new(200, from), { Time = 1, EasingStyle = "Linear" })
+			const spring = Flux.spring(Vector2.new(200, from), 1)
+			tween:set(Vector2.new(400, to))
+			spring:set(Vector2.new(400, to))
+			advance(0.5)
+			const case, isFinite = `from {from} to {to}`, from + to < math.huge
+			expect.eq(tween:peek(), Vector2.new(300, if isFinite then 225 else to), `tween {case}`)
+			const at = spring:peek()
+			expect(at.X > 200 and at.X < 400, `spring {case}: X is {at.X}`)
+			expect(if isFinite then at.Y > 50 and at.Y < 400 else at.Y == to, `spring {case}: Y is {at.Y}`)
+			tween:Destroy()
+			spring:Destroy()
+		end
+	end
+end)
+
+test("motion · setCurrent keeps the target of a sequence with more keypoints", function()
+	const NumberSequence, Keypoint = Compat.NumberSequence, Compat.NumberSequenceKeypoint
+	const target = NumberSequence.new({ Keypoint.new(0, 0), Keypoint.new(0.5, 1), Keypoint.new(1, 1) })
+	const spring = Flux.spring(target, 4)
+	spring:setCurrent(NumberSequence.new({ Keypoint.new(0, 0), Keypoint.new(1, 1) }))
+	expect.eq(#spring:peek().Keypoints, 2, "the new value shows first")
+	advance(1)
+	expect.eq(#spring:peek().Keypoints, 3, "then the target comes back")
+	spring:Destroy()
+end)
+
+test("motion · setCurrent keeps a CFrame spring turning at the same speed", function()
+	const CFrame = Compat.CFrame
+	for _, degrees in { 0, 90, 180, 200 } do
+		const turned = CFrame.Angles(0, math.rad(degrees), 0)
+		const spring = Flux.spring(CFrame.new(), 1e-4, 1)
+		spring:setVelocity(CFrame.Angles(0, 1, 0))
+		spring:setCurrent(turned)
+		advance(1e-3)
+		const axis, angle = (spring:peek() * turned:Inverse()):ToAxisAngle()
+		near(axis.Y * angle * 1000, 1, 2e-2, `after a turn of {degrees} degrees`)
+		spring:Destroy()
+	end
+end)
+
+test("motion · a bad easing name is reported where the tween was made", function()
+	const _, err = pcall(function()
+		Flux.tween(0, { EasingStyle = "Nope" })
+	end)
+	expect(string.find(tostring(err), "Motion.spec", 1, true) ~= nil, tostring(err))
+	const late = Flux.tween(Flux.signal(nil :: number?), { EasingStyle = "Nope" })
+	const _, lateErr = pcall(function()
+		late:set(1)
+	end)
+	expect(string.find(tostring(lateErr), "Motion.spec", 1, true) ~= nil, tostring(lateErr))
+	late:Destroy()
+end)
+
+test("motion · a config change during a reversing HDR tween keeps the HDR start", function()
+	const Color3 = Compat.Color3
+	const config = Flux.signal({ Time = 1, EasingStyle = "Linear", Reverses = true } :: any)
+	const tween = Flux.tween(Color3.new(0, 0, 0), config)
+	flush()
+	tween:set(Color3.new(4, 4, 4))
+	advance(0.75)
+	const start = tween:peek().R
+	expect(start > 1, "the tween is outside the 0-1 range")
+	config:set({ Time = 2, EasingStyle = "Linear", Reverses = true })
+	flush()
+	advance(10)
+	near(tween:peek().R, start, 1e-3)
 end)

@@ -24,7 +24,7 @@ SRC = ROOT / "src"
 # (tier, path prefixes relative to src); the first matching prefix wins, so specific files come first.
 TIERS = [
     ("Barrel", ["init.luau"]),
-    ("Base", ["Flux.luau", "Testing.luau"]),
+    ("Base", ["Flux.luau", "Internal.luau", "Testing.luau"]),
     ("ValueTypes", ["ValueTypes/"]),
     ("Contracts", ["ExplorerTypes.luau"]),
     ("Adapters", ["InstanceTree.luau", "InstanceProperties.luau"]),

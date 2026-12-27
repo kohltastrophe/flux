@@ -1,22 +1,23 @@
 --!strict
+--!optimize 2
 --[[
 Tracks Roblox's touch controls (`TouchGui` and Input Action System `InputBinding.UIButton` controls) and on-screen
 keyboard as screen-pixel rectangles so floating UI can avoid overlapping them.
 
 ```luau
-local areas = TouchControls.areas() -- caller-owned node of { Area }, in screen pixels
-local keyboard = TouchControls.keyboard() -- caller-owned node of Area?, while the keyboard is up
+const areas = TouchControls.areas() -- caller-owned node of { Area }, in screen pixels
+const keyboard = TouchControls.keyboard() -- caller-owned node of Area?, while the keyboard is up
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const LayerHost = require("./LayerHost")
 const Testing = require("./Testing")
 const Visible = require("./Visible")
 
-const Enum = Flux.Compat.Enum
 const Vector2 = Flux.Compat.Vector2
 
 --[[
@@ -70,6 +71,9 @@ const bindingConns: { [Instance]: { RBXScriptConnection } } = {}
 const bindingButtonConns: { [Instance]: { RBXScriptConnection } } = {}
 const trackedBindings: { [Instance]: true } = {}
 local waitConn: RBXScriptConnection? = nil
+-- `areas` nodes not yet destroyed. The last one to go stops the watching, unless `areasNow` polls and has no end to wait for.
+const live: { [Flux.Node<{ Area }>]: true } = setmetatable({}, { __mode = "k" }) :: any
+local polled = false
 
 const function bump()
 	version:update(function(n)
@@ -77,49 +81,34 @@ const function bump()
 	end)
 end
 
-const function clearDescendant(instance: Instance)
-	const list = descendantConns[instance]
+const function clearConnMap(map: { [Instance]: { RBXScriptConnection } }, key: Instance)
+	const list = map[key]
 	if list ~= nil then
-		descendantConns[instance] = nil
-		for _, conn in list do
-			conn:Disconnect()
-		end
+		map[key] = nil
+		Internal.disconnectList(list)
 	end
 end
 
+const function clearDescendant(instance: Instance)
+	clearConnMap(descendantConns, instance)
+end
+
 const function clearTouchGuiConns()
-	for _, conn in guiConns do
-		conn:Disconnect()
-	end
-	table.clear(guiConns)
+	Internal.disconnectList(guiConns)
 	for instance, list in descendantConns do
-		for _, conn in list do
-			conn:Disconnect()
-		end
+		Internal.disconnectList(list)
 		descendantConns[instance] = nil
 	end
 end
 
 const function clearBindingButton(binding: Instance)
-	const list = bindingButtonConns[binding]
-	if list ~= nil then
-		bindingButtonConns[binding] = nil
-		for _, conn in list do
-			conn:Disconnect()
-		end
-	end
+	clearConnMap(bindingButtonConns, binding)
 end
 
 const function clearBinding(binding: Instance)
 	trackedBindings[binding] = nil
 	clearBindingButton(binding)
-	const list = bindingConns[binding]
-	if list ~= nil then
-		bindingConns[binding] = nil
-		for _, conn in list do
-			conn:Disconnect()
-		end
-	end
+	clearConnMap(bindingConns, binding)
 end
 
 const function clearAllBindings()
@@ -130,10 +119,8 @@ const function clearAllBindings()
 end
 
 const function readBindingUIButton(binding: Instance): GuiButton?
-	const ok, button = pcall(function(): any
-		return (binding :: any).UIButton
-	end)
-	if ok and button ~= nil and typeof(button) == "Instance" and (button :: Instance):IsA("GuiButton") then
+	const ok, button = Internal.readProp(binding, "UIButton")
+	if ok and button ~= nil and Flux.Compat.typeof(button) == "Instance" and (button :: Instance):IsA("GuiButton") then
 		return button :: GuiButton
 	end
 	return nil
@@ -162,9 +149,16 @@ const function watchBindingButton(binding: Instance)
 		button:GetPropertyChangedSignal("AbsolutePosition"):Connect(bump),
 		button:GetPropertyChangedSignal("AbsoluteSize"):Connect(bump),
 	}
-	const collector = button:FindFirstAncestorWhichIsA("LayerCollector")
-	if collector ~= nil then
-		table.insert(list, collector:GetPropertyChangedSignal("Enabled"):Connect(bump))
+	local current: Instance? = button.Parent
+	while current ~= nil do
+		if current:IsA("LayerCollector") then
+			table.insert(list, current:GetPropertyChangedSignal("Enabled"):Connect(bump))
+			break
+		end
+		if current:IsA("GuiObject") then
+			table.insert(list, current:GetPropertyChangedSignal("Visible"):Connect(bump))
+		end
+		current = current.Parent
 	end
 	table.insert(
 		list,
@@ -185,29 +179,17 @@ followBinding = function(instance: Instance)
 	end
 	trackedBindings[instance] = true
 	const list: { RBXScriptConnection } = {}
-	const okSig, uiButtonSig = pcall(instance.GetPropertyChangedSignal, instance, "UIButton")
-	if okSig and uiButtonSig ~= nil then
-		table.insert(
-			list,
-			uiButtonSig:Connect(function()
-				watchBindingButton(instance)
-				bump()
-			end)
-		)
-	end
+	Internal.tryConnectProp(instance, "UIButton", function()
+		watchBindingButton(instance)
+		bump()
+	end, list)
 	const parent = instance.Parent
 	if parent ~= nil and parent:IsA("InputAction") then
-		const okAct, actSig = pcall(parent.GetPropertyChangedSignal, parent, "Enabled")
-		if okAct and actSig ~= nil then
-			table.insert(list, actSig:Connect(bump))
-		end
+		Internal.tryConnectProp(parent, "Enabled", bump, list)
 	end
 	const context = instance:FindFirstAncestorOfClass("InputContext")
 	if context ~= nil then
-		const okCtx, ctxSig = pcall(context.GetPropertyChangedSignal, context, "Enabled")
-		if okCtx and ctxSig ~= nil then
-			table.insert(list, ctxSig:Connect(bump))
-		end
+		Internal.tryConnectProp(context, "Enabled", bump, list)
 	end
 	table.insert(
 		list,
@@ -255,12 +237,8 @@ const function isTrackedControl(name: string): boolean
 	return name == JUMP or name == THUMBSTICK or name == DYNAMIC_RING
 end
 
-const function watch()
-	if watching or game == nil then
-		return
-	end
-	const player = game:GetService("Players").LocalPlayer
-	if player == nil then
+const function watchPlayer(player: Player)
+	if watching then
 		return
 	end
 	const function attach(playerGui: PlayerGui)
@@ -325,6 +303,19 @@ const function watch()
 		const playerScripts = player:FindFirstChild("PlayerScripts")
 		if playerScripts ~= nil then
 			watchBindingRoot(playerScripts)
+		else
+			local scriptsConn: RBXScriptConnection? = nil
+			scriptsConn = player.ChildAdded:Connect(function(child: Instance)
+				if child.Name == "PlayerScripts" then
+					if scriptsConn ~= nil then
+						scriptsConn:Disconnect()
+						scriptsConn = nil
+					end
+					watchBindingRoot(child)
+					bump()
+				end
+			end)
+			table.insert(playerGuiConns, scriptsConn :: RBXScriptConnection)
 		end
 	end
 	const playerGui = player:FindFirstChildOfClass("PlayerGui")
@@ -348,6 +339,30 @@ const function watch()
 			attach(child)
 		end
 	end)
+end
+
+const function watch()
+	if watching or game == nil then
+		return
+	end
+	const player = game:GetService("Players").LocalPlayer
+	if player == nil then
+		return
+	end
+	watchPlayer(player)
+end
+
+const function unwatch()
+	clearTouchGuiConns()
+	clearAllBindings()
+	Internal.disconnectList(playerGuiConns)
+	if waitConn ~= nil then
+		waitConn:Disconnect()
+		waitConn = nil
+	end
+	watching = false
+	waitingPlayer = nil
+	touchGui = nil
 end
 
 const function visible(object: Instance?): GuiObject?
@@ -390,16 +405,6 @@ const function enabledPeek(): boolean
 	return game:GetService("GuiService").TouchControlsEnabled
 end
 
-const function screenOffsetFor(object: GuiObject, defaultCorner: Vector2): Vector2
-	const collector = object:FindFirstAncestorWhichIsA("LayerCollector")
-	if collector ~= nil and collector:IsA("ScreenGui") then
-		if collector.IgnoreGuiInset or (Enum ~= nil and collector.ScreenInsets == Enum.ScreenInsets.None) then
-			return Vector2.zero
-		end
-	end
-	return defaultCorner
-end
-
 const function readRealAreas(on: boolean): { Area }
 	if not on or game == nil then
 		return {}
@@ -437,11 +442,18 @@ const function readRealAreas(on: boolean): { Area }
 				and button.AbsoluteSize.Y > 0
 			then
 				seen[button] = true
-				table.insert(out, areaOf(button, screenOffsetFor(button, corner)))
+				table.insert(out, areaOf(button, corner))
 			end
 		end
 	end
 	return out
+end
+
+const function areaFromExtent(corner: Vector2, extent: Vector2): Area?
+	if extent.X <= 0 or extent.Y <= 0 then
+		return nil
+	end
+	return { left = corner.X, top = corner.Y, right = corner.X + extent.X, bottom = corner.Y + extent.Y }
 end
 
 const function readRealKeyboard(): Area?
@@ -452,11 +464,7 @@ const function readRealKeyboard(): Area?
 	if not uis.OnScreenKeyboardVisible then
 		return nil
 	end
-	const corner, extent = uis.OnScreenKeyboardPosition, uis.OnScreenKeyboardSize
-	if extent.X <= 0 or extent.Y <= 0 then
-		return nil
-	end
-	return { left = corner.X, top = corner.Y, right = corner.X + extent.X, bottom = corner.Y + extent.Y }
+	return areaFromExtent(uis.OnScreenKeyboardPosition, uis.OnScreenKeyboardSize)
 end
 
 --[[
@@ -478,7 +486,7 @@ function TouchControls.origin(root: Instance?): Vector2
 end
 
 --[[
-Reads active touch control bounding rectangles without allocating Flux nodes.
+Reads active touch control bounding rectangles without allocating Flux nodes. Empty under a custom root.
 
 [Open Documentation](https://flux.kohl.gg/api/TouchControls#areasnow)
 ]]
@@ -491,12 +499,14 @@ function TouchControls.areasNow(root: Instance?): { Area }
 	elseif resolved ~= nil then
 		return {}
 	end
+	polled = true
 	watch()
 	return readRealAreas(on)
 end
 
 --[[
-Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden.
+Reads the active on-screen keyboard rectangle without allocating Flux nodes, or `nil` when hidden or under a custom
+root.
 
 [Open Documentation](https://flux.kohl.gg/api/TouchControls#keyboardnow)
 ]]
@@ -520,7 +530,7 @@ function TouchControls.areas(): Flux.Node<{ Area }>
 	watch()
 	const scopedRoot = LayerHost.scopedRoot()
 	const scopedDisplay = Testing.currentDisplaySource()
-	return Flux.computed(function(): { Area }
+	const node = Flux.computed(function(): { Area }
 		const on = enabled()
 		const display: Testing.DisplayOverride? = if scopedDisplay ~= nil then Flux.read(scopedDisplay) else nil
 		if display ~= nil and display.touchAreas ~= nil then
@@ -532,6 +542,14 @@ function TouchControls.areas(): Flux.Node<{ Area }>
 		Flux.Responsive.viewport:get()
 		return readRealAreas(on)
 	end, sameAreas)
+	live[node] = true
+	node:onDestroy(function()
+		live[node] = nil
+		if next(live) == nil and not polled then
+			unwatch()
+		end
+	end)
+	return node
 end
 
 --- @ignore
@@ -575,29 +593,26 @@ function TouchControls.keyboard(): Flux.Node<Area?>
 		if own == nil or not own.shown:get() then
 			return nil
 		end
-		const corner, extent = own.at:get(), own.size:get()
-		if extent.X <= 0 or extent.Y <= 0 then
-			return nil
-		end
-		return { left = corner.X, top = corner.Y, right = corner.X + extent.X, bottom = corner.Y + extent.Y }
+		return areaFromExtent(own.at:get(), own.size:get())
 	end, sameArea)
 end
 
 Testing.register("TouchControls", {
+	watchPlayer = watchPlayer,
+	version = function(): number
+		return version:peek()
+	end,
+	trackedBindingCount = function(): number
+		local n = 0
+		for _ in trackedBindings do
+			n += 1
+		end
+		return n
+	end,
 	reset = function()
-		clearTouchGuiConns()
-		clearAllBindings()
-		for _, conn in playerGuiConns do
-			conn:Disconnect()
-		end
-		table.clear(playerGuiConns)
-		if waitConn ~= nil then
-			waitConn:Disconnect()
-			waitConn = nil
-		end
-		watching = false
-		waitingPlayer = nil
-		touchGui = nil
+		unwatch()
+		polled = false
+		table.clear(live)
 		version:set(0)
 		if enabledNode ~= nil then
 			enabledNode:Destroy()

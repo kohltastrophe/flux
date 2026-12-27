@@ -117,6 +117,17 @@ test("lookup cache · LRU eviction, watch/keep pinning, clear and error non-cach
 	stopWarm()
 end)
 
+test("lookup cache · a finder keeps the caller's context", function()
+	const Region = Flux.context("none")
+	const cache = LookupCache.new()
+	const found = Region:provide("eu", function()
+		return cache.once("slot", function()
+			return Region:get()
+		end)
+	end)
+	expect.eq(found, "eu")
+end)
+
 ctest("lookup cache · canceling a waiting thread in flight does not deadlock remaining or future callers", function()
 	const cache = LookupCache.new(4)
 	const gate = Instance.new("BindableEvent")
@@ -159,6 +170,18 @@ ctest("lookup cache · canceling a waiting thread in flight does not deadlock re
 	expect.eq(thirdValue, "fresh", "slot is cleared for future calls after cancellation")
 	expect.eq(calls, 2)
 	gate:Destroy()
+end)
+
+test("lookup cache · false answers count as hits and update eviction order", function()
+	const cache = LookupCache.new(2)
+	cache.set("false", false)
+	cache.set("other", true)
+	expect.eq(cache.get("false"), false)
+	cache.set("new", true)
+	expect.eq(cache.get("other"), nil)
+	expect.eq(cache.get("false"), false)
+	cache.set("false", nil)
+	expect.eq(cache.size(), 1)
 end)
 
 test("lookup cache · LRU ordering, watch refcounting, trim before notify, and generation discard", function()
@@ -248,3 +271,38 @@ test("lookup cache · watch auto-registers Flux.cleanup inside active scope whil
 	cache.set("auto", 3)
 	expect.eq(hits, 1)
 end)
+
+test(
+	"lookup cache · keep auto-cleans with active Flux scope and invalid capacity uses [FluxPrimitives] prefix",
+	function()
+		const cache = LookupCache.new(1)
+		local manualRelease: (() -> ())? = nil
+		const scope = Flux.scope(function()
+			manualRelease = cache.keep("pinned")
+			cache.set("pinned", 1)
+			cache.set("other", 2)
+			expect.eq(cache.get("pinned"), 1, "kept entry stays pinned while scope is live")
+		end)
+
+		scope:Destroy()
+		-- Releasing on scope disposal trims overflow beyond capacity = 1.
+		expect.eq(cache.size(), 1, "scope disposal releases cache.keep lease and trims overflow")
+		cache.set("next", 3)
+		expect.eq(cache.get("pinned"), nil, "unpinned entry is evicted after scope disposal")
+		expect.eq(cache.get("next"), 3)
+
+		-- Calling returned release after scope disposal is an idempotent no-op.
+		if manualRelease ~= nil then
+			manualRelease()
+		end
+		expect.eq(cache.get("next"), 3)
+
+		const okCap, errCap = pcall(LookupCache.new, 0)
+		expect.eq(okCap, false)
+		expect(
+			string.find(tostring(errCap), "[FluxPrimitives] LookupCache: capacity must be a positive integer", 1, true)
+				~= nil,
+			tostring(errCap)
+		)
+	end
+)

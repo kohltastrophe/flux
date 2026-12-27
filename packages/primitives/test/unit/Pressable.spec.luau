@@ -162,7 +162,7 @@ test(
 		Testing.reset()
 		const seam = Testing.seam("Pressable")
 
-		-- P0: Pressable:Destroy() with >=2 secondary listeners tears down every listener cleanly.
+		-- Pressable:Destroy() with >=2 secondary listeners tears down every listener cleanly.
 		const btn = makeFakeButton()
 		const press = Pressable.new(btn, { sound = false, haptics = false })
 		const hits = {}
@@ -568,3 +568,138 @@ test("pressable · guards onInputBegan during active hold and while disabled", f
 	Flux.flush()
 	disP:Destroy()
 end)
+
+test("pressable · press stays false while disabled", function()
+	const function button(): any
+		return {
+			Activated = Helpers.fakeSignal(),
+			SecondaryActivated = Helpers.fakeSignal(),
+			InputBegan = Helpers.fakeSignal(),
+			InputChanged = Helpers.fakeSignal(),
+			InputEnded = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			FindFirstAncestorWhichIsA = function()
+				return nil
+			end,
+			IsA = function()
+				return false
+			end,
+		}
+	end
+	const with = Testing.seam("Pressable").with
+	const held = Flux.signal(true)
+	const off = with(button(), { disabled = true }, held)
+	expect.eq(off.press:get(), false, "always disabled")
+	off:Destroy()
+
+	const disabled = Flux.signal(true)
+	local repeats = 0
+	const live = with(button(), {
+		disabled = disabled,
+		holdRepeat = { delay = 0.5, interval = 0.2 },
+		onPress = function()
+			repeats += 1
+		end,
+	}, held)
+	expect.eq(live.press:get(), false)
+	disabled:set(false)
+	expect.eq(live.press:get(), true)
+	expect.eq(repeats, 0, "enabling a button that is already held isn't a press")
+	disabled:set(true)
+	expect.eq(live.press:get(), false)
+	live:Destroy()
+	expect.eq(live.press:peek(), nil)
+	held:Destroy()
+end)
+
+test("pressable · Pressable.secondary is decoupled from Pressable.new order and survives Pressable:Destroy", function()
+	const seam = Testing.seam("Pressable")
+	const target = fakeElement(10, 20, 40, 30)
+	target.Activated = Helpers.fakeSignal()
+	target.SecondaryActivated = Helpers.fakeSignal()
+	target.InputBegan = Helpers.fakeSignal()
+	target.InputChanged = Helpers.fakeSignal()
+	target.InputEnded = Helpers.fakeSignal()
+	target.FindFirstAncestorWhichIsA = function()
+		return nil
+	end
+	target.IsA = function(_, cls: string)
+		return cls == "GuiObject" or cls == "GuiButton" or cls == "TextButton"
+	end
+
+	-- Order 1: Pressable.new first, then Pressable.secondary, then destroy Pressable.
+	local secondaryHits = 0
+	const p1 = Pressable.new(target :: any, { sound = false, haptics = false })
+	const detach1 = Pressable.secondary(target :: any, {
+		onSecondary = function()
+			secondaryHits += 1
+		end,
+	})
+	expect.eq(seam.secondaryCount(), 1)
+	p1:Destroy()
+	expect.eq(seam.secondaryCount(), 1, "destroying Pressable keeps Pressable.secondary registered")
+	expect.eq(seam.secondaryPress(target :: any), true, "Pressable.secondary still fires after Pressable:Destroy()")
+	expect.eq(secondaryHits, 1)
+	detach1()
+	expect.eq(seam.secondaryCount(), 0)
+
+	-- Order 2: Pressable.secondary first, then Pressable.new, then destroy Pressable.
+	const detach2 = Pressable.secondary(target :: any, {
+		onSecondary = function()
+			secondaryHits += 1
+		end,
+	})
+	const p2 = Pressable.new(target :: any, { sound = false, haptics = false })
+	expect.eq(seam.secondaryPress(target :: any), true, "Pressable.secondary fires while Pressable is attached")
+	expect.eq(secondaryHits, 2)
+	p2:Destroy()
+	expect.eq(
+		seam.secondaryPress(target :: any),
+		true,
+		"Pressable.secondary still fires after later Pressable:Destroy()"
+	)
+	expect.eq(secondaryHits, 3)
+	detach2()
+	expect.eq(seam.secondaryCount(), 0)
+end)
+
+ctest(
+	"pressable · Pressable.secondary survives Pressable:Destroy on Roblox GuiButton in both attachment orders",
+	function()
+		const gui = Helpers.screen("FluxPrimitives.PressableSecondaryDecoupledSpec")
+		const button = Flux.new "TextButton" {
+			Size = UDim2.fromOffset(80, 32),
+			Parent = gui,
+		} :: TextButton
+		const seam = Testing.seam("Pressable")
+		local hits = 0
+
+		-- Order 1: Pressable.new -> Pressable.secondary -> Pressable:Destroy
+		const p1 = Pressable.new(button, { sound = false, haptics = false })
+		const detach1 = Pressable.secondary(button, {
+			onSecondary = function()
+				hits += 1
+			end,
+		})
+		p1:Destroy()
+		expect.eq(seam.secondaryCount(), 1, "secondary stays active after Pressable:Destroy")
+		expect.eq(seam.secondaryPress(button), true)
+		expect.eq(hits, 1)
+		detach1()
+
+		-- Order 2: Pressable.secondary -> Pressable.new -> Pressable:Destroy
+		const detach2 = Pressable.secondary(button, {
+			onSecondary = function()
+				hits += 1
+			end,
+		})
+		const p2 = Pressable.new(button, { sound = false, haptics = false })
+		expect.eq(seam.secondaryPress(button), true)
+		expect.eq(hits, 2)
+		p2:Destroy()
+		expect.eq(seam.secondaryPress(button), true)
+		expect.eq(hits, 3)
+		detach2()
+		gui:Destroy()
+	end
+)

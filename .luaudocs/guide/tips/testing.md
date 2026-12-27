@@ -24,7 +24,7 @@ const label = Flux.new "TextLabel" {
 -- Initial property value applies synchronously on creation
 assert(label.Text == "Count: 0")
 
-count(5)
+count:set(5)
 Flux.flush() -- flush pending effects and property bindings now
 
 assert(label.Text == "Count: 5")
@@ -41,7 +41,7 @@ const Clock = Flux.Clock
 Clock.manual(true)
 
 const x = Flux.spring(0, 4, 1)
-x(100)
+x:set(100)
 
 -- Advance 0.5 seconds in 1/60s frames (steps springs, tweens, timers, and flushes effects)
 Clock.step(0.5)
@@ -64,22 +64,22 @@ Clock.reset() -- clear any pending timers, waits, and deferred tasks between tes
 | **`Clock.wait(seconds?)`** | Yields the current coroutine for `seconds` (default `0`, waking on `Clock.step(0)` in manual mode) and returns elapsed time. |
 | **`Clock.defer(fn, ...)`** | Defers `fn` to the end of the current resumption cycle (`task.defer` live, running synchronously when no `task` scheduler exists). |
 | **`Clock.cancel(thread)`** | Cancels a thread scheduled with `Clock.delay`, `Clock.defer`, or `Clock.wait`. |
-| **`Clock.connect(phase, fn)`** | Connects `fn(dt)` to `"PreRender"`, `"RenderStepped"`, or `"Heartbeat"`. |
-| **`Clock.slot()`** | Creates a single-slot timer handle (`{ defer, delay, cancel, active, Destroy }`) that cancels any prior pending callback on reuse, `slot:Destroy()`, or owning-scope disposal. |
+| **`Clock.connect(phase, fn)`** | Connects `fn(dt)` to a `ClockPhase`: `"PreRender"`, `"RenderStepped"`, `"PostSimulation"`, or `"Heartbeat"`. |
+| **`Clock.slot()`** | Creates a single-slot timer handle (`Flux.ClockSlot`) with colon methods (`slot:defer(fn)`, `slot:delay(sec, fn)`, `slot:cancel()`, `slot:active()`, `slot:Destroy()`) that cancel any prior pending callback on reuse, `:Destroy()`, or owning-scope disposal. |
 | **`Clock.manual(enabled)`** | Switches between the live clock (`false`, default in Roblox) and the manual virtual clock (`true`, default outside Roblox). |
 | **`Clock.isManual()`** | Returns `true` when the clock is in manual mode. |
 | **`Clock.step(seconds, frameLength?)`** | Advances manual time by `seconds` in slices of at most `frameLength` (default `1/60`; errors if called re-entrantly or in live mode). |
 | **`Clock.drain()`** | Runs all pending `Clock.defer` callbacks immediately in FIFO order (errors after `10,000` calls to prevent runaway loops). |
 | **`Clock.reset()`** | Cancels all pending manual timers, waits, deferred calls, and manual frame listeners between tests while preserving `Clock.now()`'s virtual timestamp and live listeners connected outside manual mode. |
 
-Each manual frame of `dt` seconds executes in engine order:
+Each manual frame of `dt` seconds executes in client-style engine order (on a live Roblox server, Flux's step runs on `Heartbeat` after `PostSimulation`):
 1. Advances `now` by `dt` and wakes due `delay` and `wait` threads in deadline order.
 2. Fires `"PreRender"` and `"RenderStepped"` listeners with `dt`.
 3. Steps all active springs and tweens by `dt` (`Flux.Motion.step(dt)`), runs `Flux.flush()`, and flushes pending [`Flux.Sync`](/guide/concepts/sync) batches.
-4. Fires `"Heartbeat"` listeners with `dt`.
+4. Fires `"PostSimulation"` (runs before `"Heartbeat"` in live engine order) and `"Heartbeat"` listeners with `dt`.
 5. Drains `Clock.defer` queues between each phase.
 
-To advance springs and tweens in isolation without stepping timers or `Clock` listeners, call `Flux.Motion.step(dt)` followed by `Flux.flush()` directly.
+To advance springs and tweens in isolation without stepping timers or `Clock` listeners, call `Flux.Motion.step(dt)` followed by `Flux.flush()` directly. After a clock reset or mode change, `Flux.Motion.step()` without `dt` starts with a zero delta. Pass `dt` explicitly to advance on that first step.
 
 ## Isolating Tests with Scopes
 
@@ -93,7 +93,7 @@ const scope = Flux.scope(function()
 	end)
 
 	assert(doubled() == 0)
-	count(5)
+	count:set(5)
 	assert(doubled() == 10)
 end)
 

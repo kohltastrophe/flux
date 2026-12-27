@@ -1,11 +1,12 @@
 --!strict
+--!optimize 2
 --[[
 Event-driven screen visibility queries and reactive nodes for Roblox instances. Checks `GuiObject.Visible` and
 `LayerCollector.Enabled` up the ancestry chain (and clipping bounds for `Visible.onScreen`) without frame polling.
 Headless environments have no screen, so `now` and `onScreen` return `true` and `new` starts `true`.
 
 ```luau
-local shown = Visible.new(frame) -- Node<boolean>, owned by the caller's scope
+const shown = Visible.new(frame) -- Node<boolean>, owned by the caller's scope
 if Visible.now(button) then ... end
 if Visible.onScreen(anchor) then ... end
 ```
@@ -14,6 +15,8 @@ if Visible.onScreen(anchor) then ... end
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Internal = require("./Internal")
 
 const IS_ROBLOX = game ~= nil
 const Vector2 = Flux.Compat.Vector2
@@ -42,6 +45,9 @@ const function isVisibleLocal(object: Instance, root: Instance?): boolean
 		end
 		current = (current :: any).Parent
 	end
+	if root ~= nil then
+		return current == root
+	end
 	return true
 end
 
@@ -61,6 +67,17 @@ const function computeClipBounds(
 	local left: number, top: number = position.X, position.Y
 	local right: number, bottom: number = left + size.X, top + size.Y
 	const nonZeroX, nonZeroY = size.X > 0, size.Y > 0
+	const function clampRect(minX: number, minY: number, maxX: number, maxY: number): boolean
+		left = math.max(left, minX)
+		top = math.max(top, minY)
+		right = math.min(right, maxX)
+		bottom = math.min(bottom, maxY)
+		return not (
+			right < left
+			or bottom < top
+			or (not allowEdgeTouch and ((nonZeroX and right <= left) or (nonZeroY and bottom <= top)))
+		)
+	end
 	local current: Instance? = (object :: any).Parent
 	while current ~= nil do
 		const isA = (current :: any).IsA
@@ -79,15 +96,7 @@ const function computeClipBounds(
 					else gui.AbsoluteSize
 				if not (isScrolling and window.X <= 0 and window.Y <= 0) then
 					const at: Vector2 = gui.AbsolutePosition
-					left = math.max(left, at.X)
-					top = math.max(top, at.Y)
-					right = math.min(right, at.X + window.X)
-					bottom = math.min(bottom, at.Y + window.Y)
-					if
-						right < left
-						or bottom < top
-						or (not allowEdgeTouch and ((nonZeroX and right <= left) or (nonZeroY and bottom <= top)))
-					then
+					if not clampRect(at.X, at.Y, at.X + window.X, at.Y + window.Y) then
 						return false, 0, 0, 0, 0
 					end
 				end
@@ -107,18 +116,10 @@ const function computeClipBounds(
 		const viewSize: Vector2? = (current :: any).AbsoluteSize
 		if viewSize ~= nil and viewSize.X > 0 and viewSize.Y > 0 then
 			const viewPos: Vector2? = (current :: any).AbsolutePosition
-			if viewPos ~= nil then
-				left = math.max(left, viewPos.X)
-				top = math.max(top, viewPos.Y)
-				right = math.min(right, viewPos.X + viewSize.X)
-				bottom = math.min(bottom, viewPos.Y + viewSize.Y)
-				if
-					right < left
-					or bottom < top
-					or (not allowEdgeTouch and ((nonZeroX and right <= left) or (nonZeroY and bottom <= top)))
-				then
-					return false, 0, 0, 0, 0
-				end
+			if
+				viewPos ~= nil and not clampRect(viewPos.X, viewPos.Y, viewPos.X + viewSize.X, viewPos.Y + viewSize.Y)
+			then
+				return false, 0, 0, 0, 0
 			end
 		end
 	end
@@ -186,8 +187,8 @@ end
 
 --[[
 Returns `true` if `object` is visible (`Visible.now(object, root?)`) and its clipped rectangle intersects every
-ancestor `ScrollingFrame`, `CanvasGroup`, and `ClipsDescendants` container up to `root`. Touching an edge counts as
-visible; reads absolute bounds once without subscribing to changes.
+ancestor `ScrollingFrame`, `CanvasGroup`, and `ClipsDescendants` container up to `root` and its enclosing
+`LayerCollector`. Touching an edge counts as visible; reads absolute bounds once without subscribing to changes.
 
 [Open Documentation](https://flux.kohl.gg/api/Visible#onscreen)
 ]]
@@ -201,17 +202,6 @@ function Visible.onScreen(object: Instance, root: Instance?): boolean
 	end
 	const ok = computeClipBounds(object :: GuiObject, root, true)
 	return ok
-end
-
-const function connectDestroy(object: Instance, onDestroy: () -> ()): any?
-	const destroySig = (object :: any).Destroying
-	if destroySig == nil then
-		return nil
-	end
-	const onceFn = destroySig.Once
-	return if type(onceFn) == "function"
-		then (onceFn :: (any, () -> ()) -> any)(destroySig, onDestroy)
-		else destroySig:Connect(onDestroy)
 end
 
 const function visible(object: Instance, root: Instance?): Flux.Node<boolean>
@@ -257,7 +247,7 @@ const function visible(object: Instance, root: Instance?): Flux.Node<boolean>
 		update()
 	end
 	const ancestryConn = object.AncestryChanged:Connect(follow)
-	local destroyingConn: any = connectDestroy(object, function()
+	local destroyingConn: (() -> ())? = Handles.onDestroying(object, function()
 		ancestryConn:Disconnect()
 		shown:set(false)
 		clear()
@@ -265,8 +255,9 @@ const function visible(object: Instance, root: Instance?): Flux.Node<boolean>
 	const function stopAll()
 		ancestryConn:Disconnect()
 		if destroyingConn ~= nil then
-			destroyingConn:Disconnect()
+			const stopDestroy = destroyingConn
 			destroyingConn = nil
+			stopDestroy()
 		end
 		clear()
 	end
@@ -287,16 +278,7 @@ active scope teardown.
 ]]
 Visible.new = visible
 
-const function connectProp(instance: Instance, property: string, fn: () -> (), list: { RBXScriptConnection })
-	const getter = (instance :: any).GetPropertyChangedSignal
-	if type(getter) ~= "function" then
-		return
-	end
-	const ok, sig = pcall(getter, instance, property)
-	if ok and sig ~= nil then
-		table.insert(list, sig:Connect(fn))
-	end
-end
+const connectProp = Internal.tryConnectProp
 
 --[[
 Creates a reactive `Flux.Node<boolean>` tracking whether `object` is visible with a non-empty clipped rectangle across
@@ -333,42 +315,11 @@ function Visible.clipped(object: GuiObject, root: Instance?): Flux.Node<boolean>
 		connectProp(object, "Visible", update, conns)
 		connectProp(object, "AbsolutePosition", update, conns)
 		connectProp(object, "AbsoluteSize", update, conns)
-		local current: Instance? = (object :: any).Parent
-		while current ~= nil do
-			const isA = (current :: any).IsA
-			if type(isA) ~= "function" then
-				break
+		Internal.watchClipAncestors(object, root, conns, update, function()
+			if not stopped then
+				follow()
 			end
-			if current:IsA("LayerCollector") then
-				if root == nil or current == root then
-					connectProp(current, "Enabled", update, conns)
-					connectProp(current, "AbsolutePosition", update, conns)
-					connectProp(current, "AbsoluteSize", update, conns)
-				end
-				break
-			end
-			if current:IsA("GuiObject") then
-				const gui = current :: GuiObject
-				connectProp(gui, "Visible", update, conns)
-				connectProp(gui, "ClipsDescendants", function()
-					if not stopped then
-						follow()
-					end
-				end, conns)
-				if gui:IsA("ScrollingFrame") then
-					connectProp(gui, "AbsolutePosition", update, conns)
-					connectProp(gui, "AbsoluteWindowSize", update, conns)
-					connectProp(gui, "CanvasPosition", update, conns)
-				elseif gui.ClipsDescendants or gui:IsA("CanvasGroup") then
-					connectProp(gui, "AbsolutePosition", update, conns)
-					connectProp(gui, "AbsoluteSize", update, conns)
-				end
-			end
-			if current == root then
-				break
-			end
-			current = current.Parent
-		end
+		end, true)
 		update()
 	end
 	local ancestryConn: RBXScriptConnection? = nil
@@ -376,7 +327,7 @@ function Visible.clipped(object: GuiObject, root: Instance?): Flux.Node<boolean>
 	if ancestrySig ~= nil then
 		ancestryConn = (ancestrySig:Connect(follow) :: any) :: RBXScriptConnection
 	end
-	local destroyingConn: any = connectDestroy(object, function()
+	local destroyingConn: (() -> ())? = Handles.onDestroying(object, function()
 		stopped = true
 		if ancestryConn ~= nil then
 			ancestryConn:Disconnect()
@@ -395,8 +346,9 @@ function Visible.clipped(object: GuiObject, root: Instance?): Flux.Node<boolean>
 			ancestryConn = nil
 		end
 		if destroyingConn ~= nil then
-			destroyingConn:Disconnect()
+			const stopDestroy = destroyingConn
 			destroyingConn = nil
+			stopDestroy()
 		end
 		clear()
 	end
@@ -411,8 +363,8 @@ end
 const function noop() end
 
 --[[
-Invokes `fn()` once as soon as `object` is visible (`Visible.now(object, root?)`) — immediately if already visible, or
-on the first visible transition. Returns an idempotent cancel callback (also cleaned up on `Destroying` or active scope
+Invokes `fn()` once as soon as `object` is visible (`Visible.now(object, root?)`): immediately if already visible, or on
+the first visible transition. Returns an idempotent cancel callback (also cleaned up on `Destroying` or active scope
 teardown).
 
 [Open Documentation](https://flux.kohl.gg/api/Visible#once)
@@ -428,15 +380,16 @@ function Visible.once(object: Instance, fn: () -> (), root: Instance?): () -> ()
 		return visible(object, root)
 	end)
 	local unlisten: (() -> ())? = nil
-	local destroyingConn: any = nil
+	local destroyingConn: (() -> ())? = nil
 	const function cancel()
 		if done then
 			return
 		end
 		done = true
 		if destroyingConn ~= nil then
-			destroyingConn:Disconnect()
+			const stopDestroy = destroyingConn
 			destroyingConn = nil
+			stopDestroy()
 		end
 		if unlisten ~= nil then
 			const stop: () -> () = unlisten
@@ -445,7 +398,7 @@ function Visible.once(object: Instance, fn: () -> (), root: Instance?): () -> ()
 		end
 		node:Destroy()
 	end
-	destroyingConn = connectDestroy(object, cancel)
+	destroyingConn = Handles.onDestroying(object, cancel)
 	unlisten = Flux.withOwner(nil, function(): () -> ()
 		return Flux.listen(node, function(shown: boolean)
 			if shown and not done then

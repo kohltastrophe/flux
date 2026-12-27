@@ -351,3 +351,33 @@ test(
 		end
 	end
 )
+
+ctest("popper · viewport applies TouchControls.origin consistently on IgnoreGuiInset and ScreenInsets.None", function()
+	const Testing = Helpers.Testing
+	const TouchControls = FluxPrimitives.TouchControls
+	const gui = Helpers.screen("FluxPrimitives.PopperInsetSpec", { ignoreInset = true })
+	gui.ScreenInsets = Enum.ScreenInsets.None
+	const frame = Instance.new("Frame")
+	frame.Size = UDim2.fromOffset(400, 600)
+	frame.Parent = gui
+	const popup = Instance.new("Frame")
+	popup.Size = UDim2.fromOffset(100, 40)
+	popup.Parent = frame
+	Helpers.frames(1)
+
+	const origin = TouchControls.origin()
+	const kbTop = 320
+	Testing.provideDisplay({ keyboard = { left = 0, top = kbTop, right = 4000, bottom = 4000 } }, function()
+		const view = Popper.viewport(popup)
+		const expectedHeight = math.clamp(kbTop - (gui.AbsolutePosition.Y + origin.Y), 0, gui.AbsoluteSize.Y)
+		expect.near(
+			view.height,
+			expectedHeight,
+			1,
+			"ScreenInsets.None / IgnoreGuiInset uses TouchControls.origin() for keyboard intersection"
+		)
+	end)
+
+	gui:Destroy()
+	Testing.reset()
+end)

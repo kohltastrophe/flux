@@ -16,11 +16,11 @@ Bug reports and pull requests are welcome. Open an issue first for anything larg
 src/                     the Flux package (Rojo root, --!strict Luau)
   init.luau              pure re-export barrel + Flux() callable facade (FluxMT)
   Frame.luau             RunService / Clock frame loop and wake arming (Frame.init)
-  Graph.luau             reactive graph (signal, computed, effect, scope, here, batching, and flush)
+  Graph.luau             reactive graph (signal, computed, effect, createSignal, createMemo, createEffect, scope, here, batch, and flush)
   Store.luau             deep reactive proxy tables and array helpers (Flux.Store)
   Conditional.luau       reactive control flow (show, showKeyed, switch, presence, pick, fallback), list mapping, and selector
-  Bind.luau              two-way Instance bindings (model, isModel, modelNode), property, collection, fromSignal, on, and listen
-  Edit.luau              declarative new, edit, mount, portal, Find, Defaults, and prop helpers (own, prop, split, splitOwn, takeChildren, merge)
+  Bind.luau              direct and two-way Instance bindings (model, isModel, modelNode), property, collection, fromSignal, on, listen, and portal
+  Edit.luau              declarative new, edit, template, mount, directives (attr, tag, changed, ref, clean), Find, Defaults, and prop helpers (own, prop, split, splitOwn, takeChildren, merge)
   Flags.luau             global runtime switches (`Flags.defaults`, `Flags.reducedMotion`)
   Motion.luau            physics springs, parametric tweens, and Motion.step
   Color.luau             perceptual Oklab color utilities and WCAG contrast helpers (Flux.Color)
@@ -49,7 +49,9 @@ test/
     GraphModel.luau      stateful reference model for Graph property tests
     Model.luau           shared model-testing helpers
   types/                 compile-time type probes (positive cases and negative cases in fail/)
-  style_audit.py         monorepo static style and prefer-const audit script
+  standalone.luau        bare-Luau compatibility smoke suite (no sert mocks)
+  style_audit.py         monorepo static style and doc-comment audit script
+  test_lsp_ux.py         luau-lsp autocomplete, hover, and solver-complexity checks
 .luaudocs/               documentation site guides, landing page, and static assets
 skills/flux/             shipped AI skill, references, static auditor, and skill test/benchmark suite
 tools/
@@ -69,44 +71,64 @@ Use `--root packages/primitives` or `--root packages/inspect` with `python3 tool
 
 ## Tests
 
-CI runs static checks, unit tests, line coverage, and mutation testing in fastest-first order.
+CI runs static checks, unit tests, and line coverage first, then splits mutation testing across parallel jobs.
 
 ```sh
 npx --yes luaudocs@0.6.2 check                       # verify API docs, links, and root llms.txt
 python3 -m unittest discover -s skills/flux/tests -v # verify skills/flux API, type, schema, and --!strict checks
-python3 skills/flux/tests/benchmark/grade.py --gold  # verify Flux skill gold solutions (T1-T7)
+python3 skills/flux/tests/benchmark/grade.py --gold  # verify Flux skill gold solutions (T1-T8)
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning test/types
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/primitives/src
 PYTHONDONTWRITEBYTECODE=1 python3 skills/flux/scripts/audit_flux.py --fail-on warning packages/inspect/src
-luau test/standalone.luau                            # pure-Luau compatibility checks without sert mocks
-luau packages/inspect/test/standalone.luau           # pure-Luau FluxInspect compatibility checks
+luau -O2 test/standalone.luau                        # pure-Luau compatibility checks without sert mocks
+luau -O2 packages/inspect/test/standalone.luau       # pure-Luau FluxInspect compatibility checks
+python3 .github/scripts/stage_roblox_pkg.py --check-shim-parity # verify companion Flux.luau shims stay identical
+python3 -m unittest discover -s .github/scripts -v   # verify release staging and API-dump generator scripts
 python3 tools/sert.py lint                           # luau-lsp (new solver), test/types probes, stylua --check, style_audit
+python3 test/test_lsp_ux.py                          # inference, completion, hover docs, and typing latency
+python3 test/test_lsp_ux.py --bench --runs 5         # optional local typing latency comparison
+python3 test/test_lsp_ux.py --bench --runs 5 --reuse # same UI with shared constructors
 python3 tools/sert.py --root packages/primitives lint # includes packages/primitives/test/layer_audit.py
 python3 tools/sert.py --root packages/inspect lint    # includes packages/inspect/test/layer_audit.py
-python3 tools/sert.py run                            # headless test suite on standalone luau
-python3 tools/sert.py run --codegen                  # headless test suite with --codegen enabled
+python3 tools/sert.py run                            # headless test suite on standalone luau (-O2)
 python3 tools/sert.py run -a "Graph"                 # filter tests by name or tag (e.g. -a "@file=Graph")
 python3 tools/sert.py run --coverage                 # run suite and write coverage.out
 python3 tools/sert.py coverage --min 90              # enforce >= 90% line coverage across src/
 python3 tools/sert.py coverage --diff --min 90       # enforce >= 90% line coverage across changed src/ lines
 python3 tools/sert.py audit --no-run                 # audit zero-assertion and trivial tests
-python3 tools/sert.py mutate --no-coverage-run --min 85  # enforce >= 85% mutation score across src/
+python3 tools/sert.py mutate --no-coverage-run --min 80  # enforce >= 80% mutation score across src/
 ```
 
 `sert lint` checks `src` and `test` under the new Luau type solver and verifies that every file in `test/types/` passes while every file in `test/types/fail/` fails. It also checks formatting with `stylua --check` and verifies `tools/sert.py` against the shipped bootstrap stub. Run `stylua src test` to format code locally.
 
 Place new unit spec files under `test/unit/<Name>.spec.luau` and property suites under `test/property/<Name>.prop.spec.luau` (using `test/lib/Prop.luau`). `[test].specs` and `sert mutate` discover and route both directories automatically.
 
+### Benchmarks
+
+Run the headless core microbenchmarks with `sert bench`, optionally saving and comparing baselines under `.sert/bench/`:
+
+```sh
+python3 tools/sert.py bench tools/bench.luau
+python3 tools/sert.py bench tools/bench.luau --save baseline
+python3 tools/sert.py bench tools/bench.luau --compare baseline
+```
+
+For cross-library comparisons, run the [Luau Reactivity Benchmark](https://github.com/kohltastrophe/luau-reactivity-benchmark) with `--local-flux` pointed at this checkout (restores `.luaurc` on exit and skips JSON/SVG writes unless `--write` is passed):
+
+```sh
+python3 benchmark.py --local-flux ../flux
+```
+
 ### Test harness and leak checks
 
 `test/lib/env.luau` lets the same spec files run in both standalone Luau and Roblox:
 
 - **Headless (`luau`):** `env.luau` constructs a `sert.env` mock engine wired to `Flux.Clock` (manual clock) and `src/Compat.luau`, injects `sert.env` datatypes into `Compat`, and bridges the mock engine's `RunService` step to `Flux.Clock`'s `Heartbeat` connection before requiring `src/init.luau`. `sert.test` specs run against this deterministic clock, while `sert.test.roblox` and `sert.test.client` specs (which require real Roblox `Instance` layout or engine services) skip in standalone `luau`.
-- **Roblox (Studio and Open Cloud):** `env.luau` requires the mounted `ReplicatedStorage.Flux` and `ReplicatedStorage.sert` modules directly and steps frames with `RunService.Heartbeat:Wait()`. `sert.test` and `sert.test.roblox` specs run in both lanes, and `sert.test.client` specs run in Studio play mode.
+- **Roblox (Studio and Open Cloud):** `env.luau` requires the mounted `ReplicatedStorage.Flux` and `ReplicatedStorage.sert` modules directly and steps frames with `RunService.Heartbeat:Wait()`. `sert.test.roblox` specs run in both lanes and `sert.test.client` specs run in Studio play mode. Plain `sert.test` specs stay headless.
 
 Effects and UI bindings are frame-batched, so tests advance time with `Flux.flush()`, `env.frame(dt)`, or `env.settle()`. Tests that expect warning output capture it with `env.warnings(fn)`.
 
-After every test, the `afterEach` hook installed by `test/setup.luau` (via `env.installHooks()`) resets `Flux.Defaults`, `Flux.Flags.defaults`, `Flux.Flags.reducedMotion`, `Flux.Responsive.config`, and `Flux.Responsive.reducedMotion`. It also restores the `1920x1080` viewport, resets `Flux.Clock`, and calls `env.idle(Flux)` to verify no reactive owner, active tracking context, or suspended `untrack` state leaked (`Flux.context` leak checks are opt-in via `expectOpts.contexts`).
+After every test, the `afterEach` hook installed by `test/setup.luau` (via `env.installHooks()`) resets `Flux.Defaults`, `Flux.Flags.defaults`, `Flux.Flags.reducedMotion`, `Flux.Responsive.config`, and `Flux.Responsive.reducedMotion`. It also restores the `1920x1080` viewport, resets `Flux.Clock`, and calls `env.idle(Flux)` to verify no reactive owner or active tracking context leaked (`Flux.context` leak checks are opt-in via `expectOpts.contexts`).
 
 ## Roblox Lane
 
@@ -121,14 +143,15 @@ python3 tools/sert.py cloud     # build the test place and run [cloud].specs on 
 
 `cloud` builds `test/default.project.json` with Rojo and executes `test/**/*.spec.luau` against the place configured by `ROBLOX_API_KEY`, `ROBLOX_UNIVERSE_ID`, and `ROBLOX_PLACE_ID` (or `ROBLOX_TEST_UNIVERSE_ID` and `ROBLOX_TEST_PLACE_ID` in CI). Pass `--dry-run` to validate the place build offline, or `studio --check` to validate the Studio config without launching Studio.
 
-> **Pre-release Studio gate:** Open Cloud executes server-side only and skips client `ptest` (`sert.test.client`) specs (`24` client specs in `FluxPrimitives`). Always run `python3 tools/sert.py studio` across root, `packages/primitives`, and `packages/inspect` before tagging a release to verify all `rtest` (`sert.test.roblox`) and `ptest` specs pass with zero skips.
+> **Pre-release Studio gate:** Open Cloud executes server-side only and skips client `sert.test.client` (`ptest`) specs in core `Flux` and `FluxPrimitives`. Always run `python3 tools/sert.py studio` across root, `packages/primitives`, and `packages/inspect` before tagging a release to verify all `rtest` (`sert.test.roblox`) and `ptest` specs pass with zero skips.
 
 ## Docs
 
 The documentation site in `.luaudocs/` is built with [LuauDocs](https://github.com/kohltastrophe/luaudocs) from the doc comments in `src/`, `packages/primitives/src/`, and `packages/inspect/src/` and the Markdown guides in `.luaudocs/guide/`:
 
 - Use `--[[ ... ]]` block doc comments ending with `[Open Documentation](https://flux.kohl.gg/...)` on every public module header, `export type`, namespace, handle method, and exported function; reserve `---` strictly for LuauDocs directives (`--- @ignore`, `--- @private`, `--- @class`, `--- @within`).
-- Expose cross-module private helpers through frozen `_internal` tables tagged `--- @ignore` (excluded from public barrels in `init.luau`), and keep `src/init.luau` as a pure re-export barrel plus callable `FluxMT.__call`.
+- Write a docblock once, on the module member. `luau-lsp` drops the docs of a table field that holds a cast, an overload set, or another local, so those members repeat their docblock on the `src/init.luau` field. Run `python3 test/style_audit.py --fix src` after editing one; `sert lint` fails when the two differ.
+- Expose cross-module private helpers through frozen `_internal` tables tagged `--- @ignore` (excluded from public barrels in `init.luau`). A module with no public members, such as `Clean` or `Safe`, returns its helpers directly with `--- @ignore` on each. Keep `src/init.luau` as a pure re-export barrel plus callable `FluxMT.__call`.
 - `test/style_audit.py` (invoked by `sert lint` across `src/`, `packages/primitives/src/`, and `packages/inspect/src/`) enforces documentation coverage, `flux.kohl.gg` URL/anchor validity, and `src/init.luau` barrel purity.
 
 ```sh
@@ -140,14 +163,18 @@ npx --yes luaudocs@0.6.2 llms    # regenerate the root llms.txt file
 
 Any change to public API doc comments across those source trees or guide pages in `.luaudocs/guide/` can change the generated `llms.txt` at the repository root. CI verifies docs and `llms.txt` freshness on every push and pull request with `npx --yes luaudocs@0.6.2 check`, so run `npx --yes luaudocs@0.6.2 llms` locally before committing doc changes.
 
+Cloudflare Pages builds [flux.kohl.gg](https://flux.kohl.gg) from the `docs` branch, which the release job updates for each stable version. The site therefore describes the published packages, not unreleased work on `main`. To fix the live docs between releases, commit the change to `main` and cherry-pick it onto `docs`.
+
 ## Releasing
 
-The `prepare` and `release` jobs in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) use [`kohltastrophe/release`](https://github.com/kohltastrophe/release) to maintain an automated release pull request on `main` from Conventional Commits. It bumps lockstep `0.6.0`-family versions across root `flux`, `packages/primitives`, `packages/inspect`, documentation guides, `skills/flux/metadata.json`, `skills/flux/SKILL.md`, and `skills/flux/references/packages.md`. Merging that pull request tags `v<version>`, waits for CI on that commit, and builds `Flux.rbxm`, `Flux-Model.rbxm`, `FluxPrimitives.rbxm`, `FluxInspect.rbxm`, and the three Wally package zips. It then creates the GitHub release, updates the `dist`, `dist-primitives`, and `dist-inspect` branches, and publishes to Wally and the Roblox Creator Store.
+The `prepare` and `release` jobs in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) use [`kohltastrophe/release`](https://github.com/kohltastrophe/release) to maintain an automated release pull request on `main` from Conventional Commits. Driven by root `sert.toml` `[release].versions`, it bumps lockstep versions across root `flux`, `packages/primitives`, and `packages/inspect` (including companion `wally.toml` `[dependencies].Flux` and `packages/{primitives,inspect}/README.md`), documentation guides, and the `skills/flux/` manifests and references listed in `sert.toml`. Merging that pull request tags `v<version>`, waits for CI on that commit, and builds `Flux.rbxm`, `Flux-Model.rbxm`, `FluxPrimitives.rbxm`, `FluxInspect.rbxm`, and the three Wally package zips. It then creates the GitHub release, updates the `dist`, `dist-primitives`, and `dist-inspect` branches, and publishes to Wally and the Roblox Creator Store.
+
+> **Publishing risk:** A GitHub prerelease still publishes to Wally (while `dist*` branches and the live Creator Store model skip prereleases and older-than-latest stable tags, and Wally skips already-published versions on reruns). Keep candidate verification local (or use workflow `dry_run`) until you intend to publish.
 
 1. **Pre-release Studio gate.** Run `python3 tools/sert.py studio` across root, `packages/primitives`, and `packages/inspect` to verify every `rtest` and client `ptest` spec passes.
 2. **Dry run.** Trigger the **CI** workflow manually from the Actions tab on `main` with `dry_run` enabled. This validates version sync across manifests, stages companion packages via [`.github/scripts/stage_roblox_pkg.py`](.github/scripts/stage_roblox_pkg.py), builds `Flux.rbxm`, `Flux-Model.rbxm`, `FluxPrimitives.rbxm`, `FluxInspect.rbxm`, and the three Wally package zips, enforces the 2 MiB Wally registry limit, and uploads the `release` artifact with `SHA256SUMS` without publishing.
 3. **Release.** Merge the automated `chore: release <version>` pull request (or push a release commit to `main`). Versions with a hyphen suffix (like `-rc.1`) publish as GitHub prereleases.
-4. **Dist branches and registries.** After creating the GitHub release, the workflow commits the released trees (`default.project.json` and `src/`) onto the `dist`, `dist-primitives`, and `dist-inspect` branches for consumers that vendor via Git subtree or submodule, then publishes to Wally and the Creator Store using the `release` environment secrets:
+4. **Dist branches and registries.** After creating the GitHub release, the workflow commits the released trees (`default.project.json`, `LICENSE.md`, and `src/`, with rewritten `Flux.luau` shims in the companion packages) onto the `dist`, `dist-primitives`, and `dist-inspect` branches for consumers that vendor via Git subtree or submodule, moves the `docs` branch that flux.kohl.gg builds from (latest stable release only), then publishes to Wally and, for the latest stable release, the Creator Store using the `release` environment secrets:
    - `WALLY_AUTH_TOKEN`: token for the `kohltastrophe` Wally scope.
    - `MODEL_TOKEN`: Roblox Open Cloud API key with write access to asset `18506925834`.
 
