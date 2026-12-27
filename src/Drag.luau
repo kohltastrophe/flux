@@ -1,10 +1,16 @@
 --!strict
+--!optimize 2
 --[[
 Pointer drag tracking for floating elements inside a bounded layer, clamping position on screen and detecting edge
 snapping. Delegates low-level pointer following to `Pointer`.
 
 ```luau
-local drag = Drag.new({ size = panelSize, area = hostSize, position = Flux.model(position), snap = 24 })
+const drag = Drag.new({
+	size = function() return panel.AbsoluteSize end,
+	area = function() return host.AbsoluteSize end,
+	position = Flux.model(position),
+	snap = 24,
+})
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -13,6 +19,7 @@ local drag = Drag.new({ size = panelSize, area = hostSize, position = Flux.model
 const Controllable = require("./Controllable")
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
+const Handles = require("./Handles")
 const Interact = require("./Interact")
 const Pointer = require("./Pointer")
 const Testing = require("./Testing")
@@ -25,18 +32,6 @@ Screen edge a dragged element can park against (`"left"`, `"right"`, `"top"`, or
 [Open Documentation](https://flux.kohl.gg/api/Drag#edge)
 ]]
 export type Edge = "left" | "right" | "top" | "bottom"
---[[
-Axis constraint type re-exported from `Pointer.Axis`.
-
-[Open Documentation](https://flux.kohl.gg/api/Drag#axis)
-]]
-export type Axis = Pointer.Axis
---[[
-Options type re-exported from `Pointer.FollowOptions`.
-
-[Open Documentation](https://flux.kohl.gg/api/Drag#followoptions)
-]]
-export type FollowOptions = Pointer.FollowOptions
 
 --[[
 Configuration options accepted by `Drag.new`.
@@ -44,17 +39,29 @@ Configuration options accepted by `Drag.new`.
 [Open Documentation](https://flux.kohl.gg/api/Drag#options)
 ]]
 export type Options = {
+	-- Returns the dragged element's current size in parent units.
 	size: () -> Vector2,
+	-- Returns the bounding host area size in parent units.
 	area: () -> Vector2,
+	-- Optional host top-left offset in screen coordinates used for edge-snap detection (defaults to `Vector2.zero`).
 	origin: (() -> Vector2)?,
-	position: Flux.Reactive<Vector2>?,
+	-- Controlled position source or two-way `Flux.model(signal)`.
+	position: (Flux.Reactive<Vector2> | Flux.Model<Vector2>)?,
+	-- Initial uncontrolled position (defaults to `Vector2.zero`).
 	defaultPosition: Vector2?,
+	-- Called whenever the clamped position changes.
 	onPositionChange: ((position: Vector2) -> ())?,
+	-- Distance in pixels from a host edge that triggers snapping, or `false` to disable (defaults to `24`).
 	snap: (number | false)?,
+	-- Reactive inset margin in pixels kept from host edges (defaults to `0`).
 	margin: Flux.Reactive<number>?,
+	-- When `true`, drops `margin` during drags and parks snapped edges flush against the host boundary.
 	flush: boolean?,
+	-- Blocks drags and `setPosition` while `true`. Turning it on during a drag ends that drag on the next move.
 	disabled: Flux.Reactive<boolean>?,
+	-- Called when a pointer drag begins.
 	onDragStart: (() -> ())?,
+	-- Called when a drag ends with the final clamped position and snapped edge, if any.
 	onDragEnd: ((position: Vector2, edge: Edge?) -> ())?,
 }
 
@@ -111,7 +118,7 @@ export type Drag = {
 const SNAP = 24
 
 const gestures: { [Drag]: (from: Vector2, to: Vector2, release: boolean?) -> () } = setmetatable({}, { __mode = "k" }) :: any
-const activeDestroys: { [() -> ()]: true } = {}
+const dragTracker = Testing.tracker()
 
 const Drag = {}
 
@@ -149,11 +156,20 @@ Creates a bounded `Drag` controller from `options`, attaching automatic cleanup 
 ]]
 function Drag.new(options: Options): Drag
 	const snapping = if options.snap == false then nil else (options.snap or SNAP)
-	const control = Controllable.value<<Vector2>>({
+	const onPositionChange = if options.onPositionChange then Flux.bindContext(options.onPositionChange) else nil
+	const onDragStart = if options.onDragStart then Flux.bindContext(options.onDragStart) else nil
+	const onDragEnd = if options.onDragEnd then Flux.bindContext(options.onDragEnd) else nil
+	const isModel = Flux.modelNode(options.position) ~= nil
+	const controlProps = {
 		value = options.position,
 		defaultValue = options.defaultPosition,
-		onValueChange = options.onPositionChange,
-	}, Vector2.new(0, 0))
+		onValueChange = onPositionChange,
+	}
+	const control = if isModel
+		then Controllable.value<<Vector2>>(controlProps, Vector2.new(0, 0))
+		else Flux.withOwner(nil, function(): Controllable.Controllable<Vector2>
+			return Controllable.value<<Vector2>>(controlProps, Vector2.new(0, 0))
+		end)
 	const position = control.value
 	const dragging = Flux.signal(false)
 	const edge = Flux.signal(nil :: Edge?)
@@ -190,6 +206,9 @@ function Drag.new(options: Options): Drag
 	end
 
 	const function place(value: Vector2, size: Vector2, candidate: Edge?, commit: boolean?)
+		if destroyed then
+			return
+		end
 		const settled, parked = settle(value, size, options.area(), dragging:peek(), candidate, commit)
 		control.set(settled)
 		if snapping and not dragging:peek() then
@@ -225,8 +244,8 @@ function Drag.new(options: Options): Drag
 		pointerScale = if scale and scale > 0 then scale else 1
 		dragging:set(true)
 		candidateAt(pointer)
-		if options.onDragStart then
-			options.onDragStart()
+		if onDragStart then
+			onDragStart()
 		end
 		if destroyed then
 			return false
@@ -235,7 +254,7 @@ function Drag.new(options: Options): Drag
 	end
 
 	const function moveTo(pointer: Vector2)
-		if not dragging:peek() then
+		if destroyed or not dragging:peek() then
 			return
 		end
 		candidateAt(pointer)
@@ -249,7 +268,7 @@ function Drag.new(options: Options): Drag
 	end
 
 	const function finish()
-		if not dragging:peek() then
+		if destroyed or not dragging:peek() then
 			return
 		end
 		const candidate = snapCandidate:peek()
@@ -257,8 +276,8 @@ function Drag.new(options: Options): Drag
 		dragging:set(false)
 		place(position:peek(), options.size(), candidate, true)
 		snapCandidate:set(nil)
-		if options.onDragEnd then
-			options.onDragEnd(position:peek(), edge:peek())
+		if not destroyed and onDragEnd then
+			onDragEnd(position:peek(), edge:peek())
 		end
 	end
 
@@ -270,7 +289,7 @@ function Drag.new(options: Options): Drag
 	const function attach(target: GuiObject): () -> ()
 		local detached = false
 		local began: RBXScriptConnection? = nil
-		local targetDestroying: any = nil
+		local stopDestroying: (() -> ())? = nil
 		local activeTargetFollow: (() -> ())? = nil
 		const function detach()
 			if detached then
@@ -285,7 +304,7 @@ function Drag.new(options: Options): Drag
 					stopFollow = nil
 				end
 				stop()
-				if dragging:peek() then
+				if not destroyed and dragging:peek() then
 					finish()
 				end
 			end
@@ -297,9 +316,9 @@ function Drag.new(options: Options): Drag
 				end
 				began = nil
 			end
-			if targetDestroying ~= nil then
-				targetDestroying:Disconnect()
-				targetDestroying = nil
+			if stopDestroying ~= nil then
+				stopDestroying()
+				stopDestroying = nil
 			end
 		end
 		if destroyed then
@@ -314,8 +333,14 @@ function Drag.new(options: Options): Drag
 				and not Interact.covered(input.Position.X, input.Position.Y, target, input)
 				and begin(Vector2.new(input.Position.X, input.Position.Y), Geometry.scaleOf(target))
 			then
+				if detached or destroyed or stopFollow ~= nil then
+					if not destroyed and stopFollow == nil and dragging:peek() then
+						finish()
+					end
+					return
+				end
 				local stop: (() -> ())? = nil
-				stop = Pointer.follow(input, moveTo, function()
+				const function release()
 					if stopFollow == stop then
 						stopFollow = nil
 					end
@@ -323,19 +348,23 @@ function Drag.new(options: Options): Drag
 						activeTargetFollow = nil
 					end
 					finish()
-				end, { target = target })
+				end
+				stop = Pointer.follow(input, function(pointer: Vector2)
+					if Flux.read(options.disabled) ~= true then
+						moveTo(pointer)
+						return
+					end
+					if stop ~= nil then
+						stop()
+					end
+					release()
+				end, release, { target = target })
 				stopFollow = stop
 				activeTargetFollow = stop
 			end
 		end)
 		table.insert(connections, began :: RBXScriptConnection)
-		const destroySig = (target :: any).Destroying
-		if destroySig ~= nil then
-			const onceFn = destroySig.Once
-			targetDestroying = if type(onceFn) == "function"
-				then (onceFn :: (any, () -> ()) -> any)(destroySig, detach)
-				else destroySig:Connect(detach)
-		end
+		stopDestroying = Handles.onDestroying(target, detach)
 		detaches[detach] = true
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(detach)
@@ -349,7 +378,7 @@ function Drag.new(options: Options): Drag
 			return
 		end
 		destroyed = true
-		activeDestroys[destroy] = nil
+		dragTracker.untrack(destroy)
 		for detach in table.clone(detaches) do
 			detach()
 		end
@@ -372,13 +401,11 @@ function Drag.new(options: Options): Drag
 		dragging:Destroy()
 		edge:Destroy()
 		snapCandidate:Destroy()
-		if not control.controlled then
+		if not isModel then
 			position:Destroy()
 		end
 	end
-	if Testing.isTracking() then
-		activeDestroys[destroy] = true
-	end
+	dragTracker.track(destroy)
 	if Flux.getOwner() then
 		Flux.cleanup(destroy)
 	end
@@ -394,13 +421,14 @@ function Drag.new(options: Options): Drag
 	end
 
 	resizeWatch = Flux.effect(function()
+		-- Reads every source before returning, so a run skipped mid-drag still wakes for the next change.
 		const area = options.area()
-		if dragging:peek() or area.X <= 0 or area.Y <= 0 then
-			return
-		end
 		const size = options.size()
 		const parkedEdge = edge:get()
 		Flux.read(options.margin)
+		if dragging:peek() or area.X <= 0 or area.Y <= 0 then
+			return
+		end
 		Flux.untrack(function()
 			local at = current()
 			const held = edge:peek()
@@ -433,21 +461,12 @@ function Drag.new(options: Options): Drag
 end
 
 const function reset()
-	for destroy in table.clone(activeDestroys) do
-		destroy()
-	end
-	table.clear(activeDestroys)
+	dragTracker.reset()
 end
 
 Testing.register("Drag", {
 	reset = reset,
-	tracked = function(): number
-		local n = 0
-		for _ in activeDestroys do
-			n += 1
-		end
-		return n
-	end,
+	tracked = dragTracker.count,
 	gesture = function(drag: Drag, from: Vector2, to: Vector2, release: boolean?)
 		gestures[drag](from, to, release)
 	end,

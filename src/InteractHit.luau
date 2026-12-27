@@ -5,10 +5,9 @@ Internal hit-testing, GUI-surface geometry, and safe signal/property helpers sha
 ]]
 
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 
-const Enum = Flux.Compat.Enum
-const HAS_INPUT_SINK = (Enum :: any) ~= nil and (Enum :: any).InputSink ~= nil
 const EMPTY_GUI_LIST: { GuiObject } = table.freeze({}) :: any
 const pluginGuiOf = PluginHost.of
 
@@ -36,13 +35,7 @@ const function scheduleClearMemo()
 	end
 end
 
-const function getService(name: string): any
-	if game == nil then
-		return nil
-	end
-	const ok, svc = pcall(game.GetService, game, name)
-	return if ok then svc else nil
-end
+const getService = Internal.getService
 
 const function menuOpen(env: { GuiService: any }?): boolean
 	return env ~= nil and env.GuiService.MenuIsOpen == true
@@ -77,13 +70,8 @@ const function findAncestor(object: any, className: string): any
 	return object:FindFirstAncestorWhichIsA(className)
 end
 
-const function getProp(object: any, prop: string): any
-	return object[prop]
-end
-
-const function readProp(object: any, prop: string): (boolean, any)
-	return pcall(getProp, object, prop)
-end
+const hasActiveInputSink = Internal.hasActiveInputSink
+const readProp = Internal.readProp
 
 const function connectSignal(object: any, signalName: string, handler: (...any) -> ()): RBXScriptConnection?
 	const sig = object[signalName]
@@ -108,9 +96,7 @@ const function is3DCollector(root: any): boolean
 	return isClass(root, "BillboardGui") or isClass(root, "SurfaceGuiBase")
 end
 
-const function isPluginGui(root: any): boolean
-	return isClass(root, "PluginGui")
-end
+const isPluginGui = PluginHost.isPluginGui
 
 const function isViewport2D(object: any): boolean
 	if object == nil then
@@ -146,8 +132,19 @@ const function is3DVisible(object: any, collector: any): boolean
 	if collector == nil then
 		return false
 	end
-	if game ~= nil and typeof(collector) == "Instance" and not (collector :: Instance):IsDescendantOf(game) then
-		return false
+	if typeof(collector) == "Instance" and typeof(object) == "Instance" then
+		const gui = collector :: LayerCollector
+		if not gui.Enabled or (game ~= nil and not gui:IsDescendantOf(game)) then
+			return false
+		end
+		local current: Instance? = object
+		while current ~= nil and current ~= collector do
+			if current:IsA("GuiObject") and not current.Visible then
+				return false
+			end
+			current = current.Parent
+		end
+		return true
 	end
 	const okEnabled, enabled = readProp(collector, "Enabled")
 	if okEnabled and enabled == false then
@@ -190,13 +187,50 @@ const function hits(root: Instance, x: number, y: number, token: any?): { GuiObj
 	return list
 end
 
-const function claims(gui: GuiObject, object: GuiObject, within: boolean): boolean
-	local blocking = gui.Active == true
-	if not blocking and HAS_INPUT_SINK then
-		const okSink, sink = readProp(gui, "InputSink")
-		blocking = okSink and sink ~= nil and sink.Value ~= 0
+const function isInteractable(gui: any): boolean
+	if typeof(gui) == "Instance" then
+		local cur: Instance? = gui
+		while cur ~= nil do
+			if cur:IsA("LayerCollector") then
+				break
+			end
+			if cur:IsA("GuiObject") and cur.Interactable == false then
+				return false
+			end
+			cur = cur.Parent
+		end
+		return true
 	end
-	return blocking and not (within and gui:IsDescendantOf(object))
+	local cur: any = gui
+	while cur ~= nil do
+		if isClass(cur, "LayerCollector") then
+			break
+		end
+		const okInt, interactable = readProp(cur, "Interactable")
+		if okInt and interactable == false then
+			return false
+		end
+		const okParent, parent = readProp(cur, "Parent")
+		if not okParent then
+			break
+		end
+		cur = parent
+	end
+	return true
+end
+
+const function blocksInput(gui: GuiObject): boolean
+	if gui.Active ~= true and not hasActiveInputSink(gui) then
+		return false
+	end
+	return isInteractable(gui)
+end
+
+const function claims(gui: GuiObject, object: GuiObject, within: boolean): boolean
+	if within and gui:IsDescendantOf(object) then
+		return false
+	end
+	return blocksInput(gui)
 end
 
 const function scan(list: { GuiObject }, object: GuiObject, within: boolean): (boolean, boolean)
@@ -245,7 +279,6 @@ const function claimedAt(
 end
 
 return table.freeze({
-	EMPTY_GUI_LIST = EMPTY_GUI_LIST,
 	clearMemo = clearMemo,
 	clearMemoFor = clearMemoFor,
 	getService = getService,
@@ -253,19 +286,17 @@ return table.freeze({
 	guiInset = guiInset,
 	pointIn = pointIn,
 	guisAt = guisAt,
-	isClass = isClass,
-	readProp = readProp,
 	tryConnect = tryConnect,
 	tryConnectProperty = tryConnectProperty,
-	is3DCollector = is3DCollector,
 	isPluginGui = isPluginGui,
 	isViewport2D = isViewport2D,
-	inPluginGui = inPluginGui,
 	menuBlocks = menuBlocks,
 	find3DCollector = find3DCollector,
 	is3DVisible = is3DVisible,
 	hitRoot = hitRoot,
 	hits = hits,
+	hasActiveInputSink = hasActiveInputSink,
+	isInteractable = isInteractable,
 	scan = scan,
 	isClaimedOnRoot = isClaimedOnRoot,
 	claimedAt = claimedAt,

@@ -1,11 +1,13 @@
 --!strict
+--!optimize 2
 --[[
-	Internal helper for discovering an element's hosting `PluginGui` and syncing `Input.watchPluginGui` across
-	reparenting.
+	Internal helper for discovering an element's hosting `PluginGui`, syncing `Input.watchPluginGui` across
+	reparenting, and checking Roblox gamepad selection eligibility.
 ]]
 
 const Flux = require("./Flux")
 const Input = require("./Input")
+const Internal = require("./Internal")
 
 const PluginHost = {}
 
@@ -23,6 +25,11 @@ const function isPluginGui(object: any): boolean
 	end
 	const ok, result = pcall(isA, object, "PluginGui")
 	return ok and result == true
+end
+
+-- Returns whether `object` is a `PluginGui` instance or mock table.
+function PluginHost.isPluginGui(object: unknown): boolean
+	return isPluginGui(object)
 end
 
 -- Returns `object` if it is a `PluginGui`, or its nearest ancestor `PluginGui`, or `nil`.
@@ -43,6 +50,21 @@ function PluginHost.of(object: unknown): PluginGui?
 	return nil
 end
 
+-- Returns `true` if `object == ancestor` or `object` is a descendant of `ancestor` (mock-safe).
+function PluginHost.isDescendantOrSelf(object: Instance, ancestor: Instance): boolean
+	if object == ancestor then
+		return true
+	end
+	const isDesc: any = (object :: any).IsDescendantOf
+	if type(isDesc) == "function" then
+		if typeof(object) == "Instance" and typeof(ancestor) ~= "Instance" then
+			return false
+		end
+		return (isDesc :: (any, any) -> boolean)(object, ancestor) == true
+	end
+	return false
+end
+
 -- Returns `object.SelectionChanged` for a `GuiBase2d` instance or mock table, or `nil`.
 function PluginHost.selectionChangedSignal(object: unknown): any
 	if object == nil then
@@ -53,9 +75,7 @@ function PluginHost.selectionChangedSignal(object: unknown): any
 		if not inst:IsA("GuiBase2d") then
 			return nil
 		end
-		const ok, sig = pcall(function()
-			return (inst :: any).SelectionChanged
-		end)
+		const ok, sig = Internal.readProp(inst, "SelectionChanged")
 		return if ok then sig else nil
 	end
 	if type(object) == "table" then
@@ -65,7 +85,7 @@ function PluginHost.selectionChangedSignal(object: unknown): any
 end
 
 -- Watches `target`'s `PluginGui` host, returning `(sync, stop)` where `sync` updates the watch after reparenting.
-function PluginHost.watch(target: unknown): (() -> (), () -> ())
+function PluginHost.watch(target: unknown, onChange: ((PluginGui?) -> ())?): (() -> (), () -> ())
 	local currentPlugin: PluginGui? = nil
 	local pluginWatch: (() -> ())? = nil
 	const function sync()
@@ -81,6 +101,9 @@ function PluginHost.watch(target: unknown): (() -> (), () -> ())
 					return Input.watchPluginGui(nextPlugin)
 				end)
 			end
+			if onChange ~= nil then
+				onChange(nextPlugin)
+			end
 		end
 	end
 	const function stop()
@@ -92,6 +115,37 @@ function PluginHost.watch(target: unknown): (() -> (), () -> ())
 	end
 	sync()
 	return sync, stop
+end
+
+-- Watches `target`'s `PluginGui` host and automatically resyncs on `target.AncestryChanged`, returning an idempotent
+-- stop callback.
+function PluginHost.watchAncestry(target: unknown, onChange: ((PluginGui?) -> ())?): () -> ()
+	const sync, stopWatch = PluginHost.watch(target, onChange)
+	local ancestryConn: RBXScriptConnection? = nil
+	if isInstanceLike(target) then
+		const ok, sig = Internal.readProp(target, "AncestryChanged")
+		if ok and sig ~= nil then
+			const okConn, conn = pcall(function()
+				return sig:Connect(sync)
+			end)
+			if okConn then
+				ancestryConn = conn :: RBXScriptConnection
+			end
+		end
+	end
+	local stopped = false
+	return function()
+		if stopped then
+			return
+		end
+		stopped = true
+		const conn = ancestryConn
+		if conn ~= nil then
+			ancestryConn = nil
+			conn:Disconnect()
+		end
+		stopWatch()
+	end
 end
 
 -- Returns whether `object` sits inside a `LayerCollector` that `GuiService.SelectedObject` accepts
