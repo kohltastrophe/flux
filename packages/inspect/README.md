@@ -1,6 +1,6 @@
 # FluxInspect
 
-Roblox Instance reflection, explorer adapters, and value codecs for [Flux](https://github.com/kohltastrophe/flux) (`0.6.0`+). It keeps zero UI dependencies so server tools, admin panels, and Studio plugins can inspect instances, properties, attributes, and tags directly.
+Roblox Instance reflection, explorer adapters, and value codecs for [Flux](https://github.com/kohltastrophe/flux) (`0.7.0`+). It keeps zero UI dependencies so server tools, admin panels, and Studio plugins can inspect instances, properties, attributes, and tags directly.
 
 - Live `InstanceTree` and `InstanceProperties` adapters over Roblox `Instance` hierarchies and `ReflectionService`.
 - Pure `ValueTypes` parsers, formatters, defaults, NaN-safe equality, part splitters, flag sets, and `CFrame` helpers.
@@ -51,9 +51,9 @@ See the [`FluxInspect` API reference](https://flux.kohl.gg/api/FluxInspect) for 
 
 ## Installation
 
-FluxInspect requires `Flux` (`0.6.0` or newer) beside it:
+FluxInspect requires `Flux` (`0.7.0` or newer) beside it:
 
-- **Wally:** Add `FluxInspect = "kohltastrophe/flux-inspect@0.6.0"` and `Flux = "kohltastrophe/flux@0.6.0"` to `wally.toml`.
+- **Wally:** Add `FluxInspect = "kohltastrophe/flux-inspect@0.7.0"` and `Flux = "kohltastrophe/flux@0.7.0"` to `wally.toml`.
 - **pesde (Roblox):** Install the Wally packages directly:
   ```sh
   pesde add wally#kohltastrophe/flux

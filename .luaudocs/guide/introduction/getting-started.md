@@ -20,7 +20,7 @@ Add Flux to `[dependencies]` in `wally.toml` and run `wally install`:
 
 ```toml
 [dependencies]
-Flux = "kohltastrophe/flux@0.6.0"
+Flux = "kohltastrophe/flux@0.7.0"
 ```
 
 Flux installs as a `shared` dependency in `Packages`, available to both client and server scripts. Map that folder into `ReplicatedStorage` in your Rojo project (`"Packages": { "$path": "Packages" }`), then use `require(ReplicatedStorage.Packages.Flux)`. The examples in these docs use `ReplicatedStorage.Flux`, the path you get from the `.rbxm` install.

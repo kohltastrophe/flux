@@ -1,6 +1,6 @@
 # Performance and Architecture
 
-Engine-grounded rules for writing the fastest, lowest-allocation Flux `0.6.0+` code in `--!strict` + `--!optimize 2` Luau.
+Engine-grounded rules for writing the fastest, lowest-allocation Flux `0.7.0+` code in `--!strict` + `--!optimize 2` Luau.
 
 ## 1. Property Binding Cost Model (`Bind.to` vs `Bind.toFn`)
 
