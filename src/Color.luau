@@ -1,8 +1,7 @@
 --!strict
 --!optimize 2
---!native
 --[[
-Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`).
+Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`/`ensureContrast`).
 
 ```luau
 const lighter = Flux.Color.lighten(Color3.fromHex("#6750A4"), 0.1)
@@ -21,7 +20,7 @@ const function requireColor3(level: number): (number, number, number) -> Color3
 	if c3 == nil then
 		cachedColor3, cachedColor3New = nil, nil
 		error("Flux.Color requires Roblox Color3", level)
-	elseif c3 ~= cachedColor3 or cachedColor3New == nil then
+	elseif c3 ~= cachedColor3 then
 		cachedColor3, cachedColor3New = c3, (c3 :: any).new
 	end
 	return cachedColor3New :: (number, number, number) -> Color3
@@ -56,7 +55,7 @@ const function lmsToRgb(l_: number, m_: number, s_: number): (number, number, nu
 		-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
 end
 const function rgbToOklab(rgb: Color3, level: number?): (number, number, number)
-	if Compat.Color3 ~= cachedColor3 or cachedColor3New == nil then
+	if cachedColor3 == nil or Compat.Color3 ~= cachedColor3 then
 		requireColor3(level or 4)
 	end
 	return linearToOklab(toLinear(rgb.R), toLinear(rgb.G), toLinear(rgb.B))
@@ -71,12 +70,17 @@ const function rotateAB(a: number, b: number, deg: number): (number, number)
 	const cs, sn = math.cos(r), math.sin(r)
 	return a * cs - b * sn, a * sn + b * cs
 end
-const function luminanceAt(c: Color3): number
-	requireColor3(4)
+const function rawLuminance(c: Color3): number
 	return math_max(
-		0.2126 * toLinear(math_max(c.R, 0)) + 0.7152 * toLinear(math_max(c.G, 0)) + 0.0722 * toLinear(math_max(c.B, 0)),
+		0.2126 * toLinear(math_clamp(c.R, 0, 1))
+			+ 0.7152 * toLinear(math_clamp(c.G, 0, 1))
+			+ 0.0722 * toLinear(math_clamp(c.B, 0, 1)),
 		0
 	)
+end
+const function luminanceAt(c: Color3, level: number?): number
+	requireColor3(level or 4)
+	return rawLuminance(c)
 end
 const function contrastLum(la: number, lb: number): number
 	const a, b = math_max(la, 0), math_max(lb, 0)
@@ -224,7 +228,7 @@ const Oklab = table.freeze({
 })
 
 --[[
-Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`).
+Perceptual `Color3` utilities in Oklab (`lighten`, `saturate`, `mix`, `rotateHue`, and WCAG `contrast`/`readable`/`ensureContrast`).
 
 [Open Documentation](https://flux.kohl.gg/guide/motion/color)
 ]]
@@ -281,14 +285,16 @@ const Color = table.freeze({
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
 	]]
-	luminance = luminanceAt,
+	luminance = function(c: Color3): number
+		return luminanceAt(c, 4)
+	end,
 	--[[
 	Returns the WCAG contrast ratio between `a` and `b` from `1` (identical) to `21` (black on white).
 
 	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
 	]]
 	contrast = function(a: Color3, b: Color3): number
-		return contrastLum(luminanceAt(a), luminanceAt(b))
+		return contrastLum(luminanceAt(a, 4), luminanceAt(b, 4))
 	end,
 	--[[
 	Returns whichever of `dark` (default black) or `light` (default white) has the higher WCAG contrast ratio against `bg`.
@@ -297,11 +303,55 @@ const Color = table.freeze({
 	]]
 	readable = function(bg: Color3, dark: Color3?, light: Color3?): Color3
 		const c3, lBg = requireColor3(3), luminanceAt(bg)
-		const d, l = dark or c3(0, 0, 0), light or c3(1, 1, 1)
-		return if contrastLum(lBg, if dark ~= nil then luminanceAt(d) else 0)
-				>= contrastLum(lBg, if light ~= nil then luminanceAt(l) else 1)
-			then d
-			else l
+		return if contrastLum(lBg, if dark then luminanceAt(dark) else 0)
+				>= contrastLum(lBg, if light then luminanceAt(light) else 1)
+			then dark or c3(0, 0, 0)
+			else light or c3(1, 1, 1)
+	end,
+	--[[
+	Adjusts the Oklab lightness of `color` while preserving its hue and proportional chroma until its WCAG contrast
+	ratio against `background` reaches `minContrast` (default `4.5`). Preserves whether `color` is lighter or darker
+	than `background` when that side can reach `minContrast`, falling back to the higher-contrast side otherwise, and
+	returns `color` unchanged when already readable.
+
+	[Open Documentation](https://flux.kohl.gg/guide/motion/color#accessibility)
+	]]
+	ensureContrast = function(color: Color3, background: Color3, minContrast: number?): Color3
+		const c3 = requireColor3(3)
+		const target = if minContrast == nil or minContrast ~= minContrast then 4.5 else math_max(minContrast, 1)
+		const bgLum = rawLuminance(background)
+		const colorLum = rawLuminance(color)
+		if contrastLum(colorLum, bgLum) >= target then
+			return color
+		end
+		const rawL, baseA, baseB = rgbToOklab(color, 4)
+		const baseL = math_clamp(rawL, 0, 1)
+		const darkReach = contrastLum(0, bgLum) >= target
+		const lightReach = contrastLum(1, bgLum) >= target
+		const goDark = if darkReach ~= lightReach
+			then darkReach
+			elseif colorLum ~= bgLum and darkReach then colorLum < bgLum
+			else bgLum > 0.1791287847 -- WCAG midpoint where black & white have equal contrast
+		local lo = if goDark then 0 else baseL
+		local hi = if goDark then baseL else 1
+		local best = if goDark then c3(0, 0, 0) else c3(1, 1, 1)
+		for _ = 1, 14 do
+			const mid = (lo + hi) * 0.5
+			const scale = if goDark
+				then if baseL > 0.01 then math.min(1, mid / baseL) else 1
+				else if baseL < 0.99 then math.min(1, (1 - mid) / (1 - baseL)) else 1
+			const candidate = oklabToSRGB(mid, baseA * scale, baseB * scale)
+			const pass = contrastLum(rawLuminance(candidate), bgLum) >= target
+			if pass then
+				best = candidate
+			end
+			if pass == goDark then
+				lo = mid
+			else
+				hi = mid
+			end
+		end
+		return best
 	end,
 })
 return table.freeze({

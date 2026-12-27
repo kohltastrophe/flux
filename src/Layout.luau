@@ -16,16 +16,24 @@ const Edit = require("./Edit")
 const Graph = require("./Graph")
 
 const construct: (className: string, props: Props) -> any = Edit._internal.construct
+const cleanDir, refDir = Edit.clean, Edit.ref
 const typeof, warn = Compat.typeof, Compat.warn
-const computed, isDynamic, isNode, new = Graph.computed, Graph._internal.isDynamic, Graph.isNode, Graph._internal.new
+const computed, effect, isDynamic, isNode, new, isolate, nodePeek =
+	Graph.computed,
+	Graph.effect,
+	Graph._internal.isDynamic,
+	Graph.isNode,
+	Graph._internal.new,
+	Graph._internal.isolate,
+	Graph._internal.Node.peek
 const read: (source: any) -> any = Graph.read
 
 --- @ignore
-type Props = { [string]: any }
+type Props = { [any]: any }
 --- @ignore
 type EnumMap = { [string]: EnumItem }
 --- @ignore
-export type Reactive<T> = Graph.Reactive<T>
+type Reactive<T> = Graph.Reactive<T>
 
 --[[
 Pixel or `UDim` length accepted by layout and padding helpers (`number` resolves as pixel offset).
@@ -39,14 +47,23 @@ Static or reactive `Length` accepted by layout helper properties.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#padding)
 ]]
-export type ReactiveLength = Reactive<number> | Reactive<UDim>
+export type ReactiveLength = Reactive<Length>
 
 --[[
 Static side-based inset table accepted by `Flux.padding`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#padding)
 ]]
-export type Insets = { top: Length?, bottom: Length?, left: Length?, right: Length?, x: Length?, y: Length? }
+export type Insets = {
+	read top: Length?,
+	read bottom: Length?,
+	read left: Length?,
+	read right: Length?,
+	-- Left and right, unless `left` or `right` is set.
+	read x: Length?,
+	-- Top and bottom, unless `top` or `bottom` is set.
+	read y: Length?,
+}
 
 --[[
 Short alignment keyword (`"start"`, `"center"`, or `"end"`) accepted by `Flux.list`, `Flux.grid`, and `Flux.flex`.
@@ -89,10 +106,14 @@ Configuration table for `Flux.flex` (`UIFlexItem`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#flex)
 ]]
 export type FlexConfig = {
-	mode: Reactive<FlexMode | Enum.UIFlexMode>?,
-	grow: Reactive<number>?,
-	shrink: Reactive<number>?,
-	lineAlign: Reactive<LineAlign | Enum.ItemLineAlignment>?,
+	-- Defaults to "custom" when `grow` or `shrink` is set, otherwise "fill".
+	read mode: Reactive<FlexMode | Enum.UIFlexMode>?,
+	-- Share of the free space to take. Defaults to 0.
+	read grow: Reactive<number>?,
+	-- Share of the overflow to give up. Defaults to 0.
+	read shrink: Reactive<number>?,
+	-- Overrides the list's `lineAlign` for this item. Defaults to "automatic".
+	read lineAlign: Reactive<LineAlign | Enum.ItemLineAlignment>?,
 }
 
 --[[
@@ -101,12 +122,14 @@ Side-based static or reactive padding configuration table for `Flux.padding` (`U
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#padding)
 ]]
 export type PaddingSides = {
-	top: ReactiveLength?,
-	bottom: ReactiveLength?,
-	left: ReactiveLength?,
-	right: ReactiveLength?,
-	x: ReactiveLength?,
-	y: ReactiveLength?,
+	read top: ReactiveLength?,
+	read bottom: ReactiveLength?,
+	read left: ReactiveLength?,
+	read right: ReactiveLength?,
+	-- Left and right, unless `left` or `right` is set.
+	read x: ReactiveLength?,
+	-- Top and bottom, unless `top` or `bottom` is set.
+	read y: ReactiveLength?,
 }
 
 --[[
@@ -115,14 +138,22 @@ Configuration table for `Flux.list` (`UIListLayout`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#list)
 ]]
 export type ListConfig = {
-	gap: ReactiveLength?,
-	direction: Reactive<Direction | Enum.FillDirection>?,
-	align: Reactive<FlexAlign>?,
-	justify: Reactive<FlexAlign>?,
-	horizontalAlign: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.UIFlexAlignment>?,
-	verticalAlign: Reactive<FlexAlign | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
-	lineAlign: Reactive<LineAlign | Enum.ItemLineAlignment>?,
-	wraps: Reactive<boolean>?,
+	-- Space between children. Defaults to 0.
+	read gap: ReactiveLength?,
+	-- Defaults to "y".
+	read direction: Reactive<Direction | Enum.FillDirection>?,
+	-- Alignment across `direction`.
+	read align: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
+	-- Alignment or spacing along `direction`.
+	read justify: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
+	-- Sets the horizontal axis whatever the `direction`, over `align` and `justify`.
+	read horizontalAlign: Reactive<FlexAlign | Enum.HorizontalAlignment | Enum.UIFlexAlignment>?,
+	-- Sets the vertical axis whatever the `direction`, over `align` and `justify`.
+	read verticalAlign: Reactive<FlexAlign | Enum.VerticalAlignment | Enum.UIFlexAlignment>?,
+	-- Alignment of children within a line. Defaults to "automatic".
+	read lineAlign: Reactive<LineAlign | Enum.ItemLineAlignment>?,
+	-- Starts a new line when children don't fit.
+	read wraps: Reactive<boolean>?,
 }
 
 --[[
@@ -131,12 +162,18 @@ Configuration table for `Flux.grid` (`UIGridLayout`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#grid)
 ]]
 export type GridConfig = {
-	cell: Reactive<number | Vector2 | UDim2>?,
-	gap: Reactive<number | Vector2 | UDim2>?,
-	fill: Reactive<Direction | Enum.FillDirection>?,
-	align: Reactive<Align | Enum.HorizontalAlignment | Enum.VerticalAlignment>?,
-	justify: Reactive<Align | Enum.HorizontalAlignment | Enum.VerticalAlignment>?,
-	maxCells: Reactive<number>?,
+	-- A number is a square cell in pixels. Defaults to 100.
+	read cell: Reactive<number | Vector2 | UDim2>?,
+	-- Space between cells. Defaults to 5 pixels.
+	read gap: Reactive<number | Vector2 | UDim2>?,
+	-- Direction cells fill first. Defaults to "x".
+	read fill: Reactive<Direction | Enum.FillDirection>?,
+	-- Alignment across `fill`.
+	read align: Reactive<Align | Enum.HorizontalAlignment | Enum.VerticalAlignment>?,
+	-- Alignment along `fill`.
+	read justify: Reactive<Align | Enum.HorizontalAlignment | Enum.VerticalAlignment>?,
+	-- Cells per line before a new one starts. Defaults to 0 (no limit).
+	read maxCells: Reactive<number>?,
 }
 
 --[[
@@ -145,14 +182,21 @@ Configuration table for `Flux.stroke` (`UIStroke`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#stroke)
 ]]
 export type StrokeConfig = {
-	thickness: Reactive<number>?,
-	color: Reactive<Color3>?,
-	transparency: Reactive<number>?,
-	mode: Reactive<"contextual" | "border" | Enum.ApplyStrokeMode>?,
-	joins: Reactive<"round" | "bevel" | "miter" | Enum.LineJoinMode>?,
-	position: Reactive<"inner" | "center" | "outer" | Enum.BorderStrokePosition>?,
-	offset: Reactive<number | UDim>?,
-	sizing: Reactive<"fixed" | "scaled" | Enum.StrokeSizingMode>?,
+	read thickness: Reactive<number>?,
+	read color: Reactive<Color3>?,
+	read transparency: Reactive<number>?,
+	-- "contextual" (the default) outlines the text of a text object. "border" always outlines the box.
+	read mode: Reactive<"contextual" | "border" | Enum.ApplyStrokeMode>?,
+	-- Corner shape. Defaults to "round".
+	read joins: Reactive<"round" | "bevel" | "miter" | Enum.LineJoinMode>?,
+	-- Side of the edge the stroke sits on. Defaults to "outer".
+	read position: Reactive<"inner" | "center" | "outer" | Enum.BorderStrokePosition>?,
+	-- Distance from the edge. Defaults to 0.
+	read offset: ReactiveLength?,
+	-- Whether `thickness` is in pixels ("fixed", the default) or relative to the parent ("scaled").
+	read sizing: Reactive<"fixed" | "scaled" | Enum.StrokeSizingMode>?,
+	read enabled: Reactive<boolean>?,
+	read zIndex: Reactive<number>?,
 }
 
 --[[
@@ -161,15 +205,17 @@ Corner radius configuration table for `Flux.corner` (`UICorner`), accepting unif
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#corner)
 ]]
 export type CornerSides = {
-	radius: ReactiveLength?,
-	topLeft: ReactiveLength?,
-	topRight: ReactiveLength?,
-	bottomLeft: ReactiveLength?,
-	bottomRight: ReactiveLength?,
-	top: ReactiveLength?,
-	bottom: ReactiveLength?,
-	left: ReactiveLength?,
-	right: ReactiveLength?,
+	-- Any corner the other keys leave out. Defaults to 0 (`Flux.corner()` without a table rounds by 8 pixels).
+	-- A single corner wins over `top` and `bottom`, which win over `left` and `right`.
+	read radius: ReactiveLength?,
+	read topLeft: ReactiveLength?,
+	read topRight: ReactiveLength?,
+	read bottomLeft: ReactiveLength?,
+	read bottomRight: ReactiveLength?,
+	read top: ReactiveLength?,
+	read bottom: ReactiveLength?,
+	read left: ReactiveLength?,
+	read right: ReactiveLength?,
 }
 
 --[[
@@ -178,14 +224,21 @@ Configuration table for `Flux.gradient` (`UIGradient`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#gradient)
 ]]
 export type GradientConfig = {
-	color: Reactive<Color3 | ColorSequence | { Color3 } | { ColorSequenceKeypoint }>?,
-	transparency: Reactive<number | NumberSequence | { number } | { NumberSequenceKeypoint }>?,
-	rotation: Reactive<number>?,
-	offset: Reactive<Vector2>?,
-	enabled: Reactive<boolean>?,
-	type: Reactive<"linear" | "radial" | "conical" | "elliptical" | Enum.GradientType>?,
-	scale: Reactive<number>?,
-	tileMode: Reactive<"clamp" | "repeat" | "mirror" | Enum.GradientTileMode>?,
+	-- One color, stops spread evenly from 0 to 1, or keypoints.
+	read color: Reactive<Color3 | ColorSequence | { Color3 } | { ColorSequenceKeypoint }>?,
+	-- One value, stops spread evenly from 0 to 1, or keypoints.
+	read transparency: Reactive<number | NumberSequence | { number } | { NumberSequenceKeypoint }>?,
+	-- Degrees clockwise.
+	read rotation: Reactive<number>?,
+	-- Shifts the gradient, as a fraction of the parent's size.
+	read offset: Reactive<Vector2>?,
+	read enabled: Reactive<boolean>?,
+	-- Defaults to "linear".
+	read type: Reactive<"linear" | "radial" | "conical" | "elliptical" | Enum.GradientType>?,
+	-- Stretches the gradient (above 1) or shrinks it (below 1). Defaults to 1.
+	read scale: Reactive<number>?,
+	-- What to draw past the ends. Defaults to "clamp".
+	read tileMode: Reactive<"clamp" | "repeat" | "mirror" | Enum.GradientTileMode>?,
 }
 
 --[[
@@ -194,12 +247,16 @@ Configuration table for `Flux.sizeConstraint` (`UISizeConstraint`).
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#sizeconstraint)
 ]]
 export type SizeConstraintConfig = {
-	min: Reactive<Vector2>?,
-	max: Reactive<Vector2>?,
-	minWidth: Reactive<number>?,
-	minHeight: Reactive<number>?,
-	maxWidth: Reactive<number>?,
-	maxHeight: Reactive<number>?,
+	read min: Reactive<Vector2>?,
+	read max: Reactive<Vector2>?,
+	-- Wins over `min.X`.
+	read minWidth: Reactive<number>?,
+	-- Wins over `min.Y`.
+	read minHeight: Reactive<number>?,
+	-- Wins over `max.X`.
+	read maxWidth: Reactive<number>?,
+	-- Wins over `max.Y`.
+	read maxHeight: Reactive<number>?,
 }
 
 --[[
@@ -207,24 +264,30 @@ Configuration table for `Flux.textSizeConstraint` (`UITextSizeConstraint`).
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#textsizeconstraint)
 ]]
-export type TextSizeConstraintConfig = { min: Reactive<number>?, max: Reactive<number>? }
+export type TextSizeConstraintConfig = { read min: Reactive<number>?, read max: Reactive<number>? }
 
 --[[
-Configuration table for `Flux.shadow` (`UIShadow`).
+Configuration table for `Flux.shadow` (`UIShadow`). `showBehindParent` defaults to `false` (overriding Roblox's
+default `true`).
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#shadow)
 ]]
 export type ShadowConfig = {
-	blurRadius: ReactiveLength?,
-	color: Reactive<Color3>?,
-	transparency: Reactive<number>?,
-	offset: Reactive<number | Vector2 | UDim2>?,
-	spread: Reactive<number | Vector2 | UDim2>?,
-	mode: Reactive<"shape" | "text" | Enum.ApplyShadowMode>?,
-	inset: Reactive<boolean>?,
-	showBehindParent: Reactive<boolean>?,
-	zIndex: Reactive<number>?,
-	enabled: Reactive<boolean>?,
+	read blurRadius: ReactiveLength?,
+	read color: Reactive<Color3>?,
+	read transparency: Reactive<number>?,
+	-- A number or `Vector2` is in pixels.
+	read offset: Reactive<number | Vector2 | UDim2>?,
+	-- Grows the shadow on each side. A number or `Vector2` is in pixels.
+	read spread: Reactive<number | Vector2 | UDim2>?,
+	-- Shadow of the box ("shape", the default) or its text ("text").
+	read mode: Reactive<"shape" | "text" | Enum.ApplyShadowMode>?,
+	-- Draws the shadow inside the box.
+	read inset: Reactive<boolean>?,
+	-- Draws the shadow under a see-through parent. Defaults to false.
+	read showBehindParent: Reactive<boolean>?,
+	read zIndex: Reactive<number>?,
+	read enabled: Reactive<boolean>?,
 }
 
 const EMPTY: any = table.freeze({})
@@ -250,7 +313,7 @@ local cachedEnum: any = false
 local ZERO_UDIM: any, ZERO_UDIM2: any, DEF_CORNER: any, DEF_CELL: any, DEF_CELL_PAD: any, SORT_ORDER: any
 
 const function ensureEnv(caller: string)
-	Compat.requireRoblox(caller)
+	Compat.requireRoblox(caller, 4)
 	const enumLib: any = Compat.Enum
 	if cachedEnum == enumLib then
 		return
@@ -324,15 +387,27 @@ const function mapProp(value: any, default: any, convert: ((any) -> any)?): any
 	end
 	return if convert then convert(value) else value
 end
+const function evalUDim(a: any, b: any, c: any, d: any): UDim
+	const v1 = read(a)
+	const v2 = if v1 ~= nil then v1 else read(b)
+	const v3 = if v2 ~= nil then v2 else read(c)
+	const v4 = if v3 ~= nil then v3 else read(d)
+	return toUDim(if v4 == nil then 0 else v4)
+end
 const function firstUDim(a: any, b: any, c: any, d: any): any
-	const function eval(): UDim
-		const v1 = read(a)
-		const v2 = if v1 ~= nil then v1 else read(b)
-		const v3 = if v2 ~= nil then v2 else read(c)
-		const v4 = if v3 ~= nil then v3 else read(d)
-		return toUDim(if v4 == nil then 0 else v4)
+	if isDynamic(a) or isDynamic(b) or isDynamic(c) or isDynamic(d) then
+		return function()
+			return evalUDim(a, b, c, d)
+		end
 	end
-	return if isDynamic(a) or isDynamic(b) or isDynamic(c) or isDynamic(d) then eval else eval()
+	return evalUDim(a, b, c, d)
+end
+const function isCornerSidesTable(v: any): boolean
+	return type(v) == "table" and not isNode(v) and v.Offset == nil
+end
+const function memoDynamic(value: any): (any, boolean)
+	const isFn = type(value) == "function"
+	return if isFn then new(value) else value, isFn
 end
 const function toSequence(v: any, seqT: string, leafT: string, kpT: string, kpLib: any, seqLib: any, empty: any): any
 	const k = typeof(v)
@@ -348,25 +423,47 @@ const function toSequence(v: any, seqT: string, leafT: string, kpT: string, kpLi
 			return seqLib.new(v[1])
 		end
 		const kps = table.create(n)
-		for i, item in v do
-			kps[i] = kpLib.new((i - 1) / (n - 1), item)
+		for i = 1, n do
+			kps[i] = kpLib.new((i - 1) / (n - 1), v[i])
 		end
 		return seqLib.new(kps)
 	end
 	return seqLib.new(empty)
 end
+const function evalPair(vec: any, x: any, y: any, fb: number): Vector2
+	const base, w, h = read(vec), read(x), read(y)
+	return Compat.Vector2.new(
+		if w ~= nil then w elseif base ~= nil then base.X else fb,
+		if h ~= nil then h elseif base ~= nil then base.Y else fb
+	)
+end
 const function axisPair(vec: any, x: any, y: any, fb: number): any
 	if vec == nil and x == nil and y == nil then
 		return nil
 	end
-	const function eval(): Vector2
-		const base, w, h = read(vec), read(x), read(y)
-		return Compat.Vector2.new(
-			if w ~= nil then w elseif base ~= nil then base.X else fb,
-			if h ~= nil then h elseif base ~= nil then base.Y else fb
-		)
+	if isDynamic(vec) or isDynamic(x) or isDynamic(y) then
+		return function()
+			return evalPair(vec, x, y, fb)
+		end
 	end
-	return if isDynamic(vec) or isDynamic(x) or isDynamic(y) then eval else eval()
+	return evalPair(vec, x, y, fb)
+end
+const function readAlign(
+	dir: any,
+	align: any,
+	justify: any,
+	axis: Direction,
+	pinned: any?,
+	label: string?
+): (any, string)
+	if pinned ~= nil then
+		const ov = read(pinned)
+		if ov ~= nil then
+			return ov, label :: string
+		end
+	end
+	const isMain = (axis == "x") == (read(dir) == E.dir.x)
+	return if isMain then read(justify) else read(align), if isMain then "justify" else "align"
 end
 const function axisAlign(
 	dir: any,
@@ -395,28 +492,18 @@ const function axisAlign(
 	if reactive == nil then
 		return nil, nil
 	end
-	const function readPair(): (any, string)
-		if pinned ~= nil then
-			const ov = read(pinned)
-			if ov ~= nil then
-				return ov, label :: string
-			end
-		end
-		const isMain = (axis == "x") == (read(dir) == E.dir.x)
-		return if isMain then read(justify) else read(align), if isMain then "justify" else "align"
-	end
 	if reactive then
 		return function()
-			const v, src = readPair()
+			const v, src = readAlign(dir, align, justify, axis, pinned, label)
 			return if allowFlex and toFlexAlign(v) ~= nil then map.start else resolveEnum(map, v, src) or map.start
 		end,
 			if allowFlex
 				then function()
-					return toFlexAlign((readPair())) or E.flexAlign.none
+					return toFlexAlign((readAlign(dir, align, justify, axis, pinned, label))) or E.flexAlign.none
 				end
 				else nil
 	end
-	const v, src = readPair()
+	const v, src = readAlign(dir, align, justify, axis, pinned, label)
 	const flex = if allowFlex then toFlexAlign(v) else nil
 	if flex ~= nil then
 		return map.start, flex
@@ -430,7 +517,7 @@ const function bindDirection(raw: any, label: string, fb: EnumItem, props: Props
 		const node = computed(function(): EnumItem
 			return resolveEnum(E.dir, read(raw), label) or fb
 		end)
-		props.__CLEAN, props.FillDirection = { node }, node
+		props[1], props.FillDirection = cleanDir(node), node
 		return node
 	elseif raw ~= nil then
 		const r = resolveEnum(E.dir, raw, label)
@@ -459,21 +546,19 @@ function Layout.padding(value: Reactive<Length | PaddingSides>): UIPadding
 	ensureEnv("Flux.padding")
 	const props: Props = {}
 	if isDynamic(value) then
-		const src: any = new(value :: any)
+		const src: any, owns = memoDynamic(value)
 		for prop, pair in PADDING_SIDES do
 			const field, axis = pair[1], pair[2]
 			props[prop] = function()
 				const v = read(src)
 				if typeof(v) == "table" then
-					const s = read(v[field])
-					const r = if s ~= nil then s else read(v[axis])
-					return toUDim(if r == nil then 0 else r)
+					return evalUDim(v[field], v[axis], nil, nil)
 				end
 				return if v == nil then ZERO_UDIM else toUDim(v)
 			end
 		end
-		if src ~= value then
-			props.__CLEAN = { src }
+		if owns then
+			props[1] = cleanDir(src)
 		end
 	elseif typeof(value) == "table" then
 		const s: any = value
@@ -490,15 +575,42 @@ function Layout.padding(value: Reactive<Length | PaddingSides>): UIPadding
 end
 --[[
 Creates a [`UICorner`](https://create.roblox.com/docs/reference/engine/classes/UICorner) from an offset pixel radius, a
-[`UDim`](https://create.roblox.com/docs/reference/engine/datatypes/UDim), or a per-corner
-`{ topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right, radius }` table.
+[`UDim`](https://create.roblox.com/docs/reference/engine/datatypes/UDim), a per-corner
+`{ topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right, radius }` table, or a reactive source.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#corner)
 ]]
-function Layout.corner(radius: ReactiveLength | CornerSides?): UICorner
+function Layout.corner(radius: Reactive<(Length | CornerSides)?>): UICorner
 	ensureEnv("Flux.corner")
 	const r: any = radius
-	if type(radius) == "table" and not isNode(radius) and r.Offset == nil then
+	if isDynamic(radius) then
+		const src: any, isFn = memoDynamic(radius)
+		const props: Props = {
+			refDir(function(inst: any)
+				const eff = isolate(effect, function()
+					const v = read(src)
+					if isCornerSidesTable(v) then
+						inst.TopLeftRadius = evalUDim(v.topLeft, v.top, v.left, v.radius)
+						inst.TopRightRadius = evalUDim(v.topRight, v.top, v.right, v.radius)
+						inst.BottomLeftRadius = evalUDim(v.bottomLeft, v.bottom, v.left, v.radius)
+						inst.BottomRightRadius = evalUDim(v.bottomRight, v.bottom, v.right, v.radius)
+					else
+						inst.CornerRadius = if v == nil then DEF_CORNER else toUDim(v)
+					end
+				end)
+				const ok, err = (pcall :: (any, any) -> (boolean, any))(nodePeek, eff)
+				if not ok then
+					eff:Destroy()
+					error(err, 0)
+				end
+				return eff
+			end),
+		}
+		if isFn then
+			props[2] = cleanDir(src)
+		end
+		return construct("UICorner", props)
+	elseif isCornerSidesTable(radius) then
 		return construct("UICorner", {
 			TopLeftRadius = firstUDim(r.topLeft, r.top, r.left, r.radius),
 			TopRightRadius = firstUDim(r.topRight, r.top, r.right, r.radius),
@@ -510,7 +622,7 @@ function Layout.corner(radius: ReactiveLength | CornerSides?): UICorner
 end
 --[[
 Creates a [`UIStroke`](https://create.roblox.com/docs/reference/engine/classes/UIStroke) with static or reactive
-`thickness`, `color`, `transparency`, `mode`, `joins`, `position`, `offset`, and `sizing`.
+`thickness`, `color`, `transparency`, `mode`, `joins`, `position`, `offset`, `sizing`, `enabled`, and `zIndex`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#stroke)
 ]]
@@ -526,6 +638,8 @@ function Layout.stroke(config: StrokeConfig?): UIStroke
 		LineJoinMode = enumProp(E.lineJoin, c.joins, "lineJoin", E.lineJoin.round),
 		BorderStrokePosition = enumProp(E.strokePos, c.position, "strokePosition", E.strokePos.outer),
 		StrokeSizingMode = enumProp(E.strokeSize, c.sizing, "strokeSizing", E.strokeSize.fixed),
+		Enabled = c.enabled,
+		ZIndex = c.zIndex,
 	})
 end
 --[[
@@ -602,7 +716,7 @@ numeric `GrowRatio` (`Custom` mode), a preset `"fill"`, `"grow"`, `"shrink"`, `"
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#flex)
 ]]
-function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFlexMode>?): UIFlexItem
+function Layout.flex(config: Reactive<(FlexConfig | number | FlexMode | Enum.UIFlexMode)?>): UIFlexItem
 	ensureEnv("Flux.flex")
 	const fm, ila = E.flexMode, E.lineAlign
 	if config == nil then
@@ -610,10 +724,9 @@ function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFl
 	elseif type(config) == "number" then
 		return construct("UIFlexItem", { FlexMode = fm.custom, GrowRatio = config })
 	elseif isDynamic(config) then
-		const isFn = type(config) == "function"
-		const src = if isFn then new(config) else config
+		const src, isFn = memoDynamic(config)
 		return construct("UIFlexItem", {
-			__CLEAN = if isFn then { src } else nil,
+			if isFn then cleanDir(src) else nil,
 			FlexMode = function()
 				const v = read(src)
 				if type(v) == "number" then
@@ -621,7 +734,7 @@ function Layout.flex(config: Reactive<FlexConfig | number | FlexMode | Enum.UIFl
 				elseif isCfgTable(v) then
 					const mode = read(v.mode)
 					const r = if mode ~= nil then resolveEnum(fm, mode, "flexMode") else nil
-					return r or (if read(v.grow) ~= nil or read(v.shrink) ~= nil then fm.custom else fm.fill)
+					return r or (if v.grow ~= nil or v.shrink ~= nil then fm.custom else fm.fill)
 				end
 				return if v == nil then fm.fill else resolveEnum(fm, v, "flexMode") or fm.none
 			end,
@@ -729,7 +842,7 @@ end
 --[[
 Creates a [`UIShadow`](https://create.roblox.com/docs/reference/engine/classes/UIShadow) with static or reactive
 `blurRadius`, `color`, `transparency`, `offset`, `spread`, `mode` (`"shape"` or `"text"`), `inset`,
-`showBehindParent`, `zIndex`, and `enabled`.
+`showBehindParent` (defaults to `false`, overriding Roblox's default `true`), `zIndex`, and `enabled`.
 
 [Open Documentation](https://flux.kohl.gg/guide/utilities/layout#shadow)
 ]]
@@ -744,7 +857,7 @@ function Layout.shadow(config: ShadowConfig?): UIShadow
 		Spread = mapProp(c.spread, ZERO_UDIM2, toUDim2),
 		Mode = enumProp(E.shadowMode, c.mode, "shadowMode", E.shadowMode.shape),
 		Inset = c.inset,
-		ShowBehindParent = c.showBehindParent,
+		ShowBehindParent = if c.showBehindParent ~= nil then c.showBehindParent else false,
 		ZIndex = c.zIndex,
 		Enabled = c.enabled,
 	})
