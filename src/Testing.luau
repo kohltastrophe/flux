@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 --[[
 	Generalized seam and reset registry for specs (`register`, `seam`, `has`, `reset`). Modules register their
 	internal caches or test seams here without creating upward requires, and test hooks tear everything down in reverse
@@ -32,7 +33,7 @@ end
 function Testing.seam(name: string): Seams
 	const seams = registry[name]
 	if seams == nil then
-		error(`Testing: no seams registered as {name}`, 2)
+		error(`[FluxInspect] Testing: no seams registered as {name}`, 2)
 	end
 	return seams
 end

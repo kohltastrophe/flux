@@ -5,7 +5,7 @@ Live instance `ExplorerTypes.PropertyAdapter`: discovers class properties via `R
 `ValueTypes`, reads/writes properties, attributes, and tags, and monitors active selections via a shared poll loop.
 
 ```luau
-local properties = InstanceProperties.adapter({
+const properties = InstanceProperties.adapter({
 	instance = function(id) return instances[id] end,
 })
 ```
@@ -15,6 +15,7 @@ local properties = InstanceProperties.adapter({
 
 const ExplorerTypes = require("./ExplorerTypes")
 const Flux = require("./Flux")
+const Internal = require("./Internal")
 const Testing = require("./Testing")
 const ValueTypes = require("./ValueTypes")
 
@@ -26,23 +27,91 @@ type ValueType = ValueTypes.ValueType
 --[[
 Property-adapter options accepted inline under `InstanceTree.Options.properties` without providing an `instance` resolver.
 Default write handlers enforce `canEdit`, `locked`, `writable`, and reflected `readOnly` checks; custom write callbacks
-(`set`, `setAttribute`, `renameAttribute`, `addTag`, `removeTag`) bypass those default guards.
+(`set`, `setAttribute`, `renameAttribute`, `addTag`, `removeTag`) bypass those default guards. A renamed attribute's new
+name is always validated.
 
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
 ]]
 export type TreeOptions = {
-	set: ((instances: { Instance }, name: string, value: any) -> (boolean, string?))?,
-	setAttribute: ((instances: { Instance }, name: string, value: any) -> (boolean, string?))?,
+	--[[
+	Custom property write handler overriding the default write path and its built-in guards.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
+	set: ((instances: { Instance }, name: string, value: ValueTypes.Value) -> (boolean, string?))?,
+	--[[
+	Custom attribute write handler overriding the default `SetAttribute` path and its built-in guards.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
+	setAttribute: ((instances: { Instance }, name: string, value: ValueTypes.Value) -> (boolean, string?))?,
+	--[[
+	Custom attribute rename handler overriding the default rename path and its permission guards. It runs only when `to`
+	is a valid name that differs from `from`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	renameAttribute: ((instances: { Instance }, from: string, to: string) -> (boolean, string?))?,
+	--[[
+	Custom tag addition handler overriding the default `AddTag` path and its built-in guards.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	addTag: ((instances: { Instance }, tag: string) -> (boolean, string?))?,
+	--[[
+	Custom tag removal handler overriding the default `RemoveTag` path and its built-in guards.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	removeTag: ((instances: { Instance }, tag: string) -> (boolean, string?))?,
+	--[[
+	Instance-level lock predicate returning a read-only reason string when `instance` cannot be modified.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	locked: ((instance: Instance) -> string?)?,
+	--[[
+	Per-property write predicate returning a read-only reason string when `info` cannot be written on `instance`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	writable: ((instance: Instance, info: PropertyInfo) -> string?)?,
+	--[[
+	Security context passed to `ReflectionService:GetPropertiesOfClass` (used as part of the reflection cache key).
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	security: unknown?,
+	--[[
+	Custom formatter converting a referenced `Instance` to a display label in `describe`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	describe: ((instance: Instance) -> string)?,
+	--[[
+	Poll interval in seconds for silent properties and tags on watched instances (defaults to `1`).
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	interval: number?,
+	--[[
+	Maximum number of watched instances polled simultaneously before queuing extras (defaults to `WATCH_LIMIT`).
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	watchLimit: number?,
+	--[[
+	Reactive flag controlling whether default property, attribute, and tag writes are permitted.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
 	canEdit: Flux.Reactive<boolean>?,
+	--[[
+	Category order for panels to use instead of `ExplorerTypes.CATEGORIES`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#treeoptions)
+	]]
+	categories: { string }?,
 }
 
 --[[
@@ -51,6 +120,11 @@ Configuration table accepted by `InstanceProperties.adapter`.
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#options)
 ]]
 export type Options = TreeOptions & {
+	--[[
+	Resolves an explorer `id` to its live `Instance`, or `nil` when missing or removed.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#options)
+	]]
 	instance: (id: string) -> Instance?,
 }
 
@@ -59,7 +133,115 @@ Live instance property adapter handle returned by `InstanceProperties.adapter`.
 
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
 ]]
-export type Adapter = ExplorerTypes.PropertyAdapterBase & {
+export type Adapter = {
+	--[[
+	Returns reflected `PropertyInfo` entries for `id`, applying `locked` and `writable` guards.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read properties: (id: string) -> { PropertyInfo },
+	--[[
+	Reads the current value of property `name` on `id`, returning `nil` if unreadable or missing.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read get: (id: string, name: string) -> ValueTypes.Value,
+	--[[
+	Subscribes to property, attribute (`ATTRIBUTES`), and tag (`TAGS`) changes on `id`, returning an unsubscribe callback.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read watch: (id: string, changed: (name: string?) -> ()) -> () -> (),
+	--[[
+	Writes `value` to property `name` across `ids`, returning `(ok, reason)`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read set: (ids: { string }, name: string, value: ValueTypes.Value) -> (boolean, string?),
+	--[[
+	Returns `(found, defaultValue)` for property `name` on `id` using a cached template instance.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read default: (id: string, name: string) -> (boolean, ValueTypes.Value),
+	--[[
+	Returns a fallback display value for `name` when the stored property value is `nil`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read fallback: (id: string, name: string) -> ValueTypes.Value,
+	--[[
+	Returns a table of attributes keyed by attribute name on `id`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read attributes: (id: string) -> { [string]: ValueTypes.Value },
+	--[[
+	Sets or clears (`nil`) attribute `name` across `ids`, returning `(ok, reason)`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read setAttribute: (ids: { string }, name: string, value: ValueTypes.Value) -> (boolean, string?),
+	--[[
+	Renames attribute `from` to `to` across `ids`, returning `(ok, reason)`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read renameAttribute: (ids: { string }, from: string, to: string) -> (boolean, string?),
+	--[[
+	Returns the list of `CollectionService` tags on `id`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read tags: (id: string) -> { string },
+	--[[
+	Adds `tag` to `ids`, returning `(ok, reason)`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read addTag: (ids: { string }, tag: string) -> (boolean, string?),
+	--[[
+	Removes `tag` from `ids`, returning `(ok, reason)`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read removeTag: (ids: { string }, tag: string) -> (boolean, string?),
+	--[[
+	Resolves explorer `id` back to its underlying `Instance`, or `nil` if unmapped.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read resolve: (id: string) -> Instance?,
+	--[[
+	Formats an arbitrary value or `Instance` reference into a display string.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read describe: (value: ValueTypes.Value) -> string,
+	--[[
+	Returns `(displayName, className)` for `id`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read label: (id: string) -> (string, string?),
+	--[[
+	Category order from `options.categories`, for panels to use instead of `ExplorerTypes.CATEGORIES`.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read categories: { string }?,
+	--[[
+	Reactive flag controlling whether property, attribute, and tag edits are permitted.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read canEdit: Flux.Reactive<boolean>?,
+	--[[
+	Suspends or resumes silent-property and tag polling for active watches.
+
+	[Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter)
+	]]
+	read setActive: (active: boolean) -> (),
 	--[[
 	Destroys the adapter's owning scope, stopping all watches, silent-property polling, and cached template instances.
 
@@ -85,7 +267,6 @@ InstanceProperties.PARENT = "Parent cannot be modified from properties"
 
 const READ_ONLY = "Property is read-only"
 const NEEDS_MORE = "Insufficient security capability to write property"
-const EDITING_DISABLED = "Editing is disabled"
 const WRITE_GUARD_FAILED = "Write guard failed"
 const NIL_SENTINEL: any = newproxy(false)
 
@@ -219,14 +400,90 @@ end
 const activeAdapters: { [Adapter]: ActiveEntry } = setmetatable({} :: any, { __mode = "k" }) :: any
 local mockReflectionService: any? = nil
 local mockSecurity: any? = nil
+local mockInstanceNew: ((string) -> any)? = nil
 local lastCaps: any = nil
 local lastCapsKey: string? = nil
 local prevCaps: any = nil
 local prevCapsKey: string? = nil
 const EMPTY_PROPERTIES: { PropertyInfo } = table.freeze({}) :: { PropertyInfo }
 
-const function readProp(instance: Instance, prop: string): any
-	return (instance :: any)[prop]
+const readProp = Internal.readProp
+const safeDestroy = Internal.safeDestroy
+
+const function readClassName(instance: Instance): string?
+	const okClass, className = pcall(readProp, instance, "ClassName")
+	return if okClass and type(className) == "string" then className else nil
+end
+
+const function encodePoll(value: any): any
+	return if value == nil then NIL_SENTINEL else value
+end
+
+const function decodePoll(stored: any): any
+	return if stored == NIL_SENTINEL then nil else stored
+end
+
+const function currentSecurityCapabilities(): any
+	if (SecurityCapabilities :: any) ~= nil then
+		const okCaps, current = pcall((SecurityCapabilities :: any).fromCurrent)
+		return if okCaps then current else nil
+	elseif game == nil and mockSecurity ~= nil then
+		return if type(mockSecurity) == "function" then (mockSecurity :: () -> any)() else mockSecurity
+	end
+	return nil
+end
+
+const function getReflectionService(): any
+	if game ~= nil then
+		const okService, foundService = pcall(function(): any
+			return game:GetService("ReflectionService")
+		end)
+		return if okService then foundService else nil
+	end
+	return mockReflectionService
+end
+
+const function buildPropertyInfo(className: string, property: any, caps: any, hasClassRange: boolean): PropertyInfo?
+	const display = property.Display
+	const permits = property.Permits or {}
+	const name: string = property.Name
+	const firstByte = string.byte(name, 1)
+	if
+		display == nil
+		or permits.Read == nil
+		or (caps ~= nil and not contains(caps, permits.Read))
+		or (firstByte ~= nil and firstByte >= 97 and firstByte <= 122)
+		or string.find(name, " ", 1, true) ~= nil
+		or InstanceProperties.HIDDEN_CATEGORIES[display.Category] ~= nil
+	then
+		return nil
+	end
+	const valueType = InstanceProperties.valueType(property.Type, property.ContentType)
+	const range = (if hasClassRange then InstanceProperties.RANGES[`{className}.{name}`] else nil)
+		or InstanceProperties.RANGES[name]
+	if range ~= nil and valueType.kind == "number" then
+		valueType.min, valueType.max = range[1], range[2]
+	end
+	table.freeze(valueType)
+	local readOnly: string? = nil
+	if name == "Parent" then
+		readOnly = InstanceProperties.PARENT
+	elseif permits.Write == nil or not ValueTypes.editable(valueType) then
+		readOnly = READ_ONLY
+	elseif caps ~= nil and not contains(caps, permits.Write) then
+		readOnly = NEEDS_MORE
+	end
+	const deprecated = display.DeprecationMessage
+	const info: PropertyInfo = {
+		name = name,
+		category = if type(display.Category) == "string" and display.Category ~= "" then display.Category else nil,
+		type = valueType,
+		readOnly = readOnly,
+		deprecated = if type(deprecated) == "string"
+			then (if deprecated == "" then "Deprecated" else deprecated)
+			else nil,
+	}
+	return (table.freeze(info) :: any) :: PropertyInfo
 end
 
 const function readTags(instance: Instance): { string }
@@ -298,15 +555,7 @@ When `sample` is provided, filters out properties that error when read on `sampl
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#reflect)
 ]]
 function InstanceProperties.reflect(className: string, security: unknown?, sample: Instance?): { PropertyInfo }
-	local currentCaps: any = nil
-	if security == nil or sample ~= nil then
-		if (SecurityCapabilities :: any) ~= nil then
-			const okCaps, current = pcall((SecurityCapabilities :: any).fromCurrent)
-			currentCaps = if okCaps then current else nil
-		elseif game == nil and mockSecurity ~= nil then
-			currentCaps = if type(mockSecurity) == "function" then (mockSecurity :: () -> any)() else mockSecurity
-		end
-	end
+	const currentCaps = if security == nil or sample ~= nil then currentSecurityCapabilities() else nil
 	const caps: any = if security ~= nil then security else currentCaps
 	const cacheKey = securityCacheKey(caps)
 	local readableKey = cacheKey
@@ -316,18 +565,12 @@ function InstanceProperties.reflect(className: string, security: unknown?, sampl
 			readableKey = `{currentKey}|{cacheKey}`
 		end
 	end
-	local sampleClass: string? = nil
-	if sample ~= nil then
-		const okSampleClass, sc = pcall(readProp, sample, "ClassName")
-		if okSampleClass and type(sc) == "string" then
-			sampleClass = sc
-		end
-		if sampleClass == className then
-			const byReadable = readableCache[readableKey]
-			const cachedReadable = if byReadable ~= nil then byReadable[className] else nil
-			if cachedReadable ~= nil then
-				return cachedReadable
-			end
+	const sampleClass = if sample ~= nil then readClassName(sample) else nil
+	if sample ~= nil and sampleClass == className then
+		const byReadable = readableCache[readableKey]
+		const cachedReadable = if byReadable ~= nil then byReadable[className] else nil
+		if cachedReadable ~= nil then
+			return cachedReadable
 		end
 	end
 
@@ -353,17 +596,7 @@ function InstanceProperties.reflect(className: string, security: unknown?, sampl
 		return finishSample(cached)
 	end
 
-	local reflectionService: any = nil
-	if game ~= nil then
-		const okService, foundService = pcall(function(): any
-			return game:GetService("ReflectionService")
-		end)
-		if okService then
-			reflectionService = foundService
-		end
-	elseif mockReflectionService ~= nil then
-		reflectionService = mockReflectionService
-	end
+	const reflectionService = getReflectionService()
 	if reflectionService == nil then
 		return EMPTY_PROPERTIES
 	end
@@ -380,45 +613,10 @@ function InstanceProperties.reflect(className: string, security: unknown?, sampl
 	const out: { PropertyInfo } = {}
 	const hasClassRange = RANGED_CLASSES[className] == true
 	for _, property in reflected do
-		const display = property.Display
-		const permits = property.Permits or {}
-		const name: string = property.Name
-		const firstByte = string.byte(name, 1)
-		if
-			display == nil
-			or permits.Read == nil
-			or (caps ~= nil and not contains(caps, permits.Read))
-			or (firstByte ~= nil and firstByte >= 97 and firstByte <= 122)
-			or string.find(name, " ", 1, true) ~= nil
-			or InstanceProperties.HIDDEN_CATEGORIES[display.Category] ~= nil
-		then
-			continue
+		const info = buildPropertyInfo(className, property, caps, hasClassRange)
+		if info ~= nil then
+			table.insert(out, info)
 		end
-		const valueType = InstanceProperties.valueType(property.Type, property.ContentType)
-		const range = (if hasClassRange then InstanceProperties.RANGES[`{className}.{name}`] else nil)
-			or InstanceProperties.RANGES[name]
-		if range ~= nil and valueType.kind == "number" then
-			valueType.min, valueType.max = range[1], range[2]
-		end
-		local readOnly: string? = nil
-		if name == "Parent" then
-			readOnly = InstanceProperties.PARENT
-		elseif permits.Write == nil or not ValueTypes.editable(valueType) then
-			readOnly = READ_ONLY
-		elseif caps ~= nil and not contains(caps, permits.Write) then
-			readOnly = NEEDS_MORE
-		end
-		const deprecated = display.DeprecationMessage
-		const info: PropertyInfo = {
-			name = name,
-			category = if type(display.Category) == "string" and display.Category ~= "" then display.Category else nil,
-			type = valueType,
-			readOnly = readOnly,
-			deprecated = if type(deprecated) == "string"
-				then (if deprecated == "" then "Deprecated" else deprecated)
-				else nil,
-		}
-		table.insert(out, (table.freeze(info) :: any) :: PropertyInfo)
 	end
 	table.sort(out, byPropertyName)
 	const list = table.freeze(out)
@@ -451,6 +649,11 @@ const SILENT: { [string]: boolean } = {
 	AbsoluteRotation = true,
 }
 
+const function readValue(instance: Instance, name: string): ValueTypes.Value
+	const ok, value = pcall(readProp, instance, name)
+	return if ok then value else nil
+end
+
 const function sameTags(a: { string }, b: { string }): boolean
 	const n = #a
 	if n ~= #b then
@@ -481,27 +684,6 @@ const function sameTags(a: { string }, b: { string }): boolean
 	return true
 end
 
-const function each(instances: { Instance }, action: (instance: Instance) -> ()): (boolean, string?)
-	if #instances == 0 then
-		return false, ExplorerTypes.GONE
-	end
-	local failed = 0
-	local why: string? = nil
-	for _, instance in instances do
-		const ok, problem = pcall(action, instance)
-		if not ok then
-			failed += 1
-			why = why or tostring(problem)
-		end
-	end
-	if failed == 0 then
-		return true, nil
-	elseif failed == #instances then
-		return false, why
-	end
-	return false, `{failed} of {#instances} writes failed: {why}`
-end
-
 --- @ignore
 type PollEntry = {
 	id: string,
@@ -520,7 +702,7 @@ Creates a live `PropertyAdapter` over Instances resolved via `options.instance`.
 `ReflectionService` (`reflect`), wires `Changed` / `AttributeChanged` / `Destroying` listeners, polls silent
 properties and tags up to `watchLimit` (default `WATCH_LIMIT = 20`) with FIFO promotion, and supports
 property, attribute, and tag edits (enforcing `canEdit`, `locked`, `writable`, and reflected `readOnly` rules
-on default write handlers unless overridden by custom write callbacks).
+on default write handlers unless overridden by custom write callbacks). Destroyed with the active scope.
 
 [Open Documentation](https://flux.kohl.gg/api/InstanceProperties#adapter-1)
 ]]
@@ -528,29 +710,45 @@ function InstanceProperties.adapter(options: Options): Adapter
 	local scope: Flux.Scope
 	local adapter: Adapter
 	scope, adapter = Flux.scope(function(): Adapter
-		const interval = options.interval or 1
+		const interval = Internal.positiveFinite(options.interval, 1)
 		const security = options.security
-		local alive = true
+		local alive, active = true, true
 
-		const function resolve(ids: { string }): { Instance }
-			const out: { Instance } = {}
+		const function resolveOne(id: string): Instance?
+			return if alive then options.instance(id) else nil
+		end
+
+		const function resolve(ids: { string }): ({ Instance }, { string })
+			if not alive then
+				return {}, {}
+			end
+			const out: { Instance }, matched: { string } = {}, {}
 			for _, id in ids do
-				const instance = options.instance(id)
+				const instance = if alive then options.instance(id) else nil
+				if not alive then
+					return {}, {}
+				end
 				if instance ~= nil then
 					table.insert(out, instance)
+					table.insert(matched, id)
 				end
 			end
-			return out
+			return out, matched
 		end
 
 		const fresh: { [string]: Instance | false } = {}
 		const function freshOf(className: string): Instance?
+			if not alive then
+				return nil
+			end
 			local made = fresh[className]
 			if made == nil then
 				local ok = false
 				local instance: any = nil
 				if (Instance :: any) ~= nil then
 					ok, instance = pcall(Instance.new, className :: any)
+				elseif game == nil and mockInstanceNew ~= nil then
+					ok, instance = pcall(mockInstanceNew, className)
 				end
 				const built: Instance | false = if ok and Flux.Compat.typeof(instance) == "Instance"
 					then instance
@@ -562,12 +760,12 @@ function InstanceProperties.adapter(options: Options): Adapter
 		end
 
 		const function properties(id: string): { PropertyInfo }
-			const instance = options.instance(id)
+			const instance = resolveOne(id)
 			if instance == nil then
 				return {}
 			end
-			const okClass, className = pcall(readProp, instance, "ClassName")
-			if not okClass or type(className) ~= "string" then
+			const className = readClassName(instance)
+			if className == nil then
 				return {}
 			end
 			const list = InstanceProperties.reflect(className, security, instance)
@@ -604,18 +802,14 @@ function InstanceProperties.adapter(options: Options): Adapter
 			return out
 		end
 
-		const function get(id: string, name: string): any
-			const instance = options.instance(id)
-			if instance == nil then
-				return nil
-			end
-			const ok, value = pcall(readProp, instance, name)
-			return if ok then value else nil
+		const function get(id: string, name: string): ValueTypes.Value
+			const instance = resolveOne(id)
+			return if instance ~= nil then readValue(instance, name) else nil
 		end
 
 		--- @ignore
 		type QueuedWatch = {
-			cancelled: boolean,
+			canceled: boolean,
 			slot: number,
 			promote: (() -> boolean)?,
 		}
@@ -631,14 +825,6 @@ function InstanceProperties.adapter(options: Options): Adapter
 		const pollSlot = Flux.Clock.slot()
 		const watchStops: { [() -> ()]: boolean } = {}
 
-		const function encodePoll(value: any): any
-			return if value == nil then NIL_SENTINEL else value
-		end
-
-		const function decodePoll(stored: any): any
-			return if stored == NIL_SENTINEL then nil else stored
-		end
-
 		local promoteNext: () -> ()
 		const function evictPoll(entry: PollEntry)
 			if not polledEntries[entry] then
@@ -650,14 +836,25 @@ function InstanceProperties.adapter(options: Options): Adapter
 			promoteNext()
 			if polledCount <= 0 then
 				polledCount = 0
-				pollSlot.cancel()
+				pollSlot:cancel()
 			end
+		end
+
+		const function resolveSafe(id: string): (boolean, Instance?)
+			if not alive then
+				return true, nil
+			end
+			const ok, instance = pcall(options.instance, id)
+			if not ok then
+				return false, nil
+			end
+			return true, instance
 		end
 
 		const pollScratch: { PollEntry } = {}
 		local schedulePoll: () -> ()
 		const function runPoll()
-			if not alive or polledCount <= 0 then
+			if not alive or not active or polledCount <= 0 then
 				return
 			end
 			local count = 0
@@ -668,29 +865,32 @@ function InstanceProperties.adapter(options: Options): Adapter
 			for i = 1, count do
 				const entry = pollScratch[i]
 				pollScratch[i] = nil :: any
-				if not alive or not polledEntries[entry] then
+				if not alive or not active or not polledEntries[entry] then
 					continue
 				end
-				if options.instance(entry.id) ~= entry.target then
+				const okResolve, resolved = resolveSafe(entry.id)
+				if not okResolve then
+					continue
+				end
+				if resolved ~= entry.target then
 					entry.stop()
 					continue
 				end
 				const target = entry.target
 				const pollNames = entry.pollNames
 				for j = 1, #pollNames do
-					if not alive or not polledEntries[entry] then
+					if not alive or not active or not polledEntries[entry] then
 						break
 					end
 					const name = pollNames[j]
-					const okRead, val = pcall(readProp, target, name)
-					const now = if okRead then val else nil
+					const now = readValue(target, name)
 					const before = decodePoll(entry.last[name])
 					if not ValueTypes.equal(now, before) then
 						entry.last[name] = encodePoll(now)
 						const _okChanged = pcall(entry.changed, name)
 					end
 				end
-				if not alive or not polledEntries[entry] then
+				if not alive or not active or not polledEntries[entry] then
 					continue
 				end
 				const okTags, current = pcall(readTags, target)
@@ -699,16 +899,30 @@ function InstanceProperties.adapter(options: Options): Adapter
 					const _okChanged = pcall(entry.changed, ExplorerTypes.TAGS)
 				end
 			end
-			if alive and polledCount > 0 then
+			if alive and active and polledCount > 0 then
 				schedulePoll()
 			end
 		end
 
 		function schedulePoll()
-			if not alive or polledCount <= 0 or pollSlot.active() then
+			if not alive or not active or polledCount <= 0 or pollSlot:active() then
 				return
 			end
-			pollSlot.delay(interval, runPoll)
+			pollSlot:delay(interval, runPoll)
+		end
+
+		const function setActive(value: boolean)
+			if value == active or not alive then
+				return
+			end
+			active = value
+			if value then
+				if polledCount > 0 then
+					schedulePoll()
+				end
+			else
+				pollSlot:cancel()
+			end
 		end
 
 		const function compactWaitHead()
@@ -727,7 +941,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 				const candidate: QueuedWatch? = waitQueue[waitHead]
 				waitQueue[waitHead] = nil
 				waitHead += 1
-				if candidate ~= nil and not candidate.cancelled then
+				if candidate ~= nil and not candidate.canceled then
 					const promote = candidate.promote
 					candidate.promote = nil
 					if promote ~= nil then
@@ -739,53 +953,64 @@ function InstanceProperties.adapter(options: Options): Adapter
 		end
 
 		const function watch(id: string, changed: (name: string?) -> ()): () -> ()
+			if not alive then
+				return function() end
+			end
 			const instance = options.instance(id)
 			if instance == nil or not alive then
 				return function() end
 			end
 			local pollEntry: PollEntry? = nil
+			local stopped = false
 			const function notify(propName: string)
+				if stopped or not alive then
+					return
+				end
+				const okResolve, current = resolveSafe(id)
+				if not okResolve or current ~= instance then
+					return
+				end
 				if pollEntry ~= nil and pollEntry.pollSet[propName] then
-					pollEntry.last[propName] = encodePoll(get(id, propName))
+					pollEntry.last[propName] = encodePoll(readValue(instance, propName))
 				end
 				changed(propName)
 			end
 			const okValueBase, isValueBase = pcall(isValueBaseInstance, instance)
 			const valueObject = okValueBase and isValueBase == true
 			const connections: { RBXScriptConnection } = {}
-			const okChanged, changedConn = pcall(function(): RBXScriptConnection
+			const function connectSafe(fn: () -> RBXScriptConnection?)
+				const ok, conn = pcall(fn)
+				if ok and conn ~= nil then
+					if stopped then
+						conn:Disconnect()
+					else
+						table.insert(connections, conn)
+					end
+				end
+			end
+			connectSafe(function()
 				return instance.Changed:Connect(function(name: any)
 					notify(if valueObject or type(name) ~= "string" then "Value" else name)
 				end)
 			end)
-			if okChanged and changedConn ~= nil then
-				table.insert(connections, changedConn)
-			end
-			const okAttr, attrConn = pcall(function(): RBXScriptConnection
+			connectSafe(function()
 				return instance.AttributeChanged:Connect(function()
-					changed(ExplorerTypes.ATTRIBUTES)
+					notify(ExplorerTypes.ATTRIBUTES)
 				end)
 			end)
-			if okAttr and attrConn ~= nil then
-				table.insert(connections, attrConn)
-			end
 			if valueObject then
 				for _, propName in { "Name", "Parent", "Archivable" } do
-					const okPropConn, propConn = pcall(function(): RBXScriptConnection
+					connectSafe(function()
 						return instance:GetPropertyChangedSignal(propName :: any):Connect(function()
 							notify(propName)
 						end)
 					end)
-					if okPropConn and propConn ~= nil then
-						table.insert(connections, propConn)
-					end
 				end
 			end
-			if #connections == 0 and not pcall(readProp, instance, "ClassName") then
+			if #connections == 0 and readClassName(instance) == nil then
 				return function() end
 			end
 
-			local stopped = false
 			local queued: QueuedWatch? = nil
 			const function stop()
 				if stopped then
@@ -796,7 +1021,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 				if queued ~= nil then
 					const entry = queued
 					queued = nil
-					entry.cancelled = true
+					entry.canceled = true
 					entry.promote = nil
 					if waitQueue[entry.slot] == entry then
 						waitQueue[entry.slot] = nil
@@ -815,10 +1040,8 @@ function InstanceProperties.adapter(options: Options): Adapter
 				if pollEntry ~= nil then
 					return
 				end
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				const list = if okClass and type(className) == "string"
-					then InstanceProperties.reflect(className, security, instance)
-					else {}
+				const className = readClassName(instance)
+				const list = if className ~= nil then InstanceProperties.reflect(className, security, instance) else {}
 				const pollNames: { string } = {}
 				const pollSet: { [string]: boolean } = {}
 				const last: { [string]: any } = {}
@@ -826,7 +1049,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 					if SILENT[info.name] then
 						table.insert(pollNames, info.name)
 						pollSet[info.name] = true
-						last[info.name] = encodePoll(get(id, info.name))
+						last[info.name] = encodePoll(readValue(instance, info.name))
 					end
 				end
 				const okTags, initialTags = pcall(readTags, instance)
@@ -855,11 +1078,16 @@ function InstanceProperties.adapter(options: Options): Adapter
 				waitTail += 1
 				const slot = waitTail
 				const entry: QueuedWatch = {
-					cancelled = false,
+					canceled = false,
 					slot = slot,
 					promote = function(): boolean
 						queued = nil
-						if stopped or not alive or options.instance(id) ~= instance then
+						if stopped or not alive then
+							stop()
+							return false
+						end
+						const okResolve, current = resolveSafe(id)
+						if not okResolve or current ~= instance then
 							stop()
 							return false
 						end
@@ -871,19 +1099,37 @@ function InstanceProperties.adapter(options: Options): Adapter
 				waitQueue[slot] = entry
 			end
 
-			const okDestroying, destroyingSignal = pcall(readProp, instance, "Destroying")
-			if not stopped and okDestroying and destroyingSignal ~= nil then
-				const hasOnce = type((destroyingSignal :: any).Once) == "function"
-				const okOnce, conn = pcall(function()
-					return if hasOnce
-						then (destroyingSignal :: any):Once(stop)
-						else (destroyingSignal :: any):Connect(stop)
+			-- Queued and signal-only watches never reach runPoll. Allow a same-tick
+			-- reparent before disconnecting a detached subtree.
+			const okAncestry, ancestry = pcall(readProp, instance, "AncestryChanged")
+			if not stopped and okAncestry and ancestry ~= nil then
+				connectSafe(function()
+					return (ancestry :: any):Connect(function()
+						if stopped then
+							return
+						end
+						const okNow, current = resolveSafe(id)
+						if okNow and current ~= instance then
+							Flux.Clock.defer(function()
+								if stopped then
+									return
+								end
+								const okLater, later = resolveSafe(id)
+								if okLater and later ~= instance then
+									stop()
+								end
+							end)
+						end
+					end)
 				end)
-				if okOnce and conn ~= nil then
+			end
+			if not stopped then
+				const destroyingConn = Internal.connectDestroying(instance, stop)
+				if destroyingConn ~= nil then
 					if stopped then
-						conn:Disconnect()
+						destroyingConn:Disconnect()
 					else
-						table.insert(connections, conn)
+						table.insert(connections, destroyingConn)
 					end
 				end
 			end
@@ -893,98 +1139,197 @@ function InstanceProperties.adapter(options: Options): Adapter
 			return stop
 		end
 
+		const function checkCanEdit(): string?
+			return Internal.checkCanEdit(options.canEdit, function()
+				return true
+			end, ExplorerTypes.GONE)
+		end
+
+		const function checkLockedOne(instance: Instance): string?
+			const locked = options.locked
+			if locked == nil then
+				return nil
+			end
+			const ok, why = pcall(locked, instance)
+			if not ok then
+				return WRITE_GUARD_FAILED
+			elseif type(why) == "string" then
+				return why
+			end
+			return nil
+		end
+
 		const function checkWriteAccess(instances: { Instance }): string?
-			const canEdit = options.canEdit
-			if canEdit ~= nil then
-				const okCanEdit, allowed = pcall(Flux.raw, canEdit)
-				if not okCanEdit or not allowed then
-					return EDITING_DISABLED
+			const initialDenied = checkCanEdit()
+			if initialDenied ~= nil then
+				return initialDenied
+			end
+			if options.locked ~= nil then
+				for _, instance in instances do
+					const denied = checkLockedOne(instance)
+					if denied ~= nil then
+						return denied
+					end
+				end
+				return checkCanEdit()
+			end
+			return nil
+		end
+
+		const function checkInstancePropertyWritable(
+			instance: Instance,
+			name: string,
+			byClass: { [string]: { info: PropertyInfo?, hasMetadata: boolean } }?
+		): string?
+			const className = readClassName(instance)
+			local info: PropertyInfo? = nil
+			local hasMetadata = false
+			if className ~= nil then
+				const cached = if byClass ~= nil then byClass[className] else nil
+				if cached == nil then
+					const list = InstanceProperties.reflect(className, security, instance)
+					hasMetadata = #list > 0
+					info = getPropertyMap(list)[name]
+					if byClass ~= nil then
+						byClass[className] = { info = info, hasMetadata = hasMetadata }
+					end
+				else
+					info = cached.info
+					hasMetadata = cached.hasMetadata
 				end
 			end
-			const locked = options.locked
-			if locked ~= nil then
-				for _, instance in instances do
-					const ok, why = pcall(locked, instance)
-					if not ok then
-						return WRITE_GUARD_FAILED
-					elseif type(why) == "string" then
-						return why
-					end
+			if info ~= nil and info.readOnly ~= nil then
+				return info.readOnly
+			elseif info == nil and hasMetadata then
+				return READ_ONLY
+			end
+			const rule = options.writable
+			if rule ~= nil then
+				local targetInfo: PropertyInfo
+				if info ~= nil then
+					targetInfo = info
+				else
+					const okVal, val = pcall(readProp, instance, name)
+					const fallbackType: ValueType = if okVal then ValueTypes.typeOf(val) else { kind = "unknown" }
+					targetInfo = { name = name, type = fallbackType } :: PropertyInfo
+				end
+				const ok, why = pcall(rule, instance, targetInfo)
+				if not ok then
+					return WRITE_GUARD_FAILED
+				elseif type(why) == "string" then
+					return why
 				end
 			end
 			return nil
 		end
 
 		const function checkPropertyWritable(instances: { Instance }, name: string): string?
-			const rule = options.writable
 			const byClass: { [string]: { info: PropertyInfo?, hasMetadata: boolean } } = {}
 			for _, instance in instances do
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				local info: PropertyInfo? = nil
-				local hasMetadata = false
-				if okClass and type(className) == "string" then
-					const cached = byClass[className]
-					if cached == nil then
-						const list = InstanceProperties.reflect(className, security, instance)
-						hasMetadata = #list > 0
-						info = getPropertyMap(list)[name]
-						byClass[className] = { info = info, hasMetadata = hasMetadata }
-					else
-						info = cached.info
-						hasMetadata = cached.hasMetadata
-					end
-				end
-				if info ~= nil and info.readOnly ~= nil then
-					return info.readOnly
-				elseif info == nil and hasMetadata then
-					return READ_ONLY
-				end
-				if rule ~= nil then
-					local targetInfo: PropertyInfo
-					if info ~= nil then
-						targetInfo = info
-					else
-						const okVal, val = pcall(readProp, instance, name)
-						const fallbackType: ValueType = if okVal then ValueTypes.typeOf(val) else { kind = "unknown" }
-						targetInfo = {
-							name = name,
-							type = fallbackType,
-						} :: PropertyInfo
-					end
-					const ok, why = pcall(rule, instance, targetInfo)
-					if not ok then
-						return WRITE_GUARD_FAILED
-					elseif type(why) == "string" then
-						return why
-					end
+				const denied = checkInstancePropertyWritable(instance, name, byClass)
+				if denied ~= nil then
+					return denied
 				end
 			end
 			return nil
 		end
 
-		const function setProp(ids: { string }, name: string, value: any): (boolean, string?)
-			const instances = resolve(ids)
+		-- Immediate change listeners can withdraw a target between writes, even during a rename.
+		const function checkTarget(instance: Instance, id: string)
+			const current = resolveOne(id)
+			if not alive or current ~= instance then
+				error(ExplorerTypes.GONE, 0)
+			end
+		end
+
+		const function recheck(instance: Instance, id: string, property: string?)
+			checkTarget(instance, id)
+			if options.canEdit == nil and options.locked == nil and (property == nil or options.writable == nil) then
+				return
+			end
+			local denied = checkWriteAccess({ instance })
+			if denied == nil and property ~= nil and options.writable ~= nil then
+				denied = checkInstancePropertyWritable(instance, property, nil)
+				if denied == nil and (options.canEdit ~= nil or options.locked ~= nil) then
+					denied = checkWriteAccess({ instance })
+				end
+			end
+			if denied ~= nil then
+				error(denied, 0)
+			end
+			checkTarget(instance, id)
+		end
+
+		const function each(
+			instances: { Instance },
+			matched: { string },
+			action: (Instance, string) -> (),
+			property: string?
+		): (boolean, string?)
+			const function write(instance: Instance, id: string)
+				recheck(instance, id, property)
+				action(instance, id)
+			end
+			local failed = 0
+			local why: string? = nil
+			for i, instance in instances do
+				const ok, problem = pcall(write, instance, matched[i])
+				if not ok then
+					failed += 1
+					why = why or tostring(problem)
+				end
+			end
+			if failed == 0 then
+				return true, nil
+			elseif failed == #instances then
+				return false, why
+			end
+			return false, `{failed} of {#instances} writes failed: {why}`
+		end
+
+		const function prepareWrite(ids: { string }, hasCustom: boolean): ({ Instance }?, { string }?, string?)
+			if not alive then
+				return nil, nil, ExplorerTypes.GONE
+			end
+			if not hasCustom then
+				const initialDenied = checkCanEdit()
+				if initialDenied ~= nil then
+					return nil, nil, initialDenied
+				end
+				if not alive then
+					return nil, nil, ExplorerTypes.GONE
+				end
+			end
+			const instances, matched = resolve(ids)
 			if #instances == 0 then
-				return false, ExplorerTypes.GONE
+				return nil, nil, ExplorerTypes.GONE
 			end
+			if not hasCustom then
+				const accessDenied = checkWriteAccess(instances)
+				if accessDenied ~= nil then
+					return nil, nil, accessDenied
+				end
+			end
+			return instances, matched, nil
+		end
+
+		const function setProp(ids: { string }, name: string, value: ValueTypes.Value): (boolean, string?)
 			const custom = options.set
-			if custom ~= nil then
+			const instances, matched, denied = prepareWrite(ids, custom ~= nil)
+			if denied ~= nil or instances == nil or matched == nil then
+				return false, denied
+			elseif custom ~= nil then
 				return custom(instances, name, value)
-			end
-			const accessDenied = checkWriteAccess(instances)
-			if accessDenied ~= nil then
-				return false, accessDenied
-			end
-			if string.lower(name) == "parent" then
+			elseif string.lower(name) == "parent" then
 				return false, InstanceProperties.PARENT
 			end
 			const propDenied = checkPropertyWritable(instances, name)
 			if propDenied ~= nil then
 				return false, propDenied
 			end
-			return each(instances, function(instance: Instance)
+			return each(instances, matched, function(instance: Instance)
 				(instance :: any)[name] = value
-			end)
+			end, name)
 		end
 
 		local built: Adapter
@@ -994,7 +1339,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 			end
 			alive = false
 			activeAdapters[built] = nil
-			pollSlot.cancel()
+			pollSlot:cancel()
 			table.clear(waitQueue)
 			waitHead = 1
 			waitTail = 0
@@ -1006,7 +1351,7 @@ function InstanceProperties.adapter(options: Options): Adapter
 			polledCount = 0
 			for _, made in fresh do
 				if made then
-					pcall(made.Destroy, made)
+					safeDestroy(made)
 				end
 			end
 			table.clear(fresh)
@@ -1015,21 +1360,16 @@ function InstanceProperties.adapter(options: Options): Adapter
 		const function writeInstances(
 			ids: { string },
 			custom: ((instances: { Instance }, ...any) -> (boolean, string?))?,
-			apply: (Instance) -> (),
+			apply: (Instance, string) -> (),
 			...: any
 		): (boolean, string?)
-			const instances = resolve(ids)
-			if #instances == 0 then
-				return false, ExplorerTypes.GONE
-			end
-			if custom ~= nil then
+			const instances, matched, denied = prepareWrite(ids, custom ~= nil)
+			if denied ~= nil or instances == nil or matched == nil then
+				return false, denied
+			elseif custom ~= nil then
 				return custom(instances, ...)
 			end
-			const accessDenied = checkWriteAccess(instances)
-			if accessDenied ~= nil then
-				return false, accessDenied
-			end
-			return each(instances, apply)
+			return each(instances, matched, apply)
 		end
 
 		built = table.freeze({
@@ -1037,13 +1377,13 @@ function InstanceProperties.adapter(options: Options): Adapter
 			get = get,
 			watch = watch,
 			set = setProp,
-			default = function(id: string, name: string): (boolean, any)
-				const instance = options.instance(id)
+			default = function(id: string, name: string): (boolean, ValueTypes.Value)
+				const instance = resolveOne(id)
 				if instance == nil or string.lower(name) == "parent" or name == "Name" then
 					return false, nil
 				end
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				if not okClass or type(className) ~= "string" then
+				const className = readClassName(instance)
+				if className == nil then
 					return false, nil
 				end
 				const made = freshOf(className)
@@ -1053,29 +1393,30 @@ function InstanceProperties.adapter(options: Options): Adapter
 				const ok, value = pcall(readProp, made, name)
 				return ok, if ok then value else nil
 			end,
-			fallback = function(id: string, name: string): any
+			fallback = function(id: string, name: string): ValueTypes.Value
 				if name == "CustomPhysicalProperties" then
 					return get(id, "CurrentPhysicalProperties")
 				end
 				return nil
 			end,
-			attributes = function(id: string): { [string]: any }
-				const instance = options.instance(id)
+			attributes = function(id: string): { [string]: ValueTypes.Value }
+				const instance = resolveOne(id)
 				if instance == nil then
 					return {}
 				end
 				const ok, attrs = pcall(readAttributes, instance)
 				return if ok and type(attrs) == "table" then attrs else {}
 			end,
-			setAttribute = function(ids: { string }, name: string, value: any): (boolean, string?)
+			setAttribute = function(ids: { string }, name: string, value: ValueTypes.Value): (boolean, string?)
 				return writeInstances(ids, options.setAttribute :: any, function(instance: Instance)
-					instance:SetAttribute(name, value)
+					instance:SetAttribute(name, value :: any)
 				end, name, value)
 			end,
 			renameAttribute = function(ids: { string }, from: string, to: string): (boolean, string?)
-				const instances = resolve(ids)
-				if #instances == 0 then
-					return false, ExplorerTypes.GONE
+				const custom = options.renameAttribute
+				const instances, matched, denied = prepareWrite(ids, custom ~= nil)
+				if denied ~= nil or instances == nil or matched == nil then
+					return false, denied
 				end
 				const nameProblem = ExplorerTypes.validateAttributeName(to)
 				if nameProblem ~= nil then
@@ -1084,13 +1425,8 @@ function InstanceProperties.adapter(options: Options): Adapter
 				if from == to then
 					return true, nil
 				end
-				const custom = options.renameAttribute
 				if custom ~= nil then
 					return custom(instances, from, to)
-				end
-				const accessDenied = checkWriteAccess(instances)
-				if accessDenied ~= nil then
-					return false, accessDenied
 				end
 				local foundAny = false
 				for _, instance in instances do
@@ -1112,17 +1448,27 @@ function InstanceProperties.adapter(options: Options): Adapter
 				if not foundAny then
 					return false, `Attribute '{from}' does not exist`
 				end
-				return each(instances, function(instance: Instance)
+				return each(instances, matched, function(instance: Instance, id: string)
 					const value = instance:GetAttribute(from)
 					if value == nil then
 						return
 					end
+					if instance:GetAttribute(to) ~= nil then
+						error("Attribute already exists", 0)
+					end
 					instance:SetAttribute(to, value)
+					recheck(instance, id)
+					if
+						not ValueTypes.equal(instance:GetAttribute(from), value)
+						or not ValueTypes.equal(instance:GetAttribute(to), value)
+					then
+						error("Attribute changed during rename", 0)
+					end
 					instance:SetAttribute(from, nil)
 				end)
 			end,
 			tags = function(id: string): { string }
-				const instance = options.instance(id)
+				const instance = resolveOne(id)
 				if instance == nil then
 					return {}
 				end
@@ -1139,12 +1485,12 @@ function InstanceProperties.adapter(options: Options): Adapter
 					instance:RemoveTag(tag)
 				end, tag)
 			end,
-			resolve = options.instance,
-			describe = function(value: any): string
+			resolve = resolveOne,
+			describe = function(value: ValueTypes.Value): string
 				if Flux.Compat.typeof(value) ~= "Instance" then
 					return tostring(value)
 				end
-				const instance: Instance = value
+				const instance = value :: Instance
 				const custom = options.describe
 				if custom ~= nil then
 					const ok, text = pcall(custom, instance)
@@ -1156,20 +1502,20 @@ function InstanceProperties.adapter(options: Options): Adapter
 				return if okName and type(fullName) == "string" then fullName else "?"
 			end,
 			label = function(id: string): (string, string?)
-				const instance = options.instance(id)
+				const instance = resolveOne(id)
 				if instance == nil then
 					return id, nil
 				end
 				const okName, name = pcall(readProp, instance, "Name")
-				const okClass, className = pcall(readProp, instance, "ClassName")
-				return if okName and type(name) == "string" then name else id,
-					if okClass and type(className) == "string" then className else nil
+				return if okName and type(name) == "string" then name else id, readClassName(instance)
 			end,
 			canEdit = options.canEdit,
-			Destroy = function(_self: any)
+			categories = options.categories,
+			setActive = setActive,
+			Destroy = function(_self: unknown)
 				scope:Destroy()
 			end,
-		})
+		} :: Adapter)
 		activeAdapters[built] = {
 			waitQueueState = function(): (number, number, number)
 				local entries = 0
@@ -1186,20 +1532,25 @@ end
 
 Testing.register("InstanceProperties", {
 	reset = function()
+		for adapter in table.clone(activeAdapters) do
+			adapter:Destroy()
+		end
 		table.clear(reflectCache)
 		table.clear(readableCache)
 		table.clear(reflectByNameCache)
 		table.clear(activeAdapters)
 		mockReflectionService = nil
 		mockSecurity = nil
+		mockInstanceNew = nil
 		lastCaps = nil
 		lastCapsKey = nil
 		prevCaps = nil
 		prevCapsKey = nil
 	end,
-	setEnv = function(reflectionSvc: any?, security: any?)
+	setEnv = function(reflectionSvc: any?, security: any?, instanceNew: ((string) -> any)?)
 		mockReflectionService = reflectionSvc
 		mockSecurity = security
+		mockInstanceNew = instanceNew
 	end,
 	waitQueueState = function(adapter: Adapter): (number, number, number)
 		const entry = activeAdapters[adapter]
