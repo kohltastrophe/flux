@@ -1623,12 +1623,12 @@ test("ordered reads · duplicate pairs keep reciprocal slots when an effect appe
 	const right = Flux.effect(read)
 	flush()
 	const reader = rawget(right :: any, 1)
-	expect(reader[4] == 12, "each distinct source occupies exactly one pair")
+	expect(reader[4] == 11, "each distinct source occupies exactly one pair")
 	left:Destroy()
 	for i, source in { a, b, c } do
 		const inner = rawget(source :: any, 1)
-		const slot = 6 + (i - 1) * 2
-		expect(inner[4] == 1 and inner[6] == reader, "the other subscriber must survive removal")
+		const slot = 5 + (i - 1) * 2
+		expect(inner[4] == reader and inner[6] == nil, "the other subscriber must survive removal")
 		expect(reader[slot] == inner and reader[slot + 1] == 1, "the moved edge must point back to the first slot")
 	end
 	b:set(5)
@@ -1637,7 +1637,7 @@ test("ordered reads · duplicate pairs keep reciprocal slots when an effect appe
 	right:Destroy()
 	for _, source in { a, b, c } do
 		const inner = rawget(source :: any, 1)
-		expect(inner[4] == 0 and inner[6] == nil, "the last subscriber must detach from every source")
+		expect(inner[4] == false and inner[6] == nil, "the last subscriber must detach from every source")
 		source:Destroy()
 	end
 end)
@@ -1653,14 +1653,14 @@ test("ordered reads · repeated createSignal reads share one edge per reader", f
 	end)
 	flush()
 	const reader = rawget(effect :: any, 1)
-	const signal = reader[6]
-	expect(reader[4] == 10 and reader[8][8] == 13, "two effect sources and one memo source")
+	const signal = reader[5]
+	expect(reader[4] == 9 and reader[7][8] == 11, "two effect sources and one memo source")
 	expect(signal[4] == 2, "only the effect and memo subscribe")
 	write(2)
 	flush()
 	expect(total == 8 and signal[4] == 2, "ordered rereads keep both subscriptions unique")
 	effect:Destroy()
-	expect(signal[4] == 0, "both subscribers detach")
+	expect(signal[4] == false, "both subscribers detach")
 end)
 
 test("ordered reads · a failed manual pull invalidates queued downstream readers", function()
@@ -2219,8 +2219,8 @@ test("propagation · mixed fanout settles once with a branch already queued", fu
 	write(3)
 	flush()
 	expect(leftRuns == 2 and rightRuns == 2, "each branch ran once per flush")
-	-- The direct branch queues the combined effect first on update.
-	expect(table.concat(seen, ",") == "2,15,48,6", "effects kept queue order and saw settled values")
+	-- Wave draining preserves observer registration order (shared before direct).
+	expect(table.concat(seen, ",") == "2,15,6,48", "effects kept queue order and saw settled values")
 	scope:Destroy()
 	write(4)
 	flush()
@@ -5571,16 +5571,16 @@ test(
 			dOuter()
 		end)
 		flush()
-		sert.eq((d1 :: any)[1][4], 1)
-		sert.eq((d3 :: any)[1][4], 0)
+		sert.eq(type((d1 :: any)[1][4]), "table")
+		sert.eq((d3 :: any)[1][4], false)
 		dToggle:set(true)
 		flush()
 		sert.eq(dOuter:peek(), 12)
-		sert.eq((d1 :: any)[1][4], 1)
-		sert.eq((d3 :: any)[1][4], 1)
+		sert.eq(type((d1 :: any)[1][4]), "table")
+		sert.eq(type((d3 :: any)[1][4]), "table")
 		dToggle:set(false)
 		flush()
-		sert.eq((d3 :: any)[1][4], 0)
+		sert.eq((d3 :: any)[1][4], false)
 		dEff:Destroy()
 		dInner:Destroy()
 		dOuter:Destroy()
@@ -8711,7 +8711,10 @@ test(
 		divC:set(10)
 		flush()
 		expect(
-			(divB :: any)[1][4] == 1 and (divC :: any)[1][4] == 1 and innerDiv:peek() == 20 and outerDiv:peek() == 6,
+			type((divB :: any)[1][4]) == "table"
+				and type((divC :: any)[1][4]) == "table"
+				and innerDiv:peek() == 20
+				and outerDiv:peek() == 6,
 			"trackSlow dedupes post-divergence reads and handles nested divergence when freeNew is nil"
 		)
 		innerDivTap:Destroy()
@@ -15361,6 +15364,72 @@ test(
 		flush()
 		expect.eq(rowRefs.r2.Name, "S2", "destroyed r2 stopped updating")
 
+		-- 3. destroyRowsBatch multi-instance row fast path: direct children, grandchildren, static children, and reparented child
+		const multiSig = Flux.signal("M1")
+		const multiSelSrc = Flux.signal("a")
+		const multiSel = Flux.selector(multiSelSrc)
+		const multiSrc = Flux.signal({ { id = "a" }, { id = "b" } })
+		const multiParts: { [string]: { [string]: any } } = {}
+		const outsideHost = Flux.new("Frame")({})
+		const multiMap = Flux.forKey(multiSrc, function(it)
+			return it.id
+		end, function(idx, item)
+			const id = item:peek().id
+			const grand = Flux.new("TextLabel")({ Text = multiSig })
+			const inner = Flux.new("Frame")({
+				Name = "Inner",
+				grand,
+				Flux.new("UICorner")({ CornerRadius = UDim.new(0, 4) }),
+			})
+			const escaped = Flux.new("TextLabel")({
+				Name = "Escaped",
+				Text = function()
+					return if multiSel(id) then "ON" else "OFF"
+				end,
+			})
+			const root = Flux.new("Frame")({
+				Name = `Row_{id}`,
+				LayoutOrder = idx,
+				inner,
+				escaped,
+			})
+			multiParts[id] = { root = root, inner = inner, grand = grand, escaped = escaped }
+			return root
+		end)
+		multiMap()
+		flush()
+		expect.eq(multiParts.a.grand.Text, "M1", "multi-instance grandchild bound")
+		expect.eq(multiParts.a.escaped.Text, "ON", "multi-instance selector child bound")
+		-- Reparent one nested child outside its row root before teardown: its bindings disconnect while its lifetime belongs to its new parent.
+		multiParts.a.escaped.Parent = outsideHost
+		multiSrc:set({ { id = "b" } })
+		multiMap()
+		flush()
+		expect(multiParts.a.root._destroyed == true, "removed multi-instance root destroyed")
+		expect(multiParts.a.inner._destroyed == true, "removed multi-instance direct child destroyed via root")
+		expect(multiParts.a.grand._destroyed == true, "removed multi-instance grandchild destroyed via root")
+		expect(
+			rawget(multiParts.a.escaped, "_destroyed") ~= true,
+			"manually reparented nested child survives parent destroy under new host"
+		)
+		multiSelSrc:set("b")
+		flush()
+		expect.eq(multiParts.a.escaped.Text, "ON", "reparented nested child bindings disconnected on row teardown")
+		expect(rawget(multiParts.b.root, "_destroyed") ~= true, "surviving multi-instance row kept alive")
+		multiSig:set("M1b")
+		flush()
+		expect.eq(multiParts.b.grand.Text, "M1b", "surviving multi-instance grandchild still reactive")
+		multiMap:Destroy()
+		expect(multiParts.b.root._destroyed == true, "remaining multi-instance root destroyed on map destroy")
+		expect(multiParts.b.grand._destroyed == true, "remaining multi-instance grandchild destroyed")
+		multiSig:set("M2")
+		flush()
+		expect.eq(multiParts.b.grand.Text, "M1b", "destroyed multi-instance grandchild stopped updating")
+		multiSel:Destroy()
+		multiSelSrc:Destroy()
+		multiSig:Destroy()
+		outsideHost:Destroy()
+
 		extWatch:Destroy()
 		rowSel:Destroy()
 		selKey:Destroy()
@@ -17651,7 +17720,7 @@ test("graph · a scope forgets children destroyed early, and keeps the rest in o
 				end)
 			end
 		end)
-		const list = rawget(scope, 1)[10]
+		const list = rawget(scope, 1)[6]
 		for left = count - 1, 1, -1 do
 			local i
 			repeat
@@ -21965,3 +22034,1068 @@ test("selector · a source that catches a failure keeps catching it when read be
 	flush()
 	expect.eq({ selected("ok"), selected("failed") }, { false, true })
 end)
+
+test(
+	"selector · fast flush expansion preserves coalescing, nil/string keys, computed readers, and clean internal destroy",
+	function()
+		const selId = Flux.signal(1 :: any)
+		const root = Flux.new("Frame")({})
+		const rows = Flux.signal({ 1, 2, 3 })
+		local runs1, runs2, runs3, compRuns = 0, 0, 0, 0
+		local isSelHandle: any = nil
+		local compVal: any = nil
+		const unmount = Flux.mount(function()
+			const isSelected = Flux.selector(selId)
+			isSelHandle = isSelected
+			const comp = Flux.computed(function()
+				compRuns += 1
+				return if isSelected(2) then "two" else "other"
+			end)
+			compVal = comp
+			Flux.effect(function()
+				comp()
+			end)
+			return Flux.forValue(rows, function(_idx, id)
+				return Flux.new("TextLabel")({
+					Name = `R{id}`,
+					Text = function()
+						if id == 1 then
+							runs1 += 1
+						elseif id == 2 then
+							runs2 += 1
+						elseif id == 3 then
+							runs3 += 1
+						end
+						return if isSelected(id) then "on" else "off"
+					end,
+				})
+			end)
+		end, root)
+		flush()
+
+		-- Fast selector watcher must not register user-facing .destroys on its effect node.
+		expect.eq(isSelHandle._watcherInner.destroys, nil, "selector watcher uses internal destroy hook")
+		expect.eq({ runs1, runs2, runs3, compRuns }, { 1, 1, 1, 1 })
+		expect.eq(compVal:peek(), "other")
+
+		-- Coalesced no-op (1 -> 2 -> 1 before flush) must wake zero rows or computeds.
+		selId:set(2)
+		selId:set(1)
+		flush()
+		expect.eq({ runs1, runs2, runs3, compRuns }, { 1, 1, 1, 1 })
+
+		-- Coalesced transition (1 -> 3 -> 2) must only notify keys 1 and 2, never intermediate key 3.
+		selId:set(3)
+		selId:set(2)
+		flush()
+		expect.eq({ runs1, runs2, runs3, compRuns }, { 2, 2, 1, 2 })
+		expect.eq(compVal:peek(), "two")
+		expect.eq((root:FindFirstChild("R1") :: any).Text, "off")
+		expect.eq((root:FindFirstChild("R2") :: any).Text, "on")
+
+		-- Transition to nil and back to a numeric key.
+		selId:set(nil)
+		flush()
+		expect.eq({ runs1, runs2, runs3, compRuns }, { 2, 3, 1, 3 })
+		expect.eq((root:FindFirstChild("R2") :: any).Text, "off")
+		selId:set(3)
+		flush()
+		expect.eq({ runs1, runs2, runs3, compRuns }, { 2, 3, 2, 3 })
+		expect.eq((root:FindFirstChild("R3") :: any).Text, "on")
+
+		-- Unmount runs internal destroy cleanup on selector, forValue, and mount scope cleanly.
+		unmount()
+		expect.eq(isSelHandle._watcher, nil, "unmount clears selector state via internal destroy")
+		selId:set(1)
+		flush()
+		expect.eq({ runs1, runs2, runs3 }, { 2, 3, 2 })
+		root:Destroy()
+	end
+)
+
+test("graph · wave salvage preserves sibling computeds when one computed throws mid-wave", function()
+	const src = Flux.signal(1)
+	local boomActive = false
+	const bad = Flux.computed(function()
+		const v = src()
+		if boomActive then
+			error("mid-wave boom")
+		end
+		return v * 10
+	end)
+	const good = Flux.computed(function()
+		return src() * 100
+	end)
+	local seenBad, seenGood = 0, 0
+	const eBad = Flux.effect(function()
+		const ok, res = pcall(bad)
+		seenBad = if ok then res else -1
+	end)
+	const eGood = Flux.effect(function()
+		seenGood = good()
+	end)
+	flush()
+	expect.eq({ seenBad, seenGood }, { 10, 100 })
+
+	boomActive = true
+	src:set(2)
+	flush()
+	expect.eq({ seenBad, seenGood }, { -1, 200 }, "sibling computed in same wave still settles after throw")
+
+	boomActive = false
+	src:set(3)
+	flush()
+	expect.eq({ seenBad, seenGood }, { 30, 300 }, "errored computed recovers cleanly on next write")
+
+	eBad:Destroy()
+	eGood:Destroy()
+	bad:Destroy()
+	good:Destroy()
+	src:Destroy()
+end)
+
+test("graph · fanoutSig materializes cleanly on pre-flush isStale, unsubscribe, and dispose", function()
+	-- 1. Pre-flush isStale and unsubscribe during pending fanout
+	const s1 = Flux.signal(1)
+	local r1, r2 = 0, 0
+	const e1 = Flux.effect(function()
+		r1 = s1()
+	end)
+	const e2 = Flux.effect(function()
+		r2 = s1()
+	end)
+	flush()
+	expect.eq({ r1, r2 }, { 1, 1 })
+
+	s1:set(2)
+	expect(Graph._internal.isStale(e1) and Graph._internal.isStale(e2), "fanoutSig reports pending effects stale")
+	e1:Destroy()
+	flush()
+	expect.eq({ r1, r2 }, { 1, 2 }, "surviving fanout effect runs after sibling destroyed before flush")
+	e2:Destroy()
+	s1:Destroy()
+
+	-- 2. Pre-flush dispose of fanout signal still runs queued effects once
+	const s2 = Flux.signal(10)
+	local aRuns, bRuns = 0, 0
+	const ea = Flux.effect(function()
+		local _ = s2()
+		aRuns += 1
+	end)
+	const eb = Flux.effect(function()
+		local _ = s2()
+		bRuns += 1
+	end)
+	flush()
+	expect.eq({ aRuns, bRuns }, { 1, 1 })
+
+	s2:set(20)
+	s2:Destroy()
+	flush()
+	expect.eq({ aRuns, bRuns }, { 2, 2 }, "destroying fanoutSig before flush still runs queued observers")
+	ea:Destroy()
+	eb:Destroy()
+end)
+
+test("graph · negative CHANGED defer-mark decodes cleanly in versionOf, isStale, and error recovery", function()
+	const gate = Flux.signal(true)
+	const src = Flux.signal(1)
+	local failNow = false
+	const shared = Flux.computed(function()
+		const v = src()
+		if failNow then
+			error("shared fail")
+		end
+		return v * 2
+	end)
+	const branch = Flux.computed(function()
+		return if gate() then shared() else -1
+	end)
+	const watcher = Flux.computed(function()
+		return shared() + 1
+	end)
+	local lastB, lastW = 0, 0
+	const e1 = Flux.effect(function()
+		lastB = branch()
+	end)
+	const e2 = Flux.effect(function()
+		const ok, v = pcall(watcher)
+		lastW = if ok then v else -99
+	end)
+	flush()
+	expect.eq({ lastB, lastW }, { 2, 3 })
+
+	-- Drop one observer of `shared` so `markDeferCheck(shared)` flips its CHANGED sign bit.
+	gate:set(false)
+	flush()
+	const ver1 = Graph._internal.versionOf(rawget(shared :: any, 1))
+	expect(ver1 > 0, `versionOf decodes positive epoch when defer-marked (got {ver1})`)
+	expect(not Graph._internal.isStale(watcher), "watcher is clean after branch drop")
+
+	-- Trigger failure while defer-marked, then recover and verify version monotonicity.
+	failNow = true
+	src:set(2)
+	flush()
+	const verFail = Graph._internal.versionOf(rawget(shared :: any, 1))
+	expect(verFail > ver1 and lastW == -99, "failure increments positive decoded version")
+
+	failNow = false
+	src:set(3)
+	flush()
+	const verRec = Graph._internal.versionOf(rawget(shared :: any, 1))
+	expect(verRec > verFail and lastW == 7, "recovery increments decoded version and updates watcher")
+
+	e1:Destroy()
+	e2:Destroy()
+	branch:Destroy()
+	watcher:Destroy()
+	shared:Destroy()
+	gate:Destroy()
+	src:Destroy()
+end)
+
+test("graph · lazy ownedNodes cleans up computed and effect children and resets cleanly", function()
+	const tick = Flux.signal(1)
+	local compCleaned, effCleaned = 0, 0
+	const derived = Flux.computed(function()
+		const v = tick()
+		Flux.cleanup(function()
+			compCleaned += 1
+		end)
+		return v * 3
+	end)
+	const eff = Flux.effect(function()
+		local _ = derived()
+		Flux.cleanup(function()
+			effCleaned += 1
+		end)
+	end)
+	flush()
+	expect.eq({ compCleaned, effCleaned }, { 0, 0 })
+
+	tick:set(2)
+	flush()
+	expect.eq({ compCleaned, effCleaned }, { 1, 1 }, "re-run disposes lazy owned cleanups on both computed and effect")
+
+	eff:Destroy()
+	derived:Destroy()
+	expect.eq({ compCleaned, effCleaned }, { 2, 2 }, "destroy disposes remaining lazy owned cleanups")
+	tick:Destroy()
+end)
+
+test("graph · direct fnPropTag fast path, fast selector direct/overflow, fanout collapse, and ctxEff reset", function()
+	withoutHooks(function()
+		-- 1. Direct bindPropFn fast path across 0 -> 1 -> 2 -> 3 observers, self-write, error, and multi-source fallback.
+		const s = Flux.signal("a")
+		const extra = Flux.signal(1)
+		const disposed = Flux.signal("dead")
+		disposed:Destroy()
+		const root = env.Instance.new("Folder")
+		local f1: any, f2: any, f3: any, f4: any, f5: any
+		local selfRuns = 0
+		const sc = Flux.scope(function()
+			f1 = Flux.new("Frame")({
+				Parent = root,
+				Name = function()
+					return s()
+				end,
+			})
+			f2 = Flux.new("Frame")({
+				Parent = root,
+				Name = function()
+					return s() .. "2"
+				end,
+			})
+			f3 = Flux.new("Frame")({
+				Parent = root,
+				Name = function()
+					return s() .. "3"
+				end,
+			})
+			f4 = Flux.new("Frame")({
+				Parent = root,
+				Name = function()
+					return s() .. tostring(extra())
+				end,
+			})
+			f5 = Flux.new("Frame")({
+				Parent = root,
+				Name = function()
+					const v = s()
+					if v == "self" and selfRuns == 0 then
+						selfRuns += 1
+						s:set("after")
+					end
+					return v
+				end,
+			})
+			-- Error inside direct fnPropTag probe cleans up and throws without leaking probe lock.
+			expect(not pcall(function()
+				Flux.new("Frame")({
+					Parent = root,
+					Name = function()
+						const _ = s()
+						error("probe boom")
+					end,
+				})
+			end), "probe error propagates cleanly")
+		end)
+		expect.eq({ f1.Name, f2.Name, f3.Name, f4.Name }, { "a", "a2", "a3", "a1" })
+		s:set("b")
+		flush()
+		expect.eq({ f1.Name, f2.Name, f3.Name, f4.Name, f5.Name }, { "b", "b2", "b3", "b1", "b" })
+		s:set("self")
+		flush()
+		expect.eq(f5.Name, "after", "self-write in direct fnPropTag settles to written value")
+		sc:Destroy()
+
+		-- 2. runFastSelectorDirect (1..4 direct fnPropTag bindings, dynamic dep change -> settleFnBind, and >4 overflow).
+		const active = Flux.signal(1)
+		const sel = Flux.selector(active)
+		const toggle = Flux.signal(false)
+		const frames: { any } = {}
+		const selSc = Flux.scope(function()
+			for k = 1, 2 do
+				frames[k] = Flux.new("Frame")({
+					Parent = root,
+					Visible = function()
+						const on = sel(k)
+						if on and toggle() then
+							return extra() > 0
+						end
+						return on
+					end,
+				})
+			end
+		end)
+		flush()
+		expect.eq({ frames[1].Visible, frames[2].Visible }, { true, false })
+		active:set(2)
+		flush()
+		expect.eq({ frames[1].Visible, frames[2].Visible }, { false, true }, "runFastSelectorDirect updates both keys")
+		-- Trigger dynamic dep expansion inside runFastSelectorDirect -> settleFnBind.
+		toggle:set(true)
+		active:set(1)
+		flush()
+		expect.eq({ frames[1].Visible, frames[2].Visible }, { true, false }, "settleFnBind handles expanded deps")
+		-- Add 4 more bindings on key 1 and 2 to exceed remN < 4 and hit overflow + enqueueFastSelRem + multi-obs keys.
+		const extraFrames: { any } = {}
+		const overflowSc = Flux.scope(function()
+			for i = 1, 5 do
+				extraFrames[i] = Flux.new("Frame")({
+					Parent = root,
+					Visible = function()
+						return sel(if i <= 3 then 1 else 2)
+					end,
+				})
+			end
+		end)
+		flush()
+		active:set(2)
+		flush()
+		expect.eq(
+			{ extraFrames[1].Visible, extraFrames[4].Visible, extraFrames[5].Visible },
+			{ false, true, true },
+			"fast selector overflow drains >4 bindings cleanly"
+		)
+		overflowSc:Destroy()
+		selSc:Destroy()
+		sel:Destroy()
+
+		-- 3. fanoutSig mid-fanout collapse (2 -> 1 observer via self-destroy) + enqueueFanoutFrom single-obs branch.
+		const fan = Flux.signal(0)
+		local e1Hits, e2Hits = 0, 0
+		local e1: any
+		e1 = Flux.effect(function()
+			const v = fan()
+			e1Hits += 1
+			if v == 1 then
+				e1:Destroy()
+			end
+		end)
+		const e2 = Flux.effect(function()
+			local _ = fan()
+			e2Hits += 1
+		end)
+		flush()
+		fan:set(1)
+		flush()
+		expect.eq({ e1Hits, e2Hits }, { 2, 2 }, "fanoutSig finishes remaining observer after first self-destroys")
+		e2:Destroy()
+
+		-- 4. stabilizeReconcile append-only signal growth (0 -> 1 -> 2 -> 3) + single-effect exit + ctxEff reset.
+		const gate = Flux.signal(false)
+		const late = Flux.signal(10)
+		local lastA, lastB, lastC = 0, 0, 0
+		const m1 = Flux.computed(function()
+			return if gate() then late() + 1 else 0
+		end)
+		const m2 = Flux.computed(function()
+			return if gate() then late() + 2 else 0
+		end)
+		const m3 = Flux.computed(function()
+			return if gate() then late() + 3 else 0
+		end)
+		const ef1 = Flux.effect(function()
+			lastA = m1()
+		end)
+		const ef2 = Flux.effect(function()
+			lastB = m2()
+		end)
+		const ef3 = Flux.effect(function()
+			lastC = m3()
+		end)
+		flush()
+		gate:set(true)
+		flush()
+		expect.eq({ lastA, lastB, lastC }, { 11, 12, 13 })
+		late:set(20)
+		flush()
+		expect.eq({ lastA, lastB, lastC }, { 21, 22, 23 })
+		ef1:Destroy()
+		ef2:Destroy()
+		ef3:Destroy()
+		m1:Destroy()
+		m2:Destroy()
+		m3:Destroy()
+
+		-- 5. Contextual bindRawPropSub tracks and resets ctxEffs when disposed.
+		const ctx = Flux.context("default")
+		const cSig = Flux.signal("ctxA")
+		const cMemo = Flux.computed(function()
+			return cSig() .. "!"
+		end)
+		local ctxFrame: any
+		const ctxSc = ctx:provide("custom", function()
+			return Flux.scope(function()
+				ctxFrame = Flux.new("Frame")({
+					Parent = root,
+					Name = cSig,
+					Archivable = true,
+				})
+				Flux.new("TextLabel")({
+					Parent = root,
+					Text = cMemo,
+				})
+			end)
+		end)
+		expect.eq(ctxFrame.Name, "ctxA")
+		cSig:set("ctxB")
+		flush()
+		expect.eq(ctxFrame.Name, "ctxB")
+		ctxSc:Destroy()
+		flush()
+
+		root:Destroy()
+		cMemo:Destroy()
+		cSig:Destroy()
+		gate:Destroy()
+		late:Destroy()
+		fan:Destroy()
+		toggle:Destroy()
+		active:Destroy()
+		extra:Destroy()
+		s:Destroy()
+	end)
+end)
+
+test("graph · fanoutSig materializes before in-place mutations, selector reads, and bind promotions", function()
+	withoutHooks(function()
+		-- 1. Destroying an earlier observer mid-fanout still runs tail observers swapped below i.
+		const s1 = Flux.signal(0)
+		local r1, r2, r3 = 0, 0, 0
+		local e1: any, e2: any, e3: any
+		e1 = Flux.effect(function()
+			s1()
+			r1 += 1
+		end)
+		e2 = Flux.effect(function()
+			const v = s1()
+			r2 += 1
+			if v == 1 then
+				e1:Destroy()
+			end
+		end)
+		e3 = Flux.effect(function()
+			s1()
+			r3 += 1
+		end)
+		flush()
+		s1:set(1)
+		flush()
+		expect.eq({ r1, r2, r3 }, { 2, 2, 2 }, "swapped tail observer still runs once")
+		e2:Destroy()
+		e3:Destroy()
+		s1:Destroy()
+
+		-- 2. Destroying observer 2 on a 2-observer signal does not duplicate observer 1.
+		const s2 = Flux.signal(0)
+		local d1, d2 = 0, 0
+		local f1: any, f2: any
+		f1 = Flux.effect(function()
+			const v = s2()
+			d1 += 1
+			if v == 1 then
+				f2:Destroy()
+			end
+		end)
+		f2 = Flux.effect(function()
+			s2()
+			d2 += 1
+		end)
+		flush()
+		s2:set(1)
+		flush()
+		expect.eq({ d1, d2 }, { 2, 1 }, "2->1 demotion mid-fanout runs observer 1 once")
+		f1:Destroy()
+		s2:Destroy()
+
+		-- 3. Destroying the fanout signal inside observer 1 still delivers remaining observers.
+		const s3 = Flux.signal(0)
+		local k1, k2, k3 = 0, 0, 0
+		const g1 = Flux.effect(function()
+			const v = s3()
+			k1 += 1
+			if v == 1 then
+				s3:Destroy()
+			end
+		end)
+		const g2 = Flux.effect(function()
+			s3()
+			k2 += 1
+		end)
+		const g3 = Flux.effect(function()
+			s3()
+			k3 += 1
+		end)
+		flush()
+		s3:set(1)
+		flush()
+		expect.eq({ k1, k2, k3 }, { 2, 2, 2 }, "destroying fanout signal mid-drain still runs siblings")
+		g1:Destroy()
+		g2:Destroy()
+		g3:Destroy()
+
+		-- 4. Selector as observer #2 (fast) and custom-equals selector as observer #1 stay fresh before flush.
+		const s4 = Flux.signal("a")
+		const lead = Flux.effect(function()
+			s4()
+		end)
+		const fastSel = Flux.selector(s4)
+		flush()
+		s4:set("b")
+		expect.eq({ fastSel("b"), fastSel("a") }, { true, false }, "fast selector #2 fresh before flush")
+		flush()
+		fastSel:Destroy()
+		lead:Destroy()
+		s4:Destroy()
+
+		const s5 = Flux.signal("a")
+		const eqSel = Flux.selector(s5, function(a, b)
+			return a == b
+		end)
+		const tail = Flux.effect(function()
+			s5()
+		end)
+		flush()
+		s5:set("b")
+		expect.eq({ eqSel("b"), eqSel("a") }, { true, false }, "custom-equals selector fresh before flush")
+		flush()
+		eqSel:Destroy()
+		tail:Destroy()
+		s5:Destroy()
+
+		-- 5. Promoting a propTag fast bind at observer #2 before flush preserves the pending write.
+		const s6 = Flux.signal("init")
+		const first = Flux.effect(function()
+			s6()
+		end)
+		flush()
+		local lbl: any
+		const sc = Flux.scope(function()
+			lbl = Flux.new("TextLabel")({ Text = s6 })
+		end)
+		flush()
+		expect.eq(lbl.Text, "init")
+		s6:set("updated")
+		const stopListen = Flux.listen(s6, function() end)
+		flush()
+		expect.eq(lbl.Text, "updated", "promoted propTag applies pending write after fanoutSig")
+		stopListen()
+		sc:Destroy()
+		first:Destroy()
+		s6:Destroy()
+	end)
+end)
+
+test(
+	"graph · recovery resets liveMax, preserves ctxEffs, drains fastSelRem on yield, and guards throwing __eq",
+	function()
+		withoutHooks(function()
+			-- 1. Throw on the only queued computed resets liveMax so unrelated live nodes stay clean.
+			const errSrc = Flux.signal(0)
+			const bad = Flux.computed(function()
+				const v = errSrc()
+				if v == 1 then
+					error("last-wave boom")
+				end
+				return v
+			end)
+			const eBad = Flux.effect(function()
+				pcall(bad)
+			end)
+			const cleanSrc = Flux.signal(1)
+			const cx1 = Flux.computed(function()
+				return cleanSrc() + 1
+			end)
+			const cx2 = Flux.computed(function()
+				return cx1() + 1
+			end)
+			const eClean = Flux.effect(function()
+				cx2()
+			end)
+			flush()
+			expect.eq(Graph._internal.isStale(eClean), false)
+			errSrc:set(1)
+			env.warnings(flush)
+			expect.eq(Graph._internal.isStale(eClean), false, "liveMax reset after throw on last wave node")
+			eBad:Destroy()
+			eClean:Destroy()
+			bad:Destroy()
+			cx2:Destroy()
+			cx1:Destroy()
+			errSrc:Destroy()
+			cleanSrc:Destroy()
+
+			-- 2. Non-compact bindPropFn (2+ sources) and Bind.toFn (syncEffect) stay in ctxEffs across recheckWeak.
+			const BindMod: any = if game
+				then require(game:GetService("ReplicatedStorage").Flux:WaitForChild("Bind"))
+				else require("../../src/Bind")
+			const Theme = Flux.context("dark")
+			const a = Flux.signal("a")
+			const b = Flux.signal("b")
+			local lblMulti: any
+			const lblSync = env.Instance.new("TextLabel")
+			local stopSync: (() -> ())? = nil
+			const ctxScope = Flux.scope(function()
+				Theme:provide("light", function()
+					lblMulti = Flux.new("TextLabel")({
+						Text = function()
+							return a() .. b() .. Theme:get()
+						end,
+					})
+					stopSync = BindMod.toFn(function()
+						return a() .. Theme:get()
+					end, lblSync, "Text")
+				end)
+			end)
+			flush()
+			expect.eq({ lblMulti.Text, lblSync.Text }, { "ablight", "alight" })
+			const eqTrig = Flux.signal(0, function(x, y)
+				return x == y
+			end)
+			const eqEff = Flux.effect(function()
+				eqTrig()
+			end)
+			flush()
+			eqTrig:set(1)
+			flush()
+			a:set("A")
+			flush()
+			expect.eq({ lblMulti.Text, lblSync.Text }, { "Ablight", "Alight" }, "ctx preserved after recheckWeak")
+			if stopSync ~= nil then
+				stopSync()
+			end
+			lblSync:Destroy()
+			eqEff:Destroy()
+			eqTrig:Destroy()
+			ctxScope:Destroy()
+			a:Destroy()
+			b:Destroy()
+
+			-- 3. Yielding inside runFastSelectorDirect still updates sibling bindings via settleYield.
+			const selId = Flux.signal(1)
+			const isSel = Flux.selector(selId)
+			local doYield = false
+			local t1: any, t2: any
+			const selScope = Flux.scope(function()
+				t1 = Flux.new("TextLabel")({
+					Text = function()
+						const on = isSel(1)
+						if doYield then
+							coroutine.yield()
+						end
+						return if on then "ON" else "OFF"
+					end,
+				})
+				t2 = Flux.new("TextLabel")({
+					Text = function()
+						return if isSel(2) then "ON" else "OFF"
+					end,
+				})
+			end)
+			flush()
+			expect.eq({ t1.Text, t2.Text }, { "ON", "OFF" })
+			doYield = true
+			selId:set(2)
+			env.warnings(function()
+				env.frame(1 / 60)
+			end)
+			expect.eq(t2.Text, "ON", "sibling fast-selector binding updates after yield")
+			selScope:Destroy()
+			isSel:Destroy()
+			selId:Destroy()
+
+			-- 4. Throwing __eq feeding Flux.selector does not crash flush() or brick expandFastSelector.
+			const eqMt = {
+				__eq = function()
+					error("eq boom")
+				end,
+			}
+			const u1, u2 = setmetatable({}, eqMt), setmetatable({}, eqMt)
+			const eqS1 = Flux.signal(u1 :: any, false)
+			const eqSel1 = Flux.selector(eqS1)
+			flush()
+			eqS1:set(u2)
+			const w1 = env.warnings(function()
+				flush()
+			end)
+			expect(#w1 >= 1, "throwing __eq is warned instead of crashing flush()")
+			eqSel1:Destroy()
+			eqS1:Destroy()
+
+			const eqS2 = Flux.signal(u1 :: any, false)
+			const eqSel2 = Flux.selector(eqS2)
+			const eqExtra = Flux.effect(function()
+				eqS2()
+			end)
+			local saw99 = false
+			const eqWatch = Flux.effect(function()
+				saw99 = eqSel2(99)
+			end)
+			flush()
+			eqS2:set(u2)
+			env.warnings(flush)
+			eqS2:set(99)
+			flush()
+			expect.eq(saw99, true, "selector remains responsive after throwing __eq in expandFastSelector")
+			eqWatch:Destroy()
+			eqExtra:Destroy()
+			eqSel2:Destroy()
+			eqS2:Destroy()
+		end)
+	end
+)
+
+test(
+	"graph · bulk onInternalDestroyLast, multi-source coalesceInstClean, resolveGetter, cleanup re-pull, and nil row computed",
+	function()
+		withoutHooks(function()
+			-- 1. disposeChildList general-bulk and destroyRow honor onInternalDestroyLast.
+			local bulkDisp = false
+			local c2: any
+			const scBulk = Flux.scope(function()
+				c2 = Flux.computed(function()
+					return 42
+				end)
+				Flux.computed(function()
+					return 43
+				end)
+			end)
+			Graph._internal.onInternalDestroyLast(c2, function()
+				bulkDisp = true
+			end)
+			scBulk:Destroy()
+			expect.eq(bulkDisp, true, "disposeChildList bulk fires onInternalDestroyLast")
+
+			const rowItems = Flux.signal({ { id = "a" } })
+			local rowIdxRef: any = nil
+			const rowList = Flux.forKey(rowItems, function(x)
+				return x.id
+			end, function(idx, _item)
+				rowIdxRef = idx
+				return Flux.new("TextLabel")({ Text = "hi" })
+			end)
+			rowList()
+			flush()
+			local rowDisp = false
+			Graph._internal.onInternalDestroyLast(rowIdxRef, function()
+				rowDisp = true
+			end)
+			rowItems:set({})
+			rowList()
+			flush()
+			expect.eq(rowDisp, true, "destroyRow fires onInternalDestroyLast on row signal")
+			rowList:Destroy()
+			rowItems:Destroy()
+
+			-- 2. coalesceInstClean remaps instClean[leaf] for 2-source fnPropTag in 3-level trees.
+			const p1, p2 = Flux.signal("A"), Flux.signal("B")
+			local leaf: any
+			const treeSc = Flux.scope(function()
+				leaf = Flux.new("TextLabel")({
+					Text = function()
+						return p1() .. p2()
+					end,
+				})
+				const mid = Flux.new("Frame")({ leaf })
+				return Flux.new("Frame")({ mid })
+			end)
+			flush()
+			expect.eq(leaf.Text, "AB")
+			Flux.edit(leaf)({ Text = "STATIC" })
+			p1:set("Z")
+			flush()
+			expect.eq(leaf.Text, "STATIC", "Flux.edit releases coalesced 2-source fnPropTag on grandchild")
+			treeSc:Destroy()
+			p1:Destroy()
+			p2:Destroy()
+
+			-- 3. resolveGetter does not restore stale orderedReader across pcall(createMemo).
+			const rgS = Flux.signal(1)
+			const rgTrig = Flux.signal(0)
+			const rgC = Flux.computed(function()
+				const v = rgS()
+				if v == 2 then
+					error("rg boom")
+				end
+				return v * 10
+			end)
+			const rgM = Flux.createMemo(function()
+				if rgTrig() == 1 then
+					rgS:set(2)
+					pcall(rgC)
+				end
+				return "ok"
+			end)
+			local sawErr = false
+			local lastVal = 0
+			const rgEff = Flux.effect(function()
+				const t = rgTrig()
+				if t == 1 then
+					const tmpSel = Flux.selector(rgM)
+					tmpSel:Destroy()
+				end
+				const ok, val = pcall(rgC)
+				if ok then
+					lastVal = val
+				else
+					sawErr = true
+				end
+			end)
+			flush()
+			expect.eq({ lastVal, sawErr }, { 10, false })
+			rgTrig:set(1)
+			flush()
+			expect.eq(sawErr, true, "effect sees errored computed instead of stale orderedReader value")
+			rgEff:Destroy()
+			rgC:Destroy()
+			rgTrig:Destroy()
+			rgS:Destroy()
+
+			-- 4. Cleanups that pull their own computed/effect early do not double-run or stack cleanups.
+			const cs = Flux.signal(1)
+			local cRuns, cCleans = 0, 0
+			local cSelf: any
+			cSelf = Flux.computed(function()
+				const v = cs()
+				cRuns += 1
+				Flux.cleanup(function()
+					cCleans += 1
+					if cRuns == 1 then
+						cSelf:peek()
+					end
+				end)
+				return v * 2
+			end)
+			const cEff = Flux.effect(function()
+				cSelf()
+			end)
+			flush()
+			cs:set(2)
+			flush()
+			expect.eq({ cRuns, cCleans }, { 2, 1 }, "computed cleanup self-pull runs once")
+			cs:set(3)
+			flush()
+			expect.eq({ cRuns, cCleans }, { 3, 2 }, "computed cleanup does not stack")
+			cEff:Destroy()
+			cSelf:Destroy()
+			cs:Destroy()
+
+			const es = Flux.signal(1)
+			local eRuns, eCleans = 0, 0
+			local eSelf: any
+			eSelf = Flux.effect(function()
+				es()
+				eRuns += 1
+				Flux.cleanup(function()
+					eCleans += 1
+					if eRuns == 1 then
+						eSelf:peek()
+					end
+				end)
+			end)
+			flush()
+			es:set(2)
+			flush()
+			expect.eq({ eRuns, eCleans }, { 2, 1 }, "effect cleanup self-pull runs once in drainEffectsSlow")
+			es:set(3)
+			eSelf:peek()
+			expect.eq({ eRuns, eCleans }, { 3, 2 }, "effect cleanup self-pull runs once in execEffect")
+			eSelf:Destroy()
+			es:Destroy()
+
+			-- 5. unlinkRowSignalObs removes dead row signal from live Computed whose VALUE is nil and clears s.
+			const nItems = Flux.signal({ { id = "a" } })
+			local nRowIdx: any = nil
+			const nList = Flux.forKey(nItems, function(x)
+				return x.id
+			end, function(idx, _item)
+				nRowIdx = idx
+				return Flux.new("TextLabel")({ Text = "row" })
+			end)
+			nList()
+			flush()
+			const nilComp = Flux.computed(function(): any
+				nRowIdx()
+				return nil
+			end)
+			const nilWatch = Flux.effect(function()
+				nilComp()
+			end)
+			flush()
+			const rowInner = rawget(nRowIdx :: any, 1)
+			const compInner = rawget(nilComp :: any, 1)
+			nItems:set({})
+			nList()
+			flush()
+			expect(compInner[9] ~= rowInner, "dead row signal replaced with TOMB even when computed VALUE is nil")
+			expect.eq(rowInner[7], nil, "row signal observer slots cleared on teardown")
+			nilWatch:Destroy()
+			nilComp:Destroy()
+			nList:Destroy()
+			nItems:Destroy()
+		end)
+	end
+)
+
+test(
+	"deferral · negative CHANGED marks, preserves across updates, clears on deferred eval, and handles failures",
+	function()
+		const gi = Graph._internal
+		const val = Flux.signal(1)
+		const fail = Flux.signal(false)
+		local innerRuns = 0
+		const inner = Flux.computed(function()
+			innerRuns += 1
+			if fail() then
+				error("boom", 0)
+			end
+			return val() * 10
+		end)
+		-- Branching reader that drops `inner` when `mode` <= 0, encoding negative CHANGED on `inner`.
+		const mode = Flux.signal(1)
+		const gate = Flux.computed(function()
+			return if mode() > 0 then inner() else -1
+		end)
+		-- Second reader that keeps `inner` live only while `keep` is true so we test both live and dead/live transitions.
+		const keep = Flux.signal(false)
+		const side = Flux.computed(function()
+			return if keep() then inner() + 1 else 0
+		end)
+		local gotGate, gotSide = 0, 0
+		const e1 = Flux.effect(function()
+			gotGate = gate()
+		end)
+		const e2 = Flux.effect(function()
+			gotSide = side()
+		end)
+		flush()
+		expect.eq({ gotGate, gotSide, innerRuns }, { 10, 0, 1 }, "initial live setup")
+		const rawInner = rawget(inner :: any, 1)
+
+		-- Drop `inner` via gate: marks rawInner[6] negative and sends `inner` dead.
+		mode:set(0)
+		flush()
+		expect(rawInner[6] < 0, "dropping a computed dependency encodes negative CHANGED")
+		expect.eq(gotGate, -1, "gate switched away")
+
+		-- Mutate `val` while `inner` is dead, then re-subscribe via `mode = 1` (exercises finishGoLive negative decode).
+		val:set(2)
+		flush()
+		expect.eq(innerRuns, 1, "dead computed did not run while unobserved")
+		mode:set(1)
+		flush()
+		expect.eq({ gotGate, innerRuns }, { 20, 2 }, "finishGoLive decodes negative CHANGED and recomputes")
+		expect(rawInner[6] < 0, "non-deferred update preserves negative CHANGED sign")
+
+		-- Defer `inner` when both `mode` (0) and `val` (3) change in the same batch: `gate` drops `inner`, so `inner` skips work.
+		mode:set(0)
+		val:set(3)
+		flush()
+		expect.eq(
+			{ gotGate, innerRuns },
+			{ -1, 2 },
+			"deferred computed skips redundant evaluation when sole observer drops it"
+		)
+
+		-- Re-subscribe, then queue BOTH `inner` (height 1) and `gate` (height 2) while `gate` still reads `inner` (`mode` 1 -> 2):
+		-- Wave 1 defers `inner` (STAMP == DEFERRED), Wave 2 pulls `inner` from `gate`, clearing negative CHANGED!
+		mode:set(1)
+		flush()
+		expect.eq({ gotGate, innerRuns }, { 30, 3 }, "re-subscribed gate sees updated value")
+		expect(rawInner[6] < 0, "negative CHANGED still set prior to deferred pull")
+		mode:set(2)
+		val:set(4)
+		flush()
+		expect.eq({ gotGate, innerRuns }, { 40, 4 }, "gate pulls DEFERRED computed when branch stays active")
+		expect(rawInner[6] >= 0, "DEFERRED evaluation clears negative CHANGED")
+
+		-- Re-mark negative CHANGED, trigger an error, verify versionOf/isStale/recovery work cleanly.
+		keep:set(true)
+		flush()
+		expect.eq({ gotGate, gotSide }, { 40, 41 }, "both readers live")
+		keep:set(false)
+		flush()
+		expect(rawInner[6] < 0, "dropping second observer marks negative CHANGED again")
+		const vBeforeFail = gi.versionOf(rawInner)
+		expect(vBeforeFail >= 0, "versionOf decodes negative CHANGED to non-negative epoch")
+		fail:set(true)
+		env.warnings(function()
+			flush()
+		end)
+		expect(gi.versionOf(rawInner) > vBeforeFail, "errored computed bumps decoded versionOf")
+		fail:set(false)
+		val:set(5)
+		flush()
+		expect.eq(gotGate, 50, "recovered computed propagates cleanly after negative CHANGED error")
+
+		-- Test handoff from fast stabilize into stabilizeSlow when a computed with custom equals runs mid-wave.
+		const customEq = Flux.computed(function()
+			return { v = inner() }
+		end, function(a: any, b: any)
+			return a.v == b.v
+		end)
+		local eqVal = 0
+		const e3 = Flux.effect(function()
+			eqVal = customEq().v
+		end)
+		flush()
+		expect.eq(eqVal, 50, "custom equals consumer initialized")
+		val:set(6)
+		flush()
+		expect.eq({ gotGate, eqVal }, { 60, 60 }, "stabilizeSlow handles negative CHANGED and custom equals together")
+
+		e3:Destroy()
+		customEq:Destroy()
+		e2:Destroy()
+		e1:Destroy()
+		side:Destroy()
+		gate:Destroy()
+		inner:Destroy()
+		fail:Destroy()
+		val:Destroy()
+		keep:Destroy()
+		mode:Destroy()
+	end
+)

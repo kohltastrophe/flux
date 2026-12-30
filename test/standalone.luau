@@ -172,7 +172,7 @@ do
 	Flux.flush()
 	assert(total == 9 and runs == 4, "a shared source must schedule both readers once")
 	first:Destroy()
-	assert(rawget(b :: any, 1)[4] == 1, "the first reader must detach before another write")
+	assert(rawget(b :: any, 1)[4] == rawget(last :: any, 1), "the first reader must detach before another write")
 	b:set(5)
 	Flux.flush()
 	assert(total == 10 and runs == 5, "removing the first reader must repair the moved subscriber")
@@ -187,7 +187,7 @@ do
 	last:Destroy()
 	for _, source in { a, b, c } do
 		const inner = rawget(source :: any, 1)
-		assert(inner[4] == 0 and inner[6] == nil, "teardown left a dangling signal observer")
+		assert(inner[4] == false and inner[6] == nil, "teardown left a dangling signal observer")
 	end
 	a:Destroy()
 	b:Destroy()
@@ -284,7 +284,7 @@ do
 		assert(last == -1)
 		-- Check both directions before another flush can follow a broken link.
 		const reader, leaf = rawget(pick :: any, 1), rawget(right :: any, 1)
-		assert(reader[13] == leaf and leaf[4] == reader, "branch transfer must install exactly one reciprocal edge")
+		assert(reader[11] == leaf and leaf[4] == reader, "branch transfer must install exactly one reciprocal edge")
 		gate:set(false)
 		Flux.flush()
 		assert(last == 2)

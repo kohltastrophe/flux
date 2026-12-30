@@ -598,7 +598,19 @@ function newindex(proxy: any, key: any, newVal: any)
 	const meta: Meta = getmetatable(proxy)
 	const target, isNewTable = meta.target, type(newVal) == "table"
 	const rawValue, oldValue = if isNewTable then proxyToRaw[newVal] or newVal else newVal, rawget(target, key)
-	if sameValue(oldValue, rawValue) then
+	if type(oldValue) ~= "table" and type(oldValue) ~= "userdata" then
+		if
+			oldValue == rawValue
+			or (
+				oldValue ~= oldValue
+				and rawValue ~= rawValue
+				and type(oldValue) == "number"
+				and type(rawValue) == "number"
+			)
+		then
+			return
+		end
+	elseif sameValue(oldValue, rawValue) then
 		return
 	end
 	const checkLen = meta.lenTracker ~= nil
@@ -614,8 +626,15 @@ function newindex(proxy: any, key: any, newVal: any)
 	if type(oldValue) == "table" and oldValue ~= rawValue then
 		teardownDisplaced(proxy, target, oldValue)
 	end
-	setKeyValue(meta, key, rawValue)
-	notifyTrackers(meta, checkLen and #target ~= oldLen)
+	if meta.nodes[key] ~= nil or (meta.absent ~= nil and rawValue ~= nil and meta.absent[key] ~= nil) then
+		setKeyValue(meta, key, rawValue)
+	end
+	if meta.tracker ~= nil then
+		setValue(meta.tracker, target, true)
+	end
+	if checkLen and #target ~= oldLen then
+		setValue(meta.lenTracker, target, true)
+	end
 end
 const function nextProxy(meta: Meta, k: any): (any, any)
 	const key, value = next(meta.target, k)
@@ -840,21 +859,62 @@ const function reconcilePrefixInPlace(
 	seenKeys: { [any]: boolean },
 	seen: { [any]: any }
 ): number
+	const tgtPlain, newPlain = getmetatable(target) == nil, getmetatable(newData) == nil
 	for i = 1, span do
-		const rawOld = rawget(target, i)
-		const oldEl, rawNew = toRaw(rawOld), toRaw(rawget(newData, i))
-		const ko = if type(oldEl) == "table" then rawget(oldEl, rk) else nil
-		const ks = keySlot(ko)
+		const rawOld = if tgtPlain then target[i] else rawget(target, i)
+		local oldEl = rawOld
+		const oldIsTable = type(rawOld) == "table"
+		local oldMt: any = nil
+		if oldIsTable then
+			oldMt = getmetatable(rawOld)
+			if oldMt ~= nil then
+				const unwrapped = proxyToRaw[rawOld]
+				if unwrapped ~= nil then
+					oldEl = unwrapped
+					oldMt = getmetatable(unwrapped)
+				end
+			end
+		end
+		const rawN = if newPlain then newData[i] else rawget(newData, i)
+		local rawNew = rawN
+		const newIsTable = type(rawN) == "table"
+		local newMt: any = nil
+		if newIsTable then
+			newMt = getmetatable(rawN)
+			if newMt ~= nil then
+				const unwrapped = proxyToRaw[rawN]
+				if unwrapped ~= nil then
+					rawNew = unwrapped
+					newMt = getmetatable(unwrapped)
+				end
+			end
+		end
+		const ko = if oldIsTable then (if oldMt == nil then oldEl[rk] else rawget(oldEl, rk)) else nil
+		const ks = if ko ~= ko and not rawequal(ko, ko) then NAN_KEY else ko
 		if ks ~= nil and seenKeys[ks] then
 			return i
 		elseif oldEl ~= rawNew then
-			if ko == nil or not isPlainMutable(oldEl) or not isPlainMutable(rawNew) or ko ~= rawget(rawNew, rk) then
+			if
+				ko == nil
+				or oldMt ~= nil
+				or not newIsTable
+				or newMt ~= nil
+				or ko ~= rawNew[rk]
+				or table.isfrozen(oldEl)
+				or table.isfrozen(rawNew)
+			then
 				return i
 			elseif not reconcileTable(proxyCache[oldEl], oldEl, rawNew, rk, seen) then
 				return i
 			end
 		end
-		unwrapStored(target, i, rawOld, oldEl)
+		if rawOld ~= oldEl then
+			if tgtPlain then
+				target[i] = oldEl
+			else
+				rawset(target, i, oldEl)
+			end
+		end
 		if ks ~= nil then
 			seenKeys[ks] = true
 		end
@@ -1017,34 +1077,99 @@ function reconcileTable(
 		return reserved == newData
 	end
 	seen[target] = newData
-	const meta: Meta? = if proxy ~= nil then metaOf(proxy) else nil
+	const meta: Meta? = if proxy ~= nil then (getmetatable(proxy :: any) :: any) :: Meta? else nil
 	const lenTracker = if meta ~= nil then meta.lenTracker else nil
 	const oldLen = if lenTracker ~= nil then #target else 0
+	const plain = getmetatable(target) == nil and getmetatable(newData) == nil
 	local structural, arrayLen = false, 0
-	if rawget(target, 1) ~= nil or rawget(newData, 1) ~= nil then
+	if
+		if plain
+			then (target[1] ~= nil or newData[1] ~= nil)
+			else (rawget(target, 1) ~= nil or rawget(newData, 1) ~= nil)
+	then
 		if rk ~= nil then
 			arrayLen, structural = reconcileArrayKeyed(proxy, meta, target, newData, rk, seen)
 		elseif proxy ~= nil then
 			arrayLen = math.max(#target, #newData)
 			for i = 1, arrayLen do
-				structural = reconcileLeaf(proxy, meta, target, i, toRaw(rawget(newData, i)), nil, seen) or structural
+				const nv = if plain then newData[i] else rawget(newData, i)
+				structural = reconcileLeaf(proxy, meta, target, i, toRaw(nv), nil, seen) or structural
 			end
 		end
 	end
-	for key, newVal in newData do
-		if arrayLen == 0 or not isIntInRange(key, 1, arrayLen) then
-			const rawOld = rawget(target, key)
+	if arrayLen == 0 and plain then
+		for key, newVal in newData do
+			const rawOld = target[key]
 			if rawOld ~= newVal then
-				structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
+				if type(rawOld) ~= "table" and type(newVal) ~= "table" then
+					if rawOld == rawOld or newVal == newVal or type(rawOld) ~= "number" or type(newVal) ~= "number" then
+						target[key] = newVal
+						if meta ~= nil then
+							setKeyValue(meta, key, newVal)
+						end
+						structural = true
+					end
+				else
+					structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
+				end
 			elseif type(rawOld) == "table" and proxyToRaw[rawOld] ~= nil then
-				rawset(target, key, proxyToRaw[rawOld])
+				target[key] = proxyToRaw[rawOld]
+			end
+		end
+		for key in target do
+			if newData[key] == nil then
+				structural = true
+				reconcileLeaf(proxy, meta, target, key, nil, rk, seen)
+			end
+		end
+		if structural and meta ~= nil then
+			notifyTrackers(meta, lenTracker ~= nil and #target ~= oldLen)
+		end
+		return true
+	end
+	const newLen = if arrayLen > 0 and getmetatable(newData) == nil then #newData else -1
+	if
+		newLen < 0
+		or newLen > arrayLen
+		or (if newLen == 0 then next(newData) ~= nil else next(newData, newLen) ~= nil)
+	then
+		for key, newVal in newData do
+			if arrayLen == 0 or not isIntInRange(key, 1, arrayLen) then
+				const rawOld = rawget(target, key)
+				if rawOld ~= newVal then
+					if type(rawOld) ~= "table" and type(newVal) ~= "table" then
+						if
+							rawOld == rawOld
+							or newVal == newVal
+							or type(rawOld) ~= "number"
+							or type(newVal) ~= "number"
+						then
+							rawset(target, key, newVal)
+							if meta ~= nil then
+								setKeyValue(meta, key, newVal)
+							end
+							structural = true
+						end
+					else
+						structural = reconcileLeaf(proxy, meta, target, key, toRaw(newVal), rk, seen) or structural
+					end
+				elseif type(rawOld) == "table" and proxyToRaw[rawOld] ~= nil then
+					rawset(target, key, proxyToRaw[rawOld])
+				end
 			end
 		end
 	end
-	for key in target do
-		if rawget(newData, key) == nil and not isIntInRange(key, 1, arrayLen) then
-			structural = true
-			reconcileLeaf(proxy, meta, target, key, nil, rk, seen)
+	const targetLen = if arrayLen > 0 then #target else -1
+	if
+		targetLen < 0
+		or targetLen > arrayLen
+		or (if targetLen == 0 then next(target) ~= nil else next(target, targetLen) ~= nil)
+	then
+		for key in target do
+			if rawget(newData, key) == nil and (arrayLen == 0 or not isIntInRange(key, 1, arrayLen)) then
+				structural = true
+				reconcileLeaf(proxy, meta, target, key, nil, rk, seen)
+			end
 		end
 	end
 	if structural and meta ~= nil then

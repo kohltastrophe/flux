@@ -456,6 +456,7 @@ sert.model("bind · dynamic DOM hierarchy and two-way Flux.property/Flux.model b
 				Text = Flux.model(textSig),
 				Flux.attr("Score", Flux.model(attrSig)),
 				Flux.tag("Active", Flux.model(tagSig)),
+				Flux.new("UIListLayout")({}),
 				childrenSig,
 			})
 			propText = Flux.property(host, "Text")
@@ -635,12 +636,17 @@ sert.model("bind · dynamic DOM hierarchy and two-way Flux.property/Flux.model b
 			end
 		end,
 		childrenOrderMatchesState = function(state, sut)
-			const children = sut.host:GetChildren()
+			const children: { Frame } = {}
+			for _, ch in sut.host:GetChildren() do
+				if ch:IsA("Frame") then
+					table.insert(children, ch :: Frame)
+				end
+			end
 			sert.eq(#children, #state.mounted, "mounted child count")
 			for idx, id in state.mounted do
 				const expected = sut.pool[id]
 				sert.eq(children[idx], expected, `GetChildren()[{idx}] identity`)
-				sert.eq((children[idx] :: Frame).LayoutOrder, idx, `GetChildren()[{idx}] LayoutOrder`)
+				sert.eq(children[idx].LayoutOrder, idx, `GetChildren()[{idx}] LayoutOrder`)
 			end
 		end,
 		twoWayPropertyAndModelParity = function(state, sut)
@@ -1522,6 +1528,7 @@ test(
 		const kids2 = Flux.signal({ k2a } :: any)
 
 		const listHost = Flux.new("Frame")({
+			Flux.new("UIListLayout")({}),
 			staticA,
 			kids1,
 			staticB,
@@ -1563,6 +1570,8 @@ test(
 
 		-- 2. Portal into target containing static + dynamic slot shifts target orders and cleans on target Destroy
 		const portalTarget = Instance.new("Frame")
+		const portalTargetLayout = Instance.new("UIListLayout")
+		portalTargetLayout.Parent = portalTarget
 		const targetStatic = Flux.new("Frame")({ Name = "TargetStatic" })
 		const pItem1, pItem2 = Instance.new("Frame"), Instance.new("Frame")
 		const dynTarget = Flux.signal(portalTarget :: any)
@@ -1664,6 +1673,8 @@ test(
 
 		-- 4. Non-instance children fallback and preserving parentSlots when 1 slot remains
 		const slotHost = Instance.new("Frame")
+		const slotHostLayout = Instance.new("UIListLayout")
+		slotHostLayout.Parent = slotHost
 		const slotA = Flux.signal({ Instance.new("Frame") } :: any)
 		const sHost = Flux.edit(slotHost)({ slotA })
 		expect(sHost == slotHost)
@@ -2514,6 +2525,7 @@ end)
 test("bind.order · parent Destroying resets slot, static, pinned, and auto LayoutOrder tracking", function()
 	-- Parent without a Destroying signal still assigns static order safely
 	const noDestroyParent: any = {}
+	Bind.markLayoutParent(noDestroyParent)
 	const orphan = Instance.new("Frame")
 	Bind.placeChildOrder(noDestroyParent, orphan)
 	expect.eq(orphan.LayoutOrder, 1, "placeChildOrder succeeds when parent has no Destroying signal")
@@ -2525,6 +2537,8 @@ test("bind.order · parent Destroying resets slot, static, pinned, and auto Layo
 
 	-- 1. watchParent deduplicates Destroying:Once, clears staticOrder + watchedParents, and re-watches on reuse
 	const parent = Instance.new("Frame")
+	const parentLayout = Instance.new("UIListLayout")
+	parentLayout.Parent = parent
 	const parentAny: any = parent
 	const c1 = Instance.new("Frame")
 	const c2 = Instance.new("Frame")
@@ -2547,6 +2561,8 @@ test("bind.order · parent Destroying resets slot, static, pinned, and auto Layo
 
 	-- 2. Destroying clears parentSlots even when a trailing static slot still points at parent
 	const parent2 = Instance.new("Frame")
+	const parent2Layout = Instance.new("UIListLayout")
+	parent2Layout.Parent = parent2
 	const parent2Any: any = parent2
 	const a1 = Instance.new("Frame")
 	const staticAfter = Instance.new("Frame")
@@ -2564,6 +2580,8 @@ test("bind.order · parent Destroying resets slot, static, pinned, and auto Layo
 
 	-- 3. Destroying clears pinnedOrder and autoOrder for the destroyed instance
 	const p3 = Instance.new("Frame")
+	const p3Layout = Instance.new("UIListLayout")
+	p3Layout.Parent = p3
 	const p3Any: any = p3
 	const helper1 = Instance.new("Frame")
 	Bind.pinOrder(p3)
@@ -2575,6 +2593,8 @@ test("bind.order · parent Destroying resets slot, static, pinned, and auto Layo
 	expect.eq(p3.LayoutOrder, 5, "cleared instance accepts applyLayoutOrder")
 
 	const p4 = Instance.new("Frame")
+	const p4Layout = Instance.new("UIListLayout")
+	p4Layout.Parent = p4
 	const p4Any: any = p4
 	const helper2 = Instance.new("Frame")
 	Bind.applyLayoutOrder(p4, 3)
@@ -2584,7 +2604,27 @@ test("bind.order · parent Destroying resets slot, static, pinned, and auto Layo
 	expect.eq(Bind.applyLayoutOrder(p4, 7), 7, "Destroying clears autoOrder so non-zero LayoutOrder is preserved")
 	expect.eq(p4.LayoutOrder, 3, "non-zero LayoutOrder is not overwritten once autoOrder is cleared")
 
-	for _, inst in { parent, c1, c2, c3, c4, parent2, a1, staticAfter, fresh, p3, helper1, p4, helper2 } do
+	for _, inst in
+		{
+			parent,
+			parentLayout,
+			c1,
+			c2,
+			c3,
+			c4,
+			parent2,
+			parent2Layout,
+			a1,
+			staticAfter,
+			fresh,
+			p3,
+			p3Layout,
+			helper1,
+			p4,
+			p4Layout,
+			helper2,
+		}
+	do
 		inst:Destroy()
 	end
 end)
@@ -2592,6 +2632,8 @@ end)
 test("bind.order · dynamic slot compaction across shrink, unbind, rebind, dead prefixes, and init errors", function()
 	-- 1. Shrinking and unbinding dynamic slots compacts trailing slots and updates bindState.order
 	const host = Instance.new("Frame")
+	const hostLayout = Instance.new("UIListLayout")
+	hostLayout.Parent = host
 	const a1 = Instance.new("Frame")
 	const a2 = Instance.new("Frame")
 	const b1 = Instance.new("Frame")
@@ -2637,6 +2679,8 @@ test("bind.order · dynamic slot compaction across shrink, unbind, rebind, dead 
 
 	-- 2. Removing one of two slots retains parentSlots (#slots == 1), removing the last clears parentSlots (#slots == 0)
 	const pKeep = Instance.new("Frame")
+	const pKeepLayout = Instance.new("UIListLayout")
+	pKeepLayout.Parent = pKeep
 	const x1 = Instance.new("Frame")
 	const x2 = Instance.new("Frame")
 	const y1 = Instance.new("Frame")
@@ -2652,6 +2696,8 @@ test("bind.order · dynamic slot compaction across shrink, unbind, rebind, dead 
 	dx()
 
 	const pEmpty = Instance.new("Frame")
+	const pEmptyLayout = Instance.new("UIListLayout")
+	pEmptyLayout.Parent = pEmpty
 	const onlyChild = Instance.new("Frame")
 	const sOnly = Flux.signal({ onlyChild })
 	const dOnly = Bind.children(sOnly, pEmpty)
@@ -2668,6 +2714,8 @@ test("bind.order · dynamic slot compaction across shrink, unbind, rebind, dead 
 
 	-- 3. Dead prefix slot before final dynamic slot triggers full compaction
 	const pPrefix = Instance.new("Frame")
+	const pPrefixLayout = Instance.new("UIListLayout")
+	pPrefixLayout.Parent = pPrefix
 	const pHead = Instance.new("Frame")
 	const t1 = Instance.new("Frame")
 	const t2 = Instance.new("Frame")
@@ -2687,7 +2735,11 @@ test("bind.order · dynamic slot compaction across shrink, unbind, rebind, dead 
 
 	-- 4. Rebinding Bind.children: same-parent no detach, cross-parent token + slot cleanup, moved child, parent destroy
 	const hostA = Instance.new("Frame")
+	const hostALayout = Instance.new("UIListLayout")
+	hostALayout.Parent = hostA
 	const hostB = Instance.new("Frame")
+	const hostBLayout = Instance.new("UIListLayout")
+	hostBLayout.Parent = hostB
 	const otherHost = Instance.new("Frame")
 	const c1 = Instance.new("Frame")
 	const c2 = Instance.new("Frame")
@@ -2761,6 +2813,8 @@ test("bind.order · dynamic slot compaction across shrink, unbind, rebind, dead 
 
 	-- Initial Bind.children error cleans up slot and unsubscribes; re-entrant rebind preserves new parent
 	const hostErr = Instance.new("Frame")
+	const hostErrLayout = Instance.new("UIListLayout")
+	hostErrLayout.Parent = hostErr
 	const hostLive = Instance.new("Frame")
 	const errDep = Flux.signal(0)
 	local errObserved = false
@@ -2918,6 +2972,8 @@ test("bind.children & portal · multi-child diff, primitive values, portal reuse
 
 	-- 4. Unmounting a portal compacts trailing target LayoutOrder slots
 	const orderTarget = Instance.new("Frame")
+	const orderTargetLayout = Instance.new("UIListLayout")
+	orderTargetLayout.Parent = orderTarget
 	const pFrame = Instance.new("Frame")
 	const afterFrame = Instance.new("Frame")
 	const stopOrderPortal = Bind.mountPortal(Flux.portal(orderTarget, pFrame))
@@ -5308,7 +5364,7 @@ test("bind · a property function that destroys its instance or scope still runs
 					expect.eq(warnings, {}, name)
 					expect.eq({ finished, sum }, { 1, after * before + after * (after + 1) / 2 }, name)
 					for i, source in sources do
-						expect(rawget(source, 1)[4] == 0, `{name}: source {i} has no observer`)
+						expect(rawget(source, 1)[4] == false, `{name}: source {i} has no observer`)
 						source:set(-1)
 					end
 					flush()
@@ -5318,4 +5374,178 @@ test("bind · a property function that destroys its instance or scope still runs
 			end
 		end
 	end
+end)
+
+test("bind · selfRemoved isolation, late/reactive UILayout promotion, and ordered-to-unordered rebind", function()
+	-- 1. Stale selfRemoved from no-layout drop, dirty drop, or unbind never swallows a future external removal.
+	const a = Flux.new("Frame")({ Name = "A", LayoutOrder = 0 })
+	const b = Flux.new("Frame")({ Name = "B", LayoutOrder = 0 })
+	const listNoLayout = Flux.signal({ a })
+	const hostNoLayout = Flux.new("Frame")({ listNoLayout })
+	flush()
+	listNoLayout:set({})
+	flush()
+
+	const listLayout = Flux.signal({ a })
+	const hostLayout = Flux.new("Frame")({ Flux.list(), listLayout })
+	flush()
+	expect.eq(a.Parent, hostLayout)
+	a.Parent = nil
+	listLayout:set({ a, b })
+	flush()
+	expect.eq(a.Parent, hostLayout, "external removal is detected after earlier no-layout drop")
+
+	-- Unbind via cleanupChildrenBind also leaves no stale selfRemoved entry.
+	const hostLayout2 = Flux.new("Frame")({ Flux.list() })
+	const list3 = Flux.signal({ a })
+	const unbind3 = Bind.children(list3, hostLayout2)
+	flush()
+	unbind3()
+	const list4 = Flux.signal({ a })
+	const hostLayout3 = Flux.new("Frame")({ Flux.list(), list4 })
+	flush()
+	a.Parent = nil
+	list4:set({ a, b })
+	flush()
+	expect.eq(a.Parent, hostLayout3, "external removal is detected after cleanupChildrenBind")
+	hostLayout3:Destroy()
+	hostLayout2:Destroy()
+	hostLayout:Destroy()
+	hostNoLayout:Destroy()
+	a:Destroy()
+	b:Destroy()
+
+	-- 2. Late UILayout via Flux.edit promotes noOrder binds without double-counting into staticOrder.
+	const pA, pB, pC = Flux.new("Frame")({}), Flux.new("Frame")({}), Flux.new("Frame")({})
+	const footer = Flux.new("Frame")({})
+	const dynList = Flux.signal({ pA, pB })
+	const lateHost = Flux.new("Frame")({ dynList, footer })
+	flush()
+	Flux.edit(lateHost)({ Flux.list() })
+	expect.eq({ pA.LayoutOrder, pB.LayoutOrder, footer.LayoutOrder }, { 1, 2, 3 })
+	dynList:set({ pA, pB, pC })
+	flush()
+	expect.eq(
+		{ pA.LayoutOrder, pB.LayoutOrder, pC.LayoutOrder, footer.LayoutOrder },
+		{ 1, 2, 3, 4 },
+		"growing promoted dynamic list shifts trailing static sibling cleanly"
+	)
+	lateHost:Destroy()
+	pA:Destroy()
+	pB:Destroy()
+	pC:Destroy()
+	footer:Destroy()
+
+	-- 3. Late UILayout via raw Instance.new and Flux.edit still updates forValue reorder (no fake allPinned).
+	const items = Flux.signal({ "A", "B" })
+	const labels: { [string]: any } = {}
+	const rawHost = Flux.new("Frame")({
+		Flux.forValue(items, function(_i, v)
+			const l = Flux.new("TextLabel")({ Name = v, Text = v })
+			labels[v] = l
+			return l
+		end),
+	})
+	flush()
+	const rawLayout = Instance.new("UIListLayout")
+	rawLayout.Parent = rawHost
+	items:set({ "B", "A" })
+	flush()
+	expect.eq({ labels.B.LayoutOrder, labels.A.LayoutOrder }, { 1, 2 }, "raw late UILayout reorders forValue")
+	rawHost:Destroy()
+
+	-- 4. Same-parent Bind.children rebind from ordered to unordered cleans up parentSlots.
+	const rebindHost = Instance.new("Frame")
+	const r1, r2, trailing = Instance.new("Frame"), Instance.new("Frame"), Instance.new("Frame")
+	const rList = Flux.signal({ r1, r2 })
+	const d1 = Bind.children(rList, rebindHost, 10)
+	flush()
+	const d2 = Bind.children(rList, rebindHost, nil)
+	flush()
+	Flux.edit(rebindHost)({ trailing })
+	rList:set({ r1 })
+	flush()
+	expect.eq(trailing.LayoutOrder, 0, "unordered rebind removes dangling ordered slot")
+	d2()
+	d1()
+	rebindHost:Destroy()
+	r1:Destroy()
+	r2:Destroy()
+	trailing:Destroy()
+
+	-- 5. Reactive UILayout mounted via Flux.show enables auto-LayoutOrder for siblings and co-mounted items.
+	const showLayout = Flux.signal(true)
+	const sA, sB = Flux.new("Frame")({}), Flux.new("Frame")({})
+	const reactHost = Flux.new("Frame")({
+		sA,
+		sB,
+		Flux.show(showLayout, function()
+			return Flux.list()
+		end),
+	})
+	flush()
+	expect.eq({ sA.LayoutOrder, sB.LayoutOrder }, { 1, 2 }, "reactive Flux.show UILayout numbers existing siblings")
+	reactHost:Destroy()
+
+	const showBundle = Flux.signal(false)
+	const b1, b2 = Flux.new("Frame")({}), Flux.new("Frame")({})
+	const bundleHost = Flux.new("Frame")({
+		Flux.show(showBundle, function()
+			return { Flux.list(), b1, b2 }
+		end),
+	})
+	flush()
+	showBundle:set(true)
+	flush()
+	expect.eq({ b1.LayoutOrder, b2.LayoutOrder }, { 1, 2 }, "co-mounted reactive UILayout numbers sibling array items")
+	bundleHost:Destroy()
+	b1:Destroy()
+	b2:Destroy()
+end)
+
+test("collectChildren · inline portal arrays, nested portals, and cyclic tables", function()
+	const host = Instance.new("Frame")
+	const target = Instance.new("Frame")
+	const p1Child, p2Child, p3Child = Instance.new("TextLabel"), Instance.new("TextLabel"), Instance.new("TextLabel")
+	const directInst = Instance.new("Frame")
+	const p1 = Flux.portal(target, p1Child)
+	const p2 = Flux.portal(target, p2Child)
+	const p3 = Flux.portal(target, p3Child)
+	const src = Flux.signal({ p1, p2 } :: any)
+	const stop = Bind.children(src, host)
+	flush()
+	expect(p1Child.Parent == target and p2Child.Parent == target, "flat portal array mounts both portals")
+
+	-- Reorder flat portal array without tearing down mounted portals.
+	src:set({ p2, p1 })
+	flush()
+	expect(p1Child.Parent == target and p2Child.Parent == target, "reordered flat portal array keeps both mounted")
+
+	-- Nested portal array + direct instance + self-referencing cyclic table.
+	const cyclic: { any } = { directInst, { p1, p3 } }
+	cyclic[3] = cyclic
+	src:set(cyclic)
+	flush()
+	expect(directInst.Parent == host, "direct instance inside cyclic table mounts to host")
+	expect(
+		p1Child.Parent == target and p3Child.Parent == target and p2Child.Parent == nil,
+		"nested portals mount and dropped portal unmounts cleanly"
+	)
+
+	-- Clear everything.
+	src:set({})
+	flush()
+	expect(
+		directInst.Parent == nil and p1Child.Parent == nil and p3Child.Parent == nil,
+		"clearing unmounts direct instance and all portals"
+	)
+
+	stop()
+	src:Destroy()
+	p1Child:Destroy()
+	p2Child:Destroy()
+	p3Child:Destroy()
+	directInst:Destroy()
+	target:Destroy()
+	host:Destroy()
 end)

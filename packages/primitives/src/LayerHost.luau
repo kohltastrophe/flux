@@ -695,11 +695,28 @@ const function place(entry: Canvas)
 		const okFull, full = pcall(service.GetInsetArea, service, Enum.ScreenInsets.None)
 		const okArea, area =
 			pcall(service.GetInsetArea, service, if native then Enum.ScreenInsets.DeviceSafeInsets else insets)
-		if okFull and okArea and full ~= nil and area ~= nil then
-			left = math.max(area.Min.X - full.Min.X, 0)
-			top = math.max(area.Min.Y - full.Min.Y, 0)
-			right = math.max(full.Max.X - area.Max.X, 0)
-			bottom = math.max(full.Max.Y - area.Max.Y, 0)
+		if okFull and full ~= nil then
+			if okArea and area ~= nil then
+				left = math.max(area.Min.X - full.Min.X, 0)
+				top = math.max(area.Min.Y - full.Min.Y, 0)
+				right = math.max(full.Max.X - area.Max.X, 0)
+				bottom = math.max(full.Max.Y - area.Max.Y, 0)
+			end
+			-- Core UI insets leave out notches and rounded corners, so touch screens also keep clear of the device area.
+			if
+				not native
+				and insets ~= Enum.ScreenInsets.None
+				and insets ~= Enum.ScreenInsets.DeviceSafeInsets
+				and (Flux.Responsive.input:peek() == "touch" or Flux.Responsive.platform:peek() == "mobile")
+			then
+				const okDevice, device = pcall(service.GetInsetArea, service, Enum.ScreenInsets.DeviceSafeInsets)
+				if okDevice and device ~= nil then
+					left = math.max(left, device.Min.X - full.Min.X)
+					top = math.max(top, device.Min.Y - full.Min.Y)
+					right = math.max(right, full.Max.X - device.Max.X)
+					bottom = math.max(bottom, full.Max.Y - device.Max.Y)
+				end
+			end
 		end
 	end
 	if reserve ~= NO_RESERVE then
@@ -772,6 +789,7 @@ const function follow()
 			LayerHost.insets,
 			LayerHost.reserve,
 			LayerHost.margin,
+			Flux.Responsive.input,
 			LayerHost.scale,
 			LayerHost.root,
 			Flux.Responsive.viewport,

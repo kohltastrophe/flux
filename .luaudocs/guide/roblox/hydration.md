@@ -132,7 +132,7 @@ Flux.edit(existingFrame) {
 Elements at numeric indices inside `Flux.edit` (or `Flux.new`) can be:
 
 - **Directives** (`Flux.attr`, `Flux.tag`, `Flux.changed`, `Flux.ref`, `Flux.clean`), which set attributes and tags (outer and rightmost entries win), listen for changes, capture refs, and attach cleanups.
-- **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`), which are parented to the target with automatic sequential `LayoutOrder` for unpinned `GuiObject`s.
+- **`Instance`s, arrays, or child-binding nodes** (`Flux.show`, `Flux.switch`, `Flux.forValue`, `Flux.forKey`, `Flux.forIndex`), which are parented to the target with automatic sequential `LayoutOrder` for unpinned `GuiObject`s whenever the target has a `UILayout` (or explicit `Flux.takeChildren(..., orderFrom)`).
 - **Nested property or directive tables**, which flatten into the enclosing table (outer and rightmost keys win when both set the same property, attribute, or named tag, while `Flux.changed`, `Flux.ref`, and `Flux.clean` accumulate).
 - **Functions** `(instance) -> ()`, which `Flux.Clock.defer` runs with the target after `Parent` is set.
 - **`Flux.Find` selectors**, which locate related instances and apply nested `Flux.edit` tables to them.

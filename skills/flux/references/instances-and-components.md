@@ -23,7 +23,7 @@ Declarative `Instance` construction (`Flux.new`), hydration (`Flux.edit`), root 
 
 1. **Static values** assign once (`nil` is a no-op).
 2. **Nodes and getters** (`Text = node`, ``Text = function() return `{n()}` end``) apply synchronously on mount and flush per frame (`Parent` also accepts `Node<Instance?>`/getter).
-3. **Numeric entries** run in ascending order: `Instance`s, portals, arrays, and child nodes (`show`, `switch`, `presence`, `for*`) auto-assign `LayoutOrder` (`1, 2, ...`) on unpinned `GuiObject`s (explicit `0` stays pinned); nested tables flatten right-to-left (outer/rightmost wins; directives compose); `function(inst)` defers via `Clock.defer` after `Parent`; `Flux.Find.*` runs nested `Flux.edit`.
+3. **Numeric entries** run ascending: `Instance`s, portals, arrays, and child nodes (`show`, `switch`, `presence`, `for*`) auto-assign `LayoutOrder` (`1, 2, ...`) on unpinned `GuiObject`s when the parent has a `UILayout` or explicit `takeChildren(..., orderFrom)` (explicit `0` stays pinned); nested `Flux.new` children rely on `parent:Destroy()` while bindings stay scope-cleaned; nested tables flatten right-to-left (outer/rightmost wins); `function(inst)` defers via `Clock.defer` after `Parent`; `Flux.Find.*` runs nested `Flux.edit`.
 4. **Events** (`Activated = fn`) connect with active `Flux.context` preserved.
 5. **`Flux.ref` runs before `Parent`** (nested first, outer last); `Parent` assigns last. `Flux.clean` registers immediately. On `UICorner`, `CornerRadius` (incl. `Defaults`) expands to unset `*Radius` corners; omitting `*Radius` in `edit` resets all 4 and releases their bindings.
 
@@ -64,7 +64,7 @@ const box = Flux.new "TextBox" {
 
 Place `Flux.Find.*` at numeric indices inside `Flux.edit(root) { ... }`: `Child`, `ChildClass` (typed), `ChildIsA` (typed), `Descendant`, `Ancestor`, `AncestorClass` (typed), `AncestorIsA` (typed), `Parent()`, `Path "A.B.^.C"`, `Query "sel"`, `QueryFirst "sel"`.
 
-`Flux.Defaults` anchors `Part`, sets `ScreenGui`/`BillboardGui`/`SurfaceGui` `ResetOnSpawn = false`/`Sibling`, `GuiObject` `BorderSizePixel = 0`, buttons `AutoButtonColor = false`, `TextBox` `ClearTextOnFocus = false`, and `UI*Layout` `SortOrder = LayoutOrder` (`FontFace` suppresses `Font` and vice versa). `Flux.Flags.defaults = false` disables defaults; `Flux.Flags.reducedMotion = true` auto-snaps `spring`/`tween`.
+`Flux.Defaults` anchors `Part`, sets `ScreenGui`/`BillboardGui`/`SurfaceGui` `ResetOnSpawn = false`/`Sibling`, `GuiObject` `BackgroundColor3 = white` & `BorderSizePixel = 0`, buttons `AutoButtonColor = false`, `TextBox` `ClearTextOnFocus = false`, and `UI*Layout` `SortOrder = LayoutOrder` (`FontFace`/`Font` mutually suppress). `Flux.Flags.defaults = false` disables defaults; `Flux.Flags.reducedMotion = true` auto-snaps `spring`/`tween`.
 
 ## Components, Schemas and Merging (`own`, `prop`, `split`, `splitOwn`, `takeChildren`, `merge`)
 
@@ -94,7 +94,7 @@ end
 ```
 
 - **`Flux.prop(default?)`, `Flux.own(...)`, `Flux.splitOwn(props, OWN)`:** Hoist `Flux.own` to module scope (`schemasWithDefaults` caches by identity). `Flux.prop(default)` makes keys optional in `Flux.Props` and non-`nil` in `own` (plain tables deep-clone; create signals in the body). `Flux.own` freezes up to 4 schemas; `Flux.splitOwn` is the single-schema `--!strict` overload.
-- **Single-pass `rest` forwarding:** Use `{ { ...defaults } :: Flux.Props<"Class">, rest }` so `rest` overrides defaults in one pass, or `{ LockedProp = ..., rest }` when component keys win. Use `Flux.edit(existing)(patch)` for existing instances.
-- **`Flux.takeChildren(props, orderFrom?)`:** Extracts integer-keyed `GuiObject`s, child nodes, portals, and homogeneous child arrays into `Children` and leaves modifiers, directives, empty `{}`, mixed arrays, `Find.*`, actions, and prop tables in `rest`.
-- **`Flux.merge(a, b?, c?, d?)`:** Returns a frozen shallow snapshot of up to 4 flat prop records (rightmost non-`nil` wins) without reading nodes. Nest `{ defaults, props }` or chain `Flux.edit` to combine children/directives.
-- **Scoped components:** Wrap internal `effect`s, `Clock` handles, or bound motions in `const _, root = Flux.scope(function(scope: Flux.Scope) ... end)` and attach `Flux.clean(scope)` on `root`.
+- **Single-pass `rest`:** Use `{ { ...defaults } :: Flux.Props<"Class">, rest }` (defaults overridden) or `{ Locked = ..., rest }` (locked wins); `Flux.edit(existing)(patch)` patches existing instances.
+- **`Flux.takeChildren(props, orderFrom?)`:** Extracts integer-keyed `GuiObject`s, child nodes, portals, and homogeneous child arrays into `Children`; leaves modifiers, directives, `Find.*`, actions, and prop tables in `rest`.
+- **`Flux.merge(a, b?, c?, d?)`:** Frozen shallow snapshot of up to 4 flat prop records (rightmost non-`nil` wins) without reading nodes. Nest `{ defaults, props }` or chain `Flux.edit` for children/directives.
+- **Scoped components:** Wrap internal `effect`s, `Clock`, or motions in `const _, root = Flux.scope(function(scope: Flux.Scope) ... end)` and attach `Flux.clean(scope)` on `root`.

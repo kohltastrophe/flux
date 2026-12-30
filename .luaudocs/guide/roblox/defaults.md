@@ -18,7 +18,7 @@ Your own properties always override these defaults, and [`Flux.edit`](/guide/rob
 | **`Part`** | `Anchored = true`, `Material = Enum.Material.SmoothPlastic`, `Size = Vector3.new(1, 1, 1)` |
 | **`ScreenGui`**, **`BillboardGui`** | `ResetOnSpawn = false`, `ZIndexBehavior = Enum.ZIndexBehavior.Sibling` |
 | **`SurfaceGui`** | `ResetOnSpawn = false`, `ZIndexBehavior = Enum.ZIndexBehavior.Sibling`, `PixelsPerStud = 50`, `SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud` |
-| **`Frame`**, **`ImageLabel`**, **`VideoFrame`**, **`ViewportFrame`** | `BackgroundColor3 = Color3.new(1, 1, 1)`, `BorderColor3 = Color3.new(0, 0, 0)`, `BorderSizePixel = 0` |
+| **`Frame`**, **`ImageLabel`**, **`VideoFrame`**, **`ViewportFrame`** | `BackgroundColor3 = Color3.new(1, 1, 1)`, `BorderSizePixel = 0` |
 | **`ScrollingFrame`** | Same as `Frame` + `ScrollBarImageColor3 = Color3.new(0, 0, 0)` |
 | **`ImageButton`** | Same as `Frame` + `AutoButtonColor = false` |
 | **`TextLabel`** | Same as `Frame` + `Font = Enum.Font.SourceSans`, `Text = ""`, `TextColor3 = Color3.new(0, 0, 0)` |

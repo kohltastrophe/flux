@@ -100,4 +100,4 @@ Effects and property bindings batch their updates to the end of the frame, flush
 
 ### Implicit LayoutOrder
 
-When you pass unpinned child `GuiObject`s (or reactive child-node slots) in the array part of `Flux.new` or `Flux.edit`, Flux assigns sequential `LayoutOrder` values (`1, 2, 3, ...`) automatically while leaving any explicit `LayoutOrder` (including `LayoutOrder = 0`) pinned.
+When you pass unpinned child `GuiObject`s (or reactive child-node slots) in the array part of `Flux.new` or `Flux.edit` on a container with a `UILayout` (or via `Flux.takeChildren(props, orderFrom)`), Flux assigns sequential `LayoutOrder` values (`1, 2, 3, ...`) automatically while leaving any explicit `LayoutOrder` (including `LayoutOrder = 0`) pinned. Containers without a `UILayout` skip automatic `LayoutOrder` writes.

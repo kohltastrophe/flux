@@ -372,6 +372,7 @@ test("new · children at numeric indices and in plain arrays are parented and nu
 		c = Flux.new("TextLabel")({ Name = "C" })
 		parent = Flux.new("Frame")({
 			Name = "Parent",
+			Flux.list(),
 			a,
 			{ b, c },
 		})
@@ -387,7 +388,7 @@ test("new · an explicit LayoutOrder 0 is kept, siblings still auto-number", fun
 		first = Flux.new("TextLabel")({ Name = "First", LayoutOrder = 0 })
 		second = Flux.new("TextLabel")({ Name = "Second" })
 		third = Flux.new("TextLabel")({ Name = "Third", LayoutOrder = 1 })
-		Flux.new("Frame")({ first, second, third })
+		Flux.new("Frame")({ Flux.list(), first, second, third })
 	end)
 	expect(first.LayoutOrder == 0, "an explicit zero stays zero instead of taking its index")
 	expect(second.LayoutOrder == 1, "the next child without an order numbers from 1")
@@ -1321,6 +1322,7 @@ sert.model(
 					Text = Flux.model(textSig),
 					Flux.attr("Score", Flux.model(attrSig)),
 					Flux.tag({ "Static", tagSet, Flag = Flux.model(tagBool) }),
+					Flux.list(),
 					childrenSig,
 				})
 				propText = Flux.property(box, "Text")
@@ -1508,11 +1510,16 @@ sert.model(
 				expect(sut.box:HasTag("Static"), "Static tag is never lost")
 			end,
 			childrenOrderSynchronized = function(state, sut)
-				const children = sut.box:GetChildren()
+				const children: { Frame } = {}
+				for _, ch in sut.box:GetChildren() do
+					if ch:IsA("Frame") then
+						table.insert(children, ch :: Frame)
+					end
+				end
 				sert.eq(#children, #state.mounted, "mounted child count")
 				for idx, id in state.mounted do
 					sert.eq(children[idx], sut.pool[id], `GetChildren()[{idx}]`)
-					sert.eq((children[idx] :: Frame).LayoutOrder, idx, `GetChildren()[{idx}] LayoutOrder`)
+					sert.eq(children[idx].LayoutOrder, idx, `GetChildren()[{idx}] LayoutOrder`)
 				end
 			end,
 			textSynchronized = function(state, sut)
@@ -1838,7 +1845,7 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and Flux.re
 	const orderNode = Flux.signal(0)
 	const c1 = Flux.new("Frame")({ Name = "C1", LayoutOrder = orderNode })
 	const c2 = Flux.new("Frame")({ Name = "C2" })
-	const parent = Flux.new("Frame")({ c1, c2 })
+	const parent = Flux.new("Frame")({ Flux.list(), c1, c2 })
 	flush()
 	expect(
 		c1.LayoutOrder == 0 and c2.LayoutOrder == 1,
@@ -1849,7 +1856,7 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and Flux.re
 	const modelOrder = Flux.signal(0)
 	const m1 = Flux.new("Frame")({ Name = "M1", LayoutOrder = Flux.model(modelOrder) })
 	const m2 = Flux.new("Frame")({ Name = "M2" })
-	const parent2 = Flux.new("Frame")({ m1, m2 })
+	const parent2 = Flux.new("Frame")({ Flux.list(), m1, m2 })
 	flush()
 	expect(m1.LayoutOrder == 0 and m2.LayoutOrder == 1, "Flux.model LayoutOrder=0 is pinned and not overwritten")
 	parent2:Destroy()
@@ -1858,6 +1865,7 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and Flux.re
 	local foundChild = false
 	local refCleaned = false
 	const host = Flux.new("Frame")({
+		[0] = Flux.list(),
 		[10] = Flux.new("TextLabel")({ Name = "Second" }),
 		[2] = Flux.new("TextLabel")({ Name = "Target", Text = "Initial" }),
 		[5] = Flux.Find.Child("Target")({ Text = "Hydrated" }),
@@ -1882,7 +1890,7 @@ test("edit · LayoutOrder model/node pinning, Find numeric ordering, and Flux.re
 	const auto1 = Flux.new("Frame")({ BackgroundTransparency = 0 })
 	const auto2 = Flux.new("Frame")({ BackgroundTransparency = Flux.signal(0.5) })
 	const auto3 = Flux.new("Frame")({ Visible = Flux.model(Flux.signal(true)) })
-	const autoHost = Flux.new("Frame")({ auto1, auto2, auto3 })
+	const autoHost = Flux.new("Frame")({ Flux.list(), auto1, auto2, auto3 })
 	flush()
 	expect(
 		auto1.LayoutOrder == 1 and auto2.LayoutOrder == 2 and auto3.LayoutOrder == 3,
@@ -2336,6 +2344,7 @@ test("edit · forKey and forValue reorder updates auto LayoutOrder while preserv
 	const vals = Flux.signal({ "x", "y" })
 
 	const container = Flux.new("Frame")({
+		Flux.list(),
 		pinZero,
 		Flux.forKey(rows, function(item)
 			return item.id
@@ -3436,7 +3445,7 @@ test("edit · nested props, prefix events, cleanup/restore on error, Parent clai
 		const hi = math.max(pair[1], pair[2])
 		const cLo = Flux.new("Frame")({ Name = "Lo" })
 		const cHi = Flux.new("Frame")({ Name = "Hi" })
-		const propsChildren: any = {}
+		const propsChildren: any = { [1] = Flux.list() }
 		propsChildren[pair[1]] = if pair[1] == hi then cHi else cLo
 		propsChildren[pair[2]] = if pair[2] == hi then cHi else cLo
 		const orderHost = Flux.new("Frame")(propsChildren)
@@ -3730,7 +3739,7 @@ test(
 		const staticBody = Flux.new("Frame")({ Name = "StaticBody" })
 		const tail = Flux.new("Frame")({ Name = "Tail" })
 		const staticTaken, _staticRest = Flux.takeChildren({ pinnedZero, pinnedHigh, staticBody }, 10)
-		const staticHost = Flux.new("Frame")({ header, staticTaken, tail })
+		const staticHost = Flux.new("Frame")({ Flux.list(), header, staticTaken, tail })
 		expect.eq(header.LayoutOrder, 1, "leading static child gets 1")
 		expect.eq(pinnedZero.LayoutOrder, 0, "explicitly pinned LayoutOrder = 0 is untouched by takeChildren")
 		expect.eq(pinnedHigh.LayoutOrder, 50, "explicitly pinned LayoutOrder = 50 is untouched by takeChildren")
@@ -4343,7 +4352,7 @@ test(
 			d2 = Flux.new("TextLabel")({ Name = "D2" })
 			d3 = Flux.new("TextLabel")({ Name = "D3" })
 			d2.LayoutOrder = 99
-			Flux.new("Frame")({ d1, d2, d3 })
+			Flux.new("Frame")({ Flux.list(), d1, d2, d3 })
 		end)
 		expect.eq(d1.LayoutOrder, 1, "deferred: first auto child gets LayoutOrder 1")
 		expect.eq(d2.LayoutOrder, 99, "deferred: imperatively set non-zero LayoutOrder is preserved")
@@ -4358,7 +4367,7 @@ test(
 			n2 = Flux.new("TextLabel")({ Name = "N2" })
 			n3 = Flux.new("TextLabel")({ Name = "N3" })
 			n2.LayoutOrder = 42
-			Flux.new("Frame")({ n1, n2, n3 })
+			Flux.new("Frame")({ Flux.list(), n1, n2, n3 })
 		end)
 		expect.eq(n1.LayoutOrder, 1, "non-deferred: first auto child gets LayoutOrder 1")
 		expect.eq(n2.LayoutOrder, 42, "non-deferred: imperatively set non-zero LayoutOrder is preserved")
@@ -4372,7 +4381,7 @@ test(
 			k2 = Flux.new("TextLabel")({ Name = "K2" })
 			k3 = Flux.new("TextLabel")({ Name = "K3" })
 			k2.LayoutOrder = 77
-			Flux.new("Frame")({ [10] = k1, [20] = k2, [30] = k3 })
+			Flux.new("Frame")({ [1] = Flux.list(), [10] = k1, [20] = k2, [30] = k3 })
 		end)
 		expect.eq(k1.LayoutOrder, 1, "slow path: first auto child gets LayoutOrder 1")
 		expect.eq(k2.LayoutOrder, 77, "slow path: imperatively set non-zero LayoutOrder is preserved")
@@ -4427,7 +4436,7 @@ test(
 			c2 = Flux.new("TextLabel")({ Text = s1, Name = s2 })
 			c3 = Flux.new("TextLabel")({ Text = s1, Name = s2, Visible = s3 })
 			c2.LayoutOrder = 55
-			root = Flux.new("Frame")({ c0, c1, c2, c3 })
+			root = Flux.new("Frame")({ Flux.list(), c0, c1, c2, c3 })
 		end)
 		flush()
 		expect(root ~= nil, "effect created root frame")
@@ -4927,16 +4936,16 @@ test("template · children from props keep the place the builder gives them", fu
 	end
 	const shapes: { [string]: (child: any) -> { any } } = {
 		after = function(child)
-			return { frame("A"), frame("B"), child }
+			return { Flux.list(), frame("A"), frame("B"), child }
 		end,
 		before = function(child)
-			return { child, frame("A"), frame("B") }
+			return { Flux.list(), child, frame("A"), frame("B") }
 		end,
 		between = function(child)
-			return { frame("A"), child, frame("B") }
+			return { Flux.list(), frame("A"), child, frame("B") }
 		end,
 		["in a nested table"] = function(child)
-			return { { frame("A"), child }, frame("B") }
+			return { Flux.list(), { frame("A"), child }, frame("B") }
 		end,
 	}
 	const children: { [string]: () -> any } = {
@@ -4953,7 +4962,12 @@ test("template · children from props keep the place the builder gives them", fu
 		end,
 	}
 	const function names(parent: Instance): string
-		const list = parent:GetChildren()
+		const list: { any } = {}
+		for _, ch in parent:GetChildren() do
+			if ch:IsA("GuiObject") then
+				table.insert(list, ch)
+			end
+		end
 		table.sort(list, function(a: any, b: any)
 			return a.LayoutOrder < b.LayoutOrder
 		end)
@@ -5759,6 +5773,7 @@ end)
 test("template · directives don't move children in a template built from another", function()
 	const function build(props: any)
 		return Flux.new "Frame" {
+			Flux.list(),
 			Flux.new "Frame" { Name = "a" },
 			{ Flux.attr("X", props.x), Flux.attr("Y", props.x) },
 			props.b,
@@ -5777,7 +5792,12 @@ test("template · directives don't move children in a template built from anothe
 			b = Flux.new "Frame" { Name = "b" },
 			d = Flux.new "Frame" { Name = "d" },
 		})
-		const children = frame:GetChildren()
+		const children: { any } = {}
+		for _, ch in frame:GetChildren() do
+			if ch:IsA("GuiObject") then
+				table.insert(children, ch)
+			end
+		end
 		table.sort(children, function(a: any, b: any)
 			return a.LayoutOrder < b.LayoutOrder
 		end)
@@ -5888,4 +5908,148 @@ test("children · a list drops a child that another list held before it was remo
 	l2:set({ b })
 	flush()
 	expect(a.Parent == nil, "and drops it")
+end)
+
+test("new · layout-gated auto-LayoutOrder, trimmed BorderColor3 default, and parent-owned nested children", function()
+	-- 1. Non-layout container leaves LayoutOrder untouched
+	const a, b, c = Flux.new("TextLabel")({}), Flux.new("TextLabel")({}), Flux.new("TextButton")({})
+	const plain = Flux.new("Frame")({ a, b, c })
+	expect(a.LayoutOrder == 0 and b.LayoutOrder == 0 and c.LayoutOrder == 0, "non-layout container keeps LayoutOrder 0")
+	plain:Destroy()
+
+	-- 2. Layout present (trailing Flux.list, raw Instance.new UIListLayout, or added later via Flux.edit) auto-numbers
+	const t1, t2 = Flux.new("TextLabel")({}), Flux.new("TextLabel")({})
+	const withTrailing = Flux.new("Frame")({ t1, t2, Flux.list() })
+	expect(t1.LayoutOrder == 1 and t2.LayoutOrder == 2, "trailing Flux.list triggers auto LayoutOrder")
+	withTrailing:Destroy()
+
+	const r1, r2 = Flux.new("TextLabel")({}), Flux.new("TextLabel")({})
+	const withRaw = Flux.new("Frame")({ Instance.new("UIListLayout"), r1, r2 })
+	expect(r1.LayoutOrder == 1 and r2.LayoutOrder == 2, "raw UIListLayout triggers auto LayoutOrder")
+	withRaw:Destroy()
+
+	const l1, l2 = Flux.new("TextLabel")({}), Flux.new("TextLabel")({})
+	const lateHost = Flux.new("Frame")({ l1, l2 })
+	expect(l1.LayoutOrder == 0 and l2.LayoutOrder == 0, "before adding layout, LayoutOrder stays 0")
+	Flux.edit(lateHost)({ Flux.list() })
+	expect(l1.LayoutOrder == 1 and l2.LayoutOrder == 2, "adding UIListLayout via Flux.edit numbers existing children")
+	lateHost:Destroy()
+
+	-- 3. BorderColor3 omitted from GuiObject Defaults, while user override still applies
+	expect.eq(Flux.Defaults.Frame.BorderColor3, nil, "BorderColor3 omitted from Frame Defaults")
+	expect.eq(Flux.Defaults.Frame.BorderSizePixel, 0, "BorderSizePixel default remains 0")
+	Flux.Defaults.Frame.BorderColor3 = Color3.new(0, 1, 0)
+	const customDef = Flux.new("Frame")({})
+	expect.eq(customDef.BorderColor3, Color3.new(0, 1, 0), "user-added BorderColor3 default still applies")
+	Flux.Defaults.Frame.BorderColor3 = nil
+	customDef:Destroy()
+end)
+
+test("new · anyBuiltinMutated invalidation and 1-2 child layout detection", function()
+	-- 1. Mutating an existing builtin default invalidates the fast-default shortcut and applies the new field.
+	const prevTransp = Flux.Defaults.Frame.BackgroundTransparency
+	const beforeMut = Flux.new("Frame")({})
+	expect.eq(beforeMut.BorderSizePixel, 0, "builtin fast default applies before mutation")
+	Flux.Defaults.Frame.BackgroundTransparency = 0.5
+	const afterMut = Flux.new("Frame")({})
+	expect.eq(
+		{ afterMut.BorderSizePixel, afterMut.BackgroundTransparency },
+		{ 0, 0.5 },
+		"mutating builtin Defaults table invalidates fast-default shortcut"
+	)
+	Flux.Defaults.Frame.BackgroundTransparency = prevTransp
+	beforeMut:Destroy()
+	afterMut:Destroy()
+
+	-- 2. 1-child and 2-child scanNewChildrenOrder fast path.
+	const n1 = Flux.new("TextLabel")({})
+	const host1 = Flux.new("Frame")({ n1 })
+	expect.eq(n1.LayoutOrder, 0, "1 non-layout child keeps LayoutOrder 0")
+	host1:Destroy()
+
+	const n2a, n2b = Flux.new("TextLabel")({}), Flux.new("TextLabel")({})
+	const host2 = Flux.new("Frame")({ n2a, n2b })
+	expect.eq({ n2a.LayoutOrder, n2b.LayoutOrder }, { 0, 0 }, "2 non-layout children keep LayoutOrder 0")
+	host2:Destroy()
+
+	const onlyLayoutHost = Flux.new("Frame")({ Flux.list() })
+	const laterChild = Flux.new("TextLabel")({})
+	Flux.edit(onlyLayoutHost)({ laterChild })
+	expect.eq(laterChild.LayoutOrder, 1, "1-child UIListLayout marks parent as layout container")
+	onlyLayoutHost:Destroy()
+
+	const labelAfter = Flux.new("TextLabel")({})
+	const layoutFirst = Flux.new("Frame")({ Flux.list(), labelAfter })
+	expect.eq(labelAfter.LayoutOrder, 1, "2-child (layout, label) auto-numbers label")
+	layoutFirst:Destroy()
+
+	const labelBefore = Flux.new("TextLabel")({})
+	const layoutSecond = Flux.new("Frame")({ labelBefore, Flux.list() })
+	expect.eq(labelBefore.LayoutOrder, 1, "2-child (label, layout) auto-numbers label")
+	layoutSecond:Destroy()
+
+	-- 3. Auto-order floor from takeChildren with 2 children still applies even without UIListLayout.
+	const taken, _ = Flux.takeChildren({ Flux.new("TextLabel")({}), Flux.new("TextLabel")({}) }, 10)
+	const floorHost = Flux.new("Frame")({ taken[1], taken[2] })
+	expect.eq({ taken[1].LayoutOrder, taken[2].LayoutOrder }, { 11, 12 }, "2-child auto-order floor still applies")
+	floorHost:Destroy()
+end)
+
+test("edit · preserves user clean arrays matching numeric bind tags and remaps 3-level coalesced subtrees", function()
+	-- 1. User clean arrays whose slot 1 matches PROP_TAG (-1) or FN_PROP_TAG (-2) still run normally.
+	local ranA, ranB = 0, 0
+	const s1 = Flux.scope(function()
+		return Flux.new("Frame")({
+			Flux.clean({
+				-1,
+				function()
+					ranA += 1
+				end,
+			}),
+			Flux.clean({
+				-2,
+				function()
+					ranB += 1
+				end,
+			}),
+		})
+	end)
+	s1:Destroy()
+	expect.eq({ ranA, ranB }, { 1, 1 }, "numeric bind tags do not hijack user Flux.clean arrays")
+
+	-- 2. Grandparent -> parent -> leaf coalescing remaps leaf bindings for both signal and function props.
+	const sigA = Flux.signal("a0")
+	const sigB = Flux.signal("b0")
+	const sigC = Flux.signal("c0")
+	local leaf: TextLabel = nil :: any
+	local mid: Frame = nil :: any
+	const s2 = Flux.scope(function()
+		leaf = Flux.new("TextLabel")({
+			Text = sigA,
+			Name = function()
+				return `leaf-{sigB()}`
+			end,
+		})
+		mid = Flux.new("Frame")({
+			Name = sigC,
+			leaf,
+		})
+		return Flux.new("Frame")({
+			mid,
+		})
+	end)
+	flush()
+	expect.eq(leaf.Text, "a0", "grandchild signal binding mounted")
+	expect.eq(leaf.Name, "leaf-b0", "grandchild fn binding mounted")
+	-- Re-editing leaf must find and release its coalesced bindings inside the grandparent's clean list.
+	Flux.edit(leaf)({ Text = "static", Name = "static-name" })
+	sigA:set("a1")
+	sigB:set("b1")
+	flush()
+	expect.eq(leaf.Text, "static", "coalesced grandchild signal binding released on edit")
+	expect.eq(leaf.Name, "static-name", "coalesced grandchild fn binding released on edit")
+	s2:Destroy()
+	sigA:Destroy()
+	sigB:Destroy()
+	sigC:Destroy()
 end)

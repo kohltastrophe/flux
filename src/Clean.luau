@@ -111,9 +111,9 @@ end
 -- Destroys `inst` unless the engine is already doing so. Its cleanups run from `Destroying`, where they can dispose the
 -- scope that owns it, and a second `Destroy` there throws because `Parent` is locked.
 const function destroyInstance(inst: Instance)
-	const ok, err: any = (xpcall :: (...any) -> (boolean, any))(rawDestroy, Compat.traceback, inst)
+	const ok, err: any = pcall(rawDestroy, inst)
 	if not ok and not (IS_ROBLOX and type(err) == "string" and string.find(err, "is locked", 1, true) ~= nil) then
-		Compat.warn(`[Flux] cleanup error:\n{err}`)
+		Compat.warn(`[Flux] cleanup error:\n{Compat.traceback(err)}`)
 	end
 end
 local clean: (obj: any) -> ()

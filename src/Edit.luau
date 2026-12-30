@@ -19,9 +19,10 @@ const IS_ROBLOX, Color3, Enum, Vector3 = Compat.isRoblox, Compat.Color3, Compat.
 const compatTypeof, task, warn = Compat.typeof, Compat.task, Compat.warn
 const dispose, effect = Graph.dispose, Graph.effect
 const destroyInstance = Clean.destroyInstance
-const cleanup, bindContext, isNode, untrack = Graph.cleanup, Graph.bindContext, Graph.isNode, Graph.untrack
+const cleanup, bindContext, isNode, untrack, isTracking =
+	Graph.cleanup, Graph.bindContext, Graph.isNode, Graph.untrack, Graph.isTracking
 const gi = Graph._internal
-const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindList, lastScopedInst, bindPropFn, bindSignalProp, commitInstClean, SignalMT, Node, hooksFlag, isComputed =
+const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindList, lastScopedInst, bindPropFn, bindSignalProp, commitInstClean, coalesceInstClean, SignalMT, Node, hooksFlag, isComputed, onInternalDestroy =
 	gi.Node.get,
 	gi.isolate,
 	gi.suspend,
@@ -34,14 +35,16 @@ const get, isolate, suspend, snapshot, restore, kindOf, rawOwner, disposeBindLis
 	gi.bindPropFn,
 	gi.bindSignalProp,
 	gi.commitInstClean,
+	gi.coalesceInstClean,
 	gi.SignalMT,
 	gi.Node,
 	gi.hooksFlag,
-	gi.isComputed
+	gi.isComputed,
+	gi.onInternalDestroy
 const newNode: (init: any) -> Graph.Node<any> = gi.new
 const bindFrom, bindTo, bindToNew, bindToFn, releaseBinding, findBindList =
 	Bind.from, Bind.to, Bind.toNew, Bind.toFn, Bind.release, Bind.findBindList
-const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeChildOrder =
+const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBOL, BIND_DATA_KEY, getInstRef, placeChildOrder, placeNewChildrenOrder, isLayoutObject, markLayoutParent, enableLayoutParent, autoOrderFloor, hasAutoFloor =
 	Bind.disposeFast,
 	Bind.isFastBind,
 	Bind.instClean,
@@ -50,16 +53,27 @@ const disposeFast, isFastBind, instClean, orderState, hasFrozenBind, MODEL_SYMBO
 	Bind.MODEL_SYMBOL,
 	Bind.BIND_DATA_KEY,
 	Bind.getInstRef,
-	Bind.placeChildOrder
+	Bind.placeChildOrder,
+	Bind.placeNewChildrenOrder,
+	Bind.isLayoutObject,
+	Bind.markLayoutParent,
+	Bind.enableLayoutParent,
+	Bind.autoOrderFloor,
+	Bind.hasAutoFloor
+const recentNonLayout: { Instance? } = setmetatable({ nil, nil, nil, nil }, { __mode = "v" }) :: any
+local recentNLIdx = 0
 const attachToBinding, isModel, onChanged, onTagChanged = Bind.attach, Bind.isModel, Bind.onChanged, Bind.onTagChanged
 const setAttribute = Bind.setAttribute
 
 -- Defaults & Find -----------------------------------------------------------------------------------------------------
 
 const Defaults: { [string]: { [string]: unknown } } = {}
+const builtinDefaults: { [string]: { [string]: unknown } } = {}
+const fastDefaults: { [string]: ((any, { [string]: any }, { [any]: any }) -> ())? } = {}
+local anyBuiltinMutated = false
 if Color3 ~= nil and Enum ~= nil and Vector3 ~= nil then
 	const WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
-	const gui: { [string]: unknown } = { BackgroundColor3 = WHITE, BorderColor3 = BLACK, BorderSizePixel = 0 }
+	const gui: { [string]: unknown } = { BackgroundColor3 = WHITE, BorderSizePixel = 0 }
 	const txt = table.clone(gui)
 	txt.Font, txt.Text, txt.TextColor3 = Enum.Font.SourceSans, "", BLACK
 	Defaults.Part = { Material = Enum.Material.SmoothPlastic, Size = Vector3.new(1, 1, 1), Anchored = true }
@@ -83,6 +97,157 @@ if Color3 ~= nil and Enum ~= nil and Vector3 ~= nil then
 	Defaults.SurfaceGui.PixelsPerStud, Defaults.SurfaceGui.SizingMode = 50, Enum.SurfaceGuiSizingMode.PixelsPerStud
 	Defaults.ImageButton.AutoButtonColor, Defaults.ScrollingFrame.ScrollBarImageColor3 = false, BLACK
 	Defaults.TextBox.ClearTextOnFocus, Defaults.TextButton.AutoButtonColor = false, false
+
+	const function applyGuiDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		if seen.BackgroundColor3 == nil then
+			const v = d.BackgroundColor3
+			if v ~= nil then
+				rawInst.BackgroundColor3 = v
+			end
+		end
+		if seen.BorderSizePixel == nil then
+			const v = d.BorderSizePixel
+			if v ~= nil then
+				rawInst.BorderSizePixel = v
+			end
+		end
+	end
+	const function applyTextDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		applyGuiDef(rawInst, d, seen)
+		if seen.Font == nil and seen.FontFace == nil then
+			const v = d.Font
+			if v ~= nil then
+				rawInst.Font = v
+			end
+		end
+		if seen.Text == nil then
+			const v = d.Text
+			if v ~= nil then
+				rawInst.Text = v
+			end
+		end
+		if seen.TextColor3 == nil then
+			const v = d.TextColor3
+			if v ~= nil then
+				rawInst.TextColor3 = v
+			end
+		end
+	end
+	const function applyTextButtonDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		applyTextDef(rawInst, d, seen)
+		if seen.AutoButtonColor == nil then
+			const v = d.AutoButtonColor
+			if v ~= nil then
+				rawInst.AutoButtonColor = v
+			end
+		end
+	end
+	const function applyTextBoxDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		applyTextDef(rawInst, d, seen)
+		if seen.ClearTextOnFocus == nil then
+			const v = d.ClearTextOnFocus
+			if v ~= nil then
+				rawInst.ClearTextOnFocus = v
+			end
+		end
+	end
+	const function applyImageButtonDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		applyGuiDef(rawInst, d, seen)
+		if seen.AutoButtonColor == nil then
+			const v = d.AutoButtonColor
+			if v ~= nil then
+				rawInst.AutoButtonColor = v
+			end
+		end
+	end
+	const function applyScrollingDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		applyGuiDef(rawInst, d, seen)
+		if seen.ScrollBarImageColor3 == nil then
+			const v = d.ScrollBarImageColor3
+			if v ~= nil then
+				rawInst.ScrollBarImageColor3 = v
+			end
+		end
+	end
+	const function applyLayerDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		if seen.ResetOnSpawn == nil then
+			const v = d.ResetOnSpawn
+			if v ~= nil then
+				rawInst.ResetOnSpawn = v
+			end
+		end
+		if seen.ZIndexBehavior == nil then
+			const v = d.ZIndexBehavior
+			if v ~= nil then
+				rawInst.ZIndexBehavior = v
+			end
+		end
+	end
+	const function applySurfaceDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		applyLayerDef(rawInst, d, seen)
+		if seen.PixelsPerStud == nil then
+			const v = d.PixelsPerStud
+			if v ~= nil then
+				rawInst.PixelsPerStud = v
+			end
+		end
+		if seen.SizingMode == nil then
+			const v = d.SizingMode
+			if v ~= nil then
+				rawInst.SizingMode = v
+			end
+		end
+	end
+	const function applyLayoutDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		if seen.SortOrder == nil then
+			const v = d.SortOrder
+			if v ~= nil then
+				rawInst.SortOrder = v
+			end
+		end
+	end
+	const function applyPartDef(rawInst: any, d: { [string]: any }, seen: { [any]: any })
+		if seen.Material == nil then
+			const v = d.Material
+			if v ~= nil then
+				rawInst.Material = v
+			end
+		end
+		if seen.Size == nil then
+			const v = d.Size
+			if v ~= nil then
+				rawInst.Size = v
+			end
+		end
+		if seen.Anchored == nil then
+			const v = d.Anchored
+			if v ~= nil then
+				rawInst.Anchored = v
+			end
+		end
+	end
+	fastDefaults.Frame, fastDefaults.ImageLabel, fastDefaults.VideoFrame, fastDefaults.ViewportFrame =
+		applyGuiDef, applyGuiDef, applyGuiDef, applyGuiDef
+	fastDefaults.ImageButton, fastDefaults.ScrollingFrame = applyImageButtonDef, applyScrollingDef
+	fastDefaults.TextLabel, fastDefaults.TextButton, fastDefaults.TextBox =
+		applyTextDef, applyTextButtonDef, applyTextBoxDef
+	fastDefaults.ScreenGui, fastDefaults.BillboardGui, fastDefaults.SurfaceGui =
+		applyLayerDef, applyLayerDef, applySurfaceDef
+	fastDefaults.UIListLayout, fastDefaults.UIGridLayout, fastDefaults.UITableLayout, fastDefaults.UIPageLayout =
+		applyLayoutDef, applyLayoutDef, applyLayoutDef, applyLayoutDef
+	fastDefaults.Part = applyPartDef
+	for cls, orig in Defaults do
+		builtinDefaults[cls] = orig
+		setmetatable(orig, {
+			__newindex = function(self: any, k: any, v: any)
+				if self == orig then
+					fastDefaults[cls] = nil
+					anyBuiltinMutated = true
+				end
+				rawset(self, k, v)
+			end,
+		})
+	end
 end
 const FIND_SYMBOL: any, rawGame: any = table.freeze({ type = "Symbol" }), game
 const PROP_DEFAULT: any = table.freeze({ type = "PropDefault" })
@@ -1389,6 +1554,7 @@ const function disposeFallback(item: any)
 	end
 end
 const INST_CLEAN_TAG: any = table.freeze({})
+const COALESCED_CLEAN_TAG: any = table.freeze({})
 const function disposeCleanList(clean: { any })
 	disposeBindList(clean, 3, disposeFallback)
 	table.clear(clean)
@@ -1408,7 +1574,7 @@ const function destroyInstClean(clean: { any })
 	table.clear(clean)
 	destroyInstance(inst)
 end
-gi.setInstCleanHook(INST_CLEAN_TAG, destroyInstClean, instClean, disposeFallback)
+gi.setInstCleanHook(INST_CLEAN_TAG, COALESCED_CLEAN_TAG, destroyInstClean, instClean, disposeFallback)
 const function collectNestedPlans(
 	inst: Instance,
 	props: Type.Map<any>,
@@ -1648,25 +1814,83 @@ const function attachChild(inst: Instance, child: any, isNew: boolean?)
 	placeChildOrder(inst, child, isNew)
 	child.Parent = inst
 end
-const function attachNewChildren(inst: Instance, props: Type.Map<any>, childKeys: { number }?, count: number)
-	for i = 1, count do
-		placeChildOrder(inst, props[if childKeys ~= nil then childKeys[i] else i] :: any, true)
+const function scanNewChildrenOrder(inst: Instance, props: Type.Map<any>, childKeys: { number }?, count: number)
+	const checkFloor = hasAutoFloor.v
+	const r1, r2, r3, r4 = recentNonLayout[1], recentNonLayout[2], recentNonLayout[3], recentNonLayout[4]
+	if childKeys == nil and not checkFloor and count <= 2 then
+		const c1: any = props[1]
+		local hasLayout = c1 ~= r1 and c1 ~= r2 and c1 ~= r3 and c1 ~= r4 and isLayoutObject(c1)
+		if not hasLayout and count == 2 then
+			const c2: any = props[2]
+			hasLayout = c2 ~= r1 and c2 ~= r2 and c2 ~= r3 and c2 ~= r4 and isLayoutObject(c2)
+		end
+		if hasLayout then
+			markLayoutParent(inst)
+			placeNewChildrenOrder(inst, props, nil, count)
+		end
+		return
 	end
+	local hasLayout, anyFloor = false, false
+	for i = 1, count do
+		const ch: any = props[if childKeys ~= nil then childKeys[i] else i]
+		if checkFloor and autoOrderFloor[ch] ~= nil then
+			anyFloor = true
+		end
+		if not hasLayout and ch ~= r1 and ch ~= r2 and ch ~= r3 and ch ~= r4 and isLayoutObject(ch) then
+			hasLayout = true
+		end
+	end
+	if hasLayout then
+		markLayoutParent(inst)
+		placeNewChildrenOrder(inst, props, childKeys, count)
+	elseif anyFloor then
+		placeNewChildrenOrder(inst, props, childKeys, count, true)
+	end
+end
+const function attachNewChildren(inst: Instance, props: Type.Map<any>, childKeys: { number }?, count: number)
+	scanNewChildrenOrder(inst, props, childKeys, count)
 	for i = 1, count do
 		const child: any = props[if childKeys ~= nil then childKeys[i] else i]
 		child.Parent = inst
 	end
 end
+const function scanPlanLayouts(plan: EditPlan): boolean
+	if plan.keys then
+		const props, nested = plan.props, plan.nested
+		for _, key in plan.keys do
+			const child: any = props[key]
+			if kindOf(child) == "Instance" then
+				if isLayoutObject(child) then
+					return true
+				end
+			elseif nested and nested[key] ~= nil and scanPlanLayouts(nested[key]) then
+				return true
+			end
+		end
+	end
+	return false
+end
 -- Runs one of the functions above untracked, so an effect that builds UI doesn't track what listeners on a child read.
 const function adoptChildren(attach: (...any) -> (), ...: any)
-	const ok, err = (untrack :: any)(pcall, attach, ...)
-	if not ok then
-		error(err, 0)
+	if isTracking() then
+		const ok, err = (untrack :: any)(pcall, attach, ...)
+		if not ok then
+			error(err, 0)
+		end
+	else
+		attach(...)
 	end
 end
-const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
+const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState, scannedLayouts: boolean?)
 	if plan == nil then
 		return
+	end
+	if not scannedLayouts and scanPlanLayouts(plan) then
+		if state.isNew then
+			markLayoutParent(inst)
+		else
+			enableLayoutParent(inst)
+		end
 	end
 	const props, clean = plan.props, state.clean
 	if plan.keys then
@@ -1688,7 +1912,7 @@ const function applyChildren(inst: Instance, plan: EditPlan?, state: EditState)
 				pendingRefRollback = setRefs
 				resolveFind(child, inst, editInstance, setRefs)
 			elseif nested then
-				applyChildren(inst, nested[key], state)
+				applyChildren(inst, nested[key], state, true)
 			end
 		end
 	end
@@ -1804,6 +2028,9 @@ const function applyParent(inst: Instance, parent: any, clean: { any }, isNew: b
 	else
 		if not isNew then
 			releaseBinding(inst, "Parent", false, findBindList(inst))
+		end
+		if parent ~= nil and kindOf(parent) == "Instance" and isLayoutObject(inst) then
+			enableLayoutParent(parent :: Instance)
 		end
 		const sa, s1, s2, s3, s4, s5, s6 = suspend()
 		const ok, err = (pcall :: any)(setRawProp, inst, "Parent", parent)
@@ -2152,13 +2379,33 @@ const function fallbackNew(
 	return runEditFallback(inst, props, clean, defaults, cls)
 end
 
+const function allocClean(): { any }
+	if freeCleanN > 0 then
+		const clean = freeCleans[freeCleanN]
+		freeCleans[freeCleanN] = nil
+		freeCleanN -= 1
+		clean[1], clean[2] = INST_CLEAN_TAG, false
+		return clean
+	end
+	return { INST_CLEAN_TAG, false, nil, nil, nil, nil, nil, nil }
+end
+const function recycleClean(clean: { any })
+	if clean[3] == nil and freeCleanN < 8 then
+		clean[1], clean[2] = INST_CLEAN_TAG, false
+		freeCleanN += 1
+		freeCleans[freeCleanN] = clean
+	end
+end
 const function runNew(
 	inst: Instance,
 	props: Type.Map<any>,
 	clean: { any },
 	defaults: any,
 	cls: string,
-	cachedKinds: { [string]: MemberKind }?
+	cachedKinds: { [string]: MemberKind }?,
+	isLayoutClass: boolean,
+	builtinDef: any,
+	fastDef: ((any, { [string]: any }, { [any]: any }) -> ())?
 ): boolean
 	if type(props) ~= "table" then
 		return runEditFallback(inst, props, clean, defaults, cls)
@@ -2243,12 +2490,18 @@ const function runNew(
 				rawInst[key] = val
 			end
 		elseif pt == "number" and childKeys == nil and key == seqKids + 1 then
-			if instClean[val] ~= nil or kindOf(val) == "Instance" then
+			if
+				if IS_ROBLOX then typeof(val) == "Instance" else (instClean[val] ~= nil or kindOf(val) == "Instance")
+			then
 				seqKids = key
 			else
 				return fallbackNew(inst, props, clean, defaults, cls, nil, signals, dynExtra)
 			end
-		elseif pt == "number" and isFiniteInt(key) and (instClean[val] ~= nil or kindOf(val) == "Instance") then
+		elseif
+			pt == "number"
+			and isFiniteInt(key)
+			and (if IS_ROBLOX then typeof(val) == "Instance" else (instClean[val] ~= nil or kindOf(val) == "Instance"))
+		then
 			if childKeys == nil then
 				if freeKeys ~= nil then
 					childKeys = freeKeys
@@ -2272,32 +2525,88 @@ const function runNew(
 		end
 	end
 	if defaults ~= nil then
-		applyClassDefaults(rawInst, inst, defaults, props, nil)
+		if fastDef ~= nil and defaults == builtinDef and (not anyBuiltinMutated or fastDefaults[cls] ~= nil) then
+			fastDef(rawInst, defaults, props)
+		else
+			applyClassDefaults(rawInst, inst, defaults, props, nil)
+		end
 	end
 	if dynKind1 ~= 0 then
-		local nd: boolean
-		cleanLen, nd = applyDynProp(dynKind1, dynK1, dynV1, inst, rawInst, clean, cleanLen, scoped)
-		if nd then
-			needsDestroy = true
-		end
-		if dynExtra ~= nil then
-			const list = dynExtra :: { any }
-			for i = 1, #list, 3 do
-				cleanLen, nd = applyDynProp(list[i], list[i + 1], list[i + 2], inst, rawInst, clean, cleanLen, scoped)
+		const checkFrozen = hasFrozenBind.v
+		local instRef: any = if scoped then inst else nil
+		local i, list = 0, dynExtra
+		local dk, dkey, dval = dynKind1, dynK1, dynV1
+		while true do
+			if
+				dk == 1
+				and scoped
+				and not (checkFrozen and table.isfrozen(dval))
+				and rawget(dval, BIND_DATA_KEY) == nil
+			then
+				const e, handled = bindSignalProp(dval, rawInst, inst, dkey, false, nil, nil, true)
+				if handled then
+					if e ~= nil then
+						cleanLen += 1
+						clean[cleanLen] = e
+					end
+				else
+					cleanLen += 1
+					clean[cleanLen] = bindTo(dval, inst, dkey, false, true)
+					needsDestroy = true
+				end
+			elseif dk == 4 then
+				if instRef == nil then
+					instRef = getInstRef(inst)
+				end
+				const ok, effInner, hookedSrc = bindPropFn(dval, instRef, dkey, false, scoped)
+				if not ok then
+					error(effInner, 0)
+				elseif effInner ~= nil then
+					cleanLen += 1
+					clean[cleanLen] = effInner
+				end
+				if hookedSrc == true then
+					needsDestroy = true
+				end
+			else
+				local nd: boolean
+				cleanLen, nd = applyDynProp(dk, dkey, dval, inst, rawInst, clean, cleanLen, scoped)
 				if nd then
 					needsDestroy = true
 				end
 			end
-			if freeDyn == nil then
-				table.clear(list)
-				freeDyn = list
+			if list == nil then
+				break
 			end
+			i += 3
+			if i > #list then
+				if freeDyn == nil then
+					table.clear(list)
+					freeDyn = list
+				end
+				break
+			end
+			dk, dkey, dval = list[i - 2], list[i - 1], list[i]
 		end
 	end
 	if hasLO then
 		orderState[inst] = false
 	end
-	if childKeys ~= nil or seqKids > 0 then
+	if not isLayoutClass then
+		const idx = if recentNLIdx == 4 then 1 else recentNLIdx + 1
+		recentNLIdx = idx
+		recentNonLayout[idx] = inst
+	end
+	if childKeys == nil and seqKids > 0 then
+		if not isTracking() then
+			scanNewChildrenOrder(inst, props, nil, seqKids)
+			for i = 1, seqKids do
+				(props[i] :: any).Parent = inst
+			end
+		else
+			parentNewChildren(inst, props, nil, false, seqKids)
+		end
+	elseif childKeys ~= nil then
 		parentNewChildren(inst, props, childKeys, childUnsorted, seqKids)
 	end
 	if sig1 ~= nil then
@@ -2308,31 +2617,26 @@ const function runNew(
 			cleanLen = connectExtraSignals(signals, clean, cleanLen, useCtx)
 		end
 	end
-	if parent == nil and scoped and not needsDestroy and cleanLen > 2 then
-		clean[2] = inst
-		instClean[inst] = clean
-		commitInstClean(owner, clean, true)
+	if parent == nil and scoped and not needsDestroy then
+		if
+			seqKids > 0
+			and childKeys == nil
+			and coalesceInstClean(owner, inst, props, seqKids, clean, cleanLen, instClean, recycleClean)
+		then
+			return true
+		elseif cleanLen > 2 then
+			clean[2] = inst
+			instClean[inst] = clean
+			commitInstClean(owner, clean, true)
+			lastScopedInst[1] = inst
+			return true
+		end
+		recycleClean(clean)
+		commitInstClean(owner, inst, false)
 		lastScopedInst[1] = inst
 		return true
 	end
 	return finishNewSlow(inst, clean, cleanLen, owner, scoped, parent, needsDestroy)
-end
-const function allocClean(): { any }
-	if freeCleanN > 0 then
-		const clean = freeCleans[freeCleanN]
-		freeCleans[freeCleanN] = nil
-		freeCleanN -= 1
-		clean[1], clean[2] = INST_CLEAN_TAG, false
-		return clean
-	end
-	return { INST_CLEAN_TAG, false, nil, nil, nil, nil, nil, nil }
-end
-const function recycleClean(clean: { any })
-	if clean[3] == nil and freeCleanN < 8 then
-		clean[2] = false
-		freeCleanN += 1
-		freeCleans[freeCleanN] = clean
-	end
 end
 -- Templates -----------------------------------------------------------------------------------------------------------
 
@@ -2543,6 +2847,12 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 			end
 		end
 		local cachedNew: any = false
+		const isLayoutClass = class == "UIListLayout"
+			or class == "UIGridLayout"
+			or class == "UITableLayout"
+			or class == "UIPageLayout"
+		const builtinDef = builtinDefaults[class]
+		const fastDef = fastDefaults[class]
 		const function ctor(props: Type.Map<any>): Instance
 			local inst: Instance
 			if IS_ROBLOX then
@@ -2581,7 +2891,10 @@ const Constructors: ConstructorMap = setmetatable({} :: ConstructorMap, {
 				clean,
 				defaults,
 				class,
-				kinds
+				kinds,
+				isLayoutClass,
+				builtinDef,
+				fastDef
 			)
 			if not ok then
 				disposeCleanList(clean)
@@ -2689,7 +3002,7 @@ const function mount(fn: () -> ...unknown, target: Graph.Reactive<Instance?>?): 
 			end
 		end
 	end
-	root:onDestroy(dropTarget)
+	onInternalDestroy(root, dropTarget)
 	if target ~= nil and kindOf(target) == "Instance" then
 		targetConn = (target :: Instance).Destroying:Once(unmount)
 	end

@@ -43,32 +43,36 @@ type node = any
 type RunningFrame = { any } -- [1]=idx, [2]=newList, [3]=run, [4]=canCheck, [5]=written, [6]=prevEpoch, [7]=effect, [8]=depth
 
 -- Slots 1..4: VALUE, HEIGHT, STAMP, OBSERVERS.
--- signal:   VALUE nil    CHANGED NOBS    SEEN                               | observers from SIG_OBS0+1
--- computed: VALUE HEIGHT STAMP OBSERVERS SEEN CHANGED FN NSRC NEXT CHILDREN | (source, back) from SRC1
--- effect:   E_FN  INF    STAMP E_NSRC    E_CHILDREN                         | (source, back) from E_SRC1
--- scope:    nil   SCOPE  INF   true      false false true false false CHILDREN
-const VALUE, HEIGHT, STAMP, OBSERVERS, SEEN, CHANGED, FN, NSRC, NEXT, CHILDREN, SRC1 = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+-- signal:   VALUE false  CHANGED OBSERVERS(false|obs|n) SEEN                                 | observers from SIG_OBS1 (n >= 2)
+-- computed: VALUE HEIGHT STAMP   OBSERVERS(false|obs|list) SEEN CHANGED FN NSRC              | (source, back) from SRC1
+-- effect:   E_FN  INF    STAMP   E_NSRC                                                      | (source, back) from E_SRC1
+-- scope:    nil   SCOPE  INF     true   SCOPE_ALIVE(true) SCOPE_OWN(false|list)
+-- propTag:  tag   INF    INF     7      s     back   instRef prop   [flag]
+-- fnProp:   tag   INF    INF     7      s     back   fn      instRef prop val [flag]
+-- Negative CHANGED (-(ep + 1)) marks a computed dropped by an observer as a candidate for lazy deferral.
+const VALUE, HEIGHT, STAMP, OBSERVERS, SEEN, CHANGED, FN, NSRC, SRC1 = 1, 2, 3, 4, 5, 6, 7, 8, 9
 const SIG_CHANGED, SIG_OBS0, SIG_OBS1, OBS1 = 3, 5, 6, 3
-const E_FN, E_NSRC, E_CHILDREN, E_SRC1 = 1, 4, 5, 6
+const E_FN, E_NSRC, E_SRC1, SCOPE_ALIVE, SCOPE_OWN = 1, 4, 5, 5, 6
 const INF, SCOPE, DEFERRED, STALE, ERRORED, LIVE_MAX_IDLE, LIVE_BASE = math.huge, -1, -1, -2, -3, -4, -1073741824
-const RERUN_LIMIT, IDLE_IDX, DIVERGED, DISPOSED_NSRC = 100, 1, 2, 2 ^ 30
+const RERUN_LIMIT, IDLE_IDX, DIVERGED, DISPOSED_NSRC, PROP_TAG, FN_PROP_TAG = 100, 1, 2, 2 ^ 30, -1, -2
 const OWNER_TOKEN: any, SAME_VALUE: any, OUTER_ACTIVE: any, ACTIVATING: any, TOMB: any = {}, {}, {}, {}, {}
 const CYCLE_ERR = "Flux detected a circular dependency between computeds"
 
-local epoch, nFailed, heapMin, liveMax, heapMax = 1, 0, INF, LIVE_MAX_IDLE, 0
-local weak: {
+local epoch, nFailed, sparseMin, sparseMax, liveMax = 1, 0, INF, 0, LIVE_MAX_IDLE
+type WeakState = {
+	wk: any,
+	wkv: any,
 	erroredNode: any,
 	liveHooks: number,
 	liveDestroys: number,
-	hookNodes: { [any]: boolean },
-	destroyNodes: { [any]: boolean },
-	failed: { [any]: any },
+	hookNodes: { [any]: boolean }?,
+	destroyNodes: { [any]: boolean }?,
+	ctxEffs: { [any]: boolean }?,
+	failed: { [any]: any }?,
 	-- The epoch when the last try of each of those began.
-	triedAt: { [any]: number },
-	eqSigs: { [any]: any },
-	eqComps: { [any]: any },
-	propTag: any,
-	fnPropTag: any,
+	triedAt: { [any]: number }?,
+	eqSigs: { [any]: any }?,
+	eqComps: { [any]: any }?,
 	fnProbe: any,
 	-- What was running when the shared probe was taken, `true` for nothing, or false when it is free.
 	fnProbeBusy: any,
@@ -78,26 +82,25 @@ local weak: {
 	yielded: string,
 	dropReads: (depth: number, err: any) -> (),
 	dropFrames: (depth: number) -> any,
-	failNode: (node: any, err: any) -> (),
 	versionOf: (node: any) -> number,
 	-- The epoch when a list last moved its rows.
 	movedAt: number,
 	-- How often each list moved its rows during the outermost read or the flush, and each move's epoch with the list's
 	-- `born`.
-	moveCounts: { [any]: number },
+	moveCounts: { [any]: number }?,
 	moveLog: { number },
 	hasMoved: (since: number) -> boolean,
 	isReading: () -> boolean,
 	logMove: (key: any, ep: number, born: number) -> (),
 	-- When each computed that was destroyed during a read went.
-	goneAt: { [any]: number },
+	goneAt: { [any]: number }?,
 	changedAt: (s: any) -> number,
 	-- While `isOutdated` settles what a reader read, the epoch from before the first of it moved.
 	checkingFrom: number,
 	hasNews: (node: any, orUnsettled: boolean?) -> boolean,
 	-- For each reader, the moves that happened inside its reads. `due` lists the live ones, which `checkDue` checks once
 	-- after they ran.
-	moves: { [any]: { number } },
+	moves: { [any]: { number } }?,
 	due: { any },
 	sawOldPosition: (r: any) -> boolean,
 	checkDue: () -> (),
@@ -117,110 +120,106 @@ local weak: {
 	dropHook: (any) -> (),
 	dropDestroy: (any) -> (),
 	runDisposer: (any, boolean) -> (),
-	finishScope: (any, any, any, any, boolean, number, any, any, any, boolean, ...any) -> (any, ...any),
+	runInternalDispose: (() -> ()) -> (),
 	hasPrunes: boolean,
 	hasHooks: boolean,
 	hasContexts: boolean,
+	hasInternalDispose: boolean,
 	pruneDefer: number,
 	relaxLate: boolean,
 	instCleanTag: any,
+	coalescedCleanTag: any,
 	instCleanFn: ((any) -> ())?,
 	instCleanMap: any,
 	disposeFallbackFn: ((any) -> ())?,
 	lastScopedInst: any,
-	ownerTokens: { [any]: any },
+	ownerTokens: { [any]: any }?,
 	weakV: any,
 	flatArrays: { [any]: any },
+	selfRemoved: { [any]: any },
+	-- Cold helper methods stored on `weak` to preserve Luau top-level local headroom (SPARE_LOCALS >= 8).
+	openReads: { any },
+	parents: { [any]: any }?,
+	heapCap: number,
+	bucketPool: { any },
+	bpLen: number,
+	activeBucket: { any }?,
+	singleW: { any },
+	waveCap: number,
+	readThisRunFrom: (r: any, idx: number, newList: any, run: number, s: any) -> boolean,
+	scanOuterEffects: (node: any, targetEff: any?, mark: boolean) -> boolean,
+	markOrDefer: (o: any, src: any, re: any) -> (),
+	newRunner: (message: string, addTrace: boolean, goesOn: boolean) -> (fn: any, arg: any) -> (boolean?, ...any),
+	callHook: (fn: () -> (), kind: string) -> (),
+	runHookNow: (fn: () -> (), kind: string) -> (),
+	endHooks: (...any) -> (),
+	removeSource: (o: any, src: any) -> (),
+	runProtected: (callbacks: { any }, oldValue: any, destroyed: boolean, kind: string) -> (),
+	finishErrored: (node: any, idx: number, newList: any, err: any, isSelfPull: boolean?, since: number?) -> (),
+	changedSlow: (node: any, new: any, prev: any, selfPull: boolean) -> boolean,
+	runaway: (e: any, ran: string) -> (),
+	watchUnobserved: (nodeObj: any, fn: () -> ()) -> () -> (),
+	runSetup: (fn: any, arg: any) -> (boolean?, ...any),
 }
+local weak: WeakState
 do
-	const wk = { __mode = "k" }
+	const wk = table.freeze({ __mode = "k" })
 	const wv = table.freeze({ __mode = "v" })
-	const fnPropTag = table.freeze({})
-	weak = {
-		erroredNode = nil :: any,
+	const wkv = table.freeze({ __mode = "kv" })
+	const init: any = {
+		wk = wk,
+		wkv = wkv,
 		liveHooks = 0,
 		liveDestroys = 0,
-		hookNodes = setmetatable({}, wk) :: any,
-		destroyNodes = setmetatable({}, wk) :: any,
-		failed = setmetatable({}, wk) :: any,
-		triedAt = setmetatable({}, wk) :: any,
-		eqSigs = setmetatable({}, wk) :: any,
-		eqComps = setmetatable({}, wk) :: any,
-		propTag = table.freeze({}),
-		fnPropTag = fnPropTag,
-		fnProbe = { fnPropTag, INF, INF, E_SRC1, false, nil, nil } :: any,
-		fnProbeBusy = false :: any,
-		resetProbe = nil :: any,
-		stopJob = nil :: any,
-		nextSource = nil :: any,
+		hookNodes = setmetatable({}, wk),
+		destroyNodes = setmetatable({}, wk),
+		fnProbe = { FN_PROP_TAG, INF, INF, E_SRC1, nil, nil },
+		fnProbeBusy = false,
 		yielded = "effects and computeds can't yield; move the waiting work into task.spawn, Flux.listen, or Flux.async",
-		dropReads = nil :: any,
-		dropFrames = nil :: any,
-		failNode = nil :: any,
-		versionOf = nil :: any,
 		movedAt = 0,
-		moveCounts = setmetatable({}, wk) :: any,
 		moveLog = {},
-		hasMoved = nil :: any,
-		isReading = nil :: any,
-		logMove = nil :: any,
-		goneAt = setmetatable({}, wk) :: any,
-		changedAt = nil :: any,
 		checkingFrom = INF,
-		hasNews = nil :: any,
-		moves = setmetatable({}, wk) :: any,
 		due = {},
-		sawOldPosition = nil :: any,
-		checkDue = nil :: any,
-		noteMove = nil :: any,
 		held = {},
-		isOutdated = nil :: any,
-		outdated = nil :: any,
-		compRuns = {} :: any,
-		callOutside = nil :: any,
-		bindOnError = nil :: ((any, any) -> ())?,
-		firePrune = nil :: any,
-		recheckWeak = nil :: any,
-		dropHook = nil :: any,
-		dropDestroy = nil :: any,
-		runDisposer = nil :: any,
-		finishScope = nil :: any,
+		compRuns = {},
 		hasPrunes = false,
 		hasHooks = false,
 		hasContexts = false,
+		hasInternalDispose = false,
 		pruneDefer = 0,
 		relaxLate = false,
-		instCleanTag = nil :: any,
-		instCleanFn = nil :: ((any) -> ())?,
-		instCleanMap = nil :: any,
-		disposeFallbackFn = nil :: ((any) -> ())?,
-		lastScopedInst = setmetatable({}, wv) :: any,
-		ownerTokens = setmetatable({}, { __mode = "kv" }) :: any,
+		lastScopedInst = setmetatable({}, wv),
 		weakV = wv,
-		flatArrays = setmetatable({}, wk) :: any,
+		flatArrays = setmetatable({}, wk),
+		selfRemoved = setmetatable({}, wkv),
+		openReads = {},
+		heapCap = 64,
+		bucketPool = {},
+		bpLen = 0,
+		singleW = { false },
+		waveCap = 0,
 	}
+	weak = init :: WeakState
 end
--- Unallocated heights and drained buckets are both empty. Grow only on enqueue.
-const heap: { any } = table.create(512, false)
--- Direct pushes link live computeds at their current height. Recheck those
--- properties and the dirty stamp after a queued node moves, detaches,
--- or settles early through a pull.
+-- Ping-Pong Wave + dense adaptive skip-height sparse heap (direct 1-node or pooled bucket per height).
+local waveA: { any }, waveB: { any } = table.create(16), table.create(16)
+local waveH, waveLen = INF, 0
+const heap: { any } = table.create(64, false)
+-- Recheck queued properties and dirty stamps after a queued node moves, detaches, or settles early through a pull.
 local checkHeap = false
-local queue: { any }, queueHead, queueTail, queueCap, flushing = {}, 1, 0, 0, false
+local queue: { any }, queueHead, queueTail, queueCap, flushing = table.create(16), 1, 0, 0, false
+local fanoutSig: any, fanoutStart = nil, SIG_OBS1
 local wakeHook: (() -> ())? = nil
 const reruns: { [any]: number } = {}
 local anyReruns = false
 
 local curNode: any, curIdx, curNew: any, curRun, runId = nil, IDLE_IDX, nil, -1, 0
--- During a height-ordered drain the previous sources of a live reader
--- have settled before it runs. Any write, height change, pull, or escape
--- revokes that shortcut for the rest of the callback.
-const NO_READER: any = table.create(SRC1, false)
+-- During a height-ordered drain the previous sources of a live reader have settled before it runs.
+-- Pre-sized NO_READER keeps diverged/checked orderedReader[i] loads in-bounds under --codegen.
+const NO_READER: any = table.create(128, false)
 local orderedReader: any = NO_READER
 local curOwner: any, curChildren: any, ownerSet, evalNode: any = nil, nil, false, nil
 local runningEffect: any, noEffect: any, selfWritten: any = nil, nil, nil
--- What was reading when each computed that is still running started, outermost first.
-const openReads: { any } = setmetatable({}, weak.weakV) :: any
 local openN = 0
 -- A yield can leave computeds half-evaluated. Dormant ones stamped up to this epoch run again when read.
 local lostEpoch = 0
@@ -230,30 +229,55 @@ const activeEffects: { [any]: RunningFrame }, outerSlot: RunningFrame = {}, { 0,
 local nestedRunning, effEpoch, outerEpoch, pullSelfNode: any, livePull = 0, -1, -1, nil, false
 local pendingPrunes: { any }?, settleFn: (() -> ())? = nil, nil
 local liveSigEquals, liveCompEquals = 0, 0
+local compSigs: { [any]: boolean }? = nil
 local hasHooks, hasDestroys, anyCleanups, hasSigEquals, slowCommit, ownExtra, hasEffContext =
 	false, false, false, false, false, false, false
-local hasContexts, hasFastBinds, slowPost = false, false, false
+local hasContexts, hasFastBinds, slowPost, hasZeroWrapper, slowDrain = false, false, false, false, false
+local hasCompOwned, hasEffOwned, hasDeferMarked, slowStab, stabFlags = false, false, false, false, false
+local ownedNodes: any = nil
 const currentContext, addTrace = Context._internal.current, Context._internal.addTrace
 const safeErrorCtx = Context.context(nil :: ((unknown) -> boolean)?)
 
-const function hasPending(): boolean
-	return heapMin ~= INF or queueHead <= queueTail or pendingPrunes ~= nil or settleFn ~= nil
+-- vararg prevents Luau -O2 from inlining cold flag sync across ~50 call sites
+const function syncSlow(...: any)
+	slowDrain = hasFastBinds or hasEffContext or hasEffOwned or checkHeap
+	slowStab = slowCommit or hasCompOwned or nestedRunning ~= 0
+	stabFlags = checkHeap or hasDeferMarked or slowStab
+	if fanoutSig ~= nil and slowDrain then
+		orderedReader = NO_READER
+	end
 end
-const function wakeIfPending()
+const function minQueuedH(): number
+	const qh = if waveH < sparseMin then waveH else sparseMin
+	if liveMax ~= LIVE_MAX_IDLE then
+		const lh = liveMax - LIVE_BASE
+		return if lh < qh then lh else qh
+	end
+	return qh
+end
+const function hasPending(): boolean
+	return waveH ~= INF
+		or sparseMin ~= INF
+		or queueHead <= queueTail
+		or fanoutSig ~= nil
+		or pendingPrunes ~= nil
+		or settleFn ~= nil
+end
+const function wakeIfPending(...: any)
 	if wakeHook ~= nil and not flushing and hasPending() then
 		(wakeHook :: () -> ())()
 	end
 end
-const function setCtx(frame: any)
+const function setCtx(frame: any, ...: any)
 	if hasContexts or frame ~= nil then
 		Context._internal.setCurrent(frame)
 	end
 end
-const function isNodeObserved(n: any): boolean
+const function isNodeObserved(n: any, ...: any): boolean
 	const h = n[HEIGHT]
-	if h == nil then
+	if not h then
 		const obs = n[OBSERVERS]
-		return obs ~= nil and obs > 0
+		return obs ~= false and obs ~= nil
 	end
 	return h ~= INF and h ~= SCOPE and n[OBSERVERS] ~= nil and n[OBSERVERS] ~= false
 end
@@ -263,9 +287,16 @@ end
 const function currentOwner(): any
 	return if ownerSet then curOwner else (curNode or curOwner)
 end
-const function isDisposed(o: any): boolean
+const function isDisposed(o: any, ...: any): boolean
 	const h = o[HEIGHT]
-	return if h == nil then o[OBSERVERS] == nil else not o[if h == INF then E_FN else FN]
+	if not h then
+		return o[OBSERVERS] == nil
+	elseif h == SCOPE then
+		return not o[SCOPE_ALIVE]
+	elseif h == INF then
+		return o[E_FN] == nil
+	end
+	return o[FN] == nil
 end
 -- A raw comparison guards the NaN case without calling a table's __eq twice.
 -- A vector with NaN components can also fail the raw comparison.
@@ -278,9 +309,123 @@ end
 const function isLiveNode(n: any): boolean
 	return n[OBSERVERS] ~= false and n[OBSERVERS] ~= nil
 end
+const function pushSparse(n: any, h: number)
+	const slot = heap[h]
+	if slot == false then
+		heap[h] = n
+	elseif slot == nil then
+		local newCap = weak.heapCap
+		while newCap < h do
+			newCap *= 2
+		end
+		for k = weak.heapCap + 1, newCap do
+			heap[k] = false
+		end
+		weak.heapCap = newCap
+		heap[h] = n
+	elseif slot[HEIGHT] then
+		const bpLen = weak.bpLen
+		if bpLen > 0 then
+			const pb = weak.bucketPool[bpLen]
+			weak.bucketPool[bpLen] = nil
+			weak.bpLen = bpLen - 1
+			pb[1], pb[2], pb[3], pb[4] = 4, false, slot, n
+			heap[h] = pb
+		else
+			heap[h] = { 4 :: any, false, slot, n }
+		end
+	else
+		const len = slot[1] + 1
+		slot[1], slot[len] = len, n
+	end
+	if h < sparseMin then
+		sparseMin = h
+		const l = h + LIVE_BASE
+		if l < liveMax then
+			liveMax = l
+		end
+	end
+	if h > sparseMax then
+		sparseMax = h
+	end
+end
+const function materializeFanout()
+	const sig, start = fanoutSig, fanoutStart
+	if not sig then
+		return
+	end
+	fanoutSig, fanoutStart, orderedReader = nil, SIG_OBS1, NO_READER
+	const obs = sig[OBSERVERS]
+	if type(obs) ~= "number" then
+		return
+	end
+	const q = queue
+	local qt = queueTail
+	for i = start, obs + SIG_OBS0 do
+		const o = sig[i]
+		if o[STAMP] ~= 0 then
+			o[STAMP] = 0
+			const h = o[HEIGHT]
+			if h == INF then
+				qt += 1
+				q[qt] = o
+			else
+				pushSparse(o, h)
+			end
+		end
+	end
+	queueTail = qt
+end
+const function salvageWaveToHeap()
+	for k, w in waveA do
+		waveA[k] = nil
+		if w ~= nil and w[STAMP] == 0 then
+			pushSparse(w, w[HEIGHT])
+		end
+	end
+	for k, w in waveB do
+		waveB[k] = nil
+		if w ~= nil and w[STAMP] == 0 then
+			pushSparse(w, w[HEIGHT])
+		end
+	end
+	const sw = weak.singleW[1]
+	if sw then
+		weak.singleW[1] = false
+		if sw[STAMP] == 0 then
+			pushSparse(sw, sw[HEIGHT])
+		end
+	end
+	const ab = weak.activeBucket
+	if ab ~= nil then
+		weak.activeBucket = nil
+		for k = 3, ab[1] do
+			const w = ab[k]
+			ab[k] = nil
+			if w ~= nil and w[STAMP] == 0 then
+				pushSparse(w, w[HEIGHT])
+			end
+		end
+		ab[1] = 2
+		if weak.bpLen < 64 then
+			weak.bpLen += 1
+			weak.bucketPool[weak.bpLen] = ab
+			if weak.bpLen > 32 then
+				anyReruns = true
+			end
+		end
+	end
+	waveH, waveLen = INF, 0
+	if sparseMin == INF then
+		sparseMax, liveMax = 0, LIVE_MAX_IDLE
+	else
+		liveMax = sparseMin + LIVE_BASE
+	end
+end
 weak.dropHook = function(node: any)
-	if weak.hookNodes[node] then
-		weak.hookNodes[node] = nil
+	const hn = weak.hookNodes
+	if hn and hn[node] then
+		hn[node] = nil
 		const n = math.max(0, weak.liveHooks - 1)
 		weak.liveHooks = n
 		if n == 0 then
@@ -290,8 +435,9 @@ weak.dropHook = function(node: any)
 	end
 end
 weak.dropDestroy = function(node: any)
-	if weak.destroyNodes[node] then
-		weak.destroyNodes[node] = nil
+	const dn = weak.destroyNodes
+	if dn and dn[node] then
+		dn[node] = nil
 		const n = math.max(0, weak.liveDestroys - 1)
 		weak.liveDestroys = n
 		if n == 0 then
@@ -299,16 +445,24 @@ weak.dropDestroy = function(node: any)
 		end
 	end
 end
+const function markCompSig(s: any, ...: any)
+	const cs: { [any]: boolean } = compSigs or setmetatable({}, weak.wk) :: any
+	compSigs, cs[s] = cs, true
+end
 weak.recheckWeak = function()
-	if hasHooks and next(weak.hookNodes) == nil then
+	if hasHooks and (weak.hookNodes == nil or next(weak.hookNodes) == nil) then
 		weak.liveHooks, hasHooks, weak.hasHooks = 0, false, false
 	end
-	if hasDestroys and next(weak.destroyNodes) == nil then
+	if hasDestroys and (weak.destroyNodes == nil or next(weak.destroyNodes) == nil) then
 		weak.liveDestroys, hasDestroys = 0, false
+	end
+	if hasEffContext and (weak.ctxEffs == nil or next(weak.ctxEffs) == nil) then
+		hasEffContext = false
+		syncSlow()
 	end
 end
 -- Queues `fn(arg)` for the end of the current work. A signal as `target` holds it until nothing observes that signal.
-const function pushPrune(target: any, fn: any, arg: any)
+const function pushPrune(target: any, fn: any, arg: any, ...: any)
 	const list = pendingPrunes or {}
 	pendingPrunes = list
 	const k = #list
@@ -320,14 +474,23 @@ const function clearRange(t: any, from: number, to: number)
 	end
 end
 -- Stops a read that returned after a frame gave up on it, so that it can't put old state back over the current one.
-const function checkKept(mark: number)
+const function checkKept(mark: number, ...: any)
 	if abandoned ~= mark then
 		error(weak.yielded, 0)
 	end
 end
 -- The child list to go on filling once a callback returns, unless the callback disposed its owner.
-const function sameList(owner: any, list: any): any
-	return if list ~= nil and owner[CHILDREN] == list then list else nil
+const function sameList(owner: any, list: any, ...: any): any
+	if list == nil or owner == nil then
+		return nil
+	end
+	const h = owner[HEIGHT]
+	if h == SCOPE then
+		return if owner[SCOPE_OWN] == list then list else nil
+	elseif not h then
+		return if owner.owned == list then list else nil
+	end
+	return if ownedNodes ~= nil and ownedNodes[owner] == list then list else nil
 end
 
 const function maybeFlushPrunes()
@@ -341,6 +504,16 @@ const function maybeFlushPrunes()
 				const target, fn: any, arg: any = list[i], list[i + 1], list[i + 2]
 				if target == true then
 					fn(arg)
+				elseif not target[HEIGHT] then
+					const obs = target[OBSERVERS]
+					if obs ~= nil then
+						if obs ~= false then
+							target.prune, target.pruneArg = fn, arg
+							weak.hasPrunes = true
+						else
+							fn(arg)
+						end
+					end
 				elseif not isDisposed(target) then
 					if isNodeObserved(target) then
 						target.prune, target.pruneArg = fn, arg
@@ -367,83 +540,20 @@ weak.firePrune = function(s: any)
 		p(arg)
 		curOwner, ownerSet, curChildren = pOwner, pSet, sameList(pOwner, pCh)
 	else
-		pushPrune(true, p, arg)
+		pushPrune(s, p, arg)
 	end
 end
 Context._internal.onChange(function(active)
 	hasContexts, curChildren, weak.hasContexts = active, nil, active
+	syncSlow()
 end)
 
-const function recheckWave()
+const function insert(node: any, ...: any)
 	checkHeap, orderedReader = true, NO_READER
+	syncSlow()
+	pushSparse(node, node[HEIGHT])
 end
-
-const function invalidateQueued(node: any)
-	orderedReader = NO_READER
-	if node[NEXT] then
-		checkHeap = true
-	end
-end
-const function insert(node: any)
-	if not node[NEXT] then
-		recheckWave()
-		const h = node[HEIGHT]
-		node[NEXT], heap[h] = heap[h] or true, node
-		if h < heapMin then
-			heapMin, liveMax = h, h + LIVE_BASE
-		end
-		if h > heapMax then
-			heapMax = h
-		end
-	end
-end
-const function enqueueDirect(o: any)
-	if o[STAMP] ~= 0 then
-		o[STAMP] = 0
-		const h = o[HEIGHT]
-		if h == INF then
-			const qt = queueTail + 1
-			queueTail, queue[qt] = qt, o
-		elseif not o[NEXT] then
-			const hp = heap
-			o[NEXT], hp[h] = hp[h] or true, o
-			if h < heapMin then
-				heapMin, liveMax = h, h + LIVE_BASE
-			end
-			if h > heapMax then
-				heapMax = h
-			end
-		end
-	end
-end
-const function enqueueRange(tbl: any, from: number, to: number)
-	const hp, q = heap, queue
-	local qt, hMin, hMax = queueTail, heapMin, heapMax
-	for i = from, to do
-		const o = tbl[i]
-		if o[STAMP] ~= 0 then
-			o[STAMP] = 0
-			const h = o[HEIGHT]
-			if h == INF then
-				qt += 1
-				q[qt] = o
-			elseif not o[NEXT] then
-				o[NEXT], hp[h] = hp[h] or true, o
-				if h < hMin then
-					hMin = h
-				end
-				if h > hMax then
-					hMax = h
-				end
-			end
-		end
-	end
-	queueTail, heapMax = qt, hMax
-	if hMin < heapMin then
-		heapMin, liveMax = hMin, hMin + LIVE_BASE
-	end
-end
-const function readThisRunFrom(r: any, idx: number, newList: any, run: number, s: any): boolean
+weak.readThisRunFrom = function(r: any, idx: number, newList: any, run: number, s: any): boolean
 	if run > 0 then
 		const seen = s[SEEN]
 		if seen == run then
@@ -466,7 +576,7 @@ const function readThisRunFrom(r: any, idx: number, newList: any, run: number, s
 	end
 	return false
 end
-const function markOne(o: any)
+const function markOne(o: any, ...: any)
 	if o[STAMP] ~= 0 then
 		o[STAMP] = 0
 		if o[HEIGHT] == INF then
@@ -477,11 +587,11 @@ const function markOne(o: any)
 		end
 	end
 end
-const function scanOuterEffects(node: any, targetEff: any?, mark: boolean): boolean
+weak.scanOuterEffects = function(node: any, targetEff: any?, mark: boolean): boolean
 	const oe = outerSlot[7]
 	if targetEff ~= nil then
 		const f = if oe == targetEff then outerSlot else activeEffects[targetEff]
-		if f ~= nil and (not f[4] or readThisRunFrom(targetEff, f[1], f[2], f[3], node)) then
+		if f ~= nil and (not f[4] or weak.readThisRunFrom(targetEff, f[1], f[2], f[3], node)) then
 			f[5] = true
 		end
 		return false
@@ -490,7 +600,7 @@ const function scanOuterEffects(node: any, targetEff: any?, mark: boolean): bool
 		if
 			(not mark or not outerSlot[5])
 			and outerSlot[4]
-			and readThisRunFrom(oe, outerSlot[1], outerSlot[2], outerSlot[3], node)
+			and weak.readThisRunFrom(oe, outerSlot[1], outerSlot[2], outerSlot[3], node)
 		then
 			if not mark then
 				return true
@@ -500,7 +610,7 @@ const function scanOuterEffects(node: any, targetEff: any?, mark: boolean): bool
 		return false
 	end
 	for e, f in activeEffects do
-		if (not mark or not f[5]) and f[4] and readThisRunFrom(e, f[1], f[2], f[3], node) then
+		if (not mark or not f[5]) and f[4] and weak.readThisRunFrom(e, f[1], f[2], f[3], node) then
 			if not mark then
 				return true
 			end
@@ -509,33 +619,43 @@ const function scanOuterEffects(node: any, targetEff: any?, mark: boolean): bool
 	end
 	return false
 end
-const function markOrDefer(o: any, src: any, re: any)
+weak.markOrDefer = function(o: any, src: any, re: any)
 	if o == re then
-		if curNode ~= nil or readThisRunFrom(o, curIdx, curNew, curRun, src) then
+		if curNode ~= nil or weak.readThisRunFrom(o, curIdx, curNew, curRun, src) then
 			selfWritten = o
 		end
 	elseif nestedRunning > 0 and (outerSlot[7] == o or activeEffects[o] ~= nil) then
-		scanOuterEffects(src, o, true)
+		weak.scanOuterEffects(src, o, true)
 	else
 		markOne(o)
 	end
 end
-const function markObservers(sig: any, n: number)
+const function markObservers(sig: any, obs: any)
 	const r, re = curNode, runningEffect
-	for i = SIG_OBS1, n + SIG_OBS0 do
+	if type(obs) ~= "number" then
+		if obs ~= r then
+			if re == nil then
+				markOne(obs)
+			else
+				weak.markOrDefer(obs, sig, re)
+			end
+		end
+		return
+	end
+	for i = SIG_OBS1, obs + SIG_OBS0 do
 		const o = sig[i]
 		if o ~= r then
 			if re == nil then
 				markOne(o)
 			else
-				markOrDefer(o, sig, re)
+				weak.markOrDefer(o, sig, re)
 			end
 		end
 	end
 end
 const function markSelf(node: any)
 	const r = curNode
-	if r and readThisRunFrom(r, curIdx, curNew, curRun, node) then
+	if r and weak.readThisRunFrom(r, curIdx, curNew, curRun, node) then
 		if r[HEIGHT] == INF then
 			selfWritten = r
 		elseif r[OBSERVERS] ~= false then
@@ -545,10 +665,11 @@ const function markSelf(node: any)
 		end
 	elseif r == nil then
 		if
-			runningEffect ~= noEffect
-			and selfWritten ~= runningEffect
+			runningEffect ~= nil
+			and (nestedRunning == 0 or runningEffect ~= noEffect)
+			and (selfWritten == nil or selfWritten ~= runningEffect)
 			and (evalNode == nil or evalNode == runningEffect)
-			and readThisRunFrom(runningEffect, curIdx, curNew, curRun, node)
+			and weak.readThisRunFrom(runningEffect, curIdx, curNew, curRun, node)
 		then
 			selfWritten = runningEffect
 		elseif
@@ -556,10 +677,10 @@ const function markSelf(node: any)
 			and evalNode ~= runningEffect
 			and evalNode[HEIGHT] ~= INF
 			and evalNode[HEIGHT] ~= SCOPE
-			and readThisRunFrom(evalNode, curIdx, curNew, curRun, node)
+			and weak.readThisRunFrom(evalNode, curIdx, curNew, curRun, node)
 		then
 			if evalNode[OBSERVERS] ~= false then
-				if node[HEIGHT] == nil then
+				if not node[HEIGHT] then
 					markOne(evalNode)
 				end
 			else
@@ -568,7 +689,7 @@ const function markSelf(node: any)
 		end
 	end
 	if nestedRunning > 0 and epoch ~= outerEpoch then
-		scanOuterEffects(node, nil, true)
+		weak.scanOuterEffects(node, nil, true)
 	end
 end
 const function pushOuterEffect(
@@ -602,7 +723,7 @@ const function pushOuterEffect(
 	end
 	return frame
 end
-const function popOuterEffect(eff: any, frame: RunningFrame): boolean
+const function popOuterEffect(eff: any, frame: RunningFrame, ...: any): boolean
 	const wasWritten = frame[5]
 	outerEpoch, nestedRunning = frame[6], nestedRunning - 1
 	if frame == outerSlot then
@@ -636,6 +757,7 @@ weak.dropFrames = function(depth: number): any
 		outerSlot[2], outerSlot[4], outerSlot[5], outerSlot[7], noEffect = nil, true, false, nil, nil
 	end
 	nestedRunning, outerEpoch = depth, prev
+	syncSlow()
 	return eff
 end
 
@@ -643,7 +765,11 @@ end
 -- instead of leaving the graph suspended halfway through. Creating a thread costs more than most jobs, so the last one to
 -- finish waits for the next call. Returns nil, the error, and what `resetProbe` returns for a yield, and false for an
 -- error. With `goesOn`, whatever called this may handle the error and keep running, so its reads are kept.
-const function newRunner(message: string, addTrace: boolean, goesOn: boolean): (fn: any, arg: any) -> (boolean?, ...any)
+weak.newRunner = function(
+	message: string,
+	addTrace: boolean,
+	goesOn: boolean
+): (fn: any, arg: any) -> (boolean?, ...any)
 	const DONE = {}
 	local idleThread: thread?, nextFn: any, nextArg: any = nil, nil, nil
 	const function work()
@@ -750,14 +876,18 @@ end
 
 -- Heights & hooks -----------------------------------------------------------------------------------------------------
 
-const function bumpH(n: any, h: number)
-	invalidateQueued(n)
+const function bumpH(n: any, h: number, ...: any)
+	orderedReader = NO_READER
+	if n[STAMP] == 0 then
+		checkHeap = true
+		syncSlow()
+	end
 	n[HEIGHT] = h
 	if n[STAMP] <= LIVE_MAX_IDLE then
 		n[STAMP] = h + LIVE_BASE
 	end
 end
-const function callHook(fn: () -> (), kind: string)
+weak.callHook = function(fn: () -> (), kind: string)
 	const ok, err = (xpcall :: (...any) -> (boolean, any))(fn, traceback)
 	if not ok then
 		warn(`[Flux] {kind} error:\n{err}`)
@@ -785,8 +915,9 @@ do
 		const targetH = minNodeHeight(root)
 		if targetH >= root[HEIGHT] then
 			return
-		elseif root[NEXT] then
+		elseif root[STAMP] == 0 then
 			checkHeap, weak.relaxLate = true, true
+			syncSlow()
 			return
 		end
 		bumpH(root, targetH)
@@ -810,8 +941,9 @@ do
 				const oh = o[HEIGHT]
 				if oh ~= INF and oh > 1 then
 					const mh = minNodeHeight(o)
-					if mh < oh and o[NEXT] then
+					if mh < oh and o[STAMP] == 0 then
 						checkHeap, weak.relaxLate = true, true
+						syncSlow()
 					elseif mh < oh then
 						bumpH(o, mh)
 						sp += 1
@@ -886,8 +1018,6 @@ do
 	end
 end
 
-local runHookNow: (fn: () -> (), kind: string) -> ()
-local endHooks: (...any) -> ()
 local fireHook: (n: any, ...any) -> ()
 do
 	const hookQueue: { any } = {}
@@ -900,7 +1030,7 @@ do
 			NO_READER, nil, nil, nil, false, false, nil
 		setCtx(nil)
 		if fn then
-			callHook(fn, kind :: string)
+			weak.callHook(fn, kind :: string)
 		else
 			while hookHead <= hookTail do
 				const n = hookQueue[hookHead]
@@ -916,7 +1046,7 @@ do
 						h[3] = now
 						const f = h[if now then 1 else 2]
 						if f then
-							callHook(f, if now then "onObserved" else "onUnobserved")
+							weak.callHook(f, if now then "onObserved" else "onUnobserved")
 						end
 					end
 				end
@@ -929,8 +1059,8 @@ do
 				pNode, pEval, pRun, pOwner, pSet, pExtra, sameList(pOwner, pCh)
 		end
 	end
-	runHookNow = withHookCtx :: any
-	function endHooks()
+	weak.runHookNow = withHookCtx :: any
+	weak.endHooks = function()
 		if hookDepth > 1 then
 			hookDepth -= 1
 			return
@@ -949,7 +1079,7 @@ do
 		end
 		if hookDepth == 0 then
 			hookDepth = 1
-			endHooks()
+			weak.endHooks()
 		end
 	end
 end
@@ -985,14 +1115,29 @@ local goDead: (any) -> ()
 const function subscribe(s: any, o: any): number
 	local sh = s[HEIGHT]
 	if not sh then
-		const n0 = s[OBSERVERS]
-		if n0 == nil then
-			return 0
+		if fanoutSig ~= nil and fanoutSig == s then
+			materializeFanout()
 		end
-		const n = n0 + 1
+		const obs = s[OBSERVERS]
+		if obs == false then
+			s[OBSERVERS] = o
+			if hasHooks and s.hooks ~= nil then
+				fireHook(s)
+			end
+			return 1
+		elseif obs == nil then
+			return 0
+		elseif type(obs) ~= "number" then
+			s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = 2, obs, o
+			if o[HEIGHT] ~= INF or obs[HEIGHT] ~= INF then
+				markCompSig(s)
+			end
+			return 2
+		end
+		const n = obs + 1
 		s[OBSERVERS], s[n + SIG_OBS0] = n, o
-		if hasHooks and n == 1 and s.hooks ~= nil then
-			fireHook(s)
+		if o[HEIGHT] ~= INF and s[SIG_OBS1][HEIGHT] == INF then
+			markCompSig(s)
 		end
 		return n
 	elseif s == o then
@@ -1043,25 +1188,40 @@ end
 
 const function unsubscribe(s: any, o: any, j: number)
 	if not s[HEIGHT] then
-		const n = s[OBSERVERS]
-		if n == nil then
+		if fanoutSig ~= nil and fanoutSig == s then
+			materializeFanout()
+		end
+		const obs = s[OBSERVERS]
+		if obs == nil or obs == false then
+			return
+		elseif type(obs) ~= "number" then
+			if obs == o then
+				s[OBSERVERS] = false
+				if hasHooks and s.hooks ~= nil then
+					fireHook(s)
+				end
+				if weak.hasPrunes and s.prune ~= nil then
+					weak.firePrune(s)
+				end
+			end
+			return
+		elseif obs == 2 then
+			if j == 2 then
+				s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = s[SIG_OBS1], nil, nil
+			else
+				const moved = s[SIG_OBS1 + 1]
+				s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = moved, nil, nil
+				fixBack(moved, s, 2, 1)
+			end
 			return
 		end
-		const last = n + SIG_OBS0
-		if j ~= n then
+		const last = obs + SIG_OBS0
+		if j ~= obs then
 			const moved = s[last]
 			s[j + SIG_OBS0] = moved
-			fixBack(moved, s, n, j)
+			fixBack(moved, s, obs, j)
 		end
-		s[last], s[OBSERVERS] = nil, n - 1
-		if n == 1 then
-			if hasHooks and s.hooks ~= nil then
-				fireHook(s)
-			end
-			if weak.hasPrunes and s.prune ~= nil then
-				weak.firePrune(s)
-			end
-		end
+		s[last], s[OBSERVERS] = nil, obs - 1
 		return
 	end
 	const list = s[OBSERVERS]
@@ -1088,11 +1248,24 @@ const function unsubscribe(s: any, o: any, j: number)
 end
 
 const function unsubSignalFast(s: any, obs: any, back: number, checkPrunes: boolean)
-	const n = s[OBSERVERS]
-	if n == back and (not hasHooks or back > 1 or s.hooks == nil) then
-		s[back + SIG_OBS0], s[OBSERVERS] = nil, back - 1
-		if checkPrunes and back == 1 and s.prune ~= nil then
-			weak.firePrune(s)
+	if not s[HEIGHT] then
+		if fanoutSig ~= nil and fanoutSig == s then
+			materializeFanout()
+		end
+		const cur = s[OBSERVERS]
+		if cur == obs and (not hasHooks or s.hooks == nil) then
+			s[OBSERVERS] = false
+			if checkPrunes and s.prune ~= nil then
+				weak.firePrune(s)
+			end
+		elseif cur == back then
+			if cur == 2 then
+				s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = s[SIG_OBS1], nil, nil
+			else
+				s[back + SIG_OBS0], s[OBSERVERS] = nil, back - 1
+			end
+		else
+			unsubscribe(s, obs, back)
 		end
 	else
 		unsubscribe(s, obs, back)
@@ -1108,10 +1281,10 @@ const function writeTarget(target: any, prop: string, val: any, isAttr: boolean?
 		target[prop] = val
 	end
 end
-const function finishGoDead(node: any, hooked: boolean)
+const function finishGoDead(node: any, hooked: boolean, ...: any)
 	const st = node[STAMP]
 	const running = curNode or evalNode
-	if (st <= liveMax or (st > 0 and heapMin == INF)) and (running == nil or running[HEIGHT] == INF) then
+	if (st <= liveMax or (st > 0 and liveMax == LIVE_MAX_IDLE)) and (running == nil or running[HEIGHT] == INF) then
 		node[STAMP] = epoch
 	elseif st <= LIVE_MAX_IDLE then
 		-- A source can still change in this epoch: one is queued, or a computed is running.
@@ -1122,35 +1295,40 @@ const function finishGoDead(node: any, hooked: boolean)
 	elseif st == ERRORED then
 		node[STAMP] = STALE
 	end
-	if node[NEXT] then
-		checkHeap, weak.relaxLate = true, true
-	else
-		node[HEIGHT] = 1
+	if st == 0 then
+		checkHeap = true
+		syncSlow()
 	end
+	node[HEIGHT] = 1
 	if hooked then
 		if node.hooks ~= nil then
 			fireHook(node)
 		end
-		endHooks()
+		weak.endHooks()
 	end
 end
 
 do
-	const poolNode: { any }, poolI: { number }, poolHooked: { boolean } = {}, {}, {}
+	const poolNode: { any }, poolI: { number } = {}, {}
 	local poolBusy = false
-	const function finishGoLive(node: any, last: number, hooked: boolean)
+	const function finishGoLive(node: any, last: number, hooked: boolean, ...: any)
 		const st = node[STAMP]
 		if st == epoch then
 			node[STAMP] = node[HEIGHT] + LIVE_BASE
 		elseif st ~= ERRORED then
 			-- A dormant failure keeps the epoch it failed at in CHANGED. The read that observes it has just tried it again, so
 			-- a destroyed source, which has no version, is nothing new to it.
-			const since = if st == STALE then node[CHANGED] else st
+			const rawCh = node[CHANGED]
+			const since = if st == STALE then (if rawCh < 0 then -rawCh - 1 else rawCh) else st
 			local dirty = st == 0 or st == DEFERRED
 			if not dirty then
 				for i = SRC1, last, 2 do
 					const s = node[i]
-					const c = if s[HEIGHT] then s[CHANGED] else s[SIG_CHANGED]
+					const sh = s[HEIGHT]
+					local c = if sh then s[CHANGED] else s[SIG_CHANGED]
+					if sh and c < 0 then
+						c = -c - 1
+					end
 					if (c or (if st == STALE then 0 else INF)) > since then
 						dirty = true
 						break
@@ -1167,20 +1345,36 @@ do
 			if node.hooks ~= nil then
 				fireHook(node)
 			end
-			endHooks()
+			weak.endHooks()
 		end
 	end
+	-- vararg keeps cold unwind out of hot goLive
 	const function unwindGoLive(
 		rootObs: any,
+		cur: any,
+		failI: number,
+		curHooked: boolean,
 		stNode: { any },
 		stI: { number },
-		stHooked: { boolean },
+		stHooked: { boolean }?,
 		wasBusy: boolean,
 		sp: number,
-		failI: number,
-		repairRoot: boolean
+		repairRoot: boolean,
+		...: any
 	): boolean
-		stI[sp] = failI
+		for j = failI - 2, SRC1, -2 do
+			unsubscribe(cur[j], cur, cur[j + 1])
+			cur[j + 1] = 0
+		end
+		orderedReader = NO_READER
+		if waveH ~= INF or sparseMin ~= INF or flushing then
+			checkHeap = true
+			syncSlow()
+		end
+		cur[OBSERVERS] = false
+		if curHooked then
+			weak.endHooks()
+		end
 		for k = sp, 1, -1 do
 			const n = stNode[k]
 			stNode[k] = nil
@@ -1188,21 +1382,60 @@ do
 				unsubscribe(n[j], n, n[j + 1])
 				n[j + 1] = 0
 			end
-			invalidateQueued(n)
+			orderedReader = NO_READER
+			if waveH ~= INF or sparseMin ~= INF or flushing then
+				checkHeap = true
+				syncSlow()
+			end
 			n[OBSERVERS] = false
-			if stHooked[k] then
-				endHooks()
+			if stHooked ~= nil and stHooked[k] then
+				weak.endHooks()
 			end
 		end
-		poolBusy = wasBusy
+		if sp > 0 then
+			poolBusy = wasBusy
+		end
 		if repairRoot and rootObs[HEIGHT] ~= INF and rootObs[OBSERVERS] then
 			raiseVisit(rootObs)
 		end
 		return false
 	end
 	function goLive(rootNode: any, rootObs: any): boolean
+		if not hasHooks and rootNode[NSRC] == SRC1 + 2 then
+			const s = rootNode[SRC1]
+			if not s[HEIGHT] then
+				if fanoutSig == s then
+					materializeFanout()
+				end
+				const obs = s[OBSERVERS]
+				if obs == false then
+					s[OBSERVERS], rootNode[SRC1 + 1] = rootNode, 1
+				elseif obs == nil then
+					rootNode[SRC1 + 1] = 0
+				elseif type(obs) ~= "number" then
+					s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1], rootNode[SRC1 + 1] = 2, obs, rootNode, 2
+					if compSigs == nil or not compSigs[s] then
+						markCompSig(s)
+					end
+				else
+					const n = obs + 1
+					s[OBSERVERS], s[n + SIG_OBS0], rootNode[SRC1 + 1] = n, rootNode, n
+					if s[SIG_OBS1][HEIGHT] == INF and (compSigs == nil or not compSigs[s]) then
+						markCompSig(s)
+					end
+				end
+				rootNode[OBSERVERS], rootNode[HEIGHT] = rootObs, 1
+				if rootNode[STAMP] == epoch then
+					rootNode[STAMP] = 1 + LIVE_BASE
+				else
+					finishGoLive(rootNode, SRC1, false)
+				end
+				return true
+			end
+		end
 		local node, i, hooked, sp = rootNode, SRC1, hasHooks, 0
-		local wasBusy, stNode, stI, stHooked = false, poolNode, poolI, poolHooked
+		local wasBusy, stNode, stI = false, poolNode, poolI
+		local stHooked: { boolean }? = if hooked then {} else nil
 		if hooked then
 			hookDepth += 1
 		end
@@ -1212,55 +1445,75 @@ do
 			local pushed = false
 			while i <= last do
 				const s = node[i]
-				if not s[HEIGHT] then
-					const n0 = s[OBSERVERS]
-					if n0 then
-						const n = n0 + 1
-						s[OBSERVERS], s[n + SIG_OBS0], node[i + 1] = n, node, n
-						if hooked and n == 1 and s.hooks ~= nil then
+				const sh = s[HEIGHT]
+				if not sh then
+					if fanoutSig == s then
+						materializeFanout()
+					end
+					const obs = s[OBSERVERS]
+					if obs == false then
+						s[OBSERVERS], node[i + 1] = node, 1
+						if hooked and s.hooks ~= nil then
 							fireHook(s)
 						end
-					else
+					elseif obs == nil then
 						node[i + 1] = 0
+					elseif type(obs) ~= "number" then
+						s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1], node[i + 1] = 2, obs, node, 2
+						markCompSig(s)
+					else
+						const n = obs + 1
+						s[OBSERVERS], s[n + SIG_OBS0], node[i + 1] = n, node, n
+						if s[SIG_OBS1][HEIGHT] == INF then
+							markCompSig(s)
+						end
 					end
 					i += 2
-				elseif s[OBSERVERS] == false then
-					if sp == 0 then
-						wasBusy = poolBusy
-						if wasBusy then
-							stNode, stI, stHooked = {}, {}, {}
-						end
-						poolBusy = true
-					end
-					sp += 1
-					stNode[sp], stI[sp], stHooked[sp] = node, i, hooked
-					hooked = hasHooks
-					if hooked then
-						hookDepth += 1
-					end
-					s[OBSERVERS] = if hooked then node else ACTIVATING
-					node, i, pushed = s, SRC1, true
-					break
 				else
-					const res = subscribe(s, node)
-					if res < 0 then
+					const list = s[OBSERVERS]
+					if list == false then
 						if sp == 0 then
-							for j = i - 2, SRC1, -2 do
-								unsubscribe(node[j], node, node[j + 1])
-								node[j + 1] = 0
+							wasBusy = poolBusy
+							if wasBusy then
+								stNode, stI = {}, {}
 							end
-							invalidateQueued(node)
-							node[OBSERVERS] = false
-							if hooked then
-								endHooks()
-							end
-							return false
+							poolBusy = true
 						end
 						sp += 1
-						stNode[sp], stI[sp], stHooked[sp] = node, i, hooked
-						return unwindGoLive(rootObs, stNode, stI, stHooked, wasBusy, sp, i, false)
+						stNode[sp], stI[sp] = node, i
+						if hooked or hasHooks then
+							if stHooked == nil then
+								stHooked = {}
+							end
+							(stHooked :: { boolean })[sp] = hooked
+							hooked = hasHooks
+							if hooked then
+								hookDepth += 1
+							end
+						end
+						s[OBSERVERS] = if hooked then node else ACTIVATING
+						node, i, pushed = s, SRC1, true
+						break
+					elseif not hooked and list and list ~= ACTIVATING and s ~= node then
+						-- Inline append to an already-live computed (hot in meshes like cellx).
+						local b: number
+						if list[HEIGHT] then
+							s[OBSERVERS], b = { 4, false, list, node, nil }, 4
+						else
+							b = list[1] + 1
+							list[1], list[b] = b, node
+						end
+						if sh >= node[HEIGHT] then
+							node[HEIGHT] = sh + 1
+						end
+						node[i + 1], i = b, i + 2
+					else
+						const res = subscribe(s, node)
+						if res < 0 then
+							return unwindGoLive(rootObs, node, i, hooked, stNode, stI, stHooked, wasBusy, sp, false)
+						end
+						node[i + 1], i = res, i + 2
 					end
-					node[i + 1], i = res, i + 2
 				end
 			end
 			if not pushed then
@@ -1273,7 +1526,8 @@ do
 				if sp == 0 then
 					return true
 				end
-				const p, pi, pHooked, sh = stNode[sp], stI[sp], stHooked[sp], node[HEIGHT]
+				const p, pi, sh = stNode[sp], stI[sp], node[HEIGHT]
+				const pHooked = if stHooked ~= nil then stHooked[sp] == true else false
 				stNode[sp], sp = nil, sp - 1
 				if sp == 0 then
 					poolBusy = wasBusy
@@ -1283,16 +1537,7 @@ do
 					if p[OBSERVERS] == ACTIVATING then
 						p[HEIGHT] = sh + 1
 					elseif not raiseVisit(p, sh + 1, node) then
-						if sp == 0 then
-							wasBusy = poolBusy
-							if wasBusy then
-								stNode, stI, stHooked = {}, {}, {}
-							end
-							poolBusy = true
-						end
-						sp += 1
-						stNode[sp], stI[sp], stHooked[sp] = p, pi + 2, pHooked
-						return unwindGoLive(rootObs, stNode, stI, stHooked, wasBusy, sp, pi + 2, true)
+						return unwindGoLive(rootObs, p, pi + 2, pHooked, stNode, stI, stHooked, wasBusy, sp, true)
 					end
 				end
 				node, i, hooked = p, pi + 2, pHooked
@@ -1301,11 +1546,13 @@ do
 	end
 	function goDead(root: any)
 		orderedReader = NO_READER
-		if root[NEXT] then
+		if root[STAMP] == 0 then
 			checkHeap = true
+			syncSlow()
 		end
 		local node, i, hooked, sp = root, root[NSRC] - 2, hasHooks, 0
-		local wasBusy, stNode, stI, stHooked = false, poolNode, poolI, poolHooked
+		local wasBusy, stNode, stI = false, poolNode, poolI
+		local stHooked: { boolean }? = if hooked then {} else nil
 		if hooked then
 			hookDepth += 1
 		end
@@ -1313,27 +1560,51 @@ do
 			local pushed = false
 			while i >= SRC1 do
 				const s, j = node[i], node[i + 1]
-				const obs = s[OBSERVERS]
-				if obs == j and not hooked then
-					s[j + SIG_OBS0], s[OBSERVERS], i = nil, j - 1, i - 2
-					if j == 1 and weak.hasPrunes and s.prune ~= nil then
-						weak.firePrune(s)
+				if not s[HEIGHT] then
+					if fanoutSig ~= nil and fanoutSig == s then
+						materializeFanout()
 					end
-				elseif obs == node then
-					invalidateQueued(s)
+					const obs = s[OBSERVERS]
+					if obs == node and not hooked then
+						s[OBSERVERS], i = false, i - 2
+						if weak.hasPrunes and s.prune ~= nil then
+							weak.firePrune(s)
+						end
+					elseif obs == j and not hooked then
+						if j == 2 then
+							s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = s[SIG_OBS1], nil, nil
+						else
+							s[j + SIG_OBS0], s[OBSERVERS] = nil, j - 1
+						end
+						i -= 2
+					else
+						unsubscribe(s, node, j)
+						i -= 2
+					end
+				elseif s[OBSERVERS] == node then
+					if s[STAMP] == 0 then
+						checkHeap = true
+						syncSlow()
+					end
 					s[OBSERVERS] = false
 					if sp == 0 then
 						wasBusy = poolBusy
 						if wasBusy then
-							stNode, stI, stHooked = {}, {}, {}
+							stNode, stI = {}, {}
 						end
 						poolBusy = true
 					end
 					sp += 1
-					stNode[sp], stI[sp], stHooked[sp] = node, i - 2, hooked
-					hooked = hasHooks
-					if hooked then
-						hookDepth += 1
+					stNode[sp], stI[sp] = node, i - 2
+					if hooked or hasHooks then
+						if stHooked == nil then
+							stHooked = {}
+						end
+						(stHooked :: { boolean })[sp] = hooked
+						hooked = hasHooks
+						if hooked then
+							hookDepth += 1
+						end
 					end
 					node, i, pushed = s, s[NSRC] - 2, true
 					break
@@ -1347,7 +1618,7 @@ do
 				if sp == 0 then
 					return
 				end
-				node, i, hooked = stNode[sp], stI[sp], stHooked[sp]
+				node, i, hooked = stNode[sp], stI[sp], if stHooked ~= nil then stHooked[sp] == true else false
 				stNode[sp], sp = nil, sp - 1
 				if sp == 0 then
 					poolBusy = wasBusy
@@ -1375,8 +1646,12 @@ do
 	end
 	const function dropDep(s: any, node: any, j: number)
 		unsubscribe(s, node, j)
-		if s[CHILDREN] == false then
-			s[CHILDREN] = nil
+		if s[HEIGHT] then
+			const ch = s[CHANGED]
+			if ch >= 0 then
+				s[CHANGED] = -ch - 1
+			end
+			hasDeferMarked, stabFlags = true, true
 		end
 	end
 	function reconcile(
@@ -1444,8 +1719,12 @@ do
 						end
 					end
 					unsubscribe(oldS, node, oldBack)
-					if oldS[CHILDREN] == false then
-						oldS[CHILDREN] = nil
+					if oldS[HEIGHT] then
+						const ch = oldS[CHANGED]
+						if ch >= 0 then
+							oldS[CHANGED] = -ch - 1
+						end
+						hasDeferMarked, stabFlags = true, true
 					end
 					if not hooked and not droppedHigh then
 						return false
@@ -1515,7 +1794,7 @@ do
 			end
 		end
 		if hooked then
-			endHooks()
+			weak.endHooks()
 		end
 		if cycle then
 			if noThrow then
@@ -1530,7 +1809,7 @@ do
 	end
 end
 
-const function removeSource(o: any, src: any)
+weak.removeSource = function(o: any, src: any)
 	const isEff = o[HEIGHT] == INF
 	for i = if isEff then E_SRC1 else SRC1, o[if isEff then E_NSRC else NSRC] - 2, 2 do
 		if o[i] == src then
@@ -1540,25 +1819,29 @@ const function removeSource(o: any, src: any)
 	end
 end
 
-local runProtected: (callbacks: { any }, oldValue: any, destroyed: boolean, kind: string) -> ()
 do
 	local cbIdx = 0
 	const function runCallbacks(cbs: { any }, from: number, old: any, dest: boolean)
-		const icTag, icFn = weak.instCleanTag, weak.instCleanFn
+		const icTag, icCoalTag, icFn = weak.instCleanTag, weak.coalescedCleanTag, weak.instCleanFn
 		for i = from, 1, -1 do
 			cbIdx = i
 			const cb = cbs[i]
 			const ct = type(cb)
 			if ct == "function" then
 				(cb :: (any, boolean) -> ())(old, dest)
-			elseif ct == "table" and icTag ~= nil and rawget(cb, 1) == icTag then
-				(icFn :: (any) -> ())(cb)
+			elseif ct == "table" and icTag ~= nil then
+				const tag = rawget(cb, 1)
+				if tag == icTag or tag == icCoalTag then
+					(icFn :: (any) -> ())(cb)
+				else
+					Clean.clean(cb)
+				end
 			else
 				Clean.clean(cb)
 			end
 		end
 	end
-	function runProtected(cbs: { any }, old: any, dest: boolean, kind: string)
+	weak.runProtected = function(cbs: { any }, old: any, dest: boolean, kind: string)
 		const mark, pNode, pOwner, pSet, pExtra, pIdx = abandoned, curNode, curOwner, ownerSet, ownExtra, cbIdx
 		orderedReader, curNode, curChildren, curOwner, ownerSet = NO_READER, nil, nil, nil, false
 		local from = #cbs
@@ -1577,13 +1860,11 @@ do
 	end
 end
 
--- Keep the reverse link weak so retaining one child never retains its siblings.
-const parents: { [any]: any } = setmetatable({}, { __mode = "kv" })
 -- Only handles with independent lifetimes need an index for early removal.
 local disposeOne: (any) -> ()
 local disposeChildList: (c: any, value: any, destroyed: boolean) -> ()
 -- Holds back pruning until the whole list is gone.
-const function disposeDeferred(list: any, value: any, destroyed: boolean)
+const function disposeDeferred(list: any, value: any, destroyed: boolean, ...: any)
 	const depth = weak.pruneDefer
 	weak.pruneDefer = depth + 1
 	disposeChildList(list, value, destroyed)
@@ -1592,7 +1873,7 @@ const function disposeDeferred(list: any, value: any, destroyed: boolean)
 		maybeFlushPrunes()
 	end
 end
-local disposeChildren: (owner: any, slot: number, value: any, destroyed: boolean) -> ()
+local disposeChildren: (owner: any, value: any, destroyed: boolean) -> ()
 local spareChildren: { any }? = nil
 local unfail: (node: any) -> boolean
 
@@ -1657,11 +1938,8 @@ do
 	const function unsubSources(node: any, base: number, nsrc: number)
 		for i = nsrc - 2, base, -2 do
 			const s, back = node[i], node[i + 1]
-			if s[OBSERVERS] == back and (not hasHooks or back > 1 or s.hooks == nil) then
-				s[back + SIG_OBS0], s[OBSERVERS] = nil, back - 1
-				if back == 1 and weak.hasPrunes and s.prune ~= nil then
-					weak.firePrune(s)
-				end
+			if not s[HEIGHT] then
+				unsubSignalFast(s, node, back, weak.hasPrunes)
 			else
 				unsubscribe(s, node, back)
 			end
@@ -1672,7 +1950,8 @@ do
 		return not hasHooks and not hasDestroys and nFailed == 0 and liveCompEquals == 0
 	end
 	function disposeChildList(c: any, value: any, destroyed: boolean)
-		if c[1] == weak.instCleanTag then
+		const c1 = c[1]
+		if c1 == weak.instCleanTag or c1 == weak.coalescedCleanTag then
 			if curNode ~= nil or curOwner ~= nil then
 				const pNode, pOwner, pSet = curNode, curOwner, ownerSet
 				orderedReader, curNode, curChildren, curOwner, ownerSet = NO_READER, nil, nil, nil, false
@@ -1686,77 +1965,100 @@ do
 		end
 		curChildren = nil
 		local last = c[1]
+		local deferredPrune = false
 		if last >= 2 then
 			-- Only a list with children needs this: it stops them from leaving the list one by one.
 			c.disposing = true
+			if last > 2 and weak.hasPrunes then
+				weak.pruneDefer += 1
+				deferredPrune = true
+			end
 		end
 		if last >= 2 and not c.hasNested and canDisposeInBulk() then
 			const hasCtx, hasHoles, checkPrunes = c.hasContext, c.holes ~= nil and c.holes > 0, weak.hasPrunes
+			const hasIntDisp, hasErr = weak.hasInternalDispose, nFailed > 0
+			local hasQueued = waveH ~= INF or sparseMin ~= INF or flushing
 			-- Single reverse pass: effects/consumers created after their producers unlink them in L1 cache.
 			-- A cleanup can add what this pass skips, so what is left then goes through `disposeOne`.
 			local k, hasUserCode = last, false
-			while k >= 2 do
-				const node = c[k]
-				if hasHoles and node == TOMB then
-					k -= 1
-					continue
-				end
-				if hasCtx and node.ctx and node ~= curOwner and node ~= curNode then
-					node.ctx = nil
-				end
-				if node[HEIGHT] == INF then
-					const nsrc = node[E_NSRC]
-					if node[E_CHILDREN] then
-						disposeOne(node)
-						hasUserCode = true
-					elseif nsrc ~= DISPOSED_NSRC then
-						node[E_FN], node[STAMP], node[E_NSRC] = nil, INF, DISPOSED_NSRC
-						if nsrc == E_SRC1 + 2 then
-							const s = node[E_SRC1]
-							if not s[HEIGHT] then
-								unsubSignalFast(s, node, node[E_SRC1 + 1], checkPrunes)
-							elseif s[OBSERVERS] == node and s[NSRC] == SRC1 + 2 then
-								const ss = s[SRC1]
-								if not ss[HEIGHT] then
-									unsubSignalFast(ss, s, s[SRC1 + 1], checkPrunes)
-									if c[k - 1] == s and s[FN] ~= nil and not s[CHILDREN] then
-										if hasCtx and s.ctx and s ~= curOwner and s ~= curNode then
-											s.ctx = nil
-										end
-										s[FN], s[STAMP], s[NSRC], s[VALUE], s[OBSERVERS], s[SRC1] =
-											nil, LIVE_MAX_IDLE, DISPOSED_NSRC, nil, nil, nil
-										if s[NEXT] then
-											checkHeap = true
-										end
-										k -= 1
-									else
+			local keepBulk = true
+			if
+				not hasCtx
+				and not hasHoles
+				and not checkPrunes
+				and not hasIntDisp
+				and not hasErr
+				and not hasEffOwned
+				and not hasCompOwned
+				and not hasQueued
+				and fanoutSig == nil
+			then
+				while k >= 2 do
+					const node = c[k]
+					if node[HEIGHT] == INF then
+						const nsrc = node[E_NSRC]
+						if nsrc ~= DISPOSED_NSRC then
+							node[E_FN], node[STAMP], node[E_NSRC] = nil, INF, DISPOSED_NSRC
+							if nsrc == E_SRC1 + 2 then
+								const s = node[E_SRC1]
+								node[E_SRC1] = nil
+								if not s[HEIGHT] then
+									const sb = node[E_SRC1 + 1]
+									const sobs = s[OBSERVERS]
+									if sobs == node then
 										s[OBSERVERS] = false
-										if s[NEXT] then
-											checkHeap = true
+									elseif sobs == sb then
+										if sb == 2 then
+											s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = s[SIG_OBS1], nil, nil
+										else
+											s[sb + SIG_OBS0], s[OBSERVERS] = nil, sb - 1
 										end
-										finishGoDead(s, false)
+									else
+										unsubSignalFast(s, node, sb, false)
+									end
+								elseif s[OBSERVERS] == node and s[NSRC] == SRC1 + 2 then
+									const ss = s[SRC1]
+									if not ss[HEIGHT] then
+										const ssb = s[SRC1 + 1]
+										const ssobs = ss[OBSERVERS]
+										if ssobs == s then
+											ss[OBSERVERS] = false
+										elseif ssobs == ssb then
+											if ssb == 2 then
+												ss[OBSERVERS], ss[SIG_OBS1], ss[SIG_OBS1 + 1] = ss[SIG_OBS1], nil, nil
+											else
+												ss[ssb + SIG_OBS0], ss[OBSERVERS] = nil, ssb - 1
+											end
+										else
+											unsubSignalFast(ss, s, ssb, false)
+										end
+										if c[k - 1] == s and s[FN] ~= nil then
+											s[FN], s[STAMP], s[NSRC], s[VALUE], s[OBSERVERS], s[SRC1] =
+												nil, LIVE_MAX_IDLE, DISPOSED_NSRC, nil, nil, nil
+											k -= 1
+										else
+											s[OBSERVERS] = false
+											finishGoDead(s, false)
+										end
+									else
+										unsubscribe(s, node, node[E_SRC1 + 1])
 									end
 								else
 									unsubscribe(s, node, node[E_SRC1 + 1])
 								end
-							else
-								unsubscribe(s, node, node[E_SRC1 + 1])
-							end
-							node[E_SRC1] = nil
-						elseif nsrc > E_SRC1 then
-							for i = nsrc - 2, E_SRC1, -2 do
-								const s, back = node[i], node[i + 1]
-								if not s[HEIGHT] then
-									unsubSignalFast(s, node, back, checkPrunes)
-								else
-									unsubscribe(s, node, back)
+							elseif nsrc > E_SRC1 then
+								for i = nsrc - 2, E_SRC1, -2 do
+									const s, back = node[i], node[i + 1]
+									node[i] = nil
+									if not s[HEIGHT] then
+										unsubSignalFast(s, node, back, false)
+									else
+										unsubscribe(s, node, back)
+									end
 								end
-								node[i] = nil
 							end
 						end
-					end
-				else
-					if not node[OBSERVERS] and not node[CHILDREN] then
+					elseif not node[OBSERVERS] then
 						const nsrc = node[NSRC]
 						if nsrc ~= DISPOSED_NSRC then
 							node[FN], node[STAMP], node[NSRC], node[VALUE], node[OBSERVERS] =
@@ -1764,20 +2066,160 @@ do
 							for i = SRC1, nsrc - 2, 2 do
 								node[i] = nil
 							end
-							if node[NEXT] then
+						end
+					else
+						disposeOne(node)
+						k -= 1
+						hasQueued = waveH ~= INF or sparseMin ~= INF or flushing
+						if not canDisposeInBulk() then
+							keepBulk = false
+							break
+						end
+						if
+							hasQueued
+							or hasEffOwned
+							or hasCompOwned
+							or weak.hasPrunes
+							or weak.hasInternalDispose
+							or nFailed > 0
+							or fanoutSig ~= nil
+						then
+							break
+						end
+						continue
+					end
+					k -= 1
+				end
+			end
+			if keepBulk then
+				while k >= 2 do
+					const node = c[k]
+					if hasHoles and node == TOMB then
+						k -= 1
+						continue
+					end
+					if hasCtx and node.ctx and node ~= curOwner and node ~= curNode then
+						node.ctx = nil
+						const ce = weak.ctxEffs
+						if ce ~= nil then
+							ce[node] = nil
+						end
+					end
+					if node[HEIGHT] == INF then
+						const nsrc = node[E_NSRC]
+						if
+							(hasEffOwned and ownedNodes ~= nil and ownedNodes[node] ~= nil)
+							or (hasIntDisp and (node.onDispose ~= nil or node.onDisposeLast ~= nil))
+						then
+							disposeOne(node)
+							hasUserCode = true
+						elseif nsrc ~= DISPOSED_NSRC then
+							node[E_FN], node[STAMP], node[E_NSRC] = nil, INF, DISPOSED_NSRC
+							if nsrc == E_SRC1 + 2 then
+								const s = node[E_SRC1]
+								node[E_SRC1] = nil
+								if not s[HEIGHT] then
+									const sb = node[E_SRC1 + 1]
+									const sobs = s[OBSERVERS]
+									if sobs == node and not checkPrunes and (fanoutSig == nil or fanoutSig ~= s) then
+										s[OBSERVERS] = false
+									elseif sobs == sb and (fanoutSig == nil or fanoutSig ~= s) then
+										if sb == 2 then
+											s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = s[SIG_OBS1], nil, nil
+										else
+											s[sb + SIG_OBS0], s[OBSERVERS] = nil, sb - 1
+										end
+									else
+										unsubSignalFast(s, node, sb, checkPrunes)
+									end
+								elseif s[OBSERVERS] == node and s[NSRC] == SRC1 + 2 then
+									const ss = s[SRC1]
+									if not ss[HEIGHT] then
+										const ssb = s[SRC1 + 1]
+										const ssobs = ss[OBSERVERS]
+										if ssobs == s and not checkPrunes and (fanoutSig == nil or fanoutSig ~= ss) then
+											ss[OBSERVERS] = false
+										elseif ssobs == ssb and (fanoutSig == nil or fanoutSig ~= ss) then
+											if ssb == 2 then
+												ss[OBSERVERS], ss[SIG_OBS1], ss[SIG_OBS1 + 1] = ss[SIG_OBS1], nil, nil
+											else
+												ss[ssb + SIG_OBS0], ss[OBSERVERS] = nil, ssb - 1
+											end
+										else
+											unsubSignalFast(ss, s, ssb, checkPrunes)
+										end
+										if
+											c[k - 1] == s
+											and s[FN] ~= nil
+											and not (hasCompOwned and ownedNodes ~= nil and ownedNodes[s] ~= nil)
+											and (not hasIntDisp or (s.onDispose == nil and s.onDisposeLast == nil))
+										then
+											if hasCtx and s.ctx and s ~= curOwner and s ~= curNode then
+												s.ctx = nil
+											end
+											if hasQueued and s[STAMP] == 0 then
+												checkHeap = true
+												syncSlow()
+											end
+											s[FN], s[STAMP], s[NSRC], s[VALUE], s[OBSERVERS], s[SRC1] =
+												nil, LIVE_MAX_IDLE, DISPOSED_NSRC, nil, nil, nil
+											if hasErr then
+												s.err = nil
+											end
+											k -= 1
+										else
+											s[OBSERVERS] = false
+											finishGoDead(s, false)
+										end
+									else
+										unsubscribe(s, node, node[E_SRC1 + 1])
+									end
+								else
+									unsubscribe(s, node, node[E_SRC1 + 1])
+								end
+							elseif nsrc > E_SRC1 then
+								for i = nsrc - 2, E_SRC1, -2 do
+									const s, back = node[i], node[i + 1]
+									node[i] = nil
+									if not s[HEIGHT] then
+										unsubSignalFast(s, node, back, checkPrunes)
+									else
+										unsubscribe(s, node, back)
+									end
+								end
+							end
+						end
+					elseif
+						not node[OBSERVERS]
+						and not (hasCompOwned and ownedNodes ~= nil and ownedNodes[node] ~= nil)
+						and (not hasIntDisp or (node.onDispose == nil and node.onDisposeLast == nil))
+					then
+						const nsrc = node[NSRC]
+						if nsrc ~= DISPOSED_NSRC then
+							if hasQueued and node[STAMP] == 0 then
 								checkHeap = true
+								syncSlow()
+							end
+							node[FN], node[STAMP], node[NSRC], node[VALUE], node[OBSERVERS] =
+								nil, LIVE_MAX_IDLE, DISPOSED_NSRC, nil, nil
+							if hasErr then
+								node.err = nil
+							end
+							for i = SRC1, nsrc - 2, 2 do
+								node[i] = nil
 							end
 						end
 					else
 						disposeOne(node)
 						hasUserCode = true
 					end
-				end
-				k -= 1
-				if hasUserCode then
-					hasUserCode = false
-					if not canDisposeInBulk() then
-						break
+					k -= 1
+					if hasUserCode then
+						hasUserCode = false
+						hasQueued = waveH ~= INF or sparseMin ~= INF or flushing
+						if not canDisposeInBulk() then
+							break
+						end
 					end
 				end
 			end
@@ -1787,12 +2229,31 @@ do
 			disposeOne(c[k])
 		end
 		if anyCleanups and c.fns then
-			runProtected(c.fns, value, destroyed, "cleanup")
+			weak.runProtected(c.fns, value, destroyed, "cleanup")
+		end
+		if deferredPrune then
+			weak.pruneDefer -= 1
+			if pendingPrunes ~= nil then
+				maybeFlushPrunes()
+			end
 		end
 	end
-	function disposeChildren(owner: any, slot: number, value: any, destroyed: boolean)
-		const c = owner[slot]
-		owner[slot] = false
+	function disposeChildren(owner: any, value: any, destroyed: boolean)
+		local c: any
+		if owner[HEIGHT] == SCOPE then
+			c = owner[SCOPE_OWN]
+			owner[SCOPE_OWN] = false
+		else
+			const on = ownedNodes
+			if on == nil then
+				return
+			end
+			c = on[owner]
+			if c == nil then
+				return
+			end
+			on[owner] = nil
+		end
 		disposeDeferred(c, value, destroyed)
 		-- An effect that registers a cleanup usually does so on every run, so keep one emptied list for the next.
 		-- A scope can own thousands of cleanups, and clearing a table that once held them stays slow.
@@ -1801,10 +2262,37 @@ do
 			spareChildren = c
 		end
 	end
-	const function runDestroys(node: any, destroys: { any }?, value: any)
+	const function runDestroys(node: any, destroys: { any }?, value: any, ...: any)
 		if destroys then
 			weak.dropDestroy(node)
-			runProtected(destroys, value, true, "onDestroy")
+			weak.runProtected(destroys, value, true, "onDestroy")
+		end
+	end
+	weak.runInternalDispose = function(fn: () -> ())
+		if curNode ~= nil or curOwner ~= nil then
+			const pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh =
+				curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren
+			const pCtx = if hasContexts then currentContext() else nil
+			orderedReader, curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, ownExtra, curChildren =
+				NO_READER, nil, IDLE_IDX, nil, -1, nil, nil, false, false, nil
+			if pCtx ~= nil then
+				setCtx(nil)
+			end
+			const ok, err = pcall(fn)
+			if pCtx ~= nil then
+				setCtx(pCtx)
+			end
+			curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
+				pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, sameList(pOwner, pCh)
+			ownExtra = pSet or pCtx ~= nil
+			if not ok then
+				warn(`[Flux] cleanup error:\n{err}`)
+			end
+		else
+			const ok, err = pcall(fn)
+			if not ok then
+				warn(`[Flux] cleanup error:\n{err}`)
+			end
 		end
 	end
 	const function finish(n: any)
@@ -1819,31 +2307,42 @@ do
 		end
 	end
 	function disposeOne(node: any)
-		const list = parents[node]
-		if list then
-			parents[node] = nil
-			if not list.disposing then
-				detachChild(node, list)
+		const ps = weak.parents
+		if ps ~= nil then
+			const list = ps[node]
+			if list then
+				ps[node] = nil
+				if not list.disposing then
+					detachChild(node, list)
+				end
 			end
 		end
 		if node.ctx and node ~= curOwner and node ~= curNode then
 			node.ctx = nil
+			const ce = weak.ctxEffs
+			if ce ~= nil then
+				ce[node] = nil
+			end
 		end
 		const h = node[HEIGHT]
 		local value: any, destroys: { any }?, unobs: (() -> ())? = nil, nil, nil
-		if h == nil then
+		if not h then
+			if fanoutSig == node then
+				materializeFanout()
+			end
 			const owned = node.owned
 			if owned then
 				-- What a list row set up goes first, so its cleanups can still read the row's item.
 				node.owned = nil
 				disposeDeferred(owned, node[VALUE], true)
 			end
-			const n = node[OBSERVERS]
-			if n == nil then
+			const obs = node[OBSERVERS]
+			if obs == nil then
 				return
 			end
 			const hooks = node.hooks
 			destroys, value = node.destroys, node[VALUE]
+			const internalDispose, internalDisposeLast = node.onDispose, node.onDisposeLast
 			if hooks then
 				weak.dropHook(node)
 				if hooks[3] then
@@ -1851,39 +2350,59 @@ do
 				end
 			end
 			if node.equals ~= nil then
-				if weak.eqSigs[node] then
-					weak.eqSigs[node] = nil
+				const eqS = weak.eqSigs
+				if eqS and eqS[node] then
+					eqS[node] = nil
 					liveSigEquals = math.max(0, liveSigEquals - 1)
 					hasSigEquals = liveSigEquals > 0
 				end
 			end
-			for i = SIG_OBS1, n + SIG_OBS0 do
-				removeSource(node[i], node)
+			if obs ~= false then
+				if type(obs) ~= "number" then
+					weak.removeSource(obs, node)
+				else
+					for i = SIG_OBS1, obs + SIG_OBS0 do
+						weak.removeSource(node[i], node)
+					end
+				end
 			end
 			table.clear(node)
 			-- Without a version, it counts as changed for what still reads it. `weak.changedAt` needs to know when it went.
 			node[SIG_OBS1] = epoch + 1
 			if unobs then
-				runHookNow(unobs, "onUnobserved")
+				weak.runHookNow(unobs, "onUnobserved")
+			end
+			if internalDispose ~= nil then
+				weak.runInternalDispose(internalDispose)
 			end
 			runDestroys(node, destroys, value)
+			if internalDisposeLast ~= nil then
+				weak.runInternalDispose(internalDisposeLast)
+			end
 			return
 		elseif h == SCOPE then
-			if node[FN] == false then
+			if not node[SCOPE_ALIVE] then
 				return
 			end
-			node[FN] = false
-			if node[CHILDREN] then
-				disposeChildren(node, CHILDREN, nil, true)
+			node[SCOPE_ALIVE] = false
+			if node[SCOPE_OWN] then
+				disposeChildren(node, nil, true)
 			end
-			if queueCap > 4096 and queueHead > queueTail and curOwner == nil and curNode == nil and not flushing then
-				queue, queueCap = {}, 0
+			if
+				queueCap > 4096
+				and queueHead > queueTail
+				and fanoutSig == nil
+				and curOwner == nil
+				and curNode == nil
+				and not flushing
+			then
+				queue, queueCap = table.create(16), 0
 			end
 		else
 			const isEff = h == INF
-			const fnSlot, chSlot, nsrcSlot =
-				if isEff then E_FN else FN, if isEff then E_CHILDREN else CHILDREN, if isEff then E_NSRC else NSRC
-			if node[fnSlot] == nil then
+			const fnSlot, nsrcSlot = if isEff then E_FN else FN, if isEff then E_NSRC else NSRC
+			const fn = node[fnSlot]
+			if fn == nil then
 				return
 			end
 			const hooked = hasHooks
@@ -1894,10 +2413,12 @@ do
 				value = node[VALUE]
 				if liveCompEquals > 0 and node.equals ~= nil then
 					node.equals = nil
-					if weak.eqComps[node] then
-						weak.eqComps[node] = nil
+					const eqC = weak.eqComps
+					if eqC and eqC[node] then
+						eqC[node] = nil
 						liveCompEquals = math.max(0, liveCompEquals - 1)
 						slowCommit = liveCompEquals > 0 or nFailed > 0
+						syncSlow()
 					end
 				end
 				if nFailed > 0 then
@@ -1909,8 +2430,8 @@ do
 			if isEff then
 				node[E_NSRC] = DISPOSED_NSRC
 			end
-			if node[chSlot] then
-				disposeChildren(node, chSlot, value, true)
+			if ownedNodes ~= nil and ownedNodes[node] ~= nil then
+				disposeChildren(node, value, true)
 			end
 			if isEff then
 				unsubSources(node, E_SRC1, nsrc)
@@ -1921,7 +2442,7 @@ do
 				if obs then
 					const isList = not obs[HEIGHT]
 					for i = OBS1, if isList then obs[1] else OBS1 do
-						removeSource(if isList then obs[i] else obs, node)
+						weak.removeSource(if isList then obs[i] else obs, node)
 					end
 					node[OBSERVERS] = false
 					unsubSources(node, SRC1, nsrc)
@@ -1932,27 +2453,42 @@ do
 					clearRange(node, SRC1, nsrc - 1)
 				end
 				-- Cleanup can queue the node again before its sources are unlinked.
-				invalidateQueued(node)
-				node[VALUE], node[OBSERVERS] = nil, nil
+				orderedReader = NO_READER
+				if waveH ~= INF or sparseMin ~= INF or flushing then
+					checkHeap = true
+					syncSlow()
+				end
+				node[VALUE], node[OBSERVERS], node.err = nil, nil, nil
 				if weak.isReading() then
-					weak.goneAt[node] = epoch + 1
+					const ga: { [any]: number } = weak.goneAt or setmetatable({}, weak.wk) :: any
+					weak.goneAt = ga
+					ga[node] = epoch + 1
 				end
 			end
 			if hooked then
-				endHooks()
+				weak.endHooks()
 			end
 		end
 		finish(node)
+		const internalDispose, internalDisposeLast = node.onDispose, node.onDisposeLast
+		if internalDispose ~= nil then
+			node.onDispose, node.sel = nil, nil
+			weak.runInternalDispose(internalDispose)
+		end
 		if hasDestroys and node.destroys then
 			destroys, node.destroys = node.destroys, nil
 			runDestroys(node, destroys, value)
+		end
+		if internalDisposeLast ~= nil then
+			node.onDisposeLast = nil
+			weak.runInternalDispose(internalDisposeLast)
 		end
 	end
 end
 
 -- Disposes what a node was given after it was destroyed. For one that was running, `idx` is where its reads ended: those
 -- it made since are just below that, and nothing subscribed to them.
-const function reap(o: any, idx: number?)
+const function reap(o: any, idx: number?, ...: any)
 	o.ctx = nil
 	const h = o[HEIGHT]
 	if idx ~= nil then
@@ -1963,17 +2499,21 @@ const function reap(o: any, idx: number?)
 			o[i], o[i + 1] = nil, nil
 		end
 	end
-	if h == nil then
+	if not h then
 		const owned = o.owned
 		if owned then
 			o.owned = nil
 			disposeDeferred(owned, nil, true)
 		end
 		return
+	elseif h == SCOPE then
+		if o[SCOPE_OWN] then
+			disposeChildren(o, nil, true)
+		end
+		return
 	end
-	const slot = if h == INF then E_CHILDREN else CHILDREN
-	if o[slot] then
-		disposeChildren(o, slot, nil, true)
+	if ownedNodes ~= nil and ownedNodes[o] ~= nil then
+		disposeChildren(o, nil, true)
 	end
 end
 
@@ -1987,7 +2527,7 @@ const function notifyObservers(obs: any, node: any)
 			if x == nil then
 				markOne(o)
 			else
-				markOrDefer(o, node, x)
+				weak.markOrDefer(o, node, x)
 			end
 		end
 	end
@@ -1995,9 +2535,14 @@ end
 const function propagateChange(node: any, obs: any, deferred: boolean, isSelfPull: boolean)
 	if isSelfPull then
 		if nestedRunning > 0 and epoch ~= outerEpoch then
-			scanOuterEffects(node, nil, true)
+			weak.scanOuterEffects(node, nil, true)
 		end
-	elseif curNode or evalNode or runningEffect ~= noEffect or (nestedRunning > 0 and epoch ~= outerEpoch) then
+	elseif
+		curNode
+		or evalNode
+		or (runningEffect ~= nil and (nestedRunning == 0 or runningEffect ~= noEffect))
+		or (nestedRunning > 0 and epoch ~= outerEpoch)
+	then
 		markSelf(node)
 	end
 	if obs and not deferred then
@@ -2007,45 +2552,60 @@ const function propagateChange(node: any, obs: any, deferred: boolean, isSelfPul
 end
 const function markChanged(node: any, isSelfPull: boolean?)
 	epoch += 1
-	node[CHANGED] = epoch
+	node[CHANGED] = if node[CHANGED] < 0 then -epoch - 1 else epoch
 	propagateChange(node, node[OBSERVERS], false, isSelfPull == true)
 end
 function unfail(node: any): boolean
-	const at = weak.failed[node]
+	const f = weak.failed
+	if f == nil then
+		return false
+	end
+	const at = f[node]
 	if at == nil then
 		return false
 	end
-	weak.failed[node], nFailed = nil, nFailed - 1
+	f[node], nFailed = nil, nFailed - 1
 	if nFailed == 0 then
 		slowCommit = liveCompEquals > 0
+		syncSlow()
 	end
-	return at == node[CHANGED]
+	const ch = node[CHANGED]
+	return at == (if ch < 0 then -ch - 1 else ch)
 end
 -- The epoch when `s` last changed or was destroyed.
 weak.changedAt = function(s: any): number
 	if s[HEIGHT] then
-		return weak.goneAt[s] or s[CHANGED]
+		const ga = weak.goneAt
+		const c = (if ga then ga[s] else nil) or s[CHANGED]
+		return if c and c < 0 then -c - 1 else c
 	end
 	return s[SIG_CHANGED] or s[SIG_OBS1] or INF
 end
 -- Whether anything a failed `node` reads changed since `node` last did, or can have if `orUnsettled`.
 weak.hasNews = function(node: any, orUnsettled: boolean?): boolean
-	const triedAt = weak.triedAt[node] or 0
+	const ta = weak.triedAt
+	const triedAt = if ta then ta[node] or 0 else 0
 	for i = SRC1, node[NSRC] - 2, 2 do
 		const s = node[i]
 		if not s then
 			return true
-		elseif s[HEIGHT] == nil then
+		elseif not s[HEIGHT] then
 			if weak.changedAt(s) > triedAt then
 				return true
 			end
-		elseif s[CHANGED] > triedAt or (orUnsettled and s[STAMP] > liveMax and s[STAMP] ~= epoch) then
-			return true
+		else
+			local sc = s[CHANGED]
+			if sc < 0 then
+				sc = -sc - 1
+			end
+			if sc > triedAt or (orUnsettled and s[STAMP] > liveMax and s[STAMP] ~= epoch) then
+				return true
+			end
 		end
 	end
 	return false
 end
-const function finishErrored(node: any, idx: number, newList: any, err: any, isSelfPull: boolean?, since: number?)
+weak.finishErrored = function(node: any, idx: number, newList: any, err: any, isSelfPull: boolean?, since: number?)
 	const targetIdx, isEff = if newList then newList[1] else idx, node[HEIGHT] == INF
 	if not node[if isEff then E_FN else FN] then
 		reap(node, targetIdx)
@@ -2055,12 +2615,12 @@ const function finishErrored(node: any, idx: number, newList: any, err: any, isS
 	const last = node[nslot]
 	if
 		isEff
-		and node[E_FN] == weak.fnPropTag
+		and node[E_FN] == FN_PROP_TAG
 		and node.fn == nil
-		and (newList ~= nil or targetIdx ~= last or node[E_CHILDREN])
+		and (newList ~= nil or targetIdx ~= last or (hasEffOwned and ownedNodes ~= nil and ownedNodes[node] ~= nil))
 	then
-		node.fn, node.ref, node.prop, node.val = node[8], node[9], node[10], node[11]
-		node[8], node[9], node[10], node[11] = nil, nil, nil, nil
+		node.fn, node.ref, node.prop, node.val = node[7], node[8], node[9], node[10]
+		node[7], node[8], node[9], node[10], node[11] = nil, nil, nil, nil, nil
 	end
 	if newList or targetIdx ~= last then
 		const sIdx, sNew = curIdx, curNew
@@ -2073,15 +2633,22 @@ const function finishErrored(node: any, idx: number, newList: any, err: any, isS
 	if isEff then
 		return
 	end
-	recheckWave()
+	checkHeap, orderedReader = true, NO_READER
+	syncSlow()
+	const failed = weak.failed
+	const rawCh = node[CHANGED]
+	const ch = if rawCh < 0 then -rawCh - 1 else rawCh
 	-- The same error is no change, like an equal value, and neither is another one made from the same sources.
-	const isSame = weak.failed[node] == node[CHANGED]
+	const isSame = failed ~= nil
+		and failed[node] == ch
 		and not node[OBSERVERS]
 		and (rawequal(node.err, err) or (newList == nil and not weak.hasNews(node)))
 	-- It can change what it reads, so that counts from when the try began.
-	weak.triedAt[node] = since or 0
+	const ta: { [any]: number } = weak.triedAt or setmetatable({}, weak.wk) :: any
+	weak.triedAt = ta
+	ta[node] = since or 0
 	-- One that a list marked to run again may only have failed because of an old position.
-	const isDue = weak.outdated == node and node[STAMP] == 0 and node[NEXT]
+	const isDue = weak.outdated == node and node[STAMP] == 0 and isLiveNode(node)
 	if isDue then
 		weak.outdated = nil
 	end
@@ -2093,15 +2660,16 @@ const function finishErrored(node: any, idx: number, newList: any, err: any, isS
 		return
 	end
 	markChanged(node, isSelfPull)
-	if not weak.failed[node] then
+	const fm: { [any]: any } = weak.failed or setmetatable({}, weak.wk) :: any
+	weak.failed = fm
+	if not fm[node] then
 		nFailed, slowCommit = nFailed + 1, true
+		syncSlow()
 	end
-	weak.failed[node] = node[CHANGED]
+	const nch = node[CHANGED]
+	fm[node] = if nch < 0 then -nch - 1 else nch
 end
-weak.failNode = function(node: any, err: any)
-	finishErrored(node, node[NSRC], nil, err)
-end
-const function changedSlow(node: any, new: any, prev: any, selfPull: boolean): boolean
+weak.changedSlow = function(node: any, new: any, prev: any, selfPull: boolean): boolean
 	-- The comparator has already decided. Never call a value's __eq again here.
 	const eq = node.equals
 	const changed = if eq == false then true elseif eq then not rawequal(new, SAME_VALUE) else not sameVal(new, prev)
@@ -2113,58 +2681,22 @@ const function changedSlow(node: any, new: any, prev: any, selfPull: boolean): b
 	end
 	return changed
 end
-const function hasStaleSource(node: any, ep: number): boolean
-	for i = SRC1, node[NSRC] - 2, 2 do
-		const s = node[i]
-		if s and s[HEIGHT] ~= nil then
-			const st = s[STAMP]
-			if st > liveMax and st ~= ep and not ((st == STALE or st == ERRORED) and s[CHANGED] == ep) then
-				return true
-			end
-		end
-	end
-	return false
-end
-const function defaultChanged(a: any, b: any): boolean
-	return a ~= b
-end
-const function failComputed(
-	node: any,
-	idx: number,
-	newList: any,
-	err: any,
-	isSelfPull: boolean,
-	pPullSelf: any,
-	rPullSelf: any,
-	rLivePull: boolean?,
-	since: number?,
-	-- vararg prevents Luau -O2 from inlining cold path into hot loop
-	...: any
-)
-	if rLivePull ~= nil then
-		pullSelfNode, livePull = rPullSelf, rLivePull
-	else
-		pullSelfNode = pPullSelf
-	end
-	finishErrored(node, idx, newList, err, isSelfPull, since)
-	if rLivePull ~= nil then
-		if since ~= nil then
-			weak.noteMove(curNode or evalNode, curIdx, curNew, node, since)
-		end
-		maybeFlushPrunes()
-	else
-		weak.erroredNode = node
-	end
-	error(err, 0)
-end
 weak.versionOf = function(node: any): number
 	const h = node[HEIGHT]
-	return if h == nil then node[SIG_CHANGED] elseif h == INF or h == SCOPE then 0 else node[CHANGED]
+	if not h then
+		return node[SIG_CHANGED]
+	elseif h == INF or h == SCOPE then
+		return 0
+	end
+	const ch = node[CHANGED]
+	return if ch < 0 then -ch - 1 else ch
 end
 -- Has every computed that a yield left half-evaluated run again: dormant ones when next read, live ones in the next flush,
 -- unless `err` is given to fail them with. `depth` counts the open reads that go on, or is -1 if none do.
 weak.dropReads = function(depth: number, err: any)
-	table.clear(weak.moves)
+	if weak.moves ~= nil then
+		table.clear(weak.moves)
+	end
 	table.clear(weak.due)
 	const held = weak.held
 	for i = 1, #held, 2 do
@@ -2176,6 +2708,7 @@ weak.dropReads = function(depth: number, err: any)
 	table.clear(held)
 	weak.outdated, weak.checkingFrom = nil, INF
 	lostEpoch, epoch = epoch, epoch + 1
+	const openReads = weak.openReads
 	const last = openN + 1
 	openReads[last], openN = evalNode, math.max(depth, 0)
 	-- What made the first read past `depth` goes on too.
@@ -2193,19 +2726,55 @@ weak.dropReads = function(depth: number, err: any)
 			if not isLiveNode(node) then
 				continue
 			elseif err ~= nil then
-				weak.failNode(node, err)
+				weak.finishErrored(node, node[NSRC], nil, err)
 			else
 				markOne(node)
 			end
 		end
 	end
-	for h = heapMin, if heapMin == INF then 0 else heapMax do
-		local node = heap[h]
-		while node and node ~= true do
-			if node[STAMP] > 0 then
-				node[STAMP] = 0
+	if fanoutSig ~= nil then
+		materializeFanout()
+	end
+	for _, w in waveA do
+		if w ~= nil and w[STAMP] > 0 then
+			w[STAMP] = 0
+		end
+	end
+	for _, w in waveB do
+		if w ~= nil and w[STAMP] > 0 then
+			w[STAMP] = 0
+		end
+	end
+	const sw = weak.singleW[1]
+	if sw and sw[STAMP] > 0 then
+		sw[STAMP] = 0
+	end
+	const ab = weak.activeBucket
+	if ab ~= nil then
+		for k = 3, ab[1] do
+			const w = ab[k]
+			if w ~= nil and w[STAMP] > 0 then
+				w[STAMP] = 0
 			end
-			node = node[NEXT]
+		end
+	end
+	if sparseMin ~= INF then
+		for h = sparseMin, sparseMax do
+			const slot = heap[h]
+			if slot then
+				if slot[HEIGHT] then
+					if slot[STAMP] > 0 then
+						slot[STAMP] = 0
+					end
+				else
+					for k = 3, slot[1] do
+						const w = slot[k]
+						if w ~= nil and w[STAMP] > 0 then
+							w[STAMP] = 0
+						end
+					end
+				end
+			end
 		end
 	end
 end
@@ -2223,9 +2792,12 @@ weak.resetProbe = function(): any
 	const host = weak.fnProbeBusy
 	if host then
 		const probe = weak.fnProbe
-		const children = probe[E_CHILDREN]
+		const children = if ownedNodes ~= nil then ownedNodes[probe] else nil
+		if children ~= nil and ownedNodes ~= nil then
+			ownedNodes[probe] = nil
+		end
 		clearRange(probe, E_SRC1, weak.nextSource(probe, E_SRC1))
-		probe[E_FN], probe[E_CHILDREN], weak.fnProbeBusy = weak.fnPropTag, false, false
+		probe[E_FN], weak.fnProbeBusy = FN_PROP_TAG, false
 		if children then
 			disposeDeferred(children, nil, true)
 		end
@@ -2233,7 +2805,7 @@ weak.resetProbe = function(): any
 	return host
 end
 do
-	const run = newRunner(weak.yielded, false, false)
+	const run = weak.newRunner(weak.yielded, false, false)
 	-- Runs the first call of a property function or effect created outside a flush or scope, where a yield would otherwise
 	-- hold up every flush.
 	weak.callOutside = function(node: any, fn: any, arg: any): (boolean, any)
@@ -2249,93 +2821,87 @@ do
 		return false, value
 	end
 end
-const function compareComputed(
-	node: any,
-	new: any,
-	prevVal: any,
-	isSelfPull: boolean,
-	pNode: any,
-	pIdx: number,
-	pNew: any,
-	pEval: any,
-	pPullSelf: any,
-	rPullSelf: any,
-	rLivePull: boolean?
-): boolean
-	if not slowCommit then
-		if rawequal(new, prevVal) then
-			return false
-		elseif getmetatable(new) == nil or type(new) ~= type(prevVal) then
-			-- Only a metatable can make two different tables equal.
-			return true
-		end
-	end
-	const pOwner, hadExtra = curOwner, ownExtra or hasContexts
-	local pCtx: any, pSet: boolean = nil, false
-	if pOwner ~= nil then
-		curOwner = nil
-	end
-	if hadExtra then
-		pCtx, pSet = if hasContexts then currentContext() else nil, ownerSet
-		ownerSet, ownExtra = false, false
-		if pCtx ~= nil then
-			setCtx(nil)
-		end
-	end
-	local ok: boolean, res: any
-	if slowCommit then
-		ok, res = pcall(changedSlow, node, new, prevVal, isSelfPull)
-	else
-		ok, res = pcall(defaultChanged, new, prevVal)
-	end
-	curOwner, curChildren = pOwner, nil
-	if hadExtra then
-		if pCtx ~= nil or (hasContexts and currentContext() ~= nil) then
-			setCtx(pCtx)
-		end
-		ownerSet, ownExtra = pSet, pSet or pCtx ~= nil
-	elseif ownExtra then
-		setCtx(nil)
-		ownerSet, ownExtra = false, false
-	end
-	if ok then
-		return res
-	end
-	curNode, curIdx, curNew, evalNode = pNode, pIdx, pNew, pEval
-	failComputed(node, node[NSRC], nil, res, isSelfPull, pPullSelf, rPullSelf, rLivePull)
-	return false
-end
 local pullGraph: (root: any) -> ()
 local pullPoolBusy = false
-const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
-	if node[NEXT] then
-		checkHeap = true
-	end
-	const pPullSelf = pullSelfNode
-	const isSelfPull = pPullSelf == node
-	pullSelfNode = nil
-	local deferred, rerunsCount, since = node[STAMP] == DEFERRED, 0, epoch
-	if deferred and node[CHILDREN] == nil then
-		node[CHILDREN] = false
-	end
-	while true do
-		if node[CHILDREN] then
-			node[STAMP] = epoch
-			disposeChildren(node, CHILDREN, node[VALUE], false)
-			if not node[FN] then
-				break
-			elseif node[NEXT] then
-				-- A cleanup can flush and then write a source, which queues this again.
-				checkHeap = true
+local runComputed: (node: any, rPullSelf: any?, rLivePull: boolean?) -> ()
+do
+	const openReads = weak.openReads
+	const function hasStaleSource(node: any, ep: number): boolean
+		for i = SRC1, node[NSRC] - 2, 2 do
+			const s = node[i]
+			if s and s[HEIGHT] then
+				const st = s[STAMP]
+				const sc = s[CHANGED]
+				if
+					st > liveMax
+					and st ~= ep
+					and not ((st == STALE or st == ERRORED) and (if sc < 0 then -sc - 1 else sc) == ep)
+				then
+					return true
+				end
 			end
 		end
-		const pNode, pIdx, pNew, pRun, pEval, pOwner, pRunning =
-			curNode, curIdx, curNew, curRun, evalNode, curOwner, runningEffect
+		return false
+	end
+	const function defaultChanged(a: any, b: any): boolean
+		return a ~= b
+	end
+	const function failComputed(
+		node: any,
+		idx: number,
+		newList: any,
+		err: any,
+		isSelfPull: boolean,
+		pPullSelf: any,
+		rPullSelf: any,
+		rLivePull: boolean?,
+		since: number?,
+		-- vararg prevents Luau -O2 from inlining cold path into hot loop
+		...: any
+	)
+		if rLivePull ~= nil then
+			pullSelfNode, livePull = rPullSelf, rLivePull
+		else
+			pullSelfNode = pPullSelf
+		end
+		weak.finishErrored(node, idx, newList, err, isSelfPull, since)
+		if rLivePull ~= nil then
+			if since ~= nil then
+				weak.noteMove(curNode or evalNode, curIdx, curNew, node, since)
+			end
+			maybeFlushPrunes()
+		else
+			weak.erroredNode = node
+		end
+		error(err, 0)
+	end
+	const function compareComputed(
+		node: any,
+		new: any,
+		prevVal: any,
+		isSelfPull: boolean,
+		pNode: any,
+		pIdx: number,
+		pNew: any,
+		pEval: any,
+		pPullSelf: any,
+		rPullSelf: any,
+		rLivePull: boolean?,
+		...: any
+	): boolean
+		if not slowCommit then
+			if rawequal(new, prevVal) then
+				return false
+			elseif getmetatable(new) == nil or type(new) ~= type(prevVal) then
+				-- Only a metatable can make two different tables equal.
+				return true
+			end
+		end
+		const pOwner, hadExtra = curOwner, ownExtra or hasContexts
+		local pCtx: any, pSet: boolean = nil, false
 		if pOwner ~= nil then
 			curOwner = nil
 		end
-		const hadExtra = ownExtra or hasContexts
-		local pCtx: any, pSet: boolean = nil, false
 		if hadExtra then
 			pCtx, pSet = if hasContexts then currentContext() else nil, ownerSet
 			ownerSet, ownExtra = false, false
@@ -2343,31 +2909,13 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 				setCtx(nil)
 			end
 		end
-		const effFrame = if pRunning ~= noEffect
-				and selfWritten ~= pRunning
-				and (pEval == nil or pEval == pRunning)
-			then pushOuterEffect(pRunning, pIdx, pNew, pRun, true, effEpoch, true)
-			else nil
-		const startEp = epoch
-		node[STAMP] = startEp
-		orderedReader, evalNode, curRun, curNode, curIdx, curNew, curChildren =
-			NO_READER, node, -1, node, SRC1, nil, nil
-		const mark, opened = abandoned, openN
-		openN = opened + 1
-		openReads[openN] = pEval or pNode
-		local ok, new = pcall(node[FN], node[VALUE])
-		if curNode ~= node or abandoned ~= mark then
-			-- This yielded, and the graph moved on while it waited. Leave the graph's state alone and fail its reader.
-			if abandoned == mark then
-				weak.dropReads(-1, nil)
-				abandoned += 1
-			end
-			error(weak.yielded, 0)
+		local ok: boolean, res: any
+		if slowCommit then
+			ok, res = pcall(weak.changedSlow, node, new, prevVal, isSelfPull)
+		else
+			ok, res = pcall(defaultChanged, new, prevVal)
 		end
-		openN = opened
-		const idx, newList = curIdx, curNew
-		curNode, curIdx, curNew, curRun, curChildren, runningEffect, curOwner =
-			pNode, pIdx, pNew, pRun, nil, pRunning, pOwner
+		curOwner, curChildren = pOwner, nil
 		if hadExtra then
 			if pCtx ~= nil or (hasContexts and currentContext() ~= nil) then
 				setCtx(pCtx)
@@ -2377,60 +2925,199 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 			setCtx(nil)
 			ownerSet, ownExtra = false, false
 		end
-		if effFrame ~= nil and popOuterEffect(pRunning, effFrame) then
-			selfWritten = pRunning
+		if ok then
+			return res
 		end
-		if startEp ~= epoch and weak.movedAt > startEp then
-			const moves = weak.moves[node]
-			if moves ~= nil then
-				weak.moves[node] = nil
-				const total = ((if newList then newList[1] else idx) - SRC1) // 2
-					+ (if newList then newList[2] - 2 else 0)
-				if node[FN] and weak.isOutdated(node, idx, newList, moves, total) then
-					node[STAMP] = 0
-					if not ok then
-						-- It may only have failed because of the old position.
-						ok, new = true, node[VALUE]
+		curNode, curIdx, curNew, evalNode = pNode, pIdx, pNew, pEval
+		failComputed(node, node[NSRC], nil, res, isSelfPull, pPullSelf, rPullSelf, rLivePull)
+		return false
+	end
+	function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
+		if node[STAMP] == 0 and node[OBSERVERS] ~= false then
+			checkHeap = true
+			syncSlow()
+		end
+		const pPullSelf = pullSelfNode
+		const isSelfPull = pPullSelf == node
+		pullSelfNode = nil
+		local deferred, rerunsCount, since = node[STAMP] == DEFERRED, 0, epoch
+		if deferred then
+			const ch = node[CHANGED]
+			if ch < 0 then
+				node[CHANGED] = -ch - 1
+			end
+		end
+		while true do
+			if hasCompOwned and ownedNodes ~= nil and ownedNodes[node] ~= nil then
+				node[STAMP] = epoch
+				disposeChildren(node, node[VALUE], false)
+				if not node[FN] then
+					break
+				elseif node[STAMP] == 0 and node[OBSERVERS] ~= false then
+					-- A cleanup can flush and then write a source, which queues this again.
+					checkHeap = true
+					syncSlow()
+				end
+			end
+			const pNode, pIdx, pNew, pRun, pEval, pOwner, pRunning =
+				curNode, curIdx, curNew, curRun, evalNode, curOwner, runningEffect
+			if pOwner ~= nil then
+				curOwner = nil
+			end
+			const hadExtra = ownExtra or hasContexts
+			local pCtx: any, pSet: boolean = nil, false
+			if hadExtra then
+				pCtx, pSet = if hasContexts then currentContext() else nil, ownerSet
+				ownerSet, ownExtra = false, false
+				if pCtx ~= nil then
+					setCtx(nil)
+				end
+			end
+			local effFrame: RunningFrame? = nil
+			if
+				pRunning ~= nil
+				and (nestedRunning == 0 or pRunning ~= noEffect)
+				and (selfWritten == nil or selfWritten ~= pRunning)
+				and (pEval == nil or pEval == pRunning)
+			then
+				if nestedRunning == 0 then
+					outerSlot[1], outerSlot[2], outerSlot[3], outerSlot[4], outerSlot[5], outerSlot[6], outerSlot[7], outerEpoch =
+						pIdx, pNew, pRun, true, false, outerEpoch, pRunning, effEpoch
+					nestedRunning, noEffect, runningEffect, effFrame = 1, OUTER_ACTIVE, OUTER_ACTIVE, outerSlot
+				else
+					effFrame = pushOuterEffect(pRunning, pIdx, pNew, pRun, true, effEpoch, true)
+				end
+			end
+			const startEp = epoch
+			node[STAMP] = startEp
+			orderedReader, evalNode, curRun, curNode, curIdx, curNew, curChildren =
+				NO_READER, node, -1, node, SRC1, nil, nil
+			const mark, opened = abandoned, openN
+			openN = opened + 1
+			openReads[openN] = pEval or pNode
+			local ok, new = pcall(node[FN], node[VALUE])
+			if curNode ~= node or abandoned ~= mark then
+				-- This yielded, and the graph moved on while it waited. Leave the graph's state alone and fail its reader.
+				if abandoned == mark then
+					weak.dropReads(-1, nil)
+					abandoned += 1
+				end
+				error(weak.yielded, 0)
+			end
+			openReads[openN] = nil
+			openN = opened
+			const idx, newList = curIdx, curNew
+			curNode, curIdx, curNew, curRun, curChildren, runningEffect, curOwner =
+				pNode, pIdx, pNew, pRun, nil, pRunning, pOwner
+			if hadExtra then
+				if pCtx ~= nil or (hasContexts and currentContext() ~= nil) then
+					setCtx(pCtx)
+				end
+				ownerSet, ownExtra = pSet, pSet or pCtx ~= nil
+			elseif ownExtra then
+				setCtx(nil)
+				ownerSet, ownExtra = false, false
+			end
+			if effFrame ~= nil then
+				if effFrame == outerSlot and outerSlot[7] == pRunning and nestedRunning == 1 then
+					const wasWritten = outerSlot[5]
+					outerEpoch, nestedRunning, noEffect = outerSlot[6], 0, nil
+					outerSlot[2], outerSlot[4], outerSlot[5], outerSlot[7] = nil, true, false, nil
+					if wasWritten then
+						selfWritten = pRunning
 					end
+				elseif popOuterEffect(pRunning, effFrame) then
+					selfWritten = pRunning
 				end
-			elseif not ok and weak.outdated == node and node[STAMP] == 0 and not node[OBSERVERS] then
-				-- The list marked it already.
-				ok, new, weak.outdated = true, node[VALUE], nil
 			end
-		end
-		if not ok then
-			evalNode = pEval
-			failComputed(node, idx, newList, new, isSelfPull, pPullSelf, rPullSelf, rLivePull, since)
-		end
-		local obs, last = node[OBSERVERS], node[NSRC]
-		if idx ~= last then
-			if not obs and idx > last then
-				node[NSRC] = idx
+			if startEp ~= epoch and weak.movedAt > startEp then
+				const mv = weak.moves
+				const moves = if mv then mv[node] else nil
+				if moves ~= nil and mv ~= nil then
+					mv[node] = nil
+					const total = ((if newList then newList[1] else idx) - SRC1) // 2
+						+ (if newList then newList[2] - 2 else 0)
+					if node[FN] and weak.isOutdated(node, idx, newList, moves, total) then
+						node[STAMP] = 0
+						if not ok then
+							-- It may only have failed because of the old position.
+							ok, new = true, node[VALUE]
+						end
+					end
+				elseif not ok and weak.outdated == node and node[STAMP] == 0 and not node[OBSERVERS] then
+					-- The list marked it already.
+					ok, new, weak.outdated = true, node[VALUE], nil
+				end
+			end
+			if not ok then
+				evalNode = pEval
+				failComputed(node, idx, newList, new, isSelfPull, pPullSelf, rPullSelf, rLivePull, since)
+			end
+			local obs, last = node[OBSERVERS], node[NSRC]
+			if idx ~= last then
+				if not obs and idx > last then
+					node[NSRC] = idx
+				else
+					if not node[FN] then
+						node[VALUE] = nil
+						reap(node, idx)
+						evalNode = pEval
+						break
+					end
+					if
+						reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, obs ~= false, true)
+					then
+						curIdx, curNew, evalNode = pIdx, pNew, pEval
+						failComputed(
+							node,
+							node[NSRC],
+							nil,
+							CYCLE_ERR,
+							isSelfPull,
+							pPullSelf,
+							rPullSelf,
+							rLivePull,
+							since
+						)
+					end
+					if not node[FN] then
+						evalNode = pEval
+						break
+					end
+					obs = node[OBSERVERS]
+				end
+			end
+			const prevVal, epAfterFn = node[VALUE], epoch
+			local changed: boolean
+			if not slowCommit then
+				const nt = type(new)
+				if nt == "number" then
+					changed = new ~= prevVal and (new == new or type(prevVal) ~= "number" or prevVal == prevVal)
+				elseif nt == "table" or nt == "userdata" then
+					curNode, curIdx, curNew = nil, node[NSRC], nil
+					changed = compareComputed(
+						node,
+						new,
+						prevVal,
+						isSelfPull,
+						pNode,
+						pIdx,
+						pNew,
+						pEval,
+						pPullSelf,
+						rPullSelf,
+						rLivePull
+					)
+					curNode, curIdx, curNew = pNode, pIdx, pNew
+					if not node[FN] then
+						evalNode = pEval
+						break
+					end
+					obs = node[OBSERVERS]
+				else
+					changed = new ~= prevVal
+				end
 			else
-				if not node[FN] then
-					node[VALUE] = nil
-					reap(node, idx)
-					evalNode = pEval
-					break
-				end
-				if reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, obs ~= false, true) then
-					curIdx, curNew, evalNode = pIdx, pNew, pEval
-					failComputed(node, node[NSRC], nil, CYCLE_ERR, isSelfPull, pPullSelf, rPullSelf, rLivePull, since)
-				end
-				if not node[FN] then
-					evalNode = pEval
-					break
-				end
-				obs = node[OBSERVERS]
-			end
-		end
-		const prevVal, epAfterFn = node[VALUE], epoch
-		local changed: boolean
-		if not slowCommit then
-			const nt = type(new)
-			if nt == "number" then
-				changed = new ~= prevVal and (new == new or type(prevVal) ~= "number" or prevVal == prevVal)
-			elseif nt == "table" or nt == "userdata" then
 				curNode, curIdx, curNew = nil, node[NSRC], nil
 				changed = compareComputed(
 					node,
@@ -2451,78 +3138,59 @@ const function runComputed(node: any, rPullSelf: any, rLivePull: boolean?)
 					break
 				end
 				obs = node[OBSERVERS]
-			else
-				changed = new ~= prevVal
 			end
-		else
-			curNode, curIdx, curNew = nil, node[NSRC], nil
-			changed = compareComputed(
-				node,
-				new,
-				prevVal,
-				isSelfPull,
-				pNode,
-				pIdx,
-				pNew,
-				pEval,
-				pPullSelf,
-				rPullSelf,
-				rLivePull
-			)
-			curNode, curIdx, curNew = pNode, pIdx, pNew
-			if not node[FN] then
-				evalNode = pEval
+			evalNode = pEval
+			const selfDirty = node[STAMP] == 0
+			if not selfDirty then
+				const cleanEp = if not changed
+						and node[STAMP] == epoch
+						and epoch == epAfterFn + 1
+					then epoch
+					else epAfterFn
+				node[STAMP] = if obs and node[HEIGHT] <= minQueuedH()
+					then node[HEIGHT] + LIVE_BASE
+					elseif startEp == epAfterFn or not hasStaleSource(node, epAfterFn) then cleanEp
+					else startEp
+			end
+			if changed then
+				node[VALUE], node[CHANGED] = new, if node[CHANGED] < 0 then -epoch - 1 else epoch
+				if
+					(obs and not deferred)
+					or (
+						if isSelfPull
+							then nestedRunning > 0 and epoch ~= outerEpoch
+							else (pNode or pEval or pRunning ~= noEffect or (nestedRunning > 0 and epoch ~= outerEpoch))
+					)
+				then
+					propagateChange(node, obs, deferred, isSelfPull)
+				end
+			end
+			if not selfDirty then
+				if since ~= epoch and rLivePull ~= nil then
+					weak.noteMove(pNode or pEval, pIdx, pNew, node, since)
+				end
 				break
 			end
-			obs = node[OBSERVERS]
-		end
-		evalNode = pEval
-		const selfDirty = node[STAMP] == 0
-		if not selfDirty then
-			const cleanEp = if not changed and node[STAMP] == epoch and epoch == epAfterFn + 1 then epoch else epAfterFn
-			node[STAMP] = if obs and node[HEIGHT] <= heapMin
-				then node[HEIGHT] + LIVE_BASE
-				elseif startEp == epAfterFn or not hasStaleSource(node, epAfterFn) then cleanEp
-				else startEp
-		end
-		if changed then
-			node[VALUE], node[CHANGED] = new, epoch
-			if
-				(obs and not deferred)
-				or (
-					if isSelfPull
-						then nestedRunning > 0
-						else (pNode or pEval or pRunning ~= noEffect or nestedRunning > 0)
+			deferred, rerunsCount = false, rerunsCount + 1
+			if rerunsCount > RERUN_LIMIT then
+				failComputed(
+					node,
+					node[NSRC],
+					nil,
+					"Flux detected a cyclic or unstable computed",
+					isSelfPull,
+					pPullSelf,
+					rPullSelf,
+					rLivePull,
+					since
 				)
-			then
-				propagateChange(node, obs, deferred, isSelfPull)
 			end
 		end
-		if not selfDirty then
-			if since ~= epoch and rLivePull ~= nil then
-				weak.noteMove(pNode or pEval, pIdx, pNew, node, since)
-			end
-			break
+		if rLivePull ~= nil then
+			pullSelfNode, livePull = rPullSelf, rLivePull
+		elseif pPullSelf ~= nil then
+			pullSelfNode = pPullSelf
 		end
-		deferred, rerunsCount = false, rerunsCount + 1
-		if rerunsCount > RERUN_LIMIT then
-			failComputed(
-				node,
-				node[NSRC],
-				nil,
-				"Flux detected a cyclic or unstable computed",
-				isSelfPull,
-				pPullSelf,
-				rPullSelf,
-				rLivePull,
-				since
-			)
-		end
-	end
-	if rLivePull ~= nil then
-		pullSelfNode, livePull = rPullSelf, rLivePull
-	elseif pPullSelf ~= nil then
-		pullSelfNode = pPullSelf
 	end
 end
 
@@ -2564,7 +3232,10 @@ do
 			if i and i < 0 then
 				const s = node[-i]
 				if s then
-					const c = s[CHANGED]
+					local c = s[CHANGED]
+					if c ~= nil and c < 0 then
+						c = -c - 1
+					end
 					dirty = c == nil or c > node[STAMP]
 					i = 2 - i
 				else
@@ -2573,23 +3244,24 @@ do
 			end
 			if i and not dirty and node[FN] then
 				const stamp, last = node[STAMP], node[NSRC] - 2
+				const hMin = minQueuedH()
 				while i <= last do
 					const s = node[i]
 					if not s then
 						break
 					end
 					const st, sh = s[STAMP], s[HEIGHT]
-					const stale = sh ~= nil and st > liveMax and st ~= epoch
+					const stale = sh and st > liveMax and st ~= epoch
 					if isLive then
 						i += 2
-						if stale and sh >= heapMin and (st ~= ERRORED or sh > heapMin) then
+						if stale and sh >= hMin and (st ~= ERRORED or sh > hMin) then
 							source = s
 							break
 						end
 					else
-						if st == STALE or (stale and (st ~= ERRORED or (s[OBSERVERS] and sh > heapMin))) then
+						if st == STALE or (stale and (st ~= ERRORED or (s[OBSERVERS] and sh > hMin))) then
 							const sLive = s[OBSERVERS]
-							if (sLive and (st == DEFERRED or st >= STALE or sh > heapMin)) or (not sLive and s[FN]) then
+							if (sLive and (st == DEFERRED or st >= STALE or sh > hMin)) or (not sLive and s[FN]) then
 								source, i = s, if st == STALE then 0 else -i
 								break
 							elseif sLive and st ~= ERRORED then
@@ -2600,6 +3272,9 @@ do
 							end
 						end
 						local c = if sh then s[CHANGED] else st
+						if sh and c < 0 then
+							c = -c - 1
+						end
 						if c == nil and stamp > math.min(startEp, weak.checkingFrom) then
 							-- `node` was already checked in here, so it only has to run if the signal was destroyed since.
 							c = weak.changedAt(s)
@@ -2652,7 +3327,9 @@ do
 						runComputed(node)
 						hasRun = true
 					elseif st ~= ERRORED then
-						node[STAMP] = if isLive and node[HEIGHT] <= heapMin then node[HEIGHT] + LIVE_BASE else epoch
+						node[STAMP] = if isLive and node[HEIGHT] <= minQueuedH()
+							then node[HEIGHT] + LIVE_BASE
+							else epoch
 					end
 				end
 				if sp == 0 then
@@ -2673,8 +3350,9 @@ end
 const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any, rLivePull: boolean?)
 	const pNode, pIdx, pNew, pRun, pEval, pRunning, pOuterEp =
 		curNode, curIdx, curNew, curRun, evalNode, runningEffect, outerEpoch
-	const hadEffFrame = pRunning ~= noEffect
-		and nestedRunning > 0
+	const hadEffFrame = nestedRunning > 0
+		and pRunning ~= nil
+		and pRunning ~= noEffect
 		and (outerSlot[7] == pRunning or activeEffects[pRunning] ~= nil)
 	const curPullSelf, curLivePull, hadExtra, pCtx, pOwner, pSet, wasPullBusy =
 		pullSelfNode,
@@ -2719,7 +3397,7 @@ const function guarded(f: (any) -> (), node: any, check: number?, rPullSelf: any
 	curOwner, ownerSet, ownExtra, pullSelfNode, livePull =
 		pOwner, if hadExtra then pSet else false, hadExtra, nil, false
 	if pre == nil and e ~= pEval and e then
-		finishErrored(e, idx, new, err, curPullSelf == e)
+		weak.finishErrored(e, idx, new, err, curPullSelf == e)
 	end
 	const st = e and e[STAMP]
 	if check and check < 64 and e ~= node and (st == STALE or st == ERRORED) and node[FN] then
@@ -2762,6 +3440,7 @@ const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 	livePull = forSelf == true
 		and (pLivePull or (curNode ~= nil and (curNode[HEIGHT] == INF or curNode[OBSERVERS] ~= false)))
 	pullSelfNode = if forSelf then node else nil
+	const hMin = minQueuedH()
 	local fn: ((any) -> ())? = nil
 	if mustSettle then
 		fn = pullGraph
@@ -2769,7 +3448,7 @@ const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 		if live and not flushing and curNode == nil and evalNode == nil then
 			node[STAMP], fn = 0, pullGraph
 		else
-			if live and node[HEIGHT] > heapMin then
+			if live and node[HEIGHT] > hMin then
 				guarded(pullGraph, node, 1, pPullSelf, pLivePull)
 			end
 			if node[STAMP] == ERRORED then
@@ -2799,7 +3478,10 @@ const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 				if height and stamp > liveMax and stamp ~= epoch then
 					fn = pullGraph
 				else
-					const changed = if height then s[CHANGED] else stamp
+					local changed = if height then s[CHANGED] else stamp
+					if height and changed < 0 then
+						changed = -changed - 1
+					end
 					if not changed or changed > st then
 						dirty = true
 					end
@@ -2817,7 +3499,10 @@ const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 					fn = pullGraph
 					break
 				end
-				const changed = if height then s[CHANGED] else stamp
+				local changed = if height then s[CHANGED] else stamp
+				if height and changed < 0 then
+					changed = -changed - 1
+				end
 				if not changed or changed > st then
 					dirty = true
 					break
@@ -2833,7 +3518,7 @@ const function pull(node: any, forSelf: boolean?, mustSettle: boolean?)
 		elseif not fn then
 			node[STAMP] = epoch
 		end
-	elseif st == 0 or (live and (st >= STALE or node[HEIGHT] > heapMin)) or (not live and node[FN]) then
+	elseif st == 0 or (live and (st >= STALE or node[HEIGHT] > hMin)) or (not live and node[FN]) then
 		fn = pullGraph
 	elseif live then
 		node[STAMP] = node[HEIGHT] + LIVE_BASE
@@ -2849,11 +3534,13 @@ end
 
 -- Whether something can be partway through its reads.
 weak.isReading = function(): boolean
-	return openN > 1 or pullPoolBusy or openReads[openN] ~= nil
+	return openN > 1 or pullPoolBusy or weak.openReads[openN] ~= nil
 end
 -- Notes that a list made at epoch `born` moved or removed rows at `ep`. `key` stands for the list.
 weak.logMove = function(key: any, ep: number, born: number)
-	const counts, held = weak.moveCounts, weak.held
+	const counts: { [any]: number } = weak.moveCounts or setmetatable({}, weak.wk) :: any
+	weak.moveCounts = counts
+	const held = weak.held
 	const count = (counts[key] or 0) + 1
 	counts[key] = count
 	anyReruns = anyReruns or flushing
@@ -2893,7 +3580,9 @@ end
 weak.noteMove = function(r: any, idx: number, new: any, node: any, since: number)
 	const hasMoved = weak.movedAt > since and weak.hasMoved(since)
 	if openN == 0 and not pullPoolBusy and not flushing then
-		table.clear(weak.moveCounts)
+		if weak.moveCounts ~= nil then
+			table.clear(weak.moveCounts)
+		end
 		table.clear(weak.moveLog)
 	end
 	if not hasMoved or r == nil or r[HEIGHT] == SCOPE then
@@ -2921,14 +3610,17 @@ weak.noteMove = function(r: any, idx: number, new: any, node: any, since: number
 		end
 		return
 	end
-	const moves = weak.moves[r]
+	const mv: { [any]: { number } } = weak.moves or setmetatable({}, weak.wk) :: any
+	weak.moves = mv
+	const moves = mv[r]
 	if moves == nil and (isEff or r[STAMP] < 0) then
 		table.insert(weak.due, r)
 		anyReruns = true
-		recheckWave()
+		checkHeap, orderedReader = true, NO_READER
+		syncSlow()
 	end
 	if moves == nil then
-		weak.moves[r] = { count, since }
+		mv[r] = { count, since }
 	elseif count > moves[#moves - 1] then
 		table.insert(moves, count)
 		table.insert(moves, since)
@@ -2949,7 +3641,7 @@ do
 		local outdated, started, passes = false, 0, 0
 		-- Not nil, because a failed computed tries again for a read from outside the graph.
 		curNode, evalNode, openN = nil, CHECKING, openN + 1
-		openReads[openN] = r
+		weak.openReads[openN] = r
 		repeat
 			if started > 0 and moves[#moves - 1] < total then
 				-- Settling what `r` read moved more rows, and `r` can have read their positions at any point.
@@ -2967,15 +3659,16 @@ do
 					const h, st, seen = s[HEIGHT], s[STAMP], moves[k + 1]
 					const failure = if st == STALE or st == ERRORED then s.err else nil
 					if
-						h ~= nil
+						h
 						and st > liveMax
 						and st ~= epoch
-						and s[CHANGED] <= seen
+						and (if s[CHANGED] < 0 then -s[CHANGED] - 1 else s[CHANGED]) <= seen
 						-- Trying a failed list again can move its rows every time.
 						and (failure == nil or weak.hasNews(s, passes <= 2))
 					then
 						const ok, err = pcall(pull, s, false, true)
 						if err == weak.yielded then
+							weak.openReads[openN] = nil
 							curNode, evalNode, openN, weak.checkingFrom = pNode, pEval, openN - 1, pFrom
 							error(err, 0)
 						elseif not ok and failure ~= nil and rawequal(err, failure) then
@@ -2990,13 +3683,17 @@ do
 				end
 			end
 		until outdated or not weak.hasMoved(started)
+		weak.openReads[openN] = nil
 		curNode, evalNode, openN, weak.checkingFrom = pNode, pEval, openN - 1, pFrom
 		return outdated
 	end
 	-- Whether `r`, which finished a run, has to run again because it read an old position.
 	weak.sawOldPosition = function(r: any): boolean
-		const moves = weak.moves[r]
-		weak.moves[r] = nil
+		const mv = weak.moves
+		const moves = if mv then mv[r] else nil
+		if mv then
+			mv[r] = nil
+		end
 		const isEff = r[HEIGHT] == INF
 		const last = r[if isEff then E_NSRC else NSRC]
 		const total = (last - (if isEff then E_SRC1 else SRC1)) // 2
@@ -3008,8 +3705,10 @@ do
 			moves[i] = math.min(moves[i], total)
 		end
 		const ok, outdated = pcall(weak.isOutdated, r, last, nil, moves, total)
-		const count = (weak.moveCounts[r] or 0) + 1
-		weak.moveCounts[r] = count
+		const mc: { [any]: number } = weak.moveCounts or setmetatable({}, weak.wk) :: any
+		weak.moveCounts = mc
+		const count = (mc[r] or 0) + 1
+		mc[r] = count
 		return (outdated or not ok) and count <= RERUN_LIMIT and r[if isEff then E_FN else FN] ~= nil
 	end
 	-- Runs the live readers again that saw an old position.
@@ -3026,11 +3725,11 @@ end
 
 -- Effects, stabilization & flush --------------------------------------------------------------------------------------
 
-const function runaway(e: any, ran: string)
+weak.runaway = function(e: any, ran: string)
 	local fn = e[E_FN]
 	if fn ~= nil then
-		if fn == weak.fnPropTag then
-			fn = e.fn or e[8]
+		if fn == FN_PROP_TAG then
+			fn = e.fn or e[7]
 		end
 		const s, l = (debug.info :: (any, string) -> (string, number))(fn, "sl")
 		warn(`[Flux] an effect ({s}:{l}) {ran} in one flush and was disposed: does it write what it reads?`)
@@ -3041,529 +3740,255 @@ end
 const function requeue(e: any, ...: any)
 	const n = (reruns[e] or 1) + 1
 	if n > RERUN_LIMIT then
-		runaway(e, `ran {RERUN_LIMIT} times`)
+		weak.runaway(e, `ran {RERUN_LIMIT} times`)
 	else
 		reruns[e], anyReruns = n, true
 		markOne(e)
 		wakeIfPending()
 	end
 end
-const function restoreExec(
-	n: any,
-	idx: number,
-	new: any,
-	run: number,
-	ev: any,
-	ow: any,
-	set: boolean,
-	ch: any,
-	ps: any,
-	lp: boolean,
-	ctx: any
-)
-	curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
-		n, idx, new, run, ev, ow, set, sameList(ow, ch)
-	pullSelfNode, livePull, ownExtra = ps, lp, set or ctx ~= nil
-end
-const function execEffect(e: any, isSync: boolean, isRetry: boolean?): (boolean, any)
-	if not isSync then
-		for i = E_SRC1, e[E_NSRC] - 2, 2 do
-			const s = e[i]
-			if not s then
-				break
+local execEffect: (e: any, isSync: boolean, isRetry: boolean?) -> (boolean, any)
+do
+	const function restoreExec(
+		n: any,
+		idx: number,
+		new: any,
+		run: number,
+		ev: any,
+		ow: any,
+		set: boolean,
+		ch: any,
+		ps: any,
+		lp: boolean,
+		ctx: any,
+		...: any
+	)
+		curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
+			n, idx, new, run, ev, ow, set, sameList(ow, ch)
+		pullSelfNode, livePull, ownExtra = ps, lp, set or ctx ~= nil
+	end
+	function execEffect(e: any, isSync: boolean, isRetry: boolean?): (boolean, any)
+		if not isSync then
+			if fanoutSig ~= nil then
+				materializeFanout()
 			end
-			const sh, sst = s[HEIGHT], s[STAMP]
-			if
-				sh
-				and sst > liveMax
-				and sst ~= epoch
-				and (sst ~= ERRORED or sh > heapMin)
-				and (s[OBSERVERS] or s[FN])
-			then
-				const settled, err = pcall(guarded, pullGraph, s)
-				if not e[E_FN] then
-					return true, nil
-				elseif not settled then
-					if err == weak.yielded then
-						error(err, 0)
-					end
-					-- `e` can catch the failure, so its own read gets it.
+			const hMin = minQueuedH()
+			for i = E_SRC1, e[E_NSRC] - 2, 2 do
+				const s = e[i]
+				if not s then
 					break
 				end
+				const sh, sst = s[HEIGHT], s[STAMP]
+				if
+					sh
+					and sst > liveMax
+					and sst ~= epoch
+					and (sst ~= ERRORED or sh > hMin)
+					and (s[OBSERVERS] or s[FN])
+				then
+					const settled, err = pcall(guarded, pullGraph, s)
+					if not e[E_FN] then
+						return true, nil
+					elseif not settled then
+						if err == weak.yielded then
+							error(err, 0)
+						end
+						-- `e` can catch the failure, so its own read gets it.
+						break
+					end
+				end
 			end
-		end
-		if e[STAMP] ~= 0 or not e[E_FN] then
-			return true, nil
-		end
-	end
-	const pNode, pIdx, pNew, pRun, pEval, pCtx =
-		curNode, curIdx, curNew, curRun, evalNode, if hasContexts then currentContext() else nil
-	const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
-	const mark, pRunning, pSelf, pEffEpoch = abandoned, runningEffect, selfWritten, effEpoch
-	curOwner, ownerSet = nil, false
-	if not isSync then
-		pullSelfNode, livePull = nil, false
-		if e[E_CHILDREN] then
-			disposeChildren(e, E_CHILDREN, nil, false)
-			if not e[E_FN] then
-				curOwner, pullSelfNode, livePull, ownerSet, ownExtra =
-					pOwner, pPullSelf, pLivePull, pSet, pSet or pCtx ~= nil
+			if e[STAMP] ~= 0 or not e[E_FN] then
 				return true, nil
 			end
 		end
-	end
-	const outerFrame = if not isSync and pRunning ~= noEffect
-		then pushOuterEffect(pRunning, pIdx, pNew, pRun, pEval == nil or pEval == pRunning, pEffEpoch, false)
-		else nil
-	e[STAMP], evalNode = INF, e
-	if not isSync then
-		setCtx(if hasEffContext then e.ctx else nil)
-		effEpoch = if heapMin == INF and not slowCommit then epoch else -1
-	end
-	orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
-		NO_READER, hasContexts and currentContext() ~= nil, if isSync then noEffect else e, nil, e, E_SRC1, nil, -1, nil
-	local ok: boolean, err: any
-	if isSync and pEval == nil and pOwner == nil and not flushing then
-		ok, err = weak.callOutside(e, e[E_FN], nil)
-	else
-		ok, err = pcall(e[E_FN])
-		checkKept(mark)
-	end
-	const idx, newList, wasSelf = curIdx, curNew, selfWritten == e
-	setCtx(pCtx)
-	effEpoch, runningEffect = pEffEpoch, pRunning
-	if outerFrame ~= nil and popOuterEffect(pRunning, outerFrame) then
-		requeue(pRunning)
-	end
-	if not ok then
-		selfWritten = pSelf
+		const pNode, pIdx, pNew, pRun, pEval, pCtx =
+			curNode, curIdx, curNew, curRun, evalNode, if hasContexts then currentContext() else nil
+		const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
+		const mark, pRunning, pSelf, pEffEpoch = abandoned, runningEffect, selfWritten, effEpoch
+		curOwner, ownerSet = nil, false
 		if not isSync then
-			pullSelfNode, livePull = pPullSelf, pLivePull
-			error(err, 0)
+			pullSelfNode, livePull = nil, false
+			if hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil then
+				disposeChildren(e, nil, false)
+				if not e[E_FN] or e[STAMP] ~= 0 then
+					curOwner, pullSelfNode, livePull, ownerSet, ownExtra =
+						pOwner, pPullSelf, pLivePull, pSet, pSet or pCtx ~= nil
+					return true, nil
+				end
+			end
 		end
-		restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh, pPullSelf, pLivePull, pCtx)
-		if newList then
-			clearRange(newList, 3, newList[2])
-			freeNew = newList
+		const outerFrame = if not isSync and pRunning ~= noEffect
+			then pushOuterEffect(pRunning, pIdx, pNew, pRun, pEval == nil or pEval == pRunning, pEffEpoch, false)
+			else nil
+		e[STAMP], evalNode = INF, e
+		if not isSync then
+			setCtx(if hasEffContext then e.ctx else nil)
+			effEpoch = if liveMax == LIVE_MAX_IDLE and not slowCommit then epoch else -1
 		end
-		const fn = e[E_FN]
-		e[E_FN] = nil
-		if e[E_CHILDREN] then
-			disposeChildren(e, E_CHILDREN, nil, true)
+		orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
+			NO_READER,
+			hasContexts and currentContext() ~= nil,
+			if isSync then noEffect else e,
+			nil,
+			e,
+			E_SRC1,
+			nil,
+			-1,
+			nil
+		local ok: boolean, err: any
+		if isSync and pEval == nil and pOwner == nil and not flushing then
+			ok, err = weak.callOutside(e, e[E_FN], nil)
+		else
+			ok, err = pcall(e[E_FN])
+			checkKept(mark)
 		end
-		if weak.outdated == e and fn and not isRetry then
-			-- It may only have failed because of an old position.
-			weak.outdated, e[E_FN] = nil, fn
-			clearRange(e, E_SRC1, idx - 1)
-			return execEffect(e, true, true)
+		const idx, newList, wasSelf = curIdx, curNew, selfWritten == e
+		setCtx(pCtx)
+		effEpoch, runningEffect = pEffEpoch, pRunning
+		if outerFrame ~= nil and popOuterEffect(pRunning, outerFrame) then
+			requeue(pRunning)
 		end
-		return false, err
-	end
-	if wasSelf or selfWritten == nil or isSync then
-		selfWritten = pSelf
-	end
-	if isSync then
-		restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh, pPullSelf, pLivePull, pCtx)
-		if not e[E_FN] or (idx == E_SRC1 and newList == nil and e[E_CHILDREN] == false) then
+		if not ok then
+			selfWritten = pSelf
+			if not isSync then
+				pullSelfNode, livePull = pPullSelf, pLivePull
+				error(err, 0)
+			end
+			restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh, pPullSelf, pLivePull, pCtx)
+			if newList then
+				clearRange(newList, 3, newList[2])
+				freeNew = newList
+			end
+			const fn = e[E_FN]
 			e[E_FN] = nil
-			return true, nil
-		elseif idx == E_SRC1 and newList == nil then
-			return true, e
+			if hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil then
+				disposeChildren(e, nil, true)
+			end
+			if weak.outdated == e and fn and not isRetry then
+				-- It may only have failed because of an old position.
+				weak.outdated, e[E_FN] = nil, fn
+				clearRange(e, E_SRC1, idx - 1)
+				return execEffect(e, true, true)
+			end
+			return false, err
 		end
-	elseif wasSelf and e[E_FN] then
-		requeue(e)
+		if wasSelf or selfWritten == nil or isSync then
+			selfWritten = pSelf
+		end
+		if isSync then
+			restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, pCh, pPullSelf, pLivePull, pCtx)
+			if
+				not e[E_FN]
+				or (idx == E_SRC1 and newList == nil and (not hasEffOwned or ownedNodes == nil or ownedNodes[e] == nil))
+			then
+				e[E_FN] = nil
+				return true, nil
+			elseif idx == E_SRC1 and newList == nil then
+				return true, e
+			end
+		elseif wasSelf and e[E_FN] then
+			requeue(e)
+		end
+		const last = e[E_NSRC]
+		if e[E_FN] and (isSync or idx ~= last) then
+			if not isSync then
+				curIdx, curNew = last, nil
+			end
+			reconcile(e, E_NSRC, last, if newList then newList[1] else idx, newList, true)
+		end
+		if isSync then
+			if wasSelf and e[E_FN] then
+				markOne(e)
+				wakeIfPending()
+			end
+		else
+			restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, nil, pPullSelf, pLivePull, pCtx)
+			if not e[E_FN] then
+				reap(e, idx)
+			end
+		end
+		maybeFlushPrunes()
+		return true, if isSync then e else nil
 	end
-	const last = e[E_NSRC]
-	if e[E_FN] and (isSync or idx ~= last) then
-		if not isSync then
-			curIdx, curNew = last, nil
+end
+
+const function notifySelSig(s: any, val: boolean, ep: number, q: { any }, qt: number, ...: any): number
+	if s ~= nil then
+		const obs = s[OBSERVERS]
+		if obs ~= nil and s[VALUE] ~= val then
+			s[VALUE], s[SIG_CHANGED] = val, ep
+			if obs ~= false then
+				if type(obs) ~= "number" then
+					if obs[STAMP] ~= 0 then
+						obs[STAMP] = 0
+						if obs[HEIGHT] == INF then
+							qt += 1
+							q[qt] = obs
+						else
+							queueTail = qt
+							insert(obs)
+							qt = queueTail
+						end
+					end
+				else
+					for i = SIG_OBS1, obs + SIG_OBS0 do
+						const o = s[i]
+						if o[STAMP] ~= 0 then
+							o[STAMP] = 0
+							if o[HEIGHT] == INF then
+								qt += 1
+								q[qt] = o
+							else
+								queueTail = qt
+								insert(o)
+								qt = queueTail
+							end
+						end
+					end
+				end
+			end
 		end
-		reconcile(e, E_NSRC, last, if newList then newList[1] else idx, newList, true)
 	end
-	if isSync then
-		if wasSelf and e[E_FN] then
-			markOne(e)
-			wakeIfPending()
-		end
-	else
-		restoreExec(pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, nil, pPullSelf, pLivePull, pCtx)
-		if not e[E_FN] then
-			reap(e, idx)
-		end
-	end
-	maybeFlushPrunes()
-	return true, if isSync then e else nil
+	return qt
 end
 
 local flush: () -> (), flushFrame: () -> ()
 do
 	const GUARD_PASSES, dispatchContext = 32, Context._internal.dispatchFrom
-	local passes, counted, compRunActive, hasDeferred = 0, 0, false, false
+	local passes, counted, compRunActive = 0, 0, false
 	const cycles: { [any]: number }, compRuns = {}, weak.compRuns
-	-- vararg prevents Luau -O2 from inlining cold path into hot loop
-	const function checkCompRun(node: any, ...: any)
-		compRunActive, anyReruns = true, true
-		const cn = (compRuns[node] or 0) + 1
-		compRuns[node] = cn
-		if cn > RERUN_LIMIT then
-			curNode, curIdx, curNew, evalNode = node, node[NSRC], nil, node
-			error("Flux detected a cyclic or unstable computed during flush", 0)
-		end
-	end
-	const function reconcileComputed(node: any, idx: number, last: number, newList: any): boolean
-		if not node[FN] then
-			node[VALUE] = nil
-			reap(node, idx)
-			return false
-		end
-		reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
-		return node[FN] ~= nil
-	end
-	-- A deferred source can outlive a drain. Weak values keep dormant graphs collectible without weak-key hashing.
-	local deferredList: { any } = setmetatable({}, weak.weakV)
-	local deferredSeen: { [any]: boolean } = {}
-	local deferredN, deferredCap = 0, 0
 	local bindActive: any = nil
+	const fastSelRem: { any } = { nil, nil, nil, nil }
+	local fastSelEff: any, fastSelIdx, fastSelN = nil, 1, 0
+	local enqueueFastSelRem: () -> ()
 	local drainEffects: () -> ()
-	const function deferNode(node: any): boolean
-		node[STAMP] = DEFERRED
-		const n = deferredN
-		if n == 0 or deferredList[n] ~= node then
-			deferredN = n + 1
-			deferredList[n + 1] = node
-		end
-		hasDeferred, checkHeap, orderedReader = true, true, NO_READER
-		return false
-	end
+	local stabilize: (inDrain: boolean?) -> ()
 
-	const function pruneDeferred()
-		const n = deferredN
-		const list = deferredList
-		if n > deferredCap then
-			deferredCap = n
-		end
-		local w = 0
-		if n > 1 then
-			for i = 1, n do
-				const d = list[i]
-				list[i] = nil
-				if d ~= nil and d[STAMP] == DEFERRED and not deferredSeen[d] then
-					deferredSeen[d] = true
-					w += 1
-					list[w] = d
-				end
-			end
-			table.clear(deferredSeen)
-		elseif n == 1 then
-			const d = list[1]
-			if d == nil or d[STAMP] ~= DEFERRED then
-				list[1] = nil
-			else
-				w = 1
-			end
-		end
-		if w == 0 and deferredCap > 256 then
-			deferredList, deferredSeen, deferredCap = setmetatable({}, weak.weakV), {}, 0
-		end
-		deferredN, hasDeferred = w, w > 0
-	end
-
-	const function checkObsDeferred(node: any, obs0: any, children: any): boolean
-		if children then
-			curNode = nil
-			disposeChildren(node, CHILDREN, node[VALUE], false)
-			-- A cleanup can destroy the last reader. The node then stays dirty until something reads it.
-			return node[FN] ~= nil and node[OBSERVERS] ~= false
-		end
-		const oh0 = obs0[HEIGHT]
-		if oh0 then
-			const st1 = obs0[STAMP]
-			return (st1 ~= 0 and st1 ~= DEFERRED) or oh0 == INF or deferNode(node)
-		end
-		for i = OBS1, obs0[1] do
-			const o = obs0[i]
-			const ost = o[STAMP]
-			if (ost ~= 0 and ost ~= DEFERRED) or o[HEIGHT] == INF then
-				return true
-			end
-		end
-		return deferNode(node)
-	end
-	const function stabilizeReconcile(node: any, idx: number, last: number): boolean
-		const newList = curNew
-		curIdx, curNew = last, nil
-		if not slowCommit and node[FN] then
-			reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
-			if not node[FN] then
-				orderedReader, curNode = NO_READER, nil
-				return false
-			end
-		elseif not reconcileComputed(node, idx, last, newList) then
-			orderedReader, curNode = NO_READER, nil
-			return false
-		end
-		if node[STAMP] ~= 0 then
-			node[STAMP] = if node[OBSERVERS] ~= false then node[HEIGHT] + LIVE_BASE else epoch
-		end
-		curIdx = node[NSRC]
-		return true
-	end
-
-	-- vararg prevents Luau -O2 from inlining cold path into hot loop
-	const function stillReady(node: any, h: number, ...: any): boolean
-		if weak.relaxLate then
-			if isLiveNode(node) then
-				relaxHeight(node)
-			elseif node[OBSERVERS] == false then
-				node[HEIGHT] = 1
-			end
-		end
-		if node[STAMP] ~= 0 then
-			return false
-		elseif node[HEIGHT] ~= h then
-			insert(node)
-			return false
-		end
-		return isLiveNode(node)
-	end
-
-	const function stabilizeEqSlow(node: any, new: any, old: any): boolean
-		curNode, evalNode = nil, node
-		const same = new == old
-		evalNode = nil
-		return not same and node[FN] ~= nil
-	end
-	const function stabilizeChangedSlow(node: any, new: any, old: any): boolean
-		curNode, evalNode = nil, node
-		const changed = changedSlow(node, new, old, false)
-		evalNode = nil
-		return changed and node[FN] ~= nil
-	end
-	const function postStabilizeSlow()
-		if liveCompEquals > 0 and next(weak.eqComps) == nil then
-			liveCompEquals, slowCommit = 0, nFailed > 0
-		end
-		if hasSigEquals and next(weak.eqSigs) == nil then
-			liveSigEquals, hasSigEquals = 0, false
-		end
-		if hasHooks or hasDestroys then
-			weak.recheckWeak()
-		end
-		if checkHeap then
-			if hasDeferred then
-				pruneDeferred()
-			end
-			-- Unowned failed memos can disappear from the weak table without calling unfail.
-			if nFailed > 0 and next(weak.failed) == nil then
-				nFailed, slowCommit = 0, liveCompEquals > 0
-			end
-			checkHeap = hasDeferred or nFailed > 0
-		end
-		slowPost = liveCompEquals > 0 or hasSigEquals or hasHooks or hasDestroys
-	end
-
-	const function stabilize(inDrain: boolean?)
-		const hp, q, nested = heap, queue, nestedRunning
-		if nested ~= 0 then
-			checkHeap = true
-		end
-		curNew, curChildren = nil, nil
-		local h = heapMin
-		while h <= heapMax do
-			local node = hp[h]
-			if not node then
-				const hMax = heapMax
-				repeat
-					h += 1
-				until h > hMax or hp[h]
-				heapMin = h
-				if h > hMax then
-					break
-				end
-				node = hp[h]
-			end
-			local lMax = h + LIVE_BASE
-			liveMax = lMax
-			repeat
-				local nx = node[NEXT]
-				if nx == true then
-					hp[h], heapMin = false, h + 1
-				else
-					hp[h] = nx
-				end
-				node[NEXT] = false
-				if
-					(not checkHeap or stillReady(node, h))
-					and (node[CHILDREN] == false or checkObsDeferred(node, node[OBSERVERS], node[CHILDREN]))
-				then
-					while true do
-						node[STAMP], curRun, curNode, curIdx, orderedReader = lMax, -1, node, SRC1, node
-						if checkHeap then
-							orderedReader = NO_READER
-							if anyReruns then
-								-- What it read in an earlier run no longer matters.
-								weak.moves[node] = nil
-							end
-						end
-						const old = node[VALUE]
-						const new = node[FN](old)
-						const idx, last = curIdx, node[NSRC]
-						if idx ~= last and not stabilizeReconcile(node, idx, last) then
-							break
-						end
-						if not slowCommit then
-							const nt = type(new)
-							if nt == "number" then
-								if new == old or (new ~= new and type(old) == "number" and old ~= old) then
-									break
-								end
-							elseif nt == "table" or nt == "userdata" then
-								if not stabilizeEqSlow(node, new, old) then
-									break
-								end
-							elseif new == old then
-								break
-							end
-						elseif not stabilizeChangedSlow(node, new, old) then
-							break
-						end
-						node[VALUE] = new
-						node[CHANGED] = epoch
-						const obs = node[OBSERVERS]
-						if nested ~= 0 then
-							curNode = nil
-							if epoch ~= outerEpoch then
-								scanOuterEffects(node, nil, true)
-							end
-							if obs then
-								notifyObservers(obs, node)
-							end
-							break
-						end
-						if obs then
-							const oh = obs[HEIGHT]
-							if oh then
-								if obs[STAMP] ~= 0 then
-									if oh == INF then
-										obs[STAMP] = 0
-										const qt = queueTail + 1
-										queueTail, q[qt] = qt, obs
-									elseif oh == heapMin and obs[CHILDREN] == false then
-										h = oh
-										nx = hp[oh] or true
-										if nx == true then
-											heapMin = oh + 1
-										end
-										lMax = oh + LIVE_BASE
-										liveMax = lMax
-										node = obs
-										continue
-									else
-										obs[STAMP] = 0
-										if not obs[NEXT] then
-											obs[NEXT], hp[oh] = hp[oh] or true, obs
-											if oh < heapMin then
-												heapMin, liveMax = oh, oh + LIVE_BASE
-											end
-											if oh > heapMax then
-												heapMax = oh
-											end
-										end
-									end
-								end
-							else
-								local qt, hMin, hMax = queueTail, heapMin, heapMax
-								for i = OBS1, obs[1] do
-									const o = obs[i]
-									if o[STAMP] ~= 0 then
-										o[STAMP] = 0
-										const oH = o[HEIGHT]
-										if oH == INF then
-											qt += 1
-											q[qt] = o
-										elseif not o[NEXT] then
-											o[NEXT], hp[oH] = hp[oH] or true, o
-											if oH < hMin then
-												hMin = oH
-											end
-											if oH > hMax then
-												hMax = oH
-											end
-										end
-									end
-								end
-								queueTail, heapMax = qt, hMax
-								if hMin < heapMin then
-									heapMin, liveMax = hMin, hMin + LIVE_BASE
-								end
-							end
-						end
-						break
-					end
-				end
-				const nextH = heapMin
-				if nextH == h then
-					node = hp[h]
-					if node ~= nx then
-						checkCompRun(node)
-					end
-				else
-					if nextH < h and hp[nextH] then
-						checkCompRun(hp[nextH])
-					end
-					h = nextH
-					break
-				end
-			until false
-		end
-		orderedReader, curNode, curIdx, heapMin, liveMax, heapMax = NO_READER, nil, IDLE_IDX, INF, LIVE_MAX_IDLE, 0
-		if checkHeap or slowPost then
-			if anyReruns and weak.due[1] ~= nil then
-				weak.checkDue()
-				if heapMin ~= INF then
-					stabilize(inDrain)
-					return
-				end
-			end
-			weak.relaxLate = false
-			if not slowPost and nFailed == 0 and deferredN == 1 and deferredCap <= 256 then
-				const d = deferredList[1]
-				if d == nil or d[STAMP] ~= DEFERRED then
-					deferredList[1], deferredN, hasDeferred, checkHeap = nil, 0, false, false
-				end
-			else
-				postStabilizeSlow()
-			end
-		end
-		if not inDrain and queueHead <= queueTail then
-			drainEffects()
-		end
-	end
-
-	const function guard(tail: number)
-		for i = math.max(queueHead, counted + 1), tail do
-			const e = queue[i]
-			if e[STAMP] == 0 and e[E_FN] then
-				const n = (cycles[e] or 0) + 1
-				if n > RERUN_LIMIT then
-					runaway(e, "kept re-running")
-				else
-					cycles[e] = n
-				end
-			end
-		end
-		counted, anyReruns = tail, true
-	end
 	const function reconcileEffectDeps(e: any, idx: number, last: number)
-		if idx > last and not hasHooks and e[E_FN] then
+		if idx > last and curNew == nil and not hasHooks and e[E_FN] then
 			-- An append-only run has no previous edges to detach.
 			while last < idx do
 				const s = e[last]
 				if not s[HEIGHT] then
-					const n0 = s[OBSERVERS]
-					if n0 ~= nil then
-						const n = n0 + 1
-						s[OBSERVERS], s[n + SIG_OBS0], e[last + 1] = n, e, n
+					if fanoutSig ~= nil and fanoutSig == s then
+						materializeFanout()
+					end
+					const obs = s[OBSERVERS]
+					if obs == false then
+						s[OBSERVERS], e[last + 1] = e, 1
+					elseif obs ~= nil then
+						if type(obs) ~= "number" then
+							s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1], e[last + 1] = 2, obs, e, 2
+							if obs[HEIGHT] ~= INF then
+								markCompSig(s)
+							end
+						else
+							const n = obs + 1
+							s[OBSERVERS], s[n + SIG_OBS0], e[last + 1] = n, e, n
+						end
+					else
+						e[last + 1] = 0
 					end
 				elseif s[OBSERVERS] == false then
 					if not goLive(s, e) then
@@ -3594,6 +4019,1036 @@ do
 			reap(e, idx)
 		end
 	end
+
+	const function drainSingleEffect()
+		const e = queue[queueHead]
+		queue[queueHead], queueHead, queueTail = nil, 1, 0
+		const fn: (() -> ())? = e[E_FN]
+		if e[STAMP] == 0 and fn then
+			curNew, curChildren, effEpoch = nil, nil, if not slowCommit then epoch else -1
+			e[STAMP], curRun, runningEffect, curNode, curIdx, orderedReader = INF, -1, e, e, E_SRC1, e
+			fn()
+			const idx, last = curIdx, e[E_NSRC]
+			if selfWritten ~= nil and selfWritten == e then
+				selfWritten = nil
+				if e[E_FN] then
+					requeue(e)
+				end
+			end
+			if idx ~= last then
+				reconcileEffectDeps(e, idx, last)
+			end
+			orderedReader, curNode, curIdx, runningEffect = NO_READER, nil, IDLE_IDX, noEffect
+		end
+		if anyReruns and weak.due[1] ~= nil then
+			weak.checkDue()
+		end
+		if sparseMin ~= INF then
+			stabilize(true)
+		end
+		if queueHead <= queueTail or fanoutSig ~= nil then
+			drainEffects()
+		elseif slowPost and (hasHooks or hasDestroys or hasEffContext) then
+			weak.recheckWeak()
+			slowPost = liveCompEquals > 0
+				or hasSigEquals
+				or hasHooks
+				or hasDestroys
+				or hasEffContext
+				or hasCompOwned
+				or hasEffOwned
+		end
+	end
+
+	do
+		const singleW = weak.singleW
+		local hasDeferred = false
+		-- vararg prevents Luau -O2 from inlining cold path into hot loop
+		const function checkCompRun(node: any, ...: any)
+			compRunActive, anyReruns = true, true
+			const cn = (compRuns[node] or 0) + 1
+			compRuns[node] = cn
+			if cn > RERUN_LIMIT then
+				curNode, curIdx, curNew, evalNode = node, node[NSRC], nil, node
+				error("Flux detected a cyclic or unstable computed during flush", 0)
+			end
+		end
+		const function returnBucket(b: { any }, ...: any)
+			b[1] = 2
+			const bpLen = weak.bpLen
+			if bpLen < 64 then
+				weak.bpLen = bpLen + 1
+				weak.bucketPool[bpLen + 1] = b
+				if bpLen >= 32 then
+					anyReruns = true
+				end
+			end
+		end
+		const function reconcileComputed(node: any, idx: number, last: number, newList: any): boolean
+			if not node[FN] then
+				node[VALUE] = nil
+				reap(node, idx)
+				return false
+			end
+			reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
+			return node[FN] ~= nil
+		end
+		-- A deferred source can outlive a drain. Lazy weak values keep dormant graphs collectible with zero idle GC cost.
+		local deferredList: { any }? = nil
+		const deferredSeen: { [any]: boolean } = {}
+		local deferredN, deferredCap = 0, 0
+		const function deferNode(node: any, ...: any): boolean
+			node[STAMP] = DEFERRED
+			local list = deferredList
+			if list == nil then
+				list = setmetatable({}, weak.weakV) :: any
+				deferredList = list
+			end
+			const dl: { any } = list :: any
+			const n = deferredN
+			if n == 0 or dl[n] ~= node then
+				deferredN = n + 1
+				dl[n + 1] = node
+			end
+			hasDeferred, checkHeap, slowDrain, stabFlags, orderedReader = true, true, true, true, NO_READER
+			return false
+		end
+
+		const function pruneDeferred()
+			const n = deferredN
+			const list = deferredList
+			if list == nil then
+				deferredN, hasDeferred = 0, false
+				return
+			end
+			if n > deferredCap then
+				deferredCap = n
+			end
+			local w = 0
+			if n > 1 then
+				for i = 1, n do
+					const d = list[i]
+					list[i] = nil
+					if d ~= nil and d[STAMP] == DEFERRED and not deferredSeen[d] then
+						deferredSeen[d] = true
+						w += 1
+						list[w] = d
+					end
+				end
+				table.clear(deferredSeen)
+			elseif n == 1 then
+				const d = list[1]
+				if d == nil or d[STAMP] ~= DEFERRED then
+					list[1] = nil
+				else
+					w = 1
+				end
+			end
+			if w == 0 and deferredCap > 256 then
+				deferredList, deferredCap = nil, 0
+			end
+			deferredN, hasDeferred = w, w > 0
+		end
+
+		-- vararg keeps cold deferral check out of hot stabilize loop
+		const function checkObsDeferred(node: any, ...: any): boolean
+			const obs0 = node[OBSERVERS]
+			if not obs0 then
+				return false
+			end
+			const oh0 = obs0[HEIGHT]
+			if oh0 then
+				const st1 = obs0[STAMP]
+				return (st1 ~= 0 and st1 ~= DEFERRED) or oh0 == INF or deferNode(node)
+			end
+			for i = OBS1, obs0[1] do
+				const o = obs0[i]
+				const ost = o[STAMP]
+				if (ost ~= 0 and ost ~= DEFERRED) or o[HEIGHT] == INF then
+					return true
+				end
+			end
+			return deferNode(node)
+		end
+		const function disposeCompOwned(node: any, ...: any): boolean
+			if ownedNodes ~= nil and ownedNodes[node] ~= nil then
+				curNode = nil
+				disposeChildren(node, node[VALUE], false)
+				-- A cleanup can destroy the last reader or pull this node early.
+				return node[FN] ~= nil and node[OBSERVERS] ~= false and node[STAMP] == 0
+			end
+			return true
+		end
+		const function stabilizeReconcile(node: any, idx: number, last: number): boolean
+			const newList = curNew
+			curIdx, curNew = last, nil
+			if not slowCommit and node[FN] then
+				reconcile(node, NSRC, last, if newList then newList[1] else idx, newList, node[OBSERVERS] ~= false)
+				if not node[FN] then
+					orderedReader, curNode = NO_READER, nil
+					return false
+				end
+			elseif not reconcileComputed(node, idx, last, newList) then
+				orderedReader, curNode = NO_READER, nil
+				return false
+			end
+			if node[STAMP] ~= 0 then
+				node[STAMP] = if node[OBSERVERS] ~= false then node[HEIGHT] + LIVE_BASE else epoch
+			end
+			curIdx = node[NSRC]
+			return true
+		end
+
+		-- vararg prevents Luau -O2 from inlining cold path into hot loop
+		const function stillReady(node: any, h: number, ...: any): boolean
+			if weak.relaxLate then
+				if isLiveNode(node) then
+					relaxHeight(node)
+				elseif node[OBSERVERS] == false then
+					node[HEIGHT] = 1
+				end
+			end
+			if node[STAMP] ~= 0 then
+				return false
+			elseif not isLiveNode(node) then
+				return false
+			elseif node[HEIGHT] ~= h then
+				pushSparse(node, node[HEIGHT])
+				return false
+			end
+			return true
+		end
+
+		const function stabilizeEqSlow(node: any, new: any, old: any, ...: any): boolean
+			curNode, evalNode = nil, node
+			const same = new == old
+			evalNode = nil
+			return not same and node[FN] ~= nil
+		end
+		const function stabilizeChangedSlow(node: any, new: any, old: any, ...: any): boolean
+			curNode, evalNode = nil, node
+			const changed = weak.changedSlow(node, new, old, false)
+			evalNode = nil
+			return changed and node[FN] ~= nil
+		end
+		const function notifyNestedObs(node: any, ...: any)
+			curNode = nil
+			if epoch ~= outerEpoch then
+				weak.scanOuterEffects(node, nil, true)
+			end
+			const obs = node[OBSERVERS]
+			if obs then
+				notifyObservers(obs, node)
+			end
+		end
+		const function postStabilizeSlow()
+			if liveCompEquals > 0 and (weak.eqComps == nil or next(weak.eqComps) == nil) then
+				liveCompEquals, slowCommit = 0, nFailed > 0
+			end
+			if hasSigEquals and (weak.eqSigs == nil or next(weak.eqSigs) == nil) then
+				liveSigEquals, hasSigEquals = 0, false
+			end
+			if hasHooks or hasDestroys or hasEffContext then
+				weak.recheckWeak()
+			end
+			if checkHeap then
+				if hasDeferred then
+					pruneDeferred()
+				end
+				-- Unowned failed memos can disappear from the weak table without calling unfail.
+				if nFailed > 0 and (weak.failed == nil or next(weak.failed) == nil) then
+					nFailed, slowCommit = 0, liveCompEquals > 0
+				end
+				checkHeap = hasDeferred or nFailed > 0
+			end
+			if (hasCompOwned or hasEffOwned) and (ownedNodes == nil or next(ownedNodes) == nil) then
+				hasCompOwned, hasEffOwned = false, false
+			end
+			slowPost = liveCompEquals > 0
+				or hasSigEquals
+				or hasHooks
+				or hasDestroys
+				or hasEffContext
+				or hasCompOwned
+				or hasEffOwned
+			syncSlow()
+		end
+
+		const function finishStabilizePost(inDrain: boolean?)
+			if anyReruns and weak.due[1] ~= nil then
+				weak.checkDue()
+				if waveH ~= INF or sparseMin ~= INF then
+					stabilize(inDrain)
+					return
+				end
+			end
+			weak.relaxLate = false
+			if not slowPost and nFailed == 0 and deferredN == 1 and deferredCap <= 256 and deferredList ~= nil then
+				const d = deferredList[1]
+				if d == nil or d[STAMP] ~= DEFERRED then
+					deferredList[1], deferredN, hasDeferred, checkHeap = nil, 0, false, false
+					syncSlow()
+				end
+			else
+				postStabilizeSlow()
+			end
+			if not inDrain and (queueHead <= queueTail or fanoutSig ~= nil) then
+				drainEffects()
+			end
+		end
+
+		-- vararg keeps cold custom-equals, failed-node, owned-children, and nested stabilization out of hot stabilize
+		const function stabilizeSlow(maxSeenIn: number, ...: any)
+			const nested = nestedRunning
+			if nested ~= 0 then
+				checkHeap = true
+				syncSlow()
+			end
+			local maxSeenH = maxSeenIn
+			if waveH == INF and sparseMin == INF then
+				return
+			end
+			const hp, q = heap, queue
+			local curW, nextW = waveA, waveB
+			local curLen, wH = waveLen, waveH
+			waveLen, waveH = 0, INF
+			local nextLen = 0
+			curNew, curChildren = nil, nil
+
+			while true do
+				local h: number
+				local slot: any = false
+				if wH < sparseMin then
+					h = wH
+				else
+					h = sparseMin
+					if h == INF then
+						break
+					end
+					slot = hp[h]
+					hp[h] = false
+					if h == sparseMax then
+						sparseMin, sparseMax = INF, 0
+					else
+						local sm = h + 1
+						const sMax = sparseMax
+						while sm <= sMax and not hp[sm] do
+							sm += 1
+						end
+						sparseMin = if sm <= sMax then sm else INF
+					end
+					if h ~= wH and not slot then
+						continue
+					end
+				end
+
+				local drainW: { any }, drainStart: number, drainEnd: number
+				local returnHb: { any }? = nil
+				if h == wH then
+					if slot then
+						if slot[HEIGHT] then
+							curLen += 1
+							curW[curLen] = slot
+						else
+							for k = 3, slot[1] do
+								curLen += 1
+								curW[curLen] = slot[k]
+								slot[k] = nil
+							end
+							returnBucket(slot)
+						end
+					end
+					drainW, drainStart, drainEnd = curW, 1, curLen
+					if curLen > 256 and curLen > weak.waveCap then
+						weak.waveCap, anyReruns = curLen, true
+					end
+					curLen, wH = 0, INF
+				elseif slot[HEIGHT] then
+					singleW[1] = slot
+					drainW, drainStart, drainEnd = singleW, 1, 1
+				else
+					drainW, drainStart, drainEnd, returnHb = slot, 3, slot[1], slot
+					weak.activeBucket = slot
+				end
+
+				const revisited = h <= maxSeenH
+				if h > maxSeenH then
+					maxSeenH = h
+				end
+				const lMax = h + LIVE_BASE
+				liveMax = lMax
+				const nextH = h + 1
+				local i = drainStart
+
+				while i <= drainEnd do
+					const node = drainW[i]
+					drainW[i] = nil
+					i += 1
+					repeat
+						if checkHeap then
+							if not stillReady(node, h) then
+								break
+							end
+							if anyReruns then
+								const mv = weak.moves
+								if mv ~= nil then
+									mv[node] = nil
+								end
+							end
+						end
+						if hasCompOwned and not disposeCompOwned(node) then
+							break
+						end
+						if hasDeferMarked and node[CHANGED] < 0 and not checkObsDeferred(node) then
+							break
+						end
+						if revisited then
+							checkCompRun(node)
+						end
+						node[STAMP], curRun, curNode, curIdx, orderedReader =
+							lMax, -1, node, SRC1, if checkHeap then NO_READER else node
+						const old = node[VALUE]
+						const new = node[FN](old)
+						const idx, last = curIdx, node[NSRC]
+						if idx ~= last and not stabilizeReconcile(node, idx, last) then
+							break
+						end
+						if not slowCommit then
+							const nt = type(new)
+							if nt == "number" then
+								if new == old or (new ~= new and type(old) == "number" and old ~= old) then
+									break
+								end
+							elseif nt == "table" or nt == "userdata" then
+								if not stabilizeEqSlow(node, new, old) then
+									break
+								end
+							elseif new == old then
+								break
+							end
+						elseif not stabilizeChangedSlow(node, new, old) then
+							break
+						end
+						node[VALUE] = new
+						if hasDeferMarked and node[CHANGED] < 0 then
+							node[CHANGED] = -epoch - 1
+						else
+							node[CHANGED] = epoch
+						end
+						if nested ~= 0 then
+							notifyNestedObs(node)
+							break
+						end
+						const obs = node[OBSERVERS]
+						if obs then
+							const oh = obs[HEIGHT]
+							if oh then
+								if obs[STAMP] ~= 0 then
+									obs[STAMP] = 0
+									if oh == INF then
+										const t = queueTail + 1
+										queueTail, q[t] = t, obs
+									elseif oh == nextH then
+										nextLen += 1
+										nextW[nextLen] = obs
+									else
+										pushSparse(obs, oh)
+									end
+								end
+							else
+								local nLen, qTail = nextLen, queueTail
+								for k = OBS1, obs[1] do
+									const o = obs[k]
+									if o[STAMP] ~= 0 then
+										o[STAMP] = 0
+										const oH = o[HEIGHT]
+										if oH == INF then
+											qTail += 1
+											q[qTail] = o
+										elseif oH == nextH then
+											nLen += 1
+											nextW[nLen] = o
+										else
+											pushSparse(o, oH)
+										end
+									end
+								end
+								nextLen, queueTail = nLen, qTail
+							end
+						end
+					until true
+					if i <= drainEnd and sparseMin < h then
+						for rem = i, drainEnd do
+							const w = drainW[rem]
+							drainW[rem] = nil
+							if w ~= nil then
+								pushSparse(w, w[HEIGHT])
+							end
+						end
+						for rem = 1, nextLen do
+							pushSparse(nextW[rem], nextH)
+							nextW[rem] = nil
+						end
+						nextLen = 0
+						break
+					end
+				end
+
+				if returnHb then
+					weak.activeBucket = nil
+					returnBucket(returnHb)
+				end
+
+				if nextLen > 0 then
+					if nextLen > 256 and nextLen > weak.waveCap then
+						weak.waveCap, anyReruns = nextLen, true
+					end
+					if wH == INF then
+						curW, nextW = nextW, curW
+						curLen, nextLen, wH = nextLen, 0, nextH
+					elseif wH == nextH then
+						for k = 1, nextLen do
+							curLen += 1
+							curW[curLen] = nextW[k]
+							nextW[k] = nil
+						end
+						nextLen = 0
+					else
+						for k = 1, nextLen do
+							pushSparse(nextW[k], nextH)
+							nextW[k] = nil
+						end
+						nextLen = 0
+					end
+				end
+			end
+
+			waveA, waveB = curW, nextW
+		end
+
+		stabilize = function(inDrain: boolean?)
+			local maxSeenH = 0
+			if slowStab or nestedRunning ~= 0 then
+				stabilizeSlow(0)
+			elseif waveLen == 1 and sparseMin == INF and not stabFlags then
+				-- Ultra-fast 1-node direct chain path (zero wave setup, zero CHANGED check, immediate early return).
+				local node = waveA[1]
+				waveA[1] = nil
+				local h = waveH
+				waveH, waveLen = INF, 0
+				local lMax = h + LIVE_BASE
+				liveMax = lMax
+				while true do
+					node[STAMP], curRun, curNode, curIdx, orderedReader = lMax, -1, node, SRC1, node
+					const old = node[VALUE]
+					const new = node[FN](old)
+					const idx, last = curIdx, node[NSRC]
+					if idx ~= last and not stabilizeReconcile(node, idx, last) then
+						break
+					end
+					const nt = type(new)
+					if nt == "number" then
+						if new == old or (new ~= new and type(old) == "number" and old ~= old) then
+							break
+						end
+					elseif nt == "table" or nt == "userdata" then
+						if not stabilizeEqSlow(node, new, old) then
+							break
+						end
+					elseif new == old then
+						break
+					end
+					node[VALUE], node[CHANGED] = new, epoch
+					const obs = node[OBSERVERS]
+					if obs then
+						const oh = obs[HEIGHT]
+						if oh then
+							if obs[STAMP] ~= 0 then
+								if oh == INF then
+									obs[STAMP] = 0
+									const t = queueTail + 1
+									queueTail, queue[t] = t, obs
+								elseif oh == h + 1 and sparseMin > oh and not stabFlags then
+									h = oh
+									lMax = oh + LIVE_BASE
+									liveMax = lMax
+									node = obs
+									continue
+								else
+									obs[STAMP] = 0
+									pushSparse(obs, oh)
+								end
+							end
+						else
+							const nextH = h + 1
+							local nLen, qTail = 0, queueTail
+							const wA, q = waveA, queue
+							for k = OBS1, obs[1] do
+								const o = obs[k]
+								if o[STAMP] ~= 0 then
+									o[STAMP] = 0
+									const oH = o[HEIGHT]
+									if oH == INF then
+										qTail += 1
+										q[qTail] = o
+									elseif oH == nextH then
+										nLen += 1
+										wA[nLen] = o
+									else
+										pushSparse(o, oH)
+									end
+								end
+							end
+							queueTail = qTail
+							if nLen == 1 and sparseMin > nextH and not stabFlags then
+								const only = wA[1]
+								wA[1] = nil
+								h = nextH
+								lMax = nextH + LIVE_BASE
+								liveMax = lMax
+								node = only
+								continue
+							elseif nLen > 0 then
+								if nLen > 256 and nLen > weak.waveCap then
+									weak.waveCap, anyReruns = nLen, true
+								end
+								waveH, waveLen = nextH, nLen
+							end
+						end
+					end
+					break
+				end
+				maxSeenH = h
+				if waveH == INF and sparseMin == INF then
+					orderedReader, curNode, curIdx, liveMax = NO_READER, nil, IDLE_IDX, LIVE_MAX_IDLE
+					if checkHeap or slowPost then
+						finishStabilizePost(inDrain)
+						return
+					end
+					if not inDrain then
+						if queueHead == queueTail and fanoutSig == nil and not slowDrain then
+							const e = queue[queueHead]
+							queue[queueHead], queueHead, queueTail = nil, 1, 0
+							const fn: (() -> ())? = e[E_FN]
+							if e[STAMP] == 0 and fn then
+								curNew, curChildren, effEpoch = nil, nil, epoch
+								e[STAMP], curRun, runningEffect, curNode, curIdx, orderedReader =
+									INF, -1, e, e, E_SRC1, e
+								fn()
+								const idx, last = curIdx, e[E_NSRC]
+								if selfWritten == e then
+									selfWritten = nil
+									if e[E_FN] then
+										requeue(e)
+									end
+								end
+								if idx ~= last then
+									reconcileEffectDeps(e, idx, last)
+								end
+								orderedReader, curNode, curIdx, runningEffect = NO_READER, nil, IDLE_IDX, noEffect
+							end
+							if anyReruns and weak.due[1] ~= nil then
+								weak.checkDue()
+							end
+							if sparseMin ~= INF then
+								stabilize(true)
+							end
+							if queueHead <= queueTail or fanoutSig ~= nil then
+								drainEffects()
+							end
+						elseif
+							queueHead == queueTail
+							and fanoutSig == nil
+							and not hasEffContext
+							and not hasEffOwned
+							and not checkHeap
+							and type(queue[queueHead][E_FN]) == "function"
+							and queue[queueHead].sel == nil
+						then
+							drainSingleEffect()
+						elseif queueHead <= queueTail or fanoutSig ~= nil then
+							drainEffects()
+						end
+					end
+					return
+				end
+				if slowStab then
+					stabilizeSlow(h)
+				end
+			end
+
+			if waveH ~= INF or sparseMin ~= INF then
+				const hp, q = heap, queue
+				local curW, nextW = waveA, waveB
+				local curLen, wH = waveLen, waveH
+				waveLen, waveH = 0, INF
+				local nextLen = 0
+				local handedOff = false
+				curNew, curChildren = nil, nil
+
+				while true do
+					local h: number
+					local slot: any = false
+					if wH < sparseMin then
+						h = wH
+					else
+						h = sparseMin
+						if h == INF then
+							break
+						end
+						slot = hp[h]
+						hp[h] = false
+						if h == sparseMax then
+							sparseMin, sparseMax = INF, 0
+						else
+							local sm = h + 1
+							const sMax = sparseMax
+							while sm <= sMax and not hp[sm] do
+								sm += 1
+							end
+							sparseMin = if sm <= sMax then sm else INF
+						end
+						if h ~= wH and not slot then
+							continue
+						end
+					end
+
+					local drainW: { any }, drainStart: number, drainEnd: number
+					local returnHb: { any }? = nil
+					if h == wH then
+						if slot then
+							if slot[HEIGHT] then
+								curLen += 1
+								curW[curLen] = slot
+							else
+								for k = 3, slot[1] do
+									curLen += 1
+									curW[curLen] = slot[k]
+									slot[k] = nil
+								end
+								returnBucket(slot)
+							end
+						end
+						drainW, drainStart, drainEnd = curW, 1, curLen
+						if curLen > 256 and curLen > weak.waveCap then
+							weak.waveCap, anyReruns = curLen, true
+						end
+						curLen, wH = 0, INF
+					elseif slot[HEIGHT] then
+						singleW[1] = slot
+						drainW, drainStart, drainEnd = singleW, 1, 1
+					else
+						drainW, drainStart, drainEnd, returnHb = slot, 3, slot[1], slot
+						weak.activeBucket = slot
+					end
+
+					const revisited = h <= maxSeenH
+					if h > maxSeenH then
+						maxSeenH = h
+					end
+					local lMax = h + LIVE_BASE
+					liveMax = lMax
+					local nextH = h + 1
+					local i = drainStart
+
+					while i <= drainEnd do
+						local node = drainW[i]
+						drainW[i] = nil
+						i += 1
+						while true do
+							if stabFlags then
+								if checkHeap then
+									if not stillReady(node, h) then
+										break
+									end
+									if anyReruns then
+										const mv = weak.moves
+										if mv ~= nil then
+											mv[node] = nil
+										end
+									end
+								end
+								if hasDeferMarked and node[CHANGED] < 0 and not checkObsDeferred(node) then
+									break
+								end
+								if revisited then
+									checkCompRun(node)
+								end
+								node[STAMP], curRun, curNode, curIdx, orderedReader =
+									lMax, -1, node, SRC1, if checkHeap then NO_READER else node
+							else
+								if revisited then
+									checkCompRun(node)
+								end
+								node[STAMP], curRun, curNode, curIdx, orderedReader = lMax, -1, node, SRC1, node
+							end
+							const old = node[VALUE]
+							const new = node[FN](old)
+							const idx, last = curIdx, node[NSRC]
+							if idx ~= last and not stabilizeReconcile(node, idx, last) then
+								break
+							end
+							const nt = type(new)
+							if nt == "number" then
+								if new == old or (new ~= new and type(old) == "number" and old ~= old) then
+									break
+								end
+							elseif nt == "table" or nt == "userdata" then
+								if not stabilizeEqSlow(node, new, old) then
+									break
+								end
+							elseif new == old then
+								break
+							end
+							node[VALUE] = new
+							if stabFlags and hasDeferMarked and node[CHANGED] < 0 then
+								node[CHANGED] = -epoch - 1
+							else
+								node[CHANGED] = epoch
+							end
+							const obs = node[OBSERVERS]
+							if obs then
+								const oh = obs[HEIGHT]
+								if oh then
+									if obs[STAMP] ~= 0 then
+										if oh == INF then
+											obs[STAMP] = 0
+											const t = queueTail + 1
+											queueTail, q[t] = t, obs
+										elseif
+											i > drainEnd
+											and oh == nextH
+											and nextLen == 0
+											and sparseMin > nextH
+											and wH > nextH
+											and (
+												not stabFlags or (not slowStab and not checkHeap and obs[CHANGED] >= 0)
+											)
+										then
+											h = nextH
+											if h > maxSeenH then
+												maxSeenH = h
+											end
+											nextH = h + 1
+											lMax = h + LIVE_BASE
+											liveMax = lMax
+											node = obs
+											continue
+										elseif oh == nextH then
+											obs[STAMP] = 0
+											nextLen += 1
+											nextW[nextLen] = obs
+										else
+											obs[STAMP] = 0
+											pushSparse(obs, oh)
+										end
+									end
+								else
+									local nLen, qTail = nextLen, queueTail
+									for k = OBS1, obs[1] do
+										const o = obs[k]
+										if o[STAMP] ~= 0 then
+											o[STAMP] = 0
+											const oH = o[HEIGHT]
+											if oH == INF then
+												qTail += 1
+												q[qTail] = o
+											elseif oH == nextH then
+												nLen += 1
+												nextW[nLen] = o
+											else
+												pushSparse(o, oH)
+											end
+										end
+									end
+									queueTail = qTail
+									if
+										nLen == 1
+										and i > drainEnd
+										and sparseMin > nextH
+										and wH > nextH
+										and (not stabFlags or (not slowStab and not checkHeap))
+									then
+										const only = nextW[1]
+										if not stabFlags or not hasDeferMarked or only[CHANGED] >= 0 then
+											nextW[1] = nil
+											nextLen = 0
+											h = nextH
+											if h > maxSeenH then
+												maxSeenH = h
+											end
+											nextH = h + 1
+											lMax = h + LIVE_BASE
+											liveMax = lMax
+											node = only
+											continue
+										end
+									end
+									nextLen = nLen
+								end
+							end
+							break
+						end
+						if stabFlags then
+							if slowStab then
+								for rem = i, drainEnd do
+									const w = drainW[rem]
+									drainW[rem] = nil
+									if w ~= nil then
+										pushSparse(w, w[HEIGHT])
+									end
+								end
+								for rem = 1, nextLen do
+									pushSparse(nextW[rem], nextH)
+									nextW[rem] = nil
+								end
+								if returnHb then
+									weak.activeBucket = nil
+									returnBucket(returnHb)
+								end
+								waveA, waveB, waveH, waveLen = curW, nextW, wH, curLen
+								stabilizeSlow(maxSeenH)
+								handedOff = true
+								break
+							elseif checkHeap and i <= drainEnd and sparseMin < h then
+								for rem = i, drainEnd do
+									const w = drainW[rem]
+									drainW[rem] = nil
+									if w ~= nil then
+										pushSparse(w, w[HEIGHT])
+									end
+								end
+								for rem = 1, nextLen do
+									pushSparse(nextW[rem], nextH)
+									nextW[rem] = nil
+								end
+								nextLen = 0
+								break
+							end
+						end
+					end
+
+					if handedOff then
+						break
+					end
+
+					if returnHb then
+						weak.activeBucket = nil
+						returnBucket(returnHb)
+					end
+
+					if nextLen > 0 then
+						if nextLen > 256 and nextLen > weak.waveCap then
+							weak.waveCap, anyReruns = nextLen, true
+						end
+						if wH == INF then
+							curW, nextW = nextW, curW
+							curLen, nextLen, wH = nextLen, 0, nextH
+						elseif wH == nextH then
+							for k = 1, nextLen do
+								curLen += 1
+								curW[curLen] = nextW[k]
+								nextW[k] = nil
+							end
+							nextLen = 0
+						else
+							for k = 1, nextLen do
+								pushSparse(nextW[k], nextH)
+								nextW[k] = nil
+							end
+							nextLen = 0
+						end
+					end
+				end
+
+				if not handedOff then
+					waveA, waveB = curW, nextW
+				end
+			end
+
+			-- Single shared post-stabilize and 1-effect drain tail (used by both fast stabilize and stabilizeSlow).
+			orderedReader, curNode, curIdx, sparseMin, sparseMax, liveMax =
+				NO_READER, nil, IDLE_IDX, INF, 0, LIVE_MAX_IDLE
+			if checkHeap or slowPost then
+				if
+					not slowPost
+					and not anyReruns
+					and nFailed == 0
+					and deferredN == 1
+					and deferredCap <= 256
+					and deferredList ~= nil
+				then
+					const d = deferredList[1]
+					if d == nil or d[STAMP] ~= DEFERRED then
+						deferredList[1], deferredN, hasDeferred, checkHeap = nil, 0, false, false
+						syncSlow()
+					end
+				else
+					finishStabilizePost(inDrain)
+					return
+				end
+			end
+			if not inDrain then
+				if queueHead == queueTail and fanoutSig == nil and not slowDrain then
+					const e = queue[queueHead]
+					queue[queueHead], queueHead, queueTail = nil, 1, 0
+					const fn: (() -> ())? = e[E_FN]
+					if e[STAMP] == 0 and fn then
+						curNew, curChildren, effEpoch = nil, nil, if not slowCommit then epoch else -1
+						e[STAMP], curRun, runningEffect, curNode, curIdx, orderedReader = INF, -1, e, e, E_SRC1, e
+						fn()
+						const idx, last = curIdx, e[E_NSRC]
+						if selfWritten == e then
+							selfWritten = nil
+							if e[E_FN] then
+								requeue(e)
+							end
+						end
+						if idx ~= last then
+							reconcileEffectDeps(e, idx, last)
+						end
+						orderedReader, curNode, curIdx, runningEffect = NO_READER, nil, IDLE_IDX, noEffect
+					end
+					if anyReruns and weak.due[1] ~= nil then
+						weak.checkDue()
+					end
+					if sparseMin ~= INF then
+						stabilize(true)
+					end
+					if queueHead <= queueTail or fanoutSig ~= nil then
+						drainEffects()
+					end
+				elseif
+					queueHead == queueTail
+					and fanoutSig == nil
+					and not hasEffContext
+					and not hasEffOwned
+					and not checkHeap
+					and type(queue[queueHead][E_FN]) == "function"
+					and queue[queueHead].sel == nil
+				then
+					drainSingleEffect()
+				elseif queueHead <= queueTail or fanoutSig ~= nil then
+					drainEffects()
+				end
+			end
+		end
+	end
+
+	const function guard(tail: number)
+		for i = math.max(queueHead, counted + 1), tail do
+			const e = queue[i]
+			if e[STAMP] == 0 and e[E_FN] then
+				const n = (cycles[e] or 0) + 1
+				if n > RERUN_LIMIT then
+					weak.runaway(e, "kept re-running")
+				else
+					cycles[e] = n
+				end
+			end
+		end
+		counted, anyReruns = tail, true
+	end
 	const function settleFnBind(
 		e: any,
 		target: any,
@@ -3611,23 +5066,24 @@ do
 				requeue(e)
 			end
 		end
+		const hasOwn = hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil
 		local isCompact = compact
-		if idx ~= last or curNew ~= nil or (isCompact and e[E_CHILDREN]) then
+		if idx ~= last or curNew ~= nil or (isCompact and hasOwn) then
 			if isCompact and e[E_FN] ~= nil then
 				e.fn, e.ref, e.prop, e.val = userFn, ref, prop, prevVal
-				e[8], e[9], e[10], e[11] = nil, nil, nil, nil
+				e[7], e[8], e[9], e[10], e[11] = nil, nil, nil, nil, nil
 				isCompact = false
 			end
 			if idx ~= last or curNew ~= nil then
 				reconcileEffectDeps(e, idx, last)
 			end
-		elseif e[E_FN] == nil and e[E_CHILDREN] then
+		elseif e[E_FN] == nil and hasOwn then
 			runningEffect = noEffect
-			disposeChildren(e, E_CHILDREN, nil, true)
+			disposeChildren(e, nil, true)
 		end
 		if e[E_FN] ~= nil and nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
 			if isCompact then
-				e[11] = nextVal
+				e[10] = nextVal
 			else
 				e.val = nextVal
 			end
@@ -3637,12 +5093,12 @@ do
 		end
 	end
 	const function runFastBind(e: any, fn: any): boolean
-		if fn == weak.propTag then
+		if fn == PROP_TAG then
 			e[STAMP] = INF
-			const target = resolveTarget(e[8])
+			const target = resolveTarget(e[7])
 			if target == nil then
 				const s = e[E_SRC1]
-				e[E_FN], e[E_NSRC], e[E_SRC1], e[8] = nil, DISPOSED_NSRC, nil, nil
+				e[E_FN], e[E_NSRC], e[E_SRC1], e[7] = nil, DISPOSED_NSRC, nil, nil
 				if s and s ~= TOMB then
 					unsubscribe(s, e, e[E_SRC1 + 1])
 				end
@@ -3652,23 +5108,23 @@ do
 			if s == TOMB then
 				return false
 			end
-			if s[HEIGHT] ~= nil and s[STAMP] == ERRORED then
+			if s[HEIGHT] and s[STAMP] == ERRORED then
 				curNode, curIdx = e, e[E_NSRC]
 				error(s.err, 0)
 			end
 			orderedReader, curNode, runningEffect, bindActive = NO_READER, nil, noEffect, e
-			writeTarget(target, e[5], s[VALUE], e[9])
+			writeTarget(target, e[8], s[VALUE], e[9])
 			bindActive = nil
-			return heapMin ~= INF
-		elseif fn == weak.fnPropTag then
+			return sparseMin ~= INF
+		elseif fn == FN_PROP_TAG then
 			e[STAMP] = INF
 			const compact = e.fn == nil
-			const ref = if compact then e[9] else e.ref
+			const ref = if compact then e[8] else e.ref
 			const target = resolveTarget(ref)
 			if target == nil then
-				if compact and not e[E_CHILDREN] then
+				if compact and not (hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil) then
 					const s = e[E_SRC1]
-					e[E_FN], e[E_NSRC], e[E_SRC1], e[8], e[9], e[11] = nil, DISPOSED_NSRC, nil, nil, nil, nil
+					e[E_FN], e[E_NSRC], e[E_SRC1], e[7], e[8], e[10] = nil, DISPOSED_NSRC, nil, nil, nil, nil
 					if s and s ~= TOMB then
 						unsubscribe(s, e, e[E_SRC1 + 1])
 					end
@@ -3677,15 +5133,15 @@ do
 				disposeOne(e)
 				return false
 			end
-			if e[E_CHILDREN] then
+			if hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil then
 				runningEffect = noEffect
-				disposeChildren(e, E_CHILDREN, nil, false)
+				disposeChildren(e, nil, false)
 				if not e[E_FN] then
-					return heapMin ~= INF
+					return sparseMin ~= INF
 				end
 			end
 			const userFn, prop, prevVal =
-				if compact then e[8] else e.fn, if compact then e[10] else e.prop, if compact then e[11] else e.val
+				if compact then e[7] else e.fn, if compact then e[9] else e.prop, if compact then e[10] else e.val
 			curRun, runningEffect, curNode, curIdx = -1, e, e, E_SRC1
 			orderedReader = if checkHeap then NO_READER else e
 			local nextVal: any
@@ -3699,13 +5155,66 @@ do
 				nextVal = userFn(prevVal)
 			end
 			settleFnBind(e, target, userFn, ref, prop, prevVal, nextVal, compact)
-			return heapMin ~= INF
+			return sparseMin ~= INF
 		end
 		return false
 	end
+	const function expandFastSelector(e: any, resetQueue: boolean): boolean
+		const sel = e.sel
+		if sel == nil or sel[7] ~= 0 then
+			return false
+		end
+		const rawSrc = e[E_SRC1]
+		if rawSrc == nil or rawSrc == TOMB or rawSrc[HEIGHT] or rawSrc[OBSERVERS] == nil then
+			return false
+		end
+		const value, prev = rawSrc[VALUE], sel[3]
+		if rawequal(prev, value) then
+			e[STAMP] = INF
+			if resetQueue then
+				queue[queueHead], queueHead, queueTail = nil, 1, 0
+			end
+			return true
+		end
+		const pt, vt = type(prev), type(value)
+		local off: any, on: any
+		const nodes = sel[2]
+		if pt == "number" and vt == "number" and prev == prev and value == value then
+			off, on = nodes[prev], nodes[value]
+		elseif
+			((pt == "number" and prev == prev) or pt == "string" or pt == "boolean" or prev == nil)
+			and ((vt == "number" and value == value) or vt == "string" or vt == "boolean" or value == nil)
+		then
+			const nilKey = sel[6]
+			off = nodes[if prev == nil then nilKey else prev]
+			on = nodes[if value == nil then nilKey else value]
+		else
+			return false
+		end
+		e[STAMP], sel[3] = INF, value
+		if sel[5] <= 0 then
+			if resetQueue then
+				queue[queueHead], queueHead, queueTail = nil, 1, 0
+			end
+			return true
+		end
+		const ep = epoch + 1
+		epoch = ep
+		const q = queue
+		if resetQueue then
+			q[queueHead] = nil
+		end
+		local qt = notifySelSig(off, false, ep, q, if resetQueue then 0 else queueTail)
+		qt = notifySelSig(on, true, ep, q, qt)
+		if resetQueue then
+			queueHead, queueTail = 1, qt
+		else
+			queueTail = qt
+		end
+		return true
+	end
 	-- vararg prevents Luau -O2 from inlining cold path into hot loop
 	const function drainEffectsSlow(q: { any }, start: number, tail: number, ...: any)
-		const propTag, fnPropTag, weakV = weak.propTag, weak.fnPropTag, weak.weakV
 		orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
 		for i = start, tail do
 			const e = q[i]
@@ -3714,61 +5223,78 @@ do
 			if e[STAMP] ~= 0 or not fn then
 				continue
 			end
-			if fn == propTag and e[9] == nil then
+			if fn == PROP_TAG and e[9] == nil then
 				const s = e[E_SRC1]
-				if s ~= TOMB and (s[HEIGHT] == nil or s[STAMP] ~= ERRORED) then
+				if s ~= TOMB and (not s[HEIGHT] or s[STAMP] ~= ERRORED) then
 					e[STAMP], bindActive = INF, e
-					e[8][e[5]] = s[VALUE]
+					e[7][e[8]] = s[VALUE]
 					bindActive = nil
-					if heapMin ~= INF then
+					if sparseMin ~= INF then
 						break
 					end
 					continue
 				end
 			end
-			if fn == fnPropTag then
-				const userFn: any, ref: any = e[8], e[9]
-				const target: any = if type(ref) == "table" and getmetatable(ref) == weakV then ref[1] else ref
-				if e.fn == nil and target ~= nil and not hasEffContext and not e[E_CHILDREN] then
-					const prevVal = e[11]
+			if fn == FN_PROP_TAG then
+				const prop = e[9]
+				if
+					type(prop) == "string"
+					and e[11] == nil
+					and not hasEffContext
+					and (not hasEffOwned or ownedNodes == nil or ownedNodes[e] == nil)
+				then
+					const userFn: any, target: any, prevVal = e[7], e[8], e[10]
 					e[STAMP], curRun, runningEffect, curNode, curIdx = INF, -1, e, e, E_SRC1
 					orderedReader = if checkHeap then NO_READER else e
 					const nextVal = userFn(prevVal)
 					if
 						curIdx ~= e[E_NSRC]
 						or curNew ~= nil
-						or selfWritten == e
-						or e[E_CHILDREN]
-						or e.attr
+						or (selfWritten ~= nil and selfWritten == e)
+						or (hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil)
 						or e[E_FN] == nil
 					then
-						settleFnBind(e, target, userFn, ref, e[10], prevVal, nextVal, true)
+						settleFnBind(e, target, userFn, target, prop, prevVal, nextVal, true)
+						orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
 					elseif nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
-						e[11] = nextVal
+						e[10] = nextVal
 						orderedReader, curNode, runningEffect, bindActive = NO_READER, nil, noEffect, e
-						target[e[10]] = nextVal
+						target[prop] = nextVal
 						bindActive = nil
+					else
+						orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
 					end
-					orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
-					if heapMin ~= INF then
+					if sparseMin ~= INF then
 						break
 					end
 					continue
 				end
 			end
-			if fn == propTag or fn == fnPropTag then
+			if fn == PROP_TAG or fn == FN_PROP_TAG then
 				if runFastBind(e, fn) then
 					break
 				end
 				orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
 				continue
 			end
-			if e[E_CHILDREN] then
+			if
+				e.sel ~= nil
+				and not (hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil)
+				and nestedRunning == 0
+				and evalNode == nil
+				and expandFastSelector(e, false)
+			then
+				if sparseMin ~= INF then
+					break
+				end
+				continue
+			end
+			if hasEffOwned and ownedNodes ~= nil and ownedNodes[e] ~= nil then
 				runningEffect = noEffect
-				disposeChildren(e, E_CHILDREN, nil, false)
+				disposeChildren(e, nil, false)
 				fn = e[E_FN]
-				if not fn then
-					if heapMin ~= INF then
+				if not fn or e[STAMP] ~= 0 then
+					if sparseMin ~= INF then
 						break
 					end
 					continue
@@ -3787,7 +5313,7 @@ do
 				fn()
 			end
 			const idx, last = curIdx, e[E_NSRC]
-			if selfWritten == e then
+			if selfWritten ~= nil and selfWritten == e then
 				selfWritten = nil
 				if e[E_FN] then
 					requeue(e)
@@ -3797,13 +5323,16 @@ do
 				reconcileEffectDeps(e, idx, last)
 			end
 			orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
-			if heapMin ~= INF then
+			if sparseMin ~= INF then
 				break
 			end
 		end
 	end
 	function drainEffects()
 		while true do
+			if fanoutSig ~= nil then
+				materializeFanout()
+			end
 			const qh, tail = queueHead, queueTail
 			if qh > tail then
 				break
@@ -3814,52 +5343,59 @@ do
 			end
 			curNew, curChildren, effEpoch = nil, nil, if not slowCommit then epoch else -1
 			const q = queue
-			if not hasFastBinds and not hasEffContext and not checkHeap then
+			if not slowDrain then
 				for i = qh, tail do
 					const e = q[i]
 					queueHead = i + 1
 					if e[STAMP] ~= 0 then
 						continue
 					end
-					local fn: any = e[E_FN]
+					const fn: (() -> ())? = e[E_FN]
 					if not fn then
 						continue
-					end
-					if e[E_CHILDREN] then
-						runningEffect = noEffect
-						disposeChildren(e, E_CHILDREN, nil, false)
-						fn = e[E_FN]
-						if not fn then
-							if heapMin ~= INF then
-								break
-							end
-							if checkHeap then
-								drainEffectsSlow(q, i + 1, tail)
-								break
-							end
-							continue
-						end
-						if checkHeap then
-							drainEffectsSlow(q, i, tail)
-							break
-						end
 					end
 					e[STAMP], curRun, runningEffect, curNode, curIdx, orderedReader = INF, -1, e, e, E_SRC1, e
 					fn()
 					const idx, last = curIdx, e[E_NSRC]
-					if selfWritten == e then
+					if selfWritten ~= nil and selfWritten == e then
 						selfWritten = nil
 						if e[E_FN] then
 							requeue(e)
 						end
 					end
 					if idx ~= last then
-						reconcileEffectDeps(e, idx, last)
+						const s0 = if idx == last + 2
+								and curNew == nil
+								and not hasHooks
+								and e[E_FN] ~= nil
+							then e[last]
+							else nil
+						if s0 ~= nil and not s0[HEIGHT] and (fanoutSig == nil or fanoutSig ~= s0) then
+							const obs = s0[OBSERVERS]
+							if obs == false then
+								s0[OBSERVERS], e[last + 1], e[E_NSRC] = e, 1, idx
+							elseif obs ~= nil then
+								if type(obs) ~= "number" then
+									s0[OBSERVERS], s0[SIG_OBS1], s0[SIG_OBS1 + 1], e[last + 1], e[E_NSRC] =
+										2, obs, e, 2, idx
+									if obs[HEIGHT] ~= INF then
+										markCompSig(s0)
+									end
+								else
+									const k = obs + 1
+									s0[OBSERVERS], s0[k + SIG_OBS0], e[last + 1], e[E_NSRC] = k, e, k, idx
+								end
+							else
+								e[E_NSRC] = idx
+							end
+						else
+							reconcileEffectDeps(e, idx, last)
+						end
 					end
-					if heapMin ~= INF then
+					if sparseMin ~= INF then
 						break
 					end
-					if checkHeap then
+					if slowDrain then
 						drainEffectsSlow(q, i + 1, tail)
 						break
 					end
@@ -3870,8 +5406,10 @@ do
 			orderedReader, curNode, curIdx, runningEffect = NO_READER, nil, IDLE_IDX, noEffect
 			if queueHead > queueTail then
 				if queueTail > 16384 then
-					queue, queueCap = {}, 0
-				elseif queueTail <= 4 or queueTail * 16 < queueCap then
+					queue, queueCap = table.create(16), 0
+				elseif queueTail <= 4 then
+					q[1], q[2], q[3], q[4] = nil, nil, nil, nil
+				elseif queueTail * 16 < queueCap then
 					clearRange(q, 1, queueTail)
 				else
 					if queueTail > queueCap then
@@ -3883,25 +5421,87 @@ do
 				if anyReruns and weak.due[1] ~= nil then
 					weak.checkDue()
 				end
-				if heapMin ~= INF then
+				if sparseMin ~= INF then
 					stabilize(true)
-				elseif queueTail == 0 then
+				elseif queueTail == 0 and fanoutSig == nil then
 					break
 				end
-			elseif heapMin ~= INF then
+			elseif sparseMin ~= INF then
 				stabilize(true)
 			end
 		end
-		if slowPost and (hasHooks or hasDestroys) then
+		if slowPost and (hasHooks or hasDestroys or hasEffContext) then
 			weak.recheckWeak()
-			slowPost = liveCompEquals > 0 or hasSigEquals or hasHooks or hasDestroys
+			slowPost = liveCompEquals > 0
+				or hasSigEquals
+				or hasHooks
+				or hasDestroys
+				or hasEffContext
+				or hasCompOwned
+				or hasEffOwned
 		end
 	end
 	const function drain()
-		if heapMin ~= INF then
+		const fs = fanoutSig
+		if fs ~= nil and waveH == INF and sparseMin == INF and queueHead > queueTail and not slowDrain then
+			const n = fs[OBSERVERS]
+			if type(n) == "number" then
+				const stop = n + SIG_OBS0
+				curNew, curChildren, effEpoch = nil, nil, if not slowCommit then epoch else -1
+				for i = SIG_OBS1, stop do
+					const e = fs[i]
+					const fn: (() -> ())? = e[E_FN]
+					if fn then
+						fanoutStart = i + 1
+						curRun, runningEffect, curNode, curIdx, orderedReader = -1, e, e, E_SRC1, e
+						fn()
+						if curIdx ~= e[E_NSRC] or orderedReader ~= e then
+							const idx, last = curIdx, e[E_NSRC]
+							if selfWritten == e then
+								selfWritten = nil
+								if e[E_FN] then
+									requeue(e)
+								end
+							end
+							if idx ~= last then
+								reconcileEffectDeps(e, idx, last)
+							end
+							if fanoutSig ~= fs or sparseMin ~= INF or queueHead <= queueTail or slowDrain then
+								if fanoutSig == fs then
+									materializeFanout()
+								end
+								break
+							end
+						end
+					end
+				end
+				if fanoutSig == fs then
+					fanoutSig, fanoutStart = nil, SIG_OBS1
+				end
+				orderedReader, curNode, curIdx, runningEffect = NO_READER, nil, IDLE_IDX, noEffect
+				if sparseMin == INF and queueHead > queueTail and fanoutSig == nil then
+					if slowPost and (hasHooks or hasDestroys or hasEffContext) then
+						weak.recheckWeak()
+						slowPost = liveCompEquals > 0
+							or hasSigEquals
+							or hasHooks
+							or hasDestroys
+							or hasEffContext
+							or hasCompOwned
+							or hasEffOwned
+					end
+					return
+				end
+			else
+				fanoutSig, fanoutStart = nil, SIG_OBS1
+			end
+		elseif fs ~= nil then
+			materializeFanout()
+		end
+		if waveH ~= INF or sparseMin ~= INF then
 			stabilize(true)
 		end
-		if queueHead <= queueTail then
+		if queueHead <= queueTail or fanoutSig ~= nil then
 			drainEffects()
 		end
 	end
@@ -3913,6 +5513,16 @@ do
 	-- A yield skips the cleanup that an error unwinding through the graph would run, so put back what it would have.
 	const function settleYield(err: any, host: any)
 		weak.pruneDefer, hookDepth = 0, 0
+		fastSelEff = nil
+		if fastSelIdx <= fastSelN then
+			enqueueFastSelRem()
+		end
+		if fanoutSig ~= nil then
+			materializeFanout()
+		end
+		if waveH ~= INF or weak.activeBucket ~= nil or liveMax ~= LIVE_MAX_IDLE then
+			salvageWaveToHeap()
+		end
 		if host then
 			-- A property function yielded on its first run, before its binding existed. Blame what was creating it.
 			curNode, evalNode, curNew, runningEffect = nil, nil, nil, noEffect
@@ -3959,9 +5569,14 @@ do
 	const function recover(err: any, isInRead: boolean?)
 		local ok = false
 		repeat
+			if fanoutSig ~= nil then
+				materializeFanout()
+			end
+			-- Salvage remaining wave/bucket computeds back into heap so sibling nodes survive mid-wave throws.
+			salvageWaveToHeap()
 			-- A failure in the last callback bypasses the normal end-of-batch clear.
 			if queueHead > queueTail and queueTail > 0 then
-				queue, queueCap, queueHead, queueTail, counted = {}, 0, 1, 0, 0
+				queue, queueCap, queueHead, queueTail, counted = table.create(16), 0, 1, 0, 0
 			end
 			if pullPoolBusy and not isInRead then
 				pullPoolBusy = false
@@ -3988,11 +5603,12 @@ do
 			const e, rawErr, idx = curNode or evalNode, rawError, curIdx
 			const wasSelf = e ~= nil and selfWritten == e
 			checkHeap = true
+			syncSlow()
 			orderedReader, curNode, curOwner, ownerSet, evalNode, rawError, curChildren, ownExtra, runningEffect, selfWritten =
 				NO_READER, nil, nil, false, nil, nil, nil, false, noEffect, nil
 			setCtx(nil)
 			if e then
-				finishErrored(e, idx, curNew, rawErr)
+				weak.finishErrored(e, idx, curNew, rawErr)
 				curNew = nil
 				const h = e[HEIGHT]
 				-- An effect may only have failed because of an old position, so it runs again before anything hears of it.
@@ -4024,7 +5640,9 @@ do
 	const function clearReruns()
 		table.clear(reruns)
 		table.clear(cycles)
-		table.clear(weak.moveCounts)
+		if weak.moveCounts ~= nil then
+			table.clear(weak.moveCounts)
+		end
 		table.clear(weak.moveLog)
 		table.clear(weak.due)
 		anyReruns, weak.outdated = false, nil
@@ -4032,9 +5650,16 @@ do
 			table.clear(compRuns)
 			compRunActive = false
 		end
+		if weak.waveCap > 256 then
+			waveA, waveB, weak.waveCap = table.create(16), table.create(16), 0
+		end
+		if weak.bpLen > 32 then
+			table.clear(weak.bucketPool)
+			weak.bpLen = 0
+		end
 	end
 	-- Ends a flush: queues what waited for it, then prunes.
-	const function settle()
+	const function settle(...: any)
 		if settleFn ~= nil then
 			pushPrune(true, settleFn, nil)
 			settleFn = nil
@@ -4093,7 +5718,7 @@ do
 			error(recErr, 0)
 		end
 	end
-	const runFrame = newRunner(weak.yielded, true, false)
+	const runFrame = weak.newRunner(weak.yielded, true, false)
 	-- Gives up on a computed that yielded while something outside a flush read it, since waiting would hold up every flush.
 	-- When the thread comes back, `runComputed` sees that it is no longer the current node and throws to its reader.
 	const function abandonRead()
@@ -4154,6 +5779,166 @@ do
 			error(err, 0)
 		end
 	end
+	const function setPropDirect(target: any, prop: string, val: any)
+		target[prop] = val
+	end
+	function enqueueFastSelRem()
+		const q, rem = queue, fastSelRem
+		local qt = queueTail
+		for k = fastSelIdx, fastSelN do
+			const o = rem[k]
+			rem[k] = nil
+			if o ~= nil and o[E_FN] ~= nil and o[STAMP] ~= 0 then
+				o[STAMP] = 0
+				qt += 1
+				q[qt] = o
+			end
+		end
+		queueTail, fastSelIdx, fastSelN = qt, 1, 0
+	end
+	const function runFastSelectorDirect()
+		const e, rem = fastSelEff, fastSelRem
+		fastSelEff = nil
+		const sel = e.sel
+		const rawSrc = e[E_SRC1]
+		const value, prev = rawSrc[VALUE], sel[3]
+		const nodes, nilKey = sel[2], sel[6]
+		const off = nodes[if prev == nil then nilKey else prev]
+		const on = nodes[if value == nil then nilKey else value]
+		queue[queueHead], queueHead, queueTail = nil, 1, 0
+		e[STAMP], sel[3] = INF, value
+		const ep = epoch + 1
+		epoch = ep
+		local remN, overflow = 0, false
+		const function collectSelObs(o: any)
+			if o[STAMP] ~= 0 then
+				if
+					not overflow
+					and remN < 4
+					and o[HEIGHT] == INF
+					and o[E_FN] == FN_PROP_TAG
+					and type(o[9]) == "string"
+					and o[11] == nil
+					and not (hasEffOwned and ownedNodes ~= nil and ownedNodes[o] ~= nil)
+				then
+					remN += 1
+					rem[remN] = o
+				else
+					if not overflow and remN > 0 then
+						fastSelIdx, fastSelN = 1, remN
+						enqueueFastSelRem()
+						remN = 0
+					end
+					overflow = true
+					o[STAMP] = 0
+					if o[HEIGHT] == INF then
+						const qt = queueTail + 1
+						queueTail, queue[qt] = qt, o
+					else
+						insert(o)
+					end
+				end
+			end
+		end
+		if off ~= nil then
+			const obs = off[OBSERVERS]
+			if obs ~= nil and off[VALUE] then
+				off[VALUE], off[SIG_CHANGED] = false, ep
+				if obs ~= false then
+					if type(obs) ~= "number" then
+						collectSelObs(obs)
+					else
+						for i = SIG_OBS1, obs + SIG_OBS0 do
+							collectSelObs(off[i])
+						end
+					end
+				end
+			end
+		end
+		if on ~= nil then
+			const obs = on[OBSERVERS]
+			if obs ~= nil and not on[VALUE] then
+				on[VALUE], on[SIG_CHANGED] = true, ep
+				if obs ~= false then
+					if type(obs) ~= "number" then
+						collectSelObs(obs)
+					else
+						for i = SIG_OBS1, obs + SIG_OBS0 do
+							collectSelObs(on[i])
+						end
+					end
+				end
+			end
+		end
+		if overflow then
+			drain()
+			return
+		end
+		fastSelIdx, fastSelN = 1, remN
+		effEpoch = if not slowCommit then ep else -1
+		curNew, curChildren = nil, nil
+		for k = 1, remN do
+			const o = rem[k]
+			rem[k], fastSelIdx = nil, k + 1
+			if o[E_FN] ~= FN_PROP_TAG or (hasEffOwned and ownedNodes ~= nil and ownedNodes[o] ~= nil) then
+				continue
+			end
+			const userFn: any, target: any, prop: string, prevVal = o[7], o[8], o[9], o[10]
+			curRun, runningEffect, curNode, curIdx, orderedReader = -1, o, o, E_SRC1, o
+			const nextVal = userFn(prevVal)
+			if
+				curIdx ~= o[E_NSRC]
+				or curNew ~= nil
+				or (selfWritten ~= nil and selfWritten == o)
+				or (hasEffOwned and ownedNodes ~= nil and ownedNodes[o] ~= nil)
+				or o[E_FN] == nil
+			then
+				settleFnBind(o, target, userFn, target, prop, prevVal, nextVal, true)
+				orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
+			elseif nextVal ~= prevVal and not bothNaN(nextVal, prevVal) then
+				o[10] = nextVal
+				orderedReader, curNode, runningEffect, bindActive = NO_READER, nil, noEffect, o
+				target[prop] = nextVal
+				bindActive = nil
+			else
+				orderedReader, curNode, runningEffect = NO_READER, nil, noEffect
+			end
+			if sparseMin ~= INF or queueHead <= queueTail or checkHeap then
+				if k < remN then
+					enqueueFastSelRem()
+				end
+				fastSelIdx, fastSelN = 1, 0
+				curIdx = IDLE_IDX
+				drain()
+				return
+			end
+		end
+		fastSelIdx, fastSelN, curIdx = 1, 0, IDLE_IDX
+		if slowPost and (hasHooks or hasDestroys or hasEffContext) then
+			weak.recheckWeak()
+			slowPost = liveCompEquals > 0
+				or hasSigEquals
+				or hasHooks
+				or hasDestroys
+				or hasEffContext
+				or hasCompOwned
+				or hasEffOwned
+		end
+	end
+	const function finishFastFlush(ok: boolean, err: any, isInRead: boolean, ...: any)
+		if ok then
+			passes = 0
+			if anyReruns then
+				clearReruns()
+			end
+			flushing = false
+			if pendingPrunes ~= nil or settleFn ~= nil then
+				settle()
+			end
+			return
+		end
+		flushRecoverFast(err, isInRead)
+	end
 	function flush()
 		if flushing then
 			-- Finishing a stalled flush resets the graph, which would break a read or cleanup still in progress. The next
@@ -4163,8 +5948,8 @@ do
 			end
 			return
 		end
-		const hMin = heapMin
-		if hMin == INF and queueHead > queueTail then
+		local wH, sMin = waveH, sparseMin
+		if wH == INF and sMin == INF and queueHead > queueTail and fanoutSig == nil then
 			if pendingPrunes ~= nil or settleFn ~= nil then
 				settle()
 			end
@@ -4172,24 +5957,127 @@ do
 		end
 		-- A tracked pull always owns an active cursor (> IDLE_IDX), even while tracking is suspended.
 		if curIdx == IDLE_IDX and evalNode == nil and curOwner == nil and not ownExtra and not hasContexts then
+			if
+				hasFastBinds
+				and wH == INF
+				and sMin == INF
+				and fanoutSig == nil
+				and queueHead == queueTail
+				and pendingPrunes == nil
+				and settleFn == nil
+			then
+				const e = queue[queueHead]
+				if e[E_FN] == PROP_TAG and e[9] == nil and e[STAMP] == 0 then
+					const s = e[E_SRC1]
+					if s ~= TOMB and not s[HEIGHT] then
+						queue[queueHead], queueHead, queueTail = nil, 1, 0
+						e[STAMP], flushing, flushThread, bindActive = INF, true, nil, e
+						const okProp, propErr = pcall(setPropDirect, e[7], e[8], s[VALUE])
+						bindActive = nil
+						if not okProp then
+							const onErr = weak.bindOnError
+							if onErr ~= nil then
+								onErr(e, propErr)
+							end
+						end
+						if
+							waveH == INF
+							and sparseMin == INF
+							and queueHead > queueTail
+							and fanoutSig == nil
+							and pendingPrunes == nil
+							and settleFn == nil
+						then
+							flushing = false
+							return
+						end
+						flushThread = coroutine.running()
+						const isInRead = pullPoolBusy
+						const okRem, remErr = (xpcall :: (any, any) -> (boolean, any))(
+							if waveH ~= INF or sparseMin ~= INF then stabilize else drainEffects,
+							drainTraceback
+						)
+						finishFastFlush(okRem, remErr, isInRead)
+						return
+					end
+				elseif e.sel ~= nil and e[STAMP] == 0 and e[E_FN] ~= nil then
+					const sel = e.sel
+					const rawSrc = e[E_SRC1]
+					if
+						sel[7] == 0
+						and rawSrc ~= nil
+						and rawSrc ~= TOMB
+						and not rawSrc[HEIGHT]
+						and rawSrc[OBSERVERS] ~= nil
+					then
+						const value, prev = rawSrc[VALUE], sel[3]
+						if rawequal(prev, value) then
+							e[STAMP] = INF
+							queue[queueHead], queueHead, queueTail = nil, 1, 0
+							return
+						end
+						const pt, vt = type(prev), type(value)
+						const primOk = (pt == "number" and vt == "number" and prev == prev and value == value)
+							or (
+								((pt == "number" and prev == prev) or pt == "string" or pt == "boolean" or prev == nil)
+								and (
+									(vt == "number" and value == value)
+									or vt == "string"
+									or vt == "boolean"
+									or value == nil
+								)
+							)
+						if primOk then
+							if sel[5] <= 0 then
+								e[STAMP], sel[3] = INF, value
+								queue[queueHead], queueHead, queueTail = nil, 1, 0
+								return
+							elseif not hasEffContext and not checkHeap then
+								flushing, flushThread, fastSelEff = true, coroutine.running(), e
+								const isInRead = pullPoolBusy
+								const okSel, selErr = (xpcall :: (any, any) -> (boolean, any))(
+									runFastSelectorDirect,
+									drainTraceback
+								)
+								if not okSel then
+									fastSelEff = nil
+									if fastSelIdx <= fastSelN then
+										enqueueFastSelRem()
+									end
+								end
+								finishFastFlush(okSel, selErr, isInRead)
+								return
+							end
+						end
+					end
+					if expandFastSelector(e, true) then
+						wH, sMin = waveH, sparseMin
+						if wH == INF and sMin == INF and queueHead > queueTail then
+							return
+						end
+					end
+				end
+			end
 			flushing, flushThread = true, coroutine.running()
 			const isInRead = pullPoolBusy
-			const ok, err = (xpcall :: (any, any) -> (boolean, any))(
-				if hMin ~= INF then stabilize else drainEffects,
-				drainTraceback
-			)
-			if ok then
-				passes = 0
-				if anyReruns then
-					clearReruns()
-				end
-				flushing = false
-				if pendingPrunes ~= nil or settleFn ~= nil then
-					settle()
-				end
+			const entry: any = if wH ~= INF or sMin ~= INF
+				then stabilize
+				elseif fanoutSig ~= nil then drain
+				elseif queueHead == queueTail and not slowDrain then drainSingleEffect
+				else drainEffects
+			const ok, err = (xpcall :: (any, any) -> (boolean, any))(entry, drainTraceback)
+			if not ok then
+				flushRecoverFast(err, isInRead)
 				return
 			end
-			flushRecoverFast(err, isInRead)
+			passes = 0
+			if anyReruns then
+				clearReruns()
+			end
+			flushing = false
+			if pendingPrunes ~= nil or settleFn ~= nil then
+				settle()
+			end
 			return
 		end
 		if (evalNode ~= nil and evalNode[HEIGHT] ~= INF) or (curNode ~= nil and curNode[HEIGHT] ~= INF) then
@@ -4204,18 +6092,55 @@ end
 
 const function childrenOf(o: any): any
 	const h = o[HEIGHT]
-	const slot: any = if h == nil then "owned" elseif h == INF then E_CHILDREN else CHILDREN
-	local c = o[slot]
+	if not h then
+		local c = o.owned
+		if not c then
+			if spareChildren ~= nil then
+				c, spareChildren = spareChildren, nil
+			else
+				c = { 1 }
+			end
+			o.owned = c
+		elseif c[1] == weak.instCleanTag or c[1] == weak.coalescedCleanTag then
+			c = { 1, fns = { c } }
+			o.owned = c
+		end
+		return c
+	end
+	if h == SCOPE then
+		local c = o[SCOPE_OWN]
+		if not c then
+			if spareChildren ~= nil then
+				c, spareChildren = spareChildren, nil
+			else
+				c = { 1 }
+			end
+			o[SCOPE_OWN] = c
+		end
+		return c
+	end
+	local on = ownedNodes
+	if on == nil then
+		on = setmetatable({}, weak.wk)
+		ownedNodes = on
+	end
+	local c = on[o]
 	if not c then
 		if spareChildren ~= nil then
 			c, spareChildren = spareChildren, nil
 		else
 			c = { 1 }
 		end
-		o[slot] = c
-	elseif h == nil and c[1] == weak.instCleanTag then
-		c = { 1, fns = { c } }
-		o.owned = c
+		on[o] = c
+		if h == INF then
+			if not hasEffOwned then
+				hasEffOwned, slowPost = true, true
+				syncSlow()
+			end
+		elseif not hasCompOwned then
+			hasCompOwned, slowPost = true, true
+			syncSlow()
+		end
 	end
 	return c
 end
@@ -4228,7 +6153,9 @@ do
 		const index = list[1] + 1
 		list[1], list[index] = index, child
 		if detachable then
-			parents[child] = list
+			const ps: { [any]: any } = weak.parents or setmetatable({}, weak.wkv) :: any
+			weak.parents = ps
+			ps[child] = list
 			if list.indexed then
 				list[child] = index
 			end
@@ -4241,7 +6168,7 @@ do
 			const c = childrenOf(o)
 			appendChild(c, node, detachable)
 			const nh = node[HEIGHT]
-			if nh == nil or nh == SCOPE then
+			if not nh or nh == SCOPE then
 				c.hasNested = true
 			end
 			if ctx then
@@ -4255,7 +6182,9 @@ do
 			const h = node[HEIGHT]
 			node.ctx = ctx
 			if h == INF then
-				hasEffContext = true
+				const ce: { [any]: boolean } = weak.ctxEffs or setmetatable({}, weak.wk) :: any
+				weak.ctxEffs, ce[node], hasEffContext, slowPost = ce, true, true, true
+				syncSlow()
 			elseif h and h ~= SCOPE then
 				const fn = node[FN]
 				node[FN] = function(prev: any)
@@ -4275,7 +6204,7 @@ do
 		if c then
 			appendChild(c, node, detachable)
 			const nh = node[HEIGHT]
-			if nh == nil or nh == SCOPE then
+			if not nh or nh == SCOPE then
 				c.hasNested = true
 			end
 		elseif ownExtra or hasContexts or curNode or curOwner then
@@ -4289,13 +6218,61 @@ do
 	-- A reader destroyed partway through its run has lost the sources it started with, up to its last committed one. There
 	-- is nothing to stamp then, so the loops below check the first slot.
 	local stampedRun, stampedTo = 0, 0
-	const function trackSlow(node: any, r: any, run: number, new: any, idx: number): boolean
+	function track(node: any): boolean
+		const r = curNode
+		if node[OBSERVERS] == nil then
+			return false
+		elseif node == r then
+			if node[OBSERVERS] or livePull then
+				error(CYCLE_ERR, 0)
+			end
+			return false
+		end
+		const idx = curIdx
+		const base = if r[HEIGHT] == INF then E_SRC1 else SRC1
+		-- For a second source a single comparison proves it is new; a duplicate first source stamps immediately.
+		if idx ~= DIVERGED and r[idx] == nil then
+			if idx == base or (idx == base + 2 and node ~= r[base]) then
+				r[idx], r[idx + 1], curIdx = node, 0, idx + 2
+				return true
+			elseif idx == base + 2 and node == r[base] and curRun <= 0 then
+				runId += 1
+				curRun, node[SEEN], stampedRun, stampedTo = runId, runId, runId, idx
+				r[idx] = false
+				r[idx] = nil
+				return false
+			end
+		end
+		local run = curRun
+		if run <= 0 then
+			run = runId + 1
+			runId, curRun = run, run
+		end
+		const new = curNew
+		if not new and r[idx] == nil then
+			local st = stampedTo
+			if stampedRun ~= run then
+				stampedRun, st = run, base
+			end
+			if st < idx and r[st] ~= nil then
+				for i = st, idx - 2, 2 do
+					r[i][SEEN] = run
+				end
+				if node[SEEN] == run then
+					stampedTo = idx
+					r[idx] = false
+					r[idx] = nil
+					return false
+				end
+			end
+			node[SEEN], r[idx], r[idx + 1], curIdx, stampedTo = run, node, 0, idx + 2, idx + 2
+			return true
+		end
 		if new then
 			if stampedRun ~= run then
 				stampedRun = run
-				const first = if r[HEIGHT] == INF then E_SRC1 else SRC1
-				if r[first] ~= nil then
-					for i = first, new[1] - 2, 2 do
+				if r[base] ~= nil then
+					for i = base, new[1] - 2, 2 do
 						r[i][SEEN] = run
 					end
 				end
@@ -4313,7 +6290,7 @@ do
 		end
 		local st = stampedTo
 		if stampedRun ~= run then
-			stampedRun, st = run, if idx < SRC1 or r[HEIGHT] == INF then E_SRC1 else SRC1
+			stampedRun, st = run, base
 		end
 		if st < idx and r[st] ~= nil then
 			for i = st, idx - 2, 2 do
@@ -4333,54 +6310,6 @@ do
 		end
 		return true
 	end
-	function track(node: any): boolean
-		const r = curNode
-		if node[OBSERVERS] == nil then
-			return false
-		elseif node == r then
-			if node[OBSERVERS] or livePull then
-				error(CYCLE_ERR, 0)
-			end
-			return false
-		end
-		const idx = curIdx
-		-- For a second source a single comparison proves it is new. If a
-		-- third arrives, stamp the prefix then, including the second source.
-		if
-			idx ~= DIVERGED
-			and r[idx] == nil
-			and (idx == E_SRC1 or idx == SRC1 or ((idx == E_SRC1 + 2 or idx == SRC1 + 2) and node ~= r[idx - 2]))
-		then
-			r[idx], r[idx + 1], curIdx = node, 0, idx + 2
-			return true
-		end
-		local run = curRun
-		if run <= 0 then
-			run = runId + 1
-			runId, curRun = run, run
-		end
-		const new = curNew
-		if not new and r[idx] == nil then
-			local st = stampedTo
-			if stampedRun ~= run then
-				stampedRun, st = run, if idx < SRC1 or r[HEIGHT] == INF then E_SRC1 else SRC1
-			end
-			if st < idx and r[st] ~= nil then
-				for i = st, idx - 2, 2 do
-					r[i][SEEN] = run
-				end
-				if node[SEEN] == run then
-					stampedTo = idx
-					r[idx] = false
-					r[idx] = nil
-					return false
-				end
-			end
-			node[SEEN], r[idx], r[idx + 1], curIdx, stampedTo = run, node, 0, idx + 2, idx + 2
-			return true
-		end
-		return trackSlow(node, r, run, new, idx)
-	end
 end
 
 -- Reads, writes, lifecycle hooks & node wrappers ----------------------------------------------------------------------
@@ -4393,7 +6322,12 @@ const function memoMiss(node: any): any
 		if r[i] == node then
 			curIdx, forSelf = i + 2, true
 		elseif node[SEEN] ~= curRun then
-			if (i == E_SRC1 or i == SRC1) and r[i] == nil and node ~= r and node[OBSERVERS] ~= nil then
+			if
+				(i == E_SRC1 or (i == SRC1 and r[HEIGHT] ~= INF))
+				and r[i] == nil
+				and node ~= r
+				and node[OBSERVERS] ~= nil
+			then
 				r[i], r[i + 1], curIdx, forSelf = node, 0, i + 2, true
 			else
 				forSelf = track(node)
@@ -4416,7 +6350,10 @@ const function memoMiss(node: any): any
 						if sh and sst > liveMax and sst ~= epoch then
 							needGraph = true
 						else
-							const c = if sh then s[CHANGED] else sst
+							local c = if sh then s[CHANGED] else sst
+							if sh and c < 0 then
+								c = -c - 1
+							end
 							if not c or c > st then
 								dirty = true
 							end
@@ -4434,7 +6371,10 @@ const function memoMiss(node: any): any
 							needGraph = true
 							break
 						end
-						const c = if sh then s[CHANGED] else sst
+						local c = if sh then s[CHANGED] else sst
+						if sh and c < 0 then
+							c = -c - 1
+						end
 						if not c or c > st then
 							dirty = true
 							break
@@ -4473,7 +6413,10 @@ const function memoMiss(node: any): any
 end
 const function pullValue(node: any, h: number): any
 	if h == INF then
-		if node[E_FN] and (node[STAMP] == 0 or heapMin ~= INF) then
+		if fanoutSig ~= nil then
+			materializeFanout()
+		end
+		if node[E_FN] and (node[STAMP] == 0 or liveMax ~= LIVE_MAX_IDLE) then
 			guarded(function(e: any)
 				execEffect(e, false)
 			end, node)
@@ -4523,7 +6466,7 @@ const function peekComputed(node: any): any
 end
 const function getData(node: any): any
 	const h = node[HEIGHT]
-	return if h == nil then getSignal(node) elseif h ~= INF and h ~= SCOPE then getMemo(node) else pullValue(node, h)
+	return if not h then getSignal(node) elseif h ~= INF and h ~= SCOPE then getMemo(node) else pullValue(node, h)
 end
 const function peekData(node: any): any
 	return if node[HEIGHT] then pullValue(node, node[HEIGHT]) else node[VALUE]
@@ -4564,16 +6507,35 @@ do
 		end
 		return rawequal(prev, value) or (getmetatable(value) ~= nil and checkEquals(sameVal, prev, value))
 	end
-	const function setSignalSlow(node: any, n: number)
+	const function setSignalSlow(node: any, obs: any)
 		orderedReader = NO_READER
-		if flushing and curNode == nil and n == 1 and runningEffect == noEffect and nestedRunning == 0 then
-			enqueueDirect(node[SIG_OBS1])
+		if fanoutSig ~= nil then
+			materializeFanout()
+		end
+		if
+			flushing
+			and curNode == nil
+			and obs ~= false
+			and type(obs) ~= "number"
+			and nestedRunning == 0
+			and runningEffect == nil
+		then
+			if obs[STAMP] ~= 0 then
+				obs[STAMP] = 0
+				const h = obs[HEIGHT]
+				if h == INF then
+					queueTail += 1
+					queue[queueTail] = obs
+				else
+					pushSparse(obs, h)
+				end
+			end
 			if evalNode ~= nil and (curIdx ~= SRC1 + 2 or evalNode[SRC1] == node or curNew ~= nil) then
 				markSelf(node)
 			end
 		else
-			if n > 0 then
-				markObservers(node, n)
+			if obs ~= false then
+				markObservers(node, obs)
 				if wakeHook ~= nil and not flushing then
 					(wakeHook :: () -> ())()
 				end
@@ -4581,8 +6543,9 @@ do
 			markSelf(node)
 		end
 		-- Without a queued computed, nothing the flush runs next can be out of order.
-		if flushing and heapMin ~= INF then
+		if flushing and liveMax ~= LIVE_MAX_IDLE then
 			checkHeap = true
+			syncSlow()
 		end
 	end
 	function setSignal(node: any, value: any, force: boolean?): any
@@ -4592,7 +6555,7 @@ do
 			if not hasSigEquals and idx == IDLE_IDX then
 				if
 					prev == value
-					or (type(value) == "number" and value ~= value and type(prev) == "number" and prev ~= prev)
+					or (value ~= value and type(value) == "number" and type(prev) == "number" and prev ~= prev)
 				then
 					return value
 				end
@@ -4600,39 +6563,71 @@ do
 				return value
 			end
 		end
-		const n = node[OBSERVERS]
-		if not n then
+		const obs = node[OBSERVERS]
+		if obs == nil then
 			return value
 		end
 		const ep = epoch + 1
 		node[VALUE], epoch, node[SIG_CHANGED] = value, ep, ep
+		if obs == false then
+			if idx ~= IDLE_IDX or flushing then
+				markSelf(node)
+			end
+			return value
+		end
 		if idx == IDLE_IDX and not flushing then
-			if n == 1 then
-				const o = node[SIG_OBS1]
-				if o[STAMP] ~= 0 then
-					o[STAMP] = 0
-					const h = o[HEIGHT]
+			if type(obs) ~= "number" then
+				const wH = waveH
+				if wH == INF and fanoutSig ~= nil then
+					materializeFanout()
+				end
+				if obs[STAMP] ~= 0 then
+					obs[STAMP] = 0
+					const h = obs[HEIGHT]
 					if h == INF then
 						const qt = queueTail + 1
-						queueTail, queue[qt] = qt, o
-					elseif not o[NEXT] then
-						const hp = heap
-						o[NEXT], hp[h] = hp[h] or true, o
-						if h < heapMin then
-							heapMin, liveMax = h, h + LIVE_BASE
-						end
-						if h > heapMax then
-							heapMax = h
+						queueTail, queue[qt] = qt, obs
+					else
+						if wH == INF then
+							waveH, waveLen, waveA[1] = h, 1, obs
+							const l = h + LIVE_BASE
+							if l < liveMax then
+								liveMax = l
+							end
+						elseif h == wH then
+							const wl = waveLen + 1
+							waveLen, waveA[wl] = wl, obs
+						else
+							pushSparse(obs, h)
 						end
 					end
 					if wakeHook ~= nil then
 						(wakeHook :: () -> ())()
 					end
 				end
-			elseif n > 1 then
-				const hp, q = heap, queue
-				local qt, hMin, hMax = queueTail, heapMin, heapMax
-				for i = SIG_OBS1, n + SIG_OBS0 do
+			else
+				if fanoutSig ~= nil then
+					if fanoutSig == node then
+						return value
+					end
+					materializeFanout()
+				elseif
+					not slowDrain
+					and node[SIG_OBS1][HEIGHT] == INF
+					and (compSigs == nil or not compSigs[node])
+					and waveH == INF
+					and sparseMin == INF
+					and queueHead > queueTail
+				then
+					fanoutSig, fanoutStart = node, SIG_OBS1
+					if wakeHook ~= nil then
+						(wakeHook :: () -> ())()
+					end
+					return value
+				end
+				const q, wA = queue, waveA
+				local wH, wL, qt = waveH, waveLen, queueTail
+				for i = SIG_OBS1, obs + SIG_OBS0 do
 					const o = node[i]
 					if o[STAMP] ~= 0 then
 						o[STAMP] = 0
@@ -4640,38 +6635,43 @@ do
 						if h == INF then
 							qt += 1
 							q[qt] = o
-						elseif not o[NEXT] then
-							o[NEXT], hp[h] = hp[h] or true, o
-							if h < hMin then
-								hMin = h
+						elseif h == wH then
+							wL += 1
+							wA[wL] = o
+						elseif wH == INF then
+							wH, wL, wA[1] = h, 1, o
+							const l = h + LIVE_BASE
+							if l < liveMax then
+								liveMax = l
 							end
-							if h > hMax then
-								hMax = h
-							end
+						else
+							pushSparse(o, h)
 						end
 					end
 				end
-				queueTail, heapMax = qt, hMax
-				if hMin < heapMin then
-					heapMin, liveMax = hMin, hMin + LIVE_BASE
-				end
+				waveH, waveLen, queueTail = wH, wL, qt
 				if wakeHook ~= nil then
 					(wakeHook :: () -> ())()
 				end
 			end
 			return value
 		end
-		setSignalSlow(node, n)
+		setSignalSlow(node, obs)
 		return value
 	end
 end
 const function onDestroy(node: node, fn: (oldValue: any) -> ())
 	if isDisposed(node) then
-		runProtected({ fn }, nil, true, "onDestroy")
+		weak.runProtected({ fn }, nil, true, "onDestroy")
 	elseif node.destroys then
 		table.insert(node.destroys, fn)
 	else
-		node.destroys, weak.destroyNodes[node], weak.liveDestroys, hasDestroys, slowPost =
+		local dn = weak.destroyNodes
+		if dn == nil then
+			dn = setmetatable({}, weak.wk) :: any
+			weak.destroyNodes = dn
+		end
+		node.destroys, (dn :: { [any]: boolean })[node], weak.liveDestroys, hasDestroys, slowPost =
 			{ fn }, true, weak.liveDestroys + 1, true, true
 	end
 end
@@ -4681,19 +6681,25 @@ const function onHook(node: node, which: number, fn: () -> ()): any?
 	end
 	const h: { any } = node.hooks or { nil, nil, isNodeObserved(node), false, false }
 	if node.hooks == nil then
-		node.hooks, weak.hookNodes[node], weak.liveHooks, hasHooks, slowPost = h, true, weak.liveHooks + 1, true, true
+		local hn = weak.hookNodes
+		if hn == nil then
+			hn = setmetatable({}, weak.wk) :: any
+			weak.hookNodes = hn
+		end
+		node.hooks, (hn :: { [any]: boolean })[node], weak.liveHooks, hasHooks, slowPost =
+			h, true, weak.liveHooks + 1, true, true
 		weak.hasHooks = true
 	end
 	const prev: (() -> ())? = h[which]
 	h[which] = if prev
 		then function()
-			callHook(prev, if which == 1 then "onObserved" else "onUnobserved")
+			weak.callHook(prev, if which == 1 then "onObserved" else "onUnobserved")
 			fn()
 		end
 		else fn
 	return h
 end
-const function watchUnobserved(nodeObj: any, fn: () -> ()): () -> ()
+weak.watchUnobserved = function(nodeObj: any, fn: () -> ()): () -> ()
 	const inner = rawget(nodeObj, 1)
 	if not inner or isDisposed(inner) then
 		return function() end
@@ -4728,7 +6734,7 @@ local untrack: <A..., R...>(fn: (A...) -> R..., A...) -> R...
 const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (function(): (any, any, any, any)
 	const function updateNode(n: any)
 		const h = n[HEIGHT]
-		if h == nil then
+		if not h then
 			setSignal(n, n[VALUE], true)
 		elseif h ~= INF and h ~= SCOPE then
 			error("cannot update a read-only Flux node", 3)
@@ -4736,7 +6742,7 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		wakeIfPending()
 	end
 	local Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any
-	const function readMeta(a: any, checkType: boolean): any
+	const function readMeta(a: any, checkType: boolean, ...: any): any
 		const mt: any = getmetatable(a)
 		if checkType and (mt == nil or type(mt) ~= "table" or mt.__type ~= Node) then
 			return a
@@ -4756,9 +6762,9 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		end
 		const node = rawget(self, 1)
 		const h = node[HEIGHT]
-		if mt.__readOnly or (h ~= nil and h ~= INF and h ~= SCOPE) then
+		if mt.__readOnly or (h and h ~= INF and h ~= SCOPE) then
 			error("cannot write to a read-only Flux node", 3)
-		elseif h == nil then
+		elseif not h then
 			setSignal(node, value, force)
 		end
 		return value
@@ -4924,7 +6930,38 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 	function signalSet(self: any, value: any, force: boolean?): any
 		const mt: any = getmetatable(self)
 		if mt == SignalMT then
-			return (setSignal(self[1], value, force))
+			const node = self[1]
+			if not force and not hasSigEquals and curIdx == IDLE_IDX and not flushing then
+				const prev = node[VALUE]
+				if
+					prev == value
+					or (value ~= value and type(value) == "number" and type(prev) == "number" and prev ~= prev)
+				then
+					return value
+				end
+				const obs = node[OBSERVERS]
+				if obs == nil then
+					return value
+				end
+				if obs == false then
+					const ep = epoch + 1
+					node[VALUE], epoch, node[SIG_CHANGED] = value, ep, ep
+					return value
+				elseif type(obs) ~= "number" and obs[HEIGHT] == INF and fanoutSig == nil then
+					const ep = epoch + 1
+					node[VALUE], epoch, node[SIG_CHANGED] = value, ep, ep
+					if obs[STAMP] ~= 0 then
+						obs[STAMP] = 0
+						const qt = queueTail + 1
+						queueTail, queue[qt] = qt, obs
+						if wakeHook ~= nil then
+							(wakeHook :: () -> ())()
+						end
+					end
+					return value
+				end
+			end
+			return (setSignal(node, value, force))
 		end
 		return (setSlow(self, mt, value, force))
 	end
@@ -4932,35 +6969,13 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		return rawget(self, 1)[VALUE]
 	end
 	const function signalGet(self: any): any
-		const node = self[1]
-		const r = curNode
-		if r then
-			const i = curIdx
-			if r[i] == node then
-				curIdx = i + 2
-				return node[VALUE]
-			elseif node[SEEN] ~= curRun then
-				track(node)
-			end
-		end
-		return node[VALUE]
+		return getSignal(self[1])
 	end
 	const function signalCall(self: any, ...: any): any
 		if select("#", ...) ~= 0 then
 			error("Flux nodes only support reads via node(). Use :set(value) to write", 2)
 		end
-		const node = self[1]
-		const r = curNode
-		if r then
-			const i = curIdx
-			if r[i] == node then
-				curIdx = i + 2
-				return node[VALUE]
-			elseif node[SEEN] ~= curRun then
-				track(node)
-			end
-		end
-		return node[VALUE]
+		return getSignal(self[1])
 	end
 	const function readOnlyWrite()
 		error("cannot write to a read-only Flux node", 2)
@@ -4969,64 +6984,19 @@ const Node: any, SignalMT: any, ComputedMT: any, ReadOnlySignalMT: any = (functi
 		if select("#", ...) ~= 0 then
 			error("cannot write to a read-only Flux node", 2)
 		end
-		const node = self[1]
-		const r = curNode
-		if r then
-			const i = curIdx
-			if r[i] == node then
-				curIdx = i + 2
-				return node[VALUE]
-			elseif node[SEEN] ~= curRun then
-				track(node)
-			end
-		end
-		return node[VALUE]
+		return getSignal(self[1])
 	end
 	const function computedPeek(self: any): any
-		const node = rawget(self, 1)
-		if node[STAMP] > liveMax and node[STAMP] ~= epoch then
-			pull(node)
-		end
-		return node[VALUE]
+		return peekComputed(rawget(self, 1))
 	end
 	const function computedGet(self: any): any
-		const node = self[1]
-		const i = curIdx
-		if orderedReader[i] == node then
-			curIdx = i + 2
-			return node[VALUE]
-		end
-		const st = node[STAMP]
-		if st <= liveMax or st == epoch then
-			if i == IDLE_IDX or node[SEEN] == curRun then
-				return node[VALUE]
-			elseif curNode and curNode[i] == node then
-				curIdx = i + 2
-				return node[VALUE]
-			end
-		end
-		return (memoMiss(node))
+		return getMemo(self[1])
 	end
 	const function computedCall(self: any, ...: any): any
 		if select("#", ...) ~= 0 then
 			error("cannot write to a read-only Flux node", 2)
 		end
-		const node = self[1]
-		const i = curIdx
-		if orderedReader[i] == node then
-			curIdx = i + 2
-			return node[VALUE]
-		end
-		const st = node[STAMP]
-		if st <= liveMax or st == epoch then
-			if i == IDLE_IDX or node[SEEN] == curRun then
-				return node[VALUE]
-			elseif curNode and curNode[i] == node then
-				curIdx = i + 2
-				return node[VALUE]
-			end
-		end
-		return (memoMiss(node))
+		return getMemo(self[1])
 	end
 	SignalMT = deriveMT({
 		__call = signalCall,
@@ -5073,50 +7043,6 @@ end
 
 -- Untracking, owners & isolation --------------------------------------------------------------------------------------
 
-const function suspendTracking(): (any, any, boolean, any)
-	const n, pOwner, pSet, pEval = curNode, curOwner, ownerSet, evalNode
-	orderedReader, curNode, curChildren = NO_READER, nil, nil
-	if n then
-		if pEval == nil and n ~= runningEffect then
-			evalNode = n
-		end
-		if not pSet then
-			curOwner, ownerSet, ownExtra = n, true, true
-		end
-	end
-	return n, pOwner, pSet, pEval
-end
-const function readValue(object: any, tracked: boolean): any
-	const kind = type(object)
-	if kind == "table" then
-		const mt = getmetatable(object)
-		if mt == SignalMT or mt == ReadOnlySignalMT then
-			return if tracked then getSignal(rawget(object, 1)) else rawget(object, 1)[VALUE]
-		elseif mt == ComputedMT then
-			return if tracked then getMemo(rawget(object, 1)) else peekComputed(rawget(object, 1))
-		elseif isNodeMT(mt) then
-			const rf: ((any) -> ())? = (mt :: any).__refresh
-			if rf ~= nil then
-				rf(object)
-			end
-			return if tracked then getData(rawget(object, 1)) else peekData(rawget(object, 1))
-		end
-	elseif kind == "function" then
-		if tracked or curNode == nil then
-			return (object :: () -> any)()
-		end
-		const mark, n, pOwner, pSet, pEval = abandoned, suspendTracking()
-		const ok, res = pcall(object :: () -> any)
-		checkKept(mark)
-		curNode, curChildren, curOwner, ownerSet, evalNode, ownExtra =
-			n, nil, pOwner, pSet, pEval, pSet or (hasContexts and currentContext() ~= nil)
-		if not ok then
-			error(res, 0)
-		end
-		return res
-	end
-	return object
-end
 const function cleanup(obj: Clean.Cleanable)
 	const owner = currentOwner()
 	if not owner then
@@ -5137,9 +7063,17 @@ const function getOwner(): Owner?
 	-- Disposal can clear o.ctx while a nested callback is running. A captured
 	-- handle must keep the same context and identity across that boundary.
 	if o ~= nil and (ctx ~= nil or o.ctx ~= nil) then
-		const tokens = if ctx ~= nil then (ctx.tokens or setmetatable({}, { __mode = "kv" })) else weak.ownerTokens
+		local tokens: { [any]: any }
 		if ctx ~= nil then
+			tokens = ctx.tokens or setmetatable({}, weak.wkv)
 			ctx.tokens = tokens
+		else
+			local ot = weak.ownerTokens
+			if ot == nil then
+				ot = setmetatable({}, weak.wkv) :: any
+				weak.ownerTokens = ot
+			end
+			tokens = ot :: { [any]: any }
 		end
 		const tok = tokens[o] or { [HEIGHT] = OWNER_TOKEN, owner = o, ctx = ctx }
 		tokens[o] = tok
@@ -5159,7 +7093,16 @@ const function suspend(): (boolean, any, any, boolean, any, any, any)
 		NO_READER, nil, nil, false, pCtx ~= nil, nil, nil
 	return true, pNode, pOwner, pSet, pCtx, pEval, pCh
 end
-const function restore(active: boolean, pNode: any, pOwner: any, pSet: boolean, pCtx: any, pEval: any, pCh: any)
+const function restore(
+	active: boolean,
+	pNode: any,
+	pOwner: any,
+	pSet: boolean,
+	pCtx: any,
+	pEval: any,
+	pCh: any,
+	...: any
+)
 	if active then
 		orderedReader, curNode, curOwner, ownerSet, evalNode, curChildren =
 			NO_READER, pNode, pOwner, pSet, pEval, sameList(pOwner, pCh)
@@ -5167,86 +7110,159 @@ const function restore(active: boolean, pNode: any, pOwner: any, pSet: boolean, 
 		ownExtra = pSet or pCtx ~= nil
 	end
 end
-const function finishScoped(
-	mark: number,
-	n: any,
-	o: any,
-	s: boolean,
-	c: any,
-	ev: any,
-	ch: any,
-	lbl: string?,
-	owner: any,
-	root: any,
-	ok: boolean?,
-	...: any
-): ...any
-	checkKept(mark)
-	restore(true, n, o, s, c, ev, ch)
-	if root then
-		disposeOne(root)
-	elseif owner and isDisposed(owner) then
-		reap(owner)
+weak.runSetup = weak.newRunner("Flux scope setup cannot yield", true, true)
+local readValue: (object: any, tracked: boolean) -> any
+local withOwner: (node: any, fn: () -> ...any) -> ...any
+local isolate: <A..., R...>(fn: (A...) -> R..., A...) -> R...
+do
+	const function suspendTracking(): (any, any, boolean, any)
+		const n, pOwner, pSet, pEval = curNode, curOwner, ownerSet, evalNode
+		orderedReader, curNode, curChildren = NO_READER, nil, nil
+		if n then
+			if pEval == nil and n ~= runningEffect then
+				evalNode = n
+			end
+			if not pSet then
+				curOwner, ownerSet, ownExtra = n, true, true
+			end
+		end
+		return n, pOwner, pSet, pEval
 	end
-	if not ok then
-		const err = ...
-		error(
-			if lbl and type(err) == "string"
-				then Context._internal.traced(err, `error while running {lbl}():\n{err}`)
-				else err,
-			0
+	const function finishScoped(
+		mark: number,
+		n: any,
+		o: any,
+		s: boolean,
+		c: any,
+		ev: any,
+		ch: any,
+		lbl: string?,
+		owner: any,
+		root: any,
+		ok: boolean?,
+		...: any
+	): ...any
+		checkKept(mark)
+		restore(true, n, o, s, c, ev, ch)
+		if root then
+			disposeOne(root)
+		elseif owner and isDisposed(owner) then
+			reap(owner)
+		end
+		if not ok then
+			const err = ...
+			error(
+				if lbl and type(err) == "string"
+					then Context._internal.traced(err, `error while running {lbl}():\n{err}`)
+					else err,
+				0
+			)
+		end
+		return ...
+	end
+	function readValue(object: any, tracked: boolean): any
+		const kind = type(object)
+		if kind == "table" then
+			const mt = getmetatable(object)
+			if mt == SignalMT or mt == ReadOnlySignalMT then
+				return if tracked then getSignal(rawget(object, 1)) else rawget(object, 1)[VALUE]
+			elseif mt == ComputedMT then
+				return if tracked then getMemo(rawget(object, 1)) else peekComputed(rawget(object, 1))
+			elseif isNodeMT(mt) then
+				const rf: ((any) -> ())? = (mt :: any).__refresh
+				if rf ~= nil then
+					rf(object)
+				end
+				return if tracked then getData(rawget(object, 1)) else peekData(rawget(object, 1))
+			end
+		elseif kind == "function" then
+			if tracked or curNode == nil then
+				return (object :: () -> any)()
+			end
+			const mark, n, pOwner, pSet, pEval = abandoned, suspendTracking()
+			const ok, res = pcall(object :: () -> any)
+			checkKept(mark)
+			curNode, curChildren, curOwner, ownerSet, evalNode, ownExtra =
+				n, nil, pOwner, pSet, pEval, pSet or (hasContexts and currentContext() ~= nil)
+			if not ok then
+				error(res, 0)
+			end
+			return res
+		end
+		return object
+	end
+	function withOwner(node: any, fn: () -> ...any): ...any
+		if type(fn) ~= "function" then
+			error(`Flux.withOwner expects a function, got {compatTypeof(fn)}`, 2)
+		end
+		const raw: any = if node == nil then nil elseif isNode(node) then rawget(node, 1) else node
+		const isTok = raw ~= nil and raw[HEIGHT] == OWNER_TOKEN
+		local owner: node? = if isTok then raw.owner else raw
+		const pNode, pOwner, pSet, pCtx, pEval =
+			curNode, curOwner, ownerSet, if hasContexts then currentContext() else nil, evalNode
+		local root = nil
+		if owner then
+			setCtx(if isTok then raw.ctx else owner.ctx)
+			if isDisposed(owner) then
+				root = { nil, SCOPE, INF, true, true, false } :: node
+				owner = root
+			end
+		else
+			setCtx(nil)
+		end
+		curOwner, ownerSet, ownExtra, curChildren = owner, true, true, nil
+		return finishScoped(
+			abandoned,
+			pNode,
+			pOwner,
+			pSet,
+			pCtx,
+			pEval,
+			nil,
+			"withOwner",
+			owner,
+			root,
+			weak.runSetup(fn, nil)
 		)
 	end
-	return ...
-end
-const runSetup = newRunner("Flux scope setup cannot yield", true, true)
-const function withOwner(node: any, fn: () -> ...any): ...any
-	if type(fn) ~= "function" then
-		error(`Flux.withOwner expects a function, got {compatTypeof(fn)}`, 2)
-	end
-	const raw: any = if node == nil then nil elseif isNode(node) then rawget(node, 1) else node
-	const isTok = raw ~= nil and raw[HEIGHT] == OWNER_TOKEN
-	local owner: node? = if isTok then raw.owner else raw
-	const pNode, pOwner, pSet, pCtx, pEval =
-		curNode, curOwner, ownerSet, if hasContexts then currentContext() else nil, evalNode
-	local root = nil
-	if owner then
-		setCtx(if isTok then raw.ctx else owner.ctx)
-		if isDisposed(owner) then
-			root = { nil, SCOPE, INF, true, false, false, true, false, false, false } :: node
-			owner = root
+	function untrack<A..., R...>(fn: (A...) -> R..., ...: A...): R...
+		if type(fn) ~= "function" then
+			error(`Flux.untrack expects a function, got {compatTypeof(fn)}`, 2)
 		end
-	else
-		setCtx(nil)
+		const n, o, s, ev = suspendTracking()
+		return finishScoped(
+			abandoned,
+			n,
+			o,
+			s,
+			if hasContexts then currentContext() else nil,
+			ev,
+			nil,
+			"untrack",
+			nil,
+			nil,
+			(xpcall :: (...any) -> (boolean, ...any))(fn, addTrace, ...)
+		)
 	end
-	curOwner, ownerSet, ownExtra, curChildren = owner, true, true, nil
-	return finishScoped(abandoned, pNode, pOwner, pSet, pCtx, pEval, nil, "withOwner", owner, root, runSetup(fn, nil))
-end
-function untrack<A..., R...>(fn: (A...) -> R..., ...: A...): R...
-	if type(fn) ~= "function" then
-		error(`Flux.untrack expects a function, got {compatTypeof(fn)}`, 2)
+	function isolate<A..., R...>(fn: (A...) -> R..., ...: A...): R...
+		const active, n, o, s, c, ev, ch = suspend()
+		if not active then
+			return fn(...)
+		end
+		return finishScoped(
+			abandoned,
+			n,
+			o,
+			s,
+			c,
+			ev,
+			ch,
+			nil,
+			nil,
+			nil,
+			(pcall :: (...any) -> (boolean, ...any))(fn, ...)
+		)
 	end
-	const n, o, s, ev = suspendTracking()
-	return finishScoped(
-		abandoned,
-		n,
-		o,
-		s,
-		if hasContexts then currentContext() else nil,
-		ev,
-		nil,
-		"untrack",
-		nil,
-		nil,
-		(xpcall :: (...any) -> (boolean, ...any))(fn, addTrace, ...)
-	)
-end
-const function isolate<A..., R...>(fn: (A...) -> R..., ...: A...): R...
-	const active, n, o, s, c, ev, ch = suspend()
-	if not active then
-		return fn(...)
-	end
-	return finishScoped(abandoned, n, o, s, c, ev, ch, nil, nil, nil, (pcall :: (...any) -> (boolean, ...any))(fn, ...))
 end
 
 -- Public types --------------------------------------------------------------------------------------------------------
@@ -5624,8 +7640,10 @@ end
 
 const api: any = {
 	wrapComputedEquals = function(node: any, fn: any, equals: any)
-		weak.eqComps[node], liveCompEquals, slowCommit, slowPost, node.equals =
-			true, liveCompEquals + 1, true, true, equals
+		const eqC: { [any]: any } = weak.eqComps or setmetatable({}, weak.wk) :: any
+		weak.eqComps = eqC
+		eqC[node], liveCompEquals, slowCommit, slowPost, node.equals = true, liveCompEquals + 1, true, true, equals
+		syncSlow()
 		if equals == false then
 			return
 		end
@@ -5675,14 +7693,16 @@ const function createSignal<T>(
 	initial: T,
 	equals: (false | (a: T, b: T) -> boolean)?
 ): (() -> T, (value: T, force: boolean?) -> T)
-	-- 6-slot signal layout keeps SEEN (5) and first observer SIG_OBS1 (6) in a 96B array with zero rehash on subscribe.
-	const node: any = { initial, nil, 0, 0, 0, nil }
+	hasZeroWrapper = true
+	-- 5-slot signal layout keeps single observer inline in [4] (128B with zero rehash on 0..1 observers).
+	const node: any = { initial, false, 0, false, 0 }
 	if equals ~= nil then
 		if equals ~= false and type(equals) ~= "function" then
 			error(`Flux.createSignal equals expects a function, false, or nil, got {compatTypeof(equals)}`, 2)
 		end
-		weak.eqSigs[node], node.equals, liveSigEquals, hasSigEquals, slowPost =
-			true, equals, liveSigEquals + 1, true, true
+		const eqS: { [any]: any } = weak.eqSigs or setmetatable({}, weak.wk) :: any
+		weak.eqSigs = eqS
+		eqS[node], node.equals, liveSigEquals, hasSigEquals, slowPost = true, equals, liveSigEquals + 1, true, true
 	end
 	const function get(): any
 		const n = node
@@ -5694,7 +7714,7 @@ const function createSignal<T>(
 				return n[VALUE]
 			elseif n[SEEN] ~= curRun then
 				-- The closure owns a permanent signal, so the first edge needs no lifetime check.
-				if (i == E_SRC1 or i == SRC1) and r[i] == nil then
+				if (i == E_SRC1 or (i == SRC1 and r[HEIGHT] ~= INF)) and r[i] == nil then
 					r[i], r[i + 1], curIdx = n, 0, i + 2
 				else
 					track(n)
@@ -5704,7 +7724,7 @@ const function createSignal<T>(
 		return n[VALUE]
 	end
 	const function set(v: any, f: boolean?): any
-		return setSignal(node, v, f)
+		return (setSignal(node, v, f))
 	end
 	if unseen ~= nil then
 		unseen[get], unseen[set] = node, false
@@ -5715,7 +7735,8 @@ const function createMemo<T>(fn: (prev: NoInfer<T>?) -> T, equals: (false | (a: 
 	if type(fn) ~= "function" then
 		error(`Flux.createMemo expects a function, got {compatTypeof(fn)}`, 2)
 	end
-	const node: any = { nil, 1, 0, false, 0, 0, fn, SRC1, false, false, nil, nil }
+	hasZeroWrapper = true
+	const node: any = { nil, 1, 0, false, 0, 0, fn, SRC1, nil, nil }
 	if equals ~= nil then
 		if equals ~= false and type(equals) ~= "function" then
 			error(`Flux.createMemo equals expects a function, false, or nil, got {compatTypeof(equals)}`, 2)
@@ -5753,6 +7774,7 @@ end
 	const mGet = createMemo(function()
 		return nil
 	end)
+	hasZeroWrapper = false
 	const sSrc, sLine = debug.info(sGet, "sl")
 	const setSrc, setLine = debug.info(sSet, "sl")
 	const mSrc, mLine = debug.info(mGet, "sl")
@@ -5765,14 +7787,14 @@ end
 		and sLine ~= mLine
 		and sLine ~= setLine
 	if not canIntrospect then
-		unseen = setmetatable({}, { __mode = "k" }) :: any
+		unseen = setmetatable({}, weak.wk) :: any
 	end
-	const idProbe: any = { nil, INF, INF, E_SRC1, false, nil, nil }
+	const idProbe: any = { nil, INF, INF, E_SRC1, nil, nil }
 	local probeRun = -2
 	const function resolveGetter(fn: any): (any, boolean, any)
 		if not canIntrospect then
 			const inner = (unseen :: any)[fn] or nil
-			const isSig = inner ~= nil and inner[HEIGHT] == nil
+			const isSig = inner ~= nil and not inner[HEIGHT]
 			return inner, isSig, if isSig then inner[VALUE] else nil
 		end
 		const line = (debug.info :: any)(fn, "l")
@@ -5790,7 +7812,7 @@ end
 			curNode, curIdx, curRun = pNode, pIdx, pRun
 			return inner, true, if inner ~= nil then inner[VALUE] else nil
 		end
-		const mark, pNode, pIdx, pRun, pNew, pOrd = abandoned, curNode, curIdx, curRun, curNew, orderedReader
+		const mark, pNode, pIdx, pRun, pNew = abandoned, curNode, curIdx, curRun, curNew
 		probeRun -= 1
 		orderedReader, curNode, curIdx, curRun, curNew = NO_READER, idProbe, E_SRC1, probeRun, nil
 		idProbe[E_SRC1] = nil
@@ -5802,7 +7824,7 @@ end
 			clearRange(curNew, 3, curNew[2])
 			freeNew = curNew
 		end
-		orderedReader, curNode, curIdx, curRun, curNew = pOrd, pNode, pIdx, pRun, pNew
+		curNode, curIdx, curRun, curNew = pNode, pIdx, pRun, pNew
 		if ok and inner ~= nil then
 			return inner, false, nil
 		end
@@ -5830,7 +7852,7 @@ end
 		return nil
 	end
 	local batchDepth = 0
-	const runBatch = newRunner("Flux.batch can't yield; wait before or after it", false, true)
+	const runBatch = weak.newRunner("Flux.batch can't yield; wait before or after it", false, true)
 	const function finishBatch(n: any, o: any, s: boolean, ev: any, ok: boolean?, ...: any): ...any
 		batchDepth = 0
 		if ok == nil then
@@ -5867,7 +7889,7 @@ end
 	end
 	-- Slot 9 picks the write path: nil for a direct instance, false for a weak instance reference, true for an attribute.
 	const function newPropBind(prop: string, s: any, back: number, instRef: any, isAttr: boolean): any
-		const e: any = { weak.propTag, INF, INF, E_SRC1 + 2, prop, s, back, instRef }
+		const e: any = { PROP_TAG, INF, INF, E_SRC1 + 2, s, back, instRef, prop }
 		if isAttr then
 			e[9] = true
 		elseif type(instRef) == "table" and getmetatable(instRef) == weak.weakV then
@@ -5879,34 +7901,25 @@ end
 		if s == nil then
 			return nil
 		end
-		hasFastBinds = true
 		const h = s[HEIGHT]
-		if h == nil then
-			const n0 = s[OBSERVERS]
-			if n0 == nil then
+		if not h then
+			if s[OBSERVERS] == nil then
 				return nil
 			end
-			const n = n0 + 1
-			const e = newPropBind(prop, s, n, instRef, isAttr)
-			if hasContexts then
-				const pCtx = currentContext()
-				if pCtx ~= nil then
-					e.ctx, hasEffContext = pCtx, true
-				end
-			end
-			s[OBSERVERS], s[n + SIG_OBS0] = n, e
-			if hasHooks and n == 1 and s.hooks ~= nil then
-				fireHook(s)
-			end
-			return e
 		elseif h == INF or h == SCOPE or s[FN] == nil then
 			return nil
+		end
+		if not hasFastBinds then
+			hasFastBinds = true
+			syncSlow()
 		end
 		const e = newPropBind(prop, s, 0, instRef, isAttr)
 		if hasContexts then
 			const pCtx = currentContext()
 			if pCtx ~= nil then
-				e.ctx, hasEffContext = pCtx, true
+				const ce: { [any]: boolean } = weak.ctxEffs or setmetatable({}, weak.wk) :: any
+				e.ctx, weak.ctxEffs, ce[e], hasEffContext, slowPost = pCtx, ce, true, true, true
+				syncSlow()
 			end
 		end
 		const back = subscribe(s, e)
@@ -5923,7 +7936,8 @@ end
 		prop: string,
 		isAttr: boolean,
 		hasSkip: boolean?,
-		skipVal: any?
+		skipVal: any?,
+		isDirect: boolean?
 	): (any, boolean)
 		const s: any = rawget(nodeObj, 1)
 		if s == nil or (hasHooks and s.hooks ~= nil) then
@@ -5937,14 +7951,38 @@ end
 				target[prop] = initVal
 			end
 		end
-		const n0 = s[OBSERVERS]
-		if n0 == nil then
+		if fanoutSig ~= nil and fanoutSig == s then
+			materializeFanout()
+		end
+		const obs = s[OBSERVERS]
+		if obs == nil then
 			return nil, true
 		end
-		hasFastBinds = true
-		const n = n0 + 1
-		const e = newPropBind(prop, s, n, instRef, isAttr)
-		s[OBSERVERS], s[n + SIG_OBS0] = n, e
+		if not hasFastBinds then
+			hasFastBinds = true
+			syncSlow()
+		end
+		local e: any
+		if obs == false then
+			e = if isDirect and not isAttr
+				then { PROP_TAG, INF, INF, E_SRC1 + 2, s, 1, instRef, prop }
+				else newPropBind(prop, s, 1, instRef, isAttr)
+			s[OBSERVERS] = e
+		elseif type(obs) ~= "number" then
+			e = if isDirect and not isAttr
+				then { PROP_TAG, INF, INF, E_SRC1 + 2, s, 2, instRef, prop }
+				else newPropBind(prop, s, 2, instRef, isAttr)
+			s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = 2, obs, e
+			if obs[HEIGHT] ~= INF then
+				markCompSig(s)
+			end
+		else
+			const n = obs + 1
+			e = if isDirect and not isAttr
+				then { PROP_TAG, INF, INF, E_SRC1 + 2, s, n, instRef, prop }
+				else newPropBind(prop, s, n, instRef, isAttr)
+			s[OBSERVERS], s[n + SIG_OBS0] = n, e
+		end
 		return e, true
 	end
 	api.bindRawPropSub = bindRawPropSub
@@ -5958,7 +7996,7 @@ const function createEffect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)
 	if type(fn) ~= "function" then
 		error(`Flux.createEffect expects a function, got {compatTypeof(fn)}`, 2)
 	end
-	const node: any = { fn, INF, 0, E_SRC1, false, nil, nil }
+	const node: any = { fn, INF, 0, E_SRC1, nil, nil }
 	const c = curChildren
 	if c then
 		const k = c[1] + 1
@@ -5973,62 +8011,83 @@ const function createEffect(fn: (() -> ...unknown) | ((prev: nil) -> ...unknown)
 	end
 	const qt = queueTail + 1
 	queueTail, queue[qt] = qt, node
-	if wakeHook ~= nil and not flushing and heapMin == INF and qt == queueHead then
+	if
+		wakeHook ~= nil
+		and not flushing
+		and waveH == INF
+		and sparseMin == INF
+		and qt == queueHead
+		and fanoutSig == nil
+	then
 		(wakeHook :: () -> ())()
 	end
 end
 
-weak.finishScope = function(
-	node: any,
-	inner: any,
-	pNode: any,
-	pOwner: any,
-	pSet: boolean,
-	pIdx: number,
-	pNew: any,
-	pEval: any,
-	pCh: any,
-	ok: boolean,
-	...: any
-): (any, ...any)
-	curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren, ownExtra =
-		pNode, pOwner, pSet, pIdx, pNew, pEval, sameList(pOwner, pCh), pSet or (hasContexts and currentContext() ~= nil)
-	if inner[FN] == false then
-		reap(inner)
+local scopeImpl: (fn: (scope: Scope) -> ...any) -> (Scope, ...any)
+do
+	const function finishScope(
+		node: any,
+		inner: any,
+		pNode: any,
+		pOwner: any,
+		pSet: boolean,
+		pIdx: number,
+		pNew: any,
+		pEval: any,
+		pCh: any,
+		ok: boolean?,
+		...: any
+	): (any, ...any)
+		curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren, ownExtra =
+			pNode,
+			pOwner,
+			pSet,
+			pIdx,
+			pNew,
+			pEval,
+			sameList(pOwner, pCh),
+			pSet or (hasContexts and currentContext() ~= nil)
+		if not inner[SCOPE_ALIVE] then
+			reap(inner)
+		end
+		if not ok then
+			disposeOne(inner)
+			const err = ...
+			error(
+				if type(err) == "string"
+					then Context._internal.traced(err, `error while running scope():\n{err}`)
+					else err,
+				0
+			)
+		end
+		return node, ...
 	end
-	if not ok then
-		disposeOne(inner)
-		const err = ...
-		error(
-			if type(err) == "string" then Context._internal.traced(err, `error while running scope():\n{err}`) else err,
-			0
-		)
+	function scopeImpl(fn: (scope: Scope) -> ...any): (Scope, ...any)
+		if type(fn) ~= "function" then
+			error(`Flux.scope expects a function, got {compatTypeof(fn)}`, 2)
+		end
+		const inner = { nil, SCOPE, INF, true, true, false }
+		attachChild(inner, true)
+		const node: any = setmetatable({ inner }, Node)
+		const pNode, pOwner, pSet, pIdx, pNew, pEval, pCh =
+			curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren
+		if pEval == nil and pNode ~= nil and pNode ~= runningEffect then
+			evalNode = pNode
+		end
+		orderedReader, curNode, curOwner, ownerSet, curChildren = NO_READER, nil, inner, false, nil
+		return finishScope(node, inner, pNode, pOwner, pSet, pIdx, pNew, pEval, pCh, weak.runSetup(fn, node))
 	end
-	return node, ...
-end
-const function scopeImpl(fn: (scope: Scope) -> ...any): (Scope, ...any)
-	if type(fn) ~= "function" then
-		error(`Flux.scope expects a function, got {compatTypeof(fn)}`, 2)
-	end
-	const inner = { nil, SCOPE, INF, true, false, false, true, false, false, false }
-	attachChild(inner, true)
-	const node: any = setmetatable({ inner }, Node)
-	const pNode, pOwner, pSet, pIdx, pNew, pEval, pCh =
-		curNode, curOwner, ownerSet, curIdx, curNew, evalNode, curChildren
-	if pEval == nil and pNode ~= nil and pNode ~= runningEffect then
-		evalNode = pNode
-	end
-	orderedReader, curNode, curOwner, ownerSet, curChildren = NO_READER, nil, inner, false, nil
-	return weak.finishScope(node, inner, pNode, pOwner, pSet, pIdx, pNew, pEval, pCh, runSetup(fn, node))
 end
 const function signalImpl(init: any, eq: any): any
-	-- 6-slot signal layout keeps SEEN (5) and first observer SIG_OBS1 (6) in a 96B array with zero rehash on subscribe.
-	const n: any = { init, nil, 0, 0, 0, nil }
+	-- 5-slot signal layout keeps single observer inline in [4] (128B with zero rehash on 0..1 observers).
+	const n: any = { init, false, 0, false, 0 }
 	if eq ~= nil then
 		if eq ~= false and type(eq) ~= "function" then
 			error(`Flux.signal equals expects a function, false, or nil, got {compatTypeof(eq)}`, 2)
 		end
-		weak.eqSigs[n], n.equals, liveSigEquals, hasSigEquals, slowPost = true, eq, liveSigEquals + 1, true, true
+		const eqS: { [any]: any } = weak.eqSigs or setmetatable({}, weak.wk) :: any
+		weak.eqSigs = eqS
+		eqS[n], n.equals, liveSigEquals, hasSigEquals, slowPost = true, eq, liveSigEquals + 1, true, true
 	end
 	return setmetatable({ n }, SignalMT)
 end
@@ -6036,7 +8095,7 @@ const function computedImpl(fn: any, eq: any): any
 	if type(fn) ~= "function" then
 		error(`Flux.computed expects a function, got {compatTypeof(fn)}`, 2)
 	end
-	const node: any = { nil, 1, 0, false, 0, 0, fn, SRC1, false, false, nil, nil }
+	const node: any = { nil, 1, 0, false, 0, 0, fn, SRC1, nil, nil }
 	if eq ~= nil then
 		if eq ~= false and type(eq) ~= "function" then
 			error(`Flux.computed equals expects a function, false, or nil, got {compatTypeof(eq)}`, 2)
@@ -6046,7 +8105,12 @@ const function computedImpl(fn: any, eq: any): any
 	const c = curChildren
 	if c then
 		const k = c[1] + 1
-		c[1], c[k], parents[node] = k, node, c
+		local ps = weak.parents
+		if ps == nil then
+			ps = setmetatable({}, weak.wkv) :: any
+			weak.parents = ps
+		end
+		c[1], c[k], (ps :: { [any]: any })[node] = k, node, c
 		if c.indexed then
 			c[node] = k
 		end
@@ -6059,11 +8123,16 @@ const function effectImpl(fn: (...any) -> ...any): any
 	if type(fn) ~= "function" then
 		error(`Flux.effect expects a function, got {compatTypeof(fn)}`, 2)
 	end
-	const node: any = { fn, INF, 0, E_SRC1, false, nil, nil }
+	const node: any = { fn, INF, 0, E_SRC1, nil, nil }
 	const c = curChildren
 	if c then
 		const k = c[1] + 1
-		c[1], c[k], parents[node] = k, node, c
+		local ps = weak.parents
+		if ps == nil then
+			ps = setmetatable({}, weak.wkv) :: any
+			weak.parents = ps
+		end
+		c[1], c[k], (ps :: { [any]: any })[node] = k, node, c
 		if c.indexed then
 			c[node] = k
 		end
@@ -6072,7 +8141,14 @@ const function effectImpl(fn: (...any) -> ...any): any
 	end
 	const qt = queueTail + 1
 	queueTail, queue[qt] = qt, node
-	if wakeHook ~= nil and not flushing and heapMin == INF and qt == queueHead then
+	if
+		wakeHook ~= nil
+		and not flushing
+		and waveH == INF
+		and sparseMin == INF
+		and qt == queueHead
+		and fanoutSig == nil
+	then
 		(wakeHook :: () -> ())()
 	end
 	return setmetatable({ node }, Node)
@@ -6145,8 +8221,8 @@ const safeBoundary: any = require("./Safe").create({
 				warn(`[Flux] Flux.safe caught an error:\n{result}`)
 			end
 			restore(true, self, pOwner, pSet, pCtx, pEval, nil)
-			if self and self[CHILDREN] then
-				disposeChildren(self, CHILDREN, self[VALUE], false)
+			if self and hasCompOwned and ownedNodes ~= nil and ownedNodes[self] ~= nil then
+				disposeChildren(self, self[VALUE], false)
 			end
 			-- At the stack limit the handler above can't run, and only `result` says what happened.
 			return false, if message == nil then result else message, if self and self[FN] ~= nil then self else nil
@@ -6181,7 +8257,7 @@ const function disposeFastBindEntries(
 	skipSrc: any,
 	fallback: (any) -> ()
 )
-	const propTag, fnPropTag, checkPrunes = weak.propTag, weak.fnPropTag, weak.hasPrunes
+	const checkPrunes = weak.hasPrunes
 	for i = fromIdx, toIdx, step do
 		const item = list[i]
 		if not item then
@@ -6190,13 +8266,45 @@ const function disposeFastBindEntries(
 		const it = type(item)
 		if it == "table" then
 			const fn = rawget(item, 1)
-			if fn == propTag then
-				const src, back = item[E_SRC1], item[E_SRC1 + 1]
-				item[E_FN], item[STAMP], item[E_SRC1], item[8] = nil, INF, nil, nil
-				if src and src ~= TOMB and src ~= skipSrc then
-					unsubSignalFast(src, item, back, checkPrunes)
+			local fastSrc: any = nil
+			local fastBack = 0
+			if fn == PROP_TAG and rawget(item, 2) == INF then
+				fastSrc, fastBack = item[E_SRC1], item[E_SRC1 + 1]
+				item[E_FN], item[STAMP], item[E_SRC1], item[7] = nil, INF, nil, nil
+			elseif
+				fn == FN_PROP_TAG
+				and rawget(item, 2) == INF
+				and not (hasEffOwned and ownedNodes ~= nil and ownedNodes[item] ~= nil)
+			then
+				if hasEffContext and item.ctx ~= nil then
+					item.ctx = nil
+					const ce = weak.ctxEffs
+					if ce ~= nil then
+						ce[item] = nil
+					end
 				end
-				continue
+				const nsrc = item[E_NSRC]
+				if nsrc == E_SRC1 + 2 and item[7] ~= nil then
+					fastSrc, fastBack = item[E_SRC1], item[E_SRC1 + 1]
+					item[E_FN], item[STAMP], item[E_NSRC], item[E_SRC1], item[7], item[8], item[10] =
+						nil, INF, DISPOSED_NSRC, nil, nil, nil, nil
+				else
+					if item.fn == nil then
+						item[E_FN], item[STAMP], item[E_NSRC], item[7], item[8], item[10] =
+							nil, INF, DISPOSED_NSRC, nil, nil, nil
+					else
+						item[E_FN], item[STAMP], item[E_NSRC], item.ref, item.fn, item.val =
+							nil, INF, DISPOSED_NSRC, nil, nil, nil
+					end
+					for j = nsrc - 2, E_SRC1, -2 do
+						const src = item[j]
+						if src and src ~= TOMB and (skipSrc == nil or src ~= skipSrc) then
+							unsubSignalFast(src, item, item[j + 1], checkPrunes)
+						end
+						item[j], item[j + 1] = nil, nil
+					end
+					continue
+				end
 			elseif fn == nil then
 				if rawget(item, 2) == INF then
 					if item.promoted ~= nil then
@@ -6209,22 +8317,7 @@ const function disposeFastBindEntries(
 					disc(item)
 					continue
 				end
-			elseif fn == fnPropTag and item[E_CHILDREN] == false then
-				const nsrc = item[E_NSRC]
-				if item.fn == nil then
-					item[E_FN], item[STAMP], item[E_NSRC], item[8], item[9], item[11] =
-						nil, INF, DISPOSED_NSRC, nil, nil, nil
-				else
-					item[E_FN], item[STAMP], item[E_NSRC], item.ref, item.fn, item.val =
-						nil, INF, DISPOSED_NSRC, nil, nil, nil
-				end
-				for j = nsrc - 2, E_SRC1, -2 do
-					const src = item[j]
-					if src and src ~= TOMB and src ~= skipSrc then
-						unsubSignalFast(src, item, item[j + 1], checkPrunes)
-					end
-					item[j], item[j + 1] = nil, nil
-				end
+				fallback(item)
 				continue
 			else
 				const disc = item.Disconnect
@@ -6232,7 +8325,31 @@ const function disposeFastBindEntries(
 					disc(item)
 					continue
 				end
+				fallback(item)
+				continue
 			end
+			if fastSrc and fastSrc ~= TOMB and (skipSrc == nil or fastSrc ~= skipSrc) then
+				if not fastSrc[HEIGHT] and (fanoutSig == nil or fanoutSig ~= fastSrc) then
+					const cur = fastSrc[OBSERVERS]
+					if cur == item and (not hasHooks or fastSrc.hooks == nil) then
+						fastSrc[OBSERVERS] = false
+						if checkPrunes and fastSrc.prune ~= nil then
+							weak.firePrune(fastSrc)
+						end
+					elseif cur == fastBack then
+						if cur == 2 then
+							fastSrc[OBSERVERS], fastSrc[SIG_OBS1], fastSrc[SIG_OBS1 + 1] = fastSrc[SIG_OBS1], nil, nil
+						else
+							fastSrc[fastBack + SIG_OBS0], fastSrc[OBSERVERS] = nil, fastBack - 1
+						end
+					else
+						unsubscribe(fastSrc, item, fastBack)
+					end
+				else
+					unsubSignalFast(fastSrc, item, fastBack, checkPrunes)
+				end
+			end
+			continue
 		elseif it == "userdata" then
 			const disc: any = (item :: any).Disconnect
 			if type(disc) == "function" then
@@ -6241,6 +8358,188 @@ const function disposeFastBindEntries(
 			end
 		end
 		fallback(item)
+	end
+end
+
+do
+	local spareOwned: any = nil
+	const ownSave: { any } = {}
+	api.commitInstClean = function(owner: any, obj: any, isClean: boolean)
+		if not anyCleanups then
+			anyCleanups = true
+		end
+		const h = owner[HEIGHT]
+		if not h then
+			const c = owner.owned
+			if c == nil then
+				owner.owned = if isClean then obj else { 1, fns = { obj } }
+				return
+			end
+			if c[1] == weak.instCleanTag or c[1] == weak.coalescedCleanTag then
+				if spareOwned ~= nil then
+					const box = spareOwned
+					spareOwned = nil
+					const fns = box.fns
+					fns[1], fns[2] = c, obj
+					owner.owned = box
+					return
+				end
+				owner.owned = { 1, fns = { c, obj } }
+				return
+			end
+			const fns = c.fns
+			if fns ~= nil then
+				fns[#fns + 1] = obj
+			else
+				c.fns = { obj }
+			end
+			return
+		end
+		const c = childrenOf(owner)
+		const fns = c.fns
+		if fns ~= nil then
+			fns[#fns + 1] = obj
+		else
+			c.fns = { obj }
+		end
+	end
+	api.coalesceInstClean = function(
+		owner: any,
+		inst: Instance,
+		props: { [any]: any },
+		seqKids: number,
+		clean: { any },
+		cleanLen: number,
+		icMap: { [any]: any },
+		recycleClean: ({ any }) -> ()
+	): boolean
+		const h = owner[HEIGHT]
+		const icTag, icCoalTag = weak.instCleanTag, weak.coalescedCleanTag
+		local fns: { any }? = nil
+		local c: any = nil
+		local isDirectOwned = false
+		if not h then
+			c = owner.owned
+			if c == nil then
+				return false
+			elseif c[1] == icTag or c[1] == icCoalTag then
+				if seqKids ~= 1 or c[2] ~= props[1] then
+					return false
+				end
+				isDirectOwned = true
+			else
+				fns = c.fns
+			end
+		elseif h == SCOPE then
+			c = owner[SCOPE_OWN]
+			if not c then
+				return false
+			end
+			fns = c.fns
+		else
+			return false
+		end
+		local base = 0
+		if not isDirectOwned then
+			if fns == nil then
+				return false
+			end
+			const n = #fns
+			if n < seqKids then
+				return false
+			end
+			base = n - seqKids
+			for i = 1, seqKids do
+				const entry = fns[base + i]
+				const child = props[i]
+				if entry == child then
+					continue
+				end
+				if type(entry) ~= "table" then
+					return false
+				end
+				const et = rawget(entry, 1)
+				if (et ~= icTag and et ~= icCoalTag) or entry[2] ~= child then
+					return false
+				end
+			end
+		end
+		const ownN = cleanLen - 2
+		for i = 1, ownN do
+			ownSave[i] = clean[2 + i]
+		end
+		local w, anyAbsorbed = 2, false
+		for i = 1, seqKids do
+			const child = props[i]
+			const entry = if isDirectOwned then c else (fns :: { any })[base + i]
+			if entry ~= child then
+				anyAbsorbed = true
+				icMap[child] = clean
+				const en = #entry
+				if entry[1] == icTag then
+					const count = en - 2
+					if count > 0 then
+						table.move(entry, 3, en, w + 1, clean)
+						w += count
+					end
+					table.clear(entry)
+				else
+					for j = 3, en do
+						const b = entry[j]
+						w += 1
+						clean[w] = b
+						if type(b) == "table" and rawget(b, 2) == INF then
+							const tag = rawget(b, 1)
+							const t = if tag == PROP_TAG
+								then b[7]
+								elseif tag == FN_PROP_TAG then (if b[E_NSRC] == E_SRC1 + 2 and b[7] ~= nil
+									then b[8]
+									else b.ref)
+								else nil
+							if t ~= nil and t ~= child and icMap[t] == entry then
+								icMap[t] = clean
+							end
+						end
+					end
+					table.clear(entry)
+				end
+				recycleClean(entry)
+			end
+		end
+		for i = 1, ownN do
+			w += 1
+			clean[w] = ownSave[i]
+			ownSave[i] = nil
+		end
+		local stored: any = inst
+		if w > 2 then
+			if anyAbsorbed then
+				clean[1] = icCoalTag
+			end
+			clean[2] = inst
+			icMap[inst] = clean
+			stored = clean
+		else
+			recycleClean(clean)
+		end
+		if isDirectOwned then
+			owner.owned = if stored == clean then clean else { 1, fns = { inst } }
+		else
+			const list = fns :: { any }
+			for i = base + 1, base + seqKids do
+				list[i] = nil
+			end
+			if not h and base == 0 and c[1] == 1 and stored == clean then
+				owner.owned = clean
+				if spareOwned == nil and not c.hasNested and not c.indexed then
+					spareOwned = c
+				end
+			else
+				list[base + 1] = stored
+			end
+		end
+		weak.lastScopedInst[1] = inst
+		return true
 	end
 end
 
@@ -6387,11 +8686,11 @@ return table.freeze({
 		if currentOwner() == nil then
 			error("Flux.here() must be called inside a reactive scope, computed, or effect", 2)
 		end
-		const inner = { nil, SCOPE, INF, true, false, false, true, false, false, false }
+		const inner = { nil, SCOPE, INF, true, true, false }
 		attachChild(inner, true)
 		const home: any = setmetatable({ inner }, Node)
 		const function runHere(fn: () -> ...unknown): ...unknown
-			if inner[FN] ~= false then
+			if inner[SCOPE_ALIVE] then
 				return withOwner(home, fn)
 			end
 			return nil
@@ -6581,6 +8880,9 @@ return table.freeze({
 		end,
 		isDynamic = isReactive,
 		isRawStale = function(inner: any): boolean
+			if fanoutSig ~= nil then
+				materializeFanout()
+			end
 			return inner[STAMP] == 0
 		end,
 		isSignal = function(n: any): boolean
@@ -6595,7 +8897,7 @@ return table.freeze({
 		end,
 		signalGet = SignalMT.get,
 		rawSignal = function(init: any): any
-			return { init, nil, 0, 0, 0, nil }
+			return { init, false, 0, false, 0 }
 		end,
 		wrapSignal = function(inner: any): any
 			return setmetatable({ inner }, SignalMT)
@@ -6607,9 +8909,12 @@ return table.freeze({
 		disposeRawSignal = disposeOne,
 		computedGet = ComputedMT.get,
 		syncEffect = function(fn: () -> ()): (boolean, any)
-			const n: any = { fn, INF, INF, E_SRC1, false, nil, nil }
-			if currentContext() ~= nil then
-				n.ctx, hasEffContext = currentContext(), true
+			const n: any = { fn, INF, INF, E_SRC1, nil, nil }
+			const pCtx = currentContext()
+			if pCtx ~= nil then
+				const ce: { [any]: boolean } = weak.ctxEffs or setmetatable({}, weak.wk) :: any
+				n.ctx, weak.ctxEffs, ce[n], hasEffContext, slowPost = pCtx, ce, true, true, true
+				syncSlow()
 			end
 			return execEffect(n, true)
 		end,
@@ -6619,20 +8924,14 @@ return table.freeze({
 			if not flushing or curNode == nil or curNode ~= runningEffect or nestedRunning ~= 0 then
 				return false
 			end
+			if fanoutSig ~= nil then
+				materializeFanout()
+			end
 			const ep = epoch + 1
 			epoch, orderedReader = ep, NO_READER
-			if off ~= nil and off[OBSERVERS] ~= nil and off[VALUE] then
-				off[VALUE], off[SIG_CHANGED] = false, ep
-				for i = SIG_OBS1, off[OBSERVERS] + SIG_OBS0 do
-					markOne(off[i])
-				end
-			end
-			if on ~= nil and on[OBSERVERS] ~= nil and not on[VALUE] then
-				on[VALUE], on[SIG_CHANGED] = true, ep
-				for i = SIG_OBS1, on[OBSERVERS] + SIG_OBS0 do
-					markOne(on[i])
-				end
-			end
+			const q = queue
+			const qt = notifySelSig(off, false, ep, q, queueTail)
+			queueTail = notifySelSig(on, true, ep, q, qt)
 			return true
 		end,
 		-- What a new list passes to `setRowSignals` as `born`. One made during a run is newer than that run, even
@@ -6645,7 +8944,8 @@ return table.freeze({
 			if weak.isReading() then
 				epoch += 1
 				if flushing then
-					recheckWave()
+					checkHeap, orderedReader = true, NO_READER
+					syncSlow()
 				end
 				weak.logMove(buf, epoch, born)
 			end
@@ -6654,13 +8954,20 @@ return table.freeze({
 			if count <= 0 then
 				return
 			end
+			if fanoutSig ~= nil then
+				materializeFanout()
+			end
 			const ep = epoch + 1
 			epoch = ep
 			const isFlushing = flushing
-			if isFlushing then
-				checkHeap, orderedReader = true, NO_READER
-			end
 			const direct = curNode == nil and runningEffect == noEffect and nestedRunning == 0
+			if isFlushing then
+				orderedReader = NO_READER
+				if not direct then
+					checkHeap = true
+					syncSlow()
+				end
+			end
 			if weak.isReading() then
 				weak.logMove(buf, ep, born)
 			end
@@ -6669,27 +8976,65 @@ return table.freeze({
 				or (ev ~= nil and (curIdx ~= SRC1 + 2 or curNew ~= nil or ev[HEIGHT] == INF or ev[HEIGHT] == SCOPE))
 			const singleSrc = if not checkSelf and ev ~= nil then ev[SRC1] else nil
 			local woke = false
+			const q = queue
+			local qt = queueTail
 			for i = 1, count, 2 do
-				const node = buf[i][1]
-				const n = node[OBSERVERS]
-				if not n then
+				const node = buf[i]
+				const obs = node[OBSERVERS]
+				if obs == nil then
 					continue
 				end
 				node[VALUE], node[SIG_CHANGED] = buf[i + 1], ep
-				if n > 0 then
+				if obs ~= false then
 					woke = true
-					if direct and n == 1 then
-						enqueueDirect(node[SIG_OBS1])
-					elseif direct then
-						enqueueRange(node, SIG_OBS1, n + SIG_OBS0)
+					if direct then
+						if type(obs) ~= "number" then
+							if obs[STAMP] ~= 0 then
+								obs[STAMP] = 0
+								const h = obs[HEIGHT]
+								if h == INF then
+									qt += 1
+									q[qt] = obs
+								else
+									if isFlushing and not checkHeap then
+										checkHeap = true
+										syncSlow()
+									end
+									pushSparse(obs, h)
+								end
+							end
+						else
+							for j = SIG_OBS1, obs + SIG_OBS0 do
+								const o = node[j]
+								if o[STAMP] ~= 0 then
+									o[STAMP] = 0
+									const h = o[HEIGHT]
+									if h == INF then
+										qt += 1
+										q[qt] = o
+									else
+										if isFlushing and not checkHeap then
+											checkHeap = true
+											syncSlow()
+										end
+										pushSparse(o, h)
+									end
+								end
+							end
+						end
 					else
-						markObservers(node, n)
+						queueTail = qt
+						markObservers(node, obs)
+						qt = queueTail
 					end
 				end
-				if checkSelf or node == singleSrc then
+				if checkSelf or (singleSrc ~= nil and node == singleSrc) then
+					queueTail = qt
 					markSelf(node)
+					qt = queueTail
 				end
 			end
+			queueTail = qt
 			if woke and not isFlushing and wakeHook ~= nil then
 				(wakeHook :: () -> ())()
 			end
@@ -6704,13 +9049,15 @@ return table.freeze({
 				index: any,
 				map: (any, any) -> any
 			): (boolean, any, any, any, boolean)
-				const s: any = { held, nil, 0, 0, nil, nil, owned = nil }
+				const s: any = { held, false, 0, false, 0, owned = nil }
 				const node = setmetatable({ s }, SignalMT)
 				const pCtx = if hasContexts then currentContext() else nil
 				if pCtx ~= nil then
 					s.ctx = pCtx
 				end
-				const itemNode: any = if hasItems then setmetatable({ { value, nil, 0, 0, 0, nil } }, SignalMT) else nil
+				const itemNode: any = if hasItems
+					then setmetatable({ { value, false, 0, false, 0 } }, SignalMT)
+					else nil
 				const a = if hasItems then node elseif keyedByValue then node else index
 				const b = if hasItems then itemNode elseif keyedByValue then value else node
 				const mark, pNode, pOwner, pSet, pEval, pCh =
@@ -6732,26 +9079,96 @@ return table.freeze({
 				return ok, mapped, node, itemNode, owned
 			end
 		end)(),
+		onInternalDestroy = function(nodeObj: any, fn: () -> ())
+			const n = rawget(nodeObj, 1)
+			if n == nil or isDisposed(n) then
+				fn()
+				return
+			end
+			const prev = n.onDispose
+			weak.hasInternalDispose = true
+			if prev == nil then
+				n.onDispose = fn
+			else
+				n.onDispose = function()
+					prev()
+					fn()
+				end
+			end
+		end,
+		onInternalDestroyLast = function(nodeObj: any, fn: () -> ())
+			const n = rawget(nodeObj, 1)
+			if n == nil or isDisposed(n) then
+				weak.runInternalDispose(fn)
+				return
+			end
+			const prev = n.onDisposeLast
+			weak.hasInternalDispose = true
+			if prev == nil then
+				n.onDisposeLast = fn
+			else
+				n.onDisposeLast = function()
+					prev()
+					fn()
+				end
+			end
+		end,
+		offInternalDestroy = function(nodeObj: any, fn: () -> ())
+			const n = rawget(nodeObj, 1)
+			if n ~= nil and n.onDisposeLast == fn then
+				n.onDisposeLast = nil
+			end
+		end,
+		registerFastSelector = function(watcherInner: any, sel: any)
+			if watcherInner ~= nil and watcherInner[E_FN] ~= nil then
+				watcherInner.sel = sel
+				if not hasFastBinds then
+					hasFastBinds = true
+					syncSlow()
+				end
+			end
+		end,
 		fastSelectorGet = (function()
 			const fnProbe = weak.fnProbe
 			return function(self: any, key: any): boolean
+				if fanoutSig ~= nil then
+					materializeFanout()
+				end
 				const wi = self[1]
 				if wi ~= nil and wi[STAMP] ~= 0 then
+					const s = self[2][key]
+					if s ~= nil then
+						const i = curIdx
+						if orderedReader[i] == s then
+							curIdx = i + 2
+							return s[VALUE]
+						end
+						const r = curNode
+						if r ~= nil then
+							if r[i] == s then
+								curIdx = i + 2
+								return s[VALUE]
+							end
+							if r == fnProbe and i == E_SRC1 then
+								r[E_SRC1], curIdx = s, E_SRC1 + 2
+								return s[VALUE]
+							end
+							if s[SEEN] ~= curRun then
+								track(s)
+							end
+						end
+						return s[VALUE]
+					end
+					const r = curNode
 					const kt = type(key)
 					if (kt == "number" and key == key) or kt == "string" or kt == "boolean" then
-						const r = curNode
 						if r == nil then
 							return self[3] == key
 						end
 						const nodes = self[2]
-						const s = nodes[key]
 						if r == fnProbe and curIdx == E_SRC1 then
-							if s ~= nil then
-								r[E_SRC1], curIdx = s, E_SRC1 + 2
-								return s[VALUE]
-							end
 							const selected = self[3] == key
-							const ns: any = { selected, nil, 0, 0, nil, nil, nil, prune = self[4], pruneArg = key }
+							const ns: any = { selected, false, 0, false, 0, prune = self[4], pruneArg = key }
 							nodes[key], self[5] = ns, self[5] + 1
 							r[E_SRC1], curIdx = ns, E_SRC1 + 2
 							if not weak.hasPrunes then
@@ -6759,11 +9176,8 @@ return table.freeze({
 							end
 							return selected
 						end
-						if s ~= nil then
-							return getSignal(s)
-						end
 						const selected = self[3] == key
-						const ns: any = { selected, nil, 0, 0, 0, nil }
+						const ns: any = { selected, false, 0, false, 0 }
 						nodes[key], self[5] = ns, self[5] + 1
 						const val = getSignal(ns)
 						if livePull or r[HEIGHT] == INF or r[OBSERVERS] ~= false then
@@ -6787,55 +9201,41 @@ return table.freeze({
 				return self._slowGet(self, key)
 			end
 		end)(),
-		commitInstClean = function(owner: any, obj: any, isClean: boolean)
-			if not anyCleanups then
-				anyCleanups = true
-			end
-			const h = owner[HEIGHT]
-			if h == nil then
-				const c = owner.owned
-				if c == nil then
-					owner.owned = if isClean then obj else { 1, fns = { obj } }
-					return
-				end
-				if c[1] == weak.instCleanTag then
-					owner.owned = { 1, fns = { c, obj } }
-					return
-				end
-				const fns = c.fns
-				if fns ~= nil then
-					fns[#fns + 1] = obj
-				else
-					c.fns = { obj }
-				end
-				return
-			end
-			const c = childrenOf(owner)
-			const fns = c.fns
-			if fns ~= nil then
-				fns[#fns + 1] = obj
-			else
-				c.fns = { obj }
-			end
-		end,
+		commitInstClean = api.commitInstClean,
+		coalesceInstClean = api.coalesceInstClean,
 		takeFastBinds = function(nodeObj: any): { any }?
 			const s = rawget(nodeObj, 1)
-			if s == nil or not isNodeObserved(s) then
+			if s == nil then
 				return nil
 			end
-			const propTag, obs = weak.propTag, s[OBSERVERS]
+			if fanoutSig == s then
+				materializeFanout()
+			end
+			if not isNodeObserved(s) then
+				return nil
+			end
+			const obs = s[OBSERVERS]
 			local list: any, first, last = s, SIG_OBS1, 0
-			if s[HEIGHT] == nil then
+			if not s[HEIGHT] then
+				if type(obs) ~= "number" then
+					if obs[E_FN] == PROP_TAG then
+						return { obs }
+					end
+					return nil
+				end
 				last = obs + SIG_OBS0
 			elseif obs[HEIGHT] then
-				list, first, last = { obs }, 1, 1
+				if obs[E_FN] == PROP_TAG then
+					return { obs }
+				end
+				return nil
 			else
 				list, first, last = obs, OBS1, obs[1]
 			end
 			local found: { any }? = nil
 			for i = first, last do
 				const o = list[i]
-				if o ~= nil and o[E_FN] == propTag then
+				if o ~= nil and o[E_FN] == PROP_TAG then
 					if found == nil then
 						found = { o }
 					else
@@ -6846,7 +9246,7 @@ return table.freeze({
 			return found
 		end,
 		createSelectorNode = function(selected: boolean, evictFn: (any) -> (), slot: any): (any, boolean, boolean)
-			const s: any = { selected, nil, 0, 0, 0, nil }
+			const s: any = { selected, false, 0, false, 0 }
 			const r = curNode
 			if r == weak.fnProbe and curIdx == E_SRC1 then
 				r[E_SRC1], curIdx = s, E_SRC1 + 2
@@ -6876,7 +9276,10 @@ return table.freeze({
 		setRawSignal = setSignal,
 		evictRawSignal = function(s: any)
 			if s ~= nil and s[OBSERVERS] ~= nil then
-				if s[OBSERVERS] == 0 and curNode == nil and not flushing then
+				if fanoutSig == s then
+					materializeFanout()
+				end
+				if s[OBSERVERS] == false and curNode == nil and not flushing then
 					-- Nothing reads this key now. The new epoch makes a dormant reader re-check before it reconnects.
 					epoch += 1
 					table.clear(s)
@@ -6899,76 +9302,166 @@ return table.freeze({
 				onDrop(arg)
 			end
 		end,
-		destroyRowsBatch = function(
-			rows: { [any]: any },
-			disposeExtra: (any) -> (),
-			keepGen: number?
-		): (number, number)
-			const propTag, icTag = weak.propTag, weak.instCleanTag
-			const icMap, fallback = weak.instCleanMap, weak.disposeFallbackFn :: (any) -> ()
-			const destroyInstance = Clean.destroyInstance
-			const noHooks, noDestroys, noEquals = not hasHooks, not hasDestroys, not hasSigEquals
-			local liveN, removed = 0, 0
-			const depth = weak.pruneDefer
-			weak.pruneDefer = depth + 1
-			for k, row in rows do
-				if keepGen ~= nil then
-					-- A cleanup below can run the list again, which gives the rows it keeps a higher number.
-					if row[4] >= keepGen then
-						liveN += 1
-						continue
-					end
-					rows[k] = nil
-					removed += 1
+		destroyRowsBatch = (function()
+			const rowInsts: { any } = {}
+			const destroyInstance, selfRem, kindOfFn = Clean.destroyInstance, weak.selfRemoved, Clean.kindOf
+			local curDisposeExtra: (any) -> () = nil :: any
+			local curMarkSelfRem = false
+			local curIcTag: any, curIcCoalTag: any, curIcMap: any, curFallback: (any) -> () = nil, nil, nil, nil :: any
+			const function unlinkRowSignalObs(s: any, rootInst: any)
+				if fanoutSig ~= nil and fanoutSig == s then
+					materializeFanout()
 				end
+				const obs = s[OBSERVERS]
+				if obs ~= nil and obs ~= false then
+					if type(obs) ~= "number" then
+						if (obs[E_FN] ~= PROP_TAG or obs[7] ~= rootInst) and not isDisposed(obs) then
+							weak.removeSource(obs, s)
+						end
+					else
+						for i = SIG_OBS1, obs + SIG_OBS0 do
+							const o = s[i]
+							if o ~= nil and not isDisposed(o) then
+								weak.removeSource(o, s)
+							end
+						end
+					end
+				end
+				table.clear(s)
+				s[SIG_OBS1] = epoch + 1
+			end
+			const function destroySingleOwned(s: any, item: any, isIc: boolean)
+				const inst: any = if isIc then item[2] else item
+				if isIc and inst then
+					item[2] = false
+					curIcMap[inst] = nil
+					disposeFastBindEntries(item, #item, 3, -1, s, curFallback)
+					table.clear(item)
+				end
+				if inst then
+					if curMarkSelfRem then
+						selfRem[inst] = inst.Parent
+					end
+					destroyInstance(inst)
+				end
+				unlinkRowSignalObs(s, inst)
+			end
+			const function destroyRow(row: any)
 				const s: any = row[1][1]
 				if s ~= nil and s[OBSERVERS] ~= nil then
 					const owned = s.owned
+					const ps = weak.parents
 					if
-						(noHooks or s.hooks == nil)
-						and (noDestroys or s.destroys == nil)
-						and (noEquals or s.equals == nil)
-						and parents[s] == nil
+						(not hasHooks or s.hooks == nil)
+						and (not hasDestroys or s.destroys == nil)
+						and (not hasSigEquals or s.equals == nil)
+						and (not weak.hasInternalDispose or (s.onDispose == nil and s.onDisposeLast == nil))
+						and (ps == nil or ps[s] == nil)
 						and owned ~= nil
-						and (
-							owned[1] == icTag
-							or (
-								owned[1] == 1
-								and owned.fns ~= nil
-								and #owned.fns == 1
-								and type(owned.fns[1]) == "table"
-								and rawget(owned.fns[1], 1) == icTag
-							)
-						)
 					then
-						const ic = if owned[1] == icTag then owned else owned.fns[1]
-						s.owned = nil
-						const inst: any = ic[2]
-						if inst then
-							ic[2] = false
-							icMap[inst] = nil
-							-- LIFO pass matches reverse creation order so multi-observer selector slots tail-pop in O(1).
-							disposeFastBindEntries(ic, #ic, 3, -1, s, fallback)
-							table.clear(ic)
-							destroyInstance(inst)
-						end
-						const n = s[OBSERVERS]
-						if n ~= nil and n > 0 then
-							if n == 1 then
-								const o = s[SIG_OBS1]
-								if o ~= nil and (o[E_FN] ~= propTag or o[8] ~= inst) and o[E_FN] ~= nil then
-									removeSource(o, s)
-								end
-							else
-								for i = SIG_OBS1, n + SIG_OBS0 do
-									const o = s[i]
-									if o ~= nil and o[E_FN] ~= nil then
-										removeSource(o, s)
-									end
+						const icTag, icCoalTag = curIcTag, curIcCoalTag
+						if owned[1] == icTag or owned[1] == icCoalTag then
+							s.owned = nil
+							destroySingleOwned(s, owned, true)
+						elseif owned[1] == 1 and owned.fns ~= nil then
+							const fns = owned.fns
+							const m = #fns
+							local allFast = m >= 1
+							for j = 1, m do
+								const item = fns[j]
+								if
+									not (
+										(
+											type(item) == "table"
+											and (rawget(item, 1) == icTag or rawget(item, 1) == icCoalTag)
+										) or kindOfFn(item) == "Instance"
+									)
+								then
+									allFast = false
+									break
 								end
 							end
+							if allFast then
+								s.owned = nil
+								if m == 1 then
+									const item = fns[1]
+									const it = if type(item) == "table" then rawget(item, 1) else nil
+									destroySingleOwned(s, item, it == icTag or it == icCoalTag)
+								else
+									const lastItem = fns[m]
+									const lt = if type(lastItem) == "table" then rawget(lastItem, 1) else nil
+									const lastIsIc = lt == icTag or lt == icCoalTag
+									const rootInst: any = if lastIsIc then lastItem[2] else lastItem
+									local extra: { any }? = nil
+									if m > 2 then
+										for j = 1, m do
+											const it = fns[j]
+											const itTag = if type(it) == "table" then rawget(it, 1) else nil
+											rowInsts[j] = if itTag == icTag or itTag == icCoalTag then it[2] else it
+										end
+									end
+									for j = m, 1, -1 do
+										const item = fns[j]
+										const itemTag = if type(item) == "table" then rawget(item, 1) else nil
+										const isIc = itemTag == icTag or itemTag == icCoalTag
+										const inst: any = if isIc then item[2] else item
+										if isIc and inst then
+											item[2] = false
+											curIcMap[inst] = nil
+											-- LIFO pass matches reverse creation order so multi-observer selector slots tail-pop in O(1).
+											disposeFastBindEntries(item, #item, 3, -1, s, curFallback)
+											table.clear(item)
+										end
+										if j < m and inst then
+											const p = inst.Parent
+											if p ~= rootInst then
+												local covered = false
+												if p ~= nil and m > 2 then
+													for rIdx = j + 1, m do
+														if rowInsts[rIdx] == p then
+															covered = true
+															break
+														end
+													end
+												end
+												if not covered then
+													if extra == nil then
+														extra = { inst }
+													else
+														(extra :: { any })[#(extra :: { any }) + 1] = inst
+													end
+												end
+											end
+										end
+									end
+									if m > 2 then
+										for j = 1, m do
+											rowInsts[j] = nil
+										end
+									end
+									if rootInst then
+										if curMarkSelfRem then
+											selfRem[rootInst] = rootInst.Parent
+										end
+										destroyInstance(rootInst)
+									end
+									if extra ~= nil then
+										for eIdx = 1, #extra do
+											const ex = extra[eIdx]
+											if curMarkSelfRem then
+												selfRem[ex] = ex.Parent
+											end
+											destroyInstance(ex)
+										end
+									end
+									unlinkRowSignalObs(s, rootInst)
+								end
+							else
+								disposeOne(s)
+							end
+						else
+							disposeOne(s)
 						end
-						s[VALUE], s[OBSERVERS], s[SIG_CHANGED], s[SIG_OBS1] = nil, nil, nil, epoch + 1
 					else
 						disposeOne(s)
 					end
@@ -6981,30 +9474,110 @@ return table.freeze({
 					end
 				end
 				if row[8] ~= 2 then
-					disposeExtra(row[3])
+					curDisposeExtra(row[3])
 				end
 			end
-			if keepGen == nil then
-				table.clear(rows)
+			return function(
+				rows: { [any]: any }?,
+				disposeExtra: (any) -> (),
+				keepGen: number?,
+				keepParentClean: boolean?,
+				order: { any }?,
+				orderIsRow: boolean?
+			): (number, number, boolean)
+				const pExtra, pMark = curDisposeExtra, curMarkSelfRem
+				curDisposeExtra, curMarkSelfRem = disposeExtra, keepParentClean == true
+				curIcTag, curIcCoalTag, curIcMap, curFallback =
+					weak.instCleanTag, weak.coalescedCleanTag, weak.instCleanMap, weak.disposeFallbackFn :: (any) -> ()
+				local liveN, removed, allGone = 0, 0, true
+				const depth = weak.pruneDefer
+				weak.pruneDefer = depth + 1
+				if order ~= nil and keepGen == nil then
+					if rows == nil then
+						for idx = #order, 1, -1 do
+							const row = order[idx]
+							destroyRow(row)
+							if allGone and (row[8] == 0 or row[3].Parent ~= nil) then
+								allGone = false
+							end
+						end
+					else
+						if orderIsRow then
+							for idx = #order, 1, -1 do
+								const row = order[idx]
+								const key = row[7]
+								if rows[key] == row then
+									rows[key] = nil
+									destroyRow(row)
+									if allGone and (row[8] == 0 or row[3].Parent ~= nil) then
+										allGone = false
+									end
+								end
+							end
+						else
+							for idx = #order, 1, -1 do
+								const key = order[idx]
+								const row = rows[key]
+								if row ~= nil then
+									rows[key] = nil
+									destroyRow(row)
+									if allGone and (row[8] == 0 or row[3].Parent ~= nil) then
+										allGone = false
+									end
+								end
+							end
+						end
+						for k, row in rows do
+							rows[k] = nil
+							destroyRow(row)
+							if allGone and (row[8] == 0 or row[3].Parent ~= nil) then
+								allGone = false
+							end
+						end
+					end
+				elseif rows ~= nil then
+					for k, row in rows do
+						if keepGen ~= nil then
+							-- A cleanup below can run the list again, which gives the rows it keeps a higher number.
+							if row[4] >= keepGen then
+								liveN += 1
+								continue
+							end
+							rows[k] = nil
+							removed += 1
+						end
+						destroyRow(row)
+						if allGone and (row[8] == 0 or row[3].Parent ~= nil) then
+							allGone = false
+						end
+					end
+					if keepGen == nil then
+						table.clear(rows)
+					end
+				end
+				curDisposeExtra, curMarkSelfRem, weak.pruneDefer = pExtra, pMark, depth
+				if pendingPrunes ~= nil then
+					maybeFlushPrunes()
+				end
+				return liveN, removed, allGone
 			end
-			weak.pruneDefer = depth
-			if pendingPrunes ~= nil then
-				maybeFlushPrunes()
-			end
-			return liveN, removed
-		end,
+		end)(),
 		disposePlainSignals = function(nodes: { [any]: any })
 			for _, s in nodes do
-				const n = s[OBSERVERS]
-				if n == 0 then
+				if fanoutSig == s then
+					materializeFanout()
+				end
+				const obs = s[OBSERVERS]
+				if obs == false then
 					table.clear(s)
-				elseif n ~= nil then
+				elseif obs ~= nil then
 					disposeOne(s)
 				end
 			end
 			table.clear(nodes)
 		end,
 		flatArrays = weak.flatArrays,
+		selfRemoved = weak.selfRemoved,
 		resolveGetter = api.resolveGetter,
 		resolveRawSignal = api.resolveRawSignal,
 		isRawSignalSetter = api.isRawSignalSetter,
@@ -7017,8 +9590,8 @@ return table.freeze({
 			const s = rawget(nodeObj, 1)
 			return s ~= nil and s.hooks ~= nil
 		end,
-		propBindTag = weak.propTag,
-		fnBindTag = weak.fnPropTag,
+		propBindTag = PROP_TAG,
+		fnBindTag = FN_PROP_TAG,
 		bindPropFn = function(
 			fn: (any) -> any,
 			instRef: any,
@@ -7028,83 +9601,181 @@ return table.freeze({
 			hasSkip: boolean?,
 			skipVal: any?
 		): (boolean, any, boolean)
-			const rawNode, isSig, sigVal = api.resolveGetter(fn)
-			if rawNode ~= nil then
-				const initVal, version = if isSig then sigVal else untrack(fn), weak.versionOf(rawNode)
-				const target = if isDirect then instRef else resolveTarget(instRef)
-				if target ~= nil and not (hasSkip and initVal == skipVal) then
-					writeTarget(target, prop, initVal, isAttr)
+			if hasZeroWrapper then
+				const rawNode, isSig, sigVal = api.resolveGetter(fn)
+				if rawNode ~= nil then
+					const initVal, version = if isSig then sigVal else untrack(fn), weak.versionOf(rawNode)
+					const target = if isDirect then instRef else resolveTarget(instRef)
+					if target ~= nil and not (hasSkip and initVal == skipVal) then
+						writeTarget(target, prop, initVal, isAttr)
+					end
+					const e = api.bindRawPropSub(rawNode, instRef, prop, isAttr)
+					if e ~= nil and target ~= nil and weak.versionOf(rawNode) ~= version then
+						-- A listener reacted to the first write by changing the source.
+						writeTarget(target, prop, untrack(fn), isAttr)
+					end
+					return true, e, hasHooks and (not isSig or rawNode.hooks ~= nil)
 				end
-				const e = api.bindRawPropSub(rawNode, instRef, prop, isAttr)
-				if e ~= nil and target ~= nil and weak.versionOf(rawNode) ~= version then
-					-- A listener reacted to the first write by changing the source.
-					writeTarget(target, prop, untrack(fn), isAttr)
-				end
-				return true, e, hasHooks and (not isSig or rawNode.hooks ~= nil)
 			end
-			hasFastBinds = true
-			const fnTag = weak.fnPropTag
+			if not hasFastBinds then
+				hasFastBinds = true
+				syncSlow()
+			end
+			const fnTag = FN_PROP_TAG
 			const useProbe = not weak.fnProbeBusy
-			const probe: any = if useProbe then weak.fnProbe else { fnTag, INF, INF, E_SRC1, false, nil, nil }
-			if useProbe then
-				weak.fnProbeBusy = evalNode or runningEffect or true
-				probe[E_FN], probe[E_NSRC], probe[E_CHILDREN], probe[E_SRC1] = fnTag, E_SRC1, false, nil
-			end
-			const pCtx = if hasContexts then currentContext() else nil
-			const pNode, pIdx, pNew, pRun, pEval = curNode, curIdx, curNew, curRun, evalNode
-			const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
-			const mark, pRunning, pSelf = abandoned, runningEffect, selfWritten
-			local ok: boolean, nextVal: any, idx: number, newList: any, wasSelf: boolean, probeChildren: any =
-				false, nil, 0, nil, false, nil
-			local isRetry = false
-			while not ok do
+			const probe: any = if useProbe then weak.fnProbe else { fnTag, INF, INF, E_SRC1, nil, nil }
+			local ok, nextVal: any, idx, newList: any, wasSelf, probeChildren: any = false, nil, 0, nil, false, false
+			local pCtx: any, doneFirst = nil, false
+			if
+				isDirect
+				and not isAttr
+				and not hasContexts
+				and not hasHooks
+				and curNode == nil
+				and evalNode == nil
+				and runningEffect == nil
+				and curOwner ~= nil
+				and useProbe
+			then
+				weak.fnProbeBusy = true
+				probe[E_FN], probe[E_NSRC], probe[E_SRC1] = fnTag, E_SRC1, nil
+				const pOwner, pSet, pCh, mark = curOwner, ownerSet, curChildren, abandoned
 				curOwner, ownerSet, evalNode = nil, false, probe
 				orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
-					NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
-				if pEval == nil and pOwner == nil and not flushing then
-					ok, nextVal = weak.callOutside(probe, fn, nil)
-				else
-					ok, nextVal = pcall(fn, nil)
-					checkKept(mark)
+					NO_READER, false, noEffect, nil, probe, E_SRC1, nil, -1, nil
+				ok, nextVal = pcall(fn, nil)
+				if abandoned ~= mark then
+					error(weak.yielded, 0)
 				end
-				idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
-				runningEffect, selfWritten = pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
-				curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
-					pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, sameList(pOwner, pCh)
-				pullSelfNode, livePull, ownExtra = pPullSelf, pLivePull, pSet or pCtx ~= nil
-				probeChildren = probe[E_CHILDREN]
-				if not ok then
-					if weak.hasPrunes and idx > E_SRC1 then
-						for i = E_SRC1, idx - 2, 2 do
-							const s = probe[i]
-							if s and s[OBSERVERS] == 0 and s.prune ~= nil then
-								weak.firePrune(s)
+				idx, newList, wasSelf = curIdx, curNew, selfWritten ~= nil and selfWritten == probe
+				probeChildren = if ownedNodes ~= nil then ownedNodes[probe] or false else false
+				local rCh: any = nil
+				if pCh ~= nil then
+					const oh = pOwner[HEIGHT]
+					rCh = if oh == SCOPE
+						then (if pOwner[SCOPE_OWN] == pCh then pCh else nil)
+						elseif not oh then (if pOwner.owned == pCh then pCh else nil)
+						elseif ownedNodes ~= nil and ownedNodes[pOwner] == pCh then pCh
+						else nil
+				end
+				curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren, ownExtra =
+					nil, IDLE_IDX, nil, -1, nil, pOwner, pSet, rCh, pSet
+				runningEffect, selfWritten = nil, if wasSelf then nil else selfWritten
+				if ok then
+					if idx == E_SRC1 + 2 and newList == nil and probeChildren == false then
+						const s = probe[E_SRC1]
+						if not s[HEIGHT] then
+							probe[E_SRC1], probe[E_FN], weak.fnProbeBusy = nil, fnTag, false
+							if fanoutSig ~= nil and fanoutSig == s then
+								materializeFanout()
+							end
+							const obs = s[OBSERVERS]
+							local e: any
+							if obs == false then
+								e = { fnTag, INF, INF, E_SRC1 + 2, s, 1, fn, instRef, prop, nextVal }
+								s[OBSERVERS] = e
+							elseif obs == nil then
+								e = { fnTag, INF, INF, E_SRC1 + 2, s, 0, fn, instRef, prop, nextVal }
+							elseif type(obs) ~= "number" then
+								e = { fnTag, INF, INF, E_SRC1 + 2, s, 2, fn, instRef, prop, nextVal }
+								s[OBSERVERS], s[SIG_OBS1], s[SIG_OBS1 + 1] = 2, obs, e
+								if obs[HEIGHT] ~= INF then
+									markCompSig(s)
+								end
+							else
+								const n = obs + 1
+								e = { fnTag, INF, INF, E_SRC1 + 2, s, n, fn, instRef, prop, nextVal }
+								s[OBSERVERS], s[n + SIG_OBS0] = n, e
+							end
+							if not (hasSkip and nextVal == skipVal) then
+								instRef[prop] = nextVal
+							end
+							if wasSelf and e[E_FN] then
+								markOne(e)
+								wakeIfPending()
+							end
+							if pendingPrunes ~= nil then
+								maybeFlushPrunes()
+							end
+							return true, e, false
+						end
+					elseif idx == E_SRC1 and newList == nil and probeChildren == false then
+						probe[E_FN], weak.fnProbeBusy = fnTag, false
+						if not (hasSkip and nextVal == skipVal) then
+							instRef[prop] = nextVal
+						end
+						return true, nil, false
+					end
+				end
+				doneFirst = true
+			end
+			if not ok then
+				if not doneFirst and useProbe then
+					weak.fnProbeBusy = evalNode or runningEffect or true
+					probe[E_FN], probe[E_NSRC], probe[E_SRC1] = fnTag, E_SRC1, nil
+				end
+				pCtx = if hasContexts then currentContext() else nil
+				const pNode, pIdx, pNew, pRun, pEval = curNode, curIdx, curNew, curRun, evalNode
+				const pPullSelf, pLivePull, pOwner, pSet, pCh = pullSelfNode, livePull, curOwner, ownerSet, curChildren
+				const mark, pRunning, pSelf = abandoned, runningEffect, selfWritten
+				local isRetry = false
+				while not ok do
+					if not doneFirst then
+						curOwner, ownerSet, evalNode = nil, false, probe
+						orderedReader, ownExtra, runningEffect, selfWritten, curNode, curIdx, curNew, curRun, curChildren =
+							NO_READER, pCtx ~= nil, noEffect, nil, probe, E_SRC1, nil, -1, nil
+						if pEval == nil and pOwner == nil and not flushing then
+							ok, nextVal = weak.callOutside(probe, fn, nil)
+						else
+							ok, nextVal = pcall(fn, nil)
+							checkKept(mark)
+						end
+						idx, newList, wasSelf = curIdx, curNew, selfWritten == probe
+						runningEffect, selfWritten =
+							pRunning, if wasSelf or selfWritten == nil then pSelf else selfWritten
+						curNode, curIdx, curNew, curRun, evalNode, curOwner, ownerSet, curChildren =
+							pNode, pIdx, pNew, pRun, pEval, pOwner, pSet, sameList(pOwner, pCh)
+						pullSelfNode, livePull, ownExtra = pPullSelf, pLivePull, pSet or pCtx ~= nil
+						probeChildren = if ownedNodes ~= nil then ownedNodes[probe] or false else false
+					else
+						doneFirst = false
+					end
+					if not ok then
+						if weak.hasPrunes and idx > E_SRC1 then
+							for i = E_SRC1, idx - 2, 2 do
+								const s = probe[i]
+								if s and s[OBSERVERS] == false and s.prune ~= nil then
+									weak.firePrune(s)
+								end
 							end
 						end
-					end
-					if newList then
-						clearRange(newList, 3, newList[2])
-						freeNew = newList
-					end
-					for i = E_SRC1, idx - 2, 2 do
-						probe[i] = nil
-					end
-					probe[E_FN], probe[E_CHILDREN] = if useProbe then fnTag else nil, false
-					if useProbe then
-						weak.fnProbeBusy = false
-					end
-					if probeChildren then
-						disposeDeferred(probeChildren, nil, true)
-					elseif pendingPrunes ~= nil then
-						maybeFlushPrunes()
-					end
-					if weak.outdated ~= probe or isRetry then
-						return false, nextVal, false
-					end
-					-- It may only have failed because of an old position.
-					weak.outdated, isRetry, probe[E_FN] = nil, true, fnTag
-					if useProbe then
-						weak.fnProbeBusy = pEval or pRunning or true
+						if newList then
+							clearRange(newList, 3, newList[2])
+							freeNew = newList
+						end
+						for i = E_SRC1, idx - 2, 2 do
+							probe[i] = nil
+						end
+						probe[E_FN] = if useProbe then fnTag else nil
+						if probeChildren and ownedNodes ~= nil then
+							ownedNodes[probe] = nil
+						end
+						if useProbe then
+							weak.fnProbeBusy = false
+						end
+						if probeChildren then
+							disposeDeferred(probeChildren, nil, true)
+						elseif pendingPrunes ~= nil then
+							maybeFlushPrunes()
+						end
+						if weak.outdated ~= probe or isRetry then
+							return false, nextVal, false
+						end
+						-- It may only have failed because of an old position.
+						weak.outdated, isRetry, probe[E_FN] = nil, true, fnTag
+						if useProbe then
+							weak.fnProbeBusy = pEval or pRunning or true
+						end
 					end
 				end
 			end
@@ -7125,24 +9796,19 @@ return table.freeze({
 					if useProbe then
 						probe[E_FN], weak.fnProbeBusy = fnTag, false
 					end
-					const n0 = s[OBSERVERS]
-					const n = if n0 ~= nil then n0 + 1 else 0
-					const e: any = { fnTag, INF, INF, E_SRC1 + 2, false, s, n, fn, instRef, prop, nextVal }
+					const e: any = { fnTag, INF, INF, E_SRC1 + 2, s, 0, fn, instRef, prop, nextVal }
+					e[E_SRC1 + 1] = subscribe(s, e)
+					const hookedSrc = hasHooks and s.hooks ~= nil
+					if not isDirect and type(instRef) == "table" and getmetatable(instRef) == weak.weakV then
+						e.weak, e[11] = true, true
+					end
 					if isAttr then
-						e.attr = true
+						e.attr, e[11] = true, true
 					end
 					if pCtx ~= nil then
-						e.ctx, hasEffContext = pCtx, true
-					end
-					local hookedSrc = false
-					if n0 ~= nil then
-						s[OBSERVERS], s[n + SIG_OBS0] = n, e
-						if hasHooks and s.hooks ~= nil then
-							hookedSrc = true
-							if n == 1 then
-								fireHook(s)
-							end
-						end
+						const ce: { [any]: boolean } = weak.ctxEffs or setmetatable({}, weak.wk) :: any
+						e.ctx, weak.ctxEffs, ce[e], hasEffContext, slowPost = pCtx, ce, true, true, true
+						syncSlow()
 					end
 					if target ~= nil and not (hasSkip and nextVal == skipVal) then
 						writeTarget(target, prop, nextVal, isAttr)
@@ -7163,7 +9829,6 @@ return table.freeze({
 				INF,
 				INF,
 				E_SRC1,
-				probeChildren,
 				nil,
 				nil,
 				nil,
@@ -7173,17 +9838,22 @@ return table.freeze({
 				prop = prop,
 				val = nextVal,
 			}
+			if probeChildren then
+				const on = ownedNodes
+				on[e], on[probe] = probeChildren, nil
+			end
 			if isAttr then
 				e.attr = true
 			end
 			if pCtx ~= nil then
-				e.ctx, hasEffContext = pCtx, true
+				const ce: { [any]: boolean } = weak.ctxEffs or setmetatable({}, weak.wk) :: any
+				e.ctx, weak.ctxEffs, ce[e], hasEffContext, slowPost = pCtx, ce, true, true, true
+				syncSlow()
 			end
 			for i = E_SRC1, idx - 2, 2 do
 				e[i] = probe[i]
 				probe[i] = nil
 			end
-			probe[E_CHILDREN] = false
 			if useProbe then
 				probe[E_FN], weak.fnProbeBusy = fnTag, false
 			end
@@ -7194,7 +9864,7 @@ return table.freeze({
 			if not hookedSrc and hasHooks then
 				for i = E_SRC1, e[E_NSRC] - 2, 2 do
 					const s = e[i]
-					if s and (s.hooks ~= nil or s[HEIGHT] ~= nil) then
+					if s and (s.hooks ~= nil or s[HEIGHT]) then
 						hookedSrc = true
 						break
 					end
@@ -7220,11 +9890,11 @@ return table.freeze({
 			const fn = inner[E_FN]
 			if fn == nil then
 				return
-			elseif fn == weak.propTag then
+			elseif fn == PROP_TAG then
 				const s = inner[E_SRC1]
 				inner[E_FN], inner[STAMP], inner[E_NSRC], inner[E_SRC1] = nil, INF, DISPOSED_NSRC, nil
 				if inner.origTag == nil then
-					inner[8] = nil
+					inner[7] = nil
 				end
 				if s and s ~= TOMB then
 					unsubscribe(s, inner, inner[E_SRC1 + 1])
@@ -7233,10 +9903,10 @@ return table.freeze({
 					end
 				end
 				return
-			elseif fn == weak.fnPropTag and inner[E_CHILDREN] == false then
+			elseif fn == FN_PROP_TAG and not (hasEffOwned and ownedNodes ~= nil and ownedNodes[inner] ~= nil) then
 				const nsrc = inner[E_NSRC]
 				if inner.fn == nil then
-					inner[E_FN], inner[STAMP], inner[E_NSRC], inner[8], inner[9], inner[11] =
+					inner[E_FN], inner[STAMP], inner[E_NSRC], inner[7], inner[8], inner[10] =
 						nil, INF, DISPOSED_NSRC, nil, nil, nil
 				else
 					inner[E_FN], inner[STAMP], inner[E_NSRC], inner.ref, inner.fn, inner.val =
@@ -7265,10 +9935,11 @@ return table.freeze({
 		end,
 		weakV = weak.weakV,
 		hooksFlag = weak,
-		newRunner = newRunner,
+		newRunner = weak.newRunner,
 		lastScopedInst = weak.lastScopedInst,
-		setInstCleanHook = function(tag: any, fn: (any) -> (), map: any, fallback: (any) -> ())
-			weak.instCleanTag, weak.instCleanFn, weak.instCleanMap, weak.disposeFallbackFn = tag, fn, map, fallback
+		setInstCleanHook = function(tag: any, coalescedTag: any, fn: (any) -> (), map: any, fallback: (any) -> ())
+			weak.instCleanTag, weak.coalescedCleanTag, weak.instCleanFn, weak.instCleanMap, weak.disposeFallbackFn =
+				tag, coalescedTag, fn, map, fallback
 		end,
 		versionOf = weak.versionOf,
 		isObserved = isObserved,
@@ -7321,8 +9992,11 @@ return table.freeze({
 		isStale = (function()
 			const function isInnerStale(inner: any, seen: { [any]: boolean }?): boolean
 				const h = inner[HEIGHT]
-				if h == nil or h == SCOPE or isDisposed(inner) then
+				if not h or h == SCOPE or isDisposed(inner) then
 					return false
+				end
+				if fanoutSig ~= nil then
+					materializeFanout()
 				end
 				const st = inner[STAMP]
 				if st == 0 or st == DEFERRED or st == STALE then
@@ -7346,7 +10020,10 @@ return table.freeze({
 									end
 								end
 							end
-							const changed = if height then s[CHANGED] else stamp
+							local changed = if height then s[CHANGED] else stamp
+							if height and changed and changed < 0 then
+								changed = -changed - 1
+							end
 							if not changed or changed > st then
 								return true
 							end
@@ -7354,13 +10031,13 @@ return table.freeze({
 						return false
 					end
 					return false
-				elseif heapMin == INF then
+				elseif liveMax == LIVE_MAX_IDLE then
 					return false
 				end
 				const isEff = h == INF
 				for i = if isEff then E_SRC1 else SRC1, inner[if isEff then E_NSRC else NSRC] - 2, 2 do
 					const s = inner[i]
-					if s[HEIGHT] ~= nil and (s[STAMP] == 0 or (s[STAMP] > liveMax and s[STAMP] ~= epoch)) then
+					if s[HEIGHT] and (s[STAMP] == 0 or (s[STAMP] > liveMax and s[STAMP] ~= epoch)) then
 						return true
 					end
 				end
@@ -7379,8 +10056,8 @@ return table.freeze({
 						(
 							curNode ~= nil
 							and (livePull or curNode[HEIGHT] == INF or curNode[OBSERVERS] ~= false)
-							and readThisRunFrom(curNode, curIdx, curNew, curRun, inner)
-						) or (nestedRunning > 0 and scanOuterEffects(inner, nil, false))
+							and weak.readThisRunFrom(curNode, curIdx, curNew, curRun, inner)
+						) or (nestedRunning > 0 and weak.scanOuterEffects(inner, nil, false))
 					)
 				)
 		end,
@@ -7398,30 +10075,17 @@ return table.freeze({
 				end
 			end
 		end,
-		onDestroyLast = function(nodeObj: any, fn: (oldValue: any) -> ())
-			const inner = rawget(nodeObj, 1)
-			if inner == nil then
-				return
-			elseif isDisposed(inner) then
-				runProtected({ fn }, nil, true, "onDestroy")
-			elseif inner.destroys then
-				table.insert(inner.destroys, 1, fn)
-			else
-				inner.destroys, weak.destroyNodes[inner], weak.liveDestroys, hasDestroys, slowPost =
-					{ fn }, true, weak.liveDestroys + 1, true, true
-			end
-		end,
 		pruneWhenUnobserved = function(nodeObj: any, fn: () -> ()): () -> ()
 			const inner = rawget(nodeObj, 1)
 			if not inner or isDisposed(inner) then
 				return function() end
 			elseif isObserved(nodeObj) then
-				return watchUnobserved(nodeObj, fn)
+				return weak.watchUnobserved(nodeObj, fn)
 			end
 			local active, detach: (() -> ())? = true, nil
 			pushPrune(true, function()
 				if active and isObserved(nodeObj) then
-					detach = watchUnobserved(nodeObj, function()
+					detach = weak.watchUnobserved(nodeObj, function()
 						if active then
 							fn()
 						end

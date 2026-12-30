@@ -60,6 +60,7 @@ test("prop(bind): reactive children & mixed portals maintain exact parentage and
 
 			const listSig = Flux.signal({} :: { any })
 			const parent = Flux.new("Frame")({
+				Flux.new("UIListLayout")({}),
 				listSig,
 			})
 

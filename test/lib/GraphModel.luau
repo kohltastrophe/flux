@@ -1155,7 +1155,7 @@ function Model:checkHeights(where: string)
 		const node = if isComputed(rec) and rec.alive then rawget(rec.node, 1) else nil
 		if type(node) == "table" and node[4] then
 			local highest = 0
-			for i = 11, node[8] - 2, 2 do
+			for i = 9, node[8] - 2, 2 do
 				const source = node[i]
 				highest = math.max(highest, if source[4] ~= nil then source[2] or 0 else 0)
 			end

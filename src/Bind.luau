@@ -24,7 +24,7 @@ const bindContext, cleanup, dispose, effect, getOwner, signal, raw, read, untrac
 	Graph.isNode
 const get, nodePeek, isolate, suspend, restore, kindOf, new =
 	gi.Node.get, gi.Node.peek, gi.isolate, gi.suspend, gi.restore, gi.kindOf, gi.new
-const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, disposeRaw, offDestroy, onDestroyLast, versionOf, wrapReadOnlySignal =
+const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, disposeRaw, offDestroy, onInternalDestroyLast, offInternalDestroy, versionOf, wrapReadOnlySignal =
 	gi.isSignal,
 	gi.isComputed,
 	gi.isStale,
@@ -33,10 +33,11 @@ const isSignal, isComputed, isStale, signalGet, computedGet, syncEffect, dispose
 	gi.syncEffect,
 	gi.disposeRaw,
 	gi.offDestroy,
-	gi.onDestroyLast,
+	gi.onInternalDestroyLast,
+	gi.offInternalDestroy,
 	gi.versionOf,
 	gi.wrapReadOnlySignal
-const bindRawPropSub, bindSignalProp, resolveGetter, isRawSignalSetter, wrapSignal, hasNodeHooks, hooksFlag, takeFastBinds, flatArrays, PROP_BIND_TAG, FN_BIND_TAG =
+const bindRawPropSub, bindSignalProp, resolveGetter, isRawSignalSetter, wrapSignal, hasNodeHooks, hooksFlag, takeFastBinds, flatArrays, selfRemoved =
 	gi.bindRawPropSub,
 	gi.bindSignalProp,
 	gi.resolveGetter,
@@ -46,8 +47,8 @@ const bindRawPropSub, bindSignalProp, resolveGetter, isRawSignalSetter, wrapSign
 	gi.hooksFlag,
 	gi.takeFastBinds,
 	gi.flatArrays,
-	gi.propBindTag,
-	gi.fnBindTag
+	gi.selfRemoved
+const PROP_BIND_TAG, FN_BIND_TAG = -1, -2
 const INF = math.huge
 const MODEL_SYMBOL: any, PORTAL_SYMBOL: any, UNMOUNTED, NO_VALUE: any, NOOP =
 	table.freeze({ type = "Model" }), table.freeze({ type = "Portal" }), table.freeze({}), nil, function() end
@@ -98,12 +99,38 @@ const orderState: { [Instance]: number | boolean }, autoOrderFloor: { [Instance]
 	wk(), wk(), wk()
 const parentSlots: { [Instance]: ParentSlotList }, childSlotParent: { [Instance]: Instance }, watchedParents: { [Instance]: boolean } =
 	wk(), wk("kv"), wk()
+const layoutParents: { [Instance]: boolean }, parentBindCount: { [Instance]: number }, noOrderBinds: { [Instance]: { ChildrenState } } =
+	wk(), wk(), wk()
 -- The list that placed a child last, kept only under parents with several. A list that drops a child leaves it in place
 -- when another one took it over in the same flush.
 const childOwner: { [Instance]: ChildrenState } = wk("kv")
-const hasFrozenBind = { v = false }
+const hasFrozenBind, hasAutoFloor = { v = false }, { v = false }
 local bindGeneration, writeIdx = 0, 0
 local mountPortal: (portal: any) -> (() -> (), (beforeClear: () -> ()) -> ())
+local enableLayoutParent: (parent: Instance) -> ()
+
+const function isLayoutObject(inst: any): boolean
+	const fn: any = inst.IsA
+	return type(fn) == "function" and (fn :: (any, string) -> boolean)(inst, "UILayout") == true
+end
+const function markLayoutParent(parent: Instance)
+	layoutParents[parent] = true
+end
+const function parentHasLayout(parent: Instance): boolean
+	if layoutParents[parent] then
+		return true
+	end
+	const find: any = (parent :: any).FindFirstChildWhichIsA
+	if type(find) == "function" and (find :: (any, string) -> Instance?)(parent, "UILayout") ~= nil then
+		if noOrderBinds[parent] ~= nil then
+			enableLayoutParent(parent)
+		else
+			layoutParents[parent] = true
+		end
+		return true
+	end
+	return false
+end
 
 const function getInstRef(inst: Instance): { Instance? }
 	local ref = instRefs[inst]
@@ -246,15 +273,15 @@ end
 gi.setBindErrorHook(function(e: any, err: any)
 	if e[1] == FN_BIND_TAG then
 		const compact = e.fn == nil
-		const inst = resolveInst(if compact then e[9] else e.ref)
+		const inst = resolveInst(if compact then e[8] else e.ref)
 		if inst ~= nil then
-			warnWrite(e.attr == true, if compact then e[10] else e.prop, inst, err)
+			warnWrite(e.attr == true, if compact then e[9] else e.prop, inst, err)
 		end
 		return
 	end
-	const inst = resolveInst(e[8])
+	const inst = resolveInst(e[7])
 	if inst ~= nil then
-		warnWrite(e[9] == true, e[5], inst, err)
+		warnWrite(e[9] == true, e[8], inst, err)
 	end
 end)
 const function claimKey(prop: string, isAttr: boolean?): string
@@ -335,16 +362,16 @@ const function releaseFastBindInList(list: { any }, inst: Instance, prop: string
 		if type(item) == "table" and rawget(item, 2) == INF then
 			const t = item[1]
 			if t == PROP_BIND_TAG or (t == nil and item.origTag == PROP_BIND_TAG) then
-				if item[5] == prop and (item[9] == true) == isAttr and resolveInst(item[8]) == inst then
+				if item[8] == prop and (item[9] == true) == isAttr and resolveInst(item[7]) == inst then
 					list[i] = false
 					disposeFast(item)
 				end
 			elseif t == FN_BIND_TAG then
 				const compact = item.fn == nil
 				if
-					(if compact then item[10] else item.prop) == prop
+					(if compact then item[9] else item.prop) == prop
 					and (item.attr == true) == isAttr
-					and resolveInst(if compact then item[9] else item.ref) == inst
+					and resolveInst(if compact then item[8] else item.ref) == inst
 				then
 					list[i] = false
 					disposeRaw(item)
@@ -403,7 +430,8 @@ const function watchParent(parent: Instance)
 			if p == nil then
 				return
 			end
-			watchedParents[p], staticOrder[p], orderState[p], autoOrderFloor[p] = nil, nil, nil, nil
+			watchedParents[p], staticOrder[p], orderState[p], autoOrderFloor[p], layoutParents[p], parentBindCount[p], noOrderBinds[p] =
+				nil, nil, nil, nil, nil, nil, nil
 			const l = parentSlots[p]
 			if l ~= nil then
 				l.remConn, parentSlots[p] = dropWeakConn(l.remConn), nil
@@ -415,9 +443,26 @@ const function armParentRem(parent: Instance, sl: ParentSlotList)
 	const cr = (parent :: any).ChildRemoved
 	if cr ~= nil then
 		sl.dirty = false
-		sl.remConn = weakConn(cr:Once(function()
-			sl.dirty, sl.remConn = true, nil
-		end))
+		local conn: RBXScriptConnection? = nil
+		conn = cr:Connect(function(child: Instance?)
+			if child ~= nil and selfRemoved[child] == parent then
+				selfRemoved[child] = nil
+				const slots = sl.slots
+				if #slots == 1 then
+					const bs = slots[1].bind
+					if bs ~= nil and bs.allPinned then
+						return
+					end
+				end
+			end
+			sl.dirty = true
+			if conn ~= nil then
+				conn:Disconnect()
+				conn = nil
+			end
+			sl.remConn = nil
+		end)
+		sl.remConn = if not sl.dirty and conn ~= nil then weakConn(conn) else nil
 	else
 		sl.dirty, sl.remConn = true, nil
 	end
@@ -460,7 +505,8 @@ const function compactOrderSlots(
 	startIdx: number,
 	startOrder: number,
 	skipChild: Instance?,
-	skipBind: ChildrenState?
+	skipBind: ChildrenState?,
+	verifiedBind: ChildrenState?
 ): number
 	const slots = sl.slots
 	local w, order = startIdx, startOrder
@@ -477,7 +523,7 @@ const function compactOrderSlots(
 				for _, ch in bs.list do
 					eff = if ch.Parent == parent then applyLayoutOrder(ch, eff) else eff
 				end
-			elseif sl.dirty then
+			elseif sl.dirty and bs ~= verifiedBind then
 				-- This clears `dirty` for every list here, so one that lost a child has to check its own next time.
 				for _, ch in bs.list do
 					if ch.Parent ~= parent then
@@ -504,10 +550,10 @@ const function compactOrderSlots(
 	end
 	return order
 end
-const function refreshParentSlots(parent: Instance)
+const function refreshParentSlots(parent: Instance, verifiedBind: ChildrenState?)
 	const sl = parentSlots[parent]
 	if sl ~= nil then
-		compactOrderSlots(parent, sl, 1, (staticOrder[parent] or 0) + 1, nil, nil)
+		compactOrderSlots(parent, sl, 1, (staticOrder[parent] or 0) + 1, nil, nil, verifiedBind)
 		if #sl.slots == 0 then
 			sl.remConn, parentSlots[parent] = dropWeakConn(sl.remConn), nil
 		end
@@ -531,7 +577,41 @@ const function attachChildrenSlot(parent: Instance, bindState: ChildrenState, of
 	sl.tail, sl.slots[#sl.slots + 1] = order, { bind = bindState, offset = offset }
 	return order
 end
+const function addNoOrderBind(parent: Instance, ch: ChildrenState)
+	watchParent(parent)
+	local list = noOrderBinds[parent]
+	if list == nil then
+		list = { ch }
+		noOrderBinds[parent] = list
+	elseif table.find(list, ch) == nil then
+		list[#list + 1] = ch
+	end
+end
+const function removeNoOrderBind(parent: Instance?, ch: ChildrenState)
+	const list = if parent ~= nil then noOrderBinds[parent] else nil
+	if list ~= nil then
+		const idx = table.find(list, ch)
+		if idx ~= nil then
+			table.remove(list, idx)
+			if #list == 0 then
+				noOrderBinds[parent :: Instance] = nil
+			end
+		end
+	end
+end
 const function placeChildOrder(parent: Instance, child: Instance, isNew: boolean?)
+	if isLayoutObject(child) then
+		if isNew then
+			layoutParents[parent] = true
+		else
+			enableLayoutParent(parent)
+		end
+		return
+	end
+	const floor = if hasAutoFloor.v then autoOrderFloor[child] else nil
+	if floor == nil and parentSlots[parent] == nil and not parentHasLayout(parent) then
+		return
+	end
 	const st = orderState[child]
 	if st == nil and not child:IsA("GuiObject") then
 		return
@@ -541,7 +621,6 @@ const function placeChildOrder(parent: Instance, child: Instance, isNew: boolean
 		if not isNew then
 			watchParent(parent)
 		end
-		const floor = autoOrderFloor[child]
 		const base = (staticOrder[parent] or 0) + 1
 		if floor == nil then
 			if st ~= false then
@@ -562,20 +641,127 @@ const function placeChildOrder(parent: Instance, child: Instance, isNew: boolean
 		return
 	end
 	watchParent(parent)
-	const _, nextOrder = applySingleOrder(
-		child,
-		nextSlotOrder(parent, sl, childSlotParent[child] ~= parent, child, nil),
-		autoOrderFloor[child]
-	)
-	sl.tail, childSlotParent[child], sl.slots[#sl.slots + 1] =
-		nextOrder, parent, { child = child, offset = autoOrderFloor[child] }
+	const _, nextOrder =
+		applySingleOrder(child, nextSlotOrder(parent, sl, childSlotParent[child] ~= parent, child, nil), floor)
+	sl.tail, childSlotParent[child], sl.slots[#sl.slots + 1] = nextOrder, parent, { child = child, offset = floor }
 end
-const function updateChildrenSlot(parent: Instance?, bindState: ChildrenState, endOrder: number?)
+const function promoteBindSlot(parent: Instance, bs: ChildrenState)
+	bs.noOrder = nil
+	bs.allPinned = false
+	const order = attachChildrenSlot(parent, bs, nil)
+	bs.order = order
+	local cur = order
+	local allPinned = true
+	for _, item in bs.list do
+		if item.Parent == parent then
+			if orderState[item] ~= false then
+				allPinned = false
+				cur = applyLayoutOrder(item, cur)
+			end
+		end
+	end
+	bs.allPinned = allPinned
+	const sl = parentSlots[parent]
+	if sl ~= nil then
+		sl.tail = cur
+	end
+end
+enableLayoutParent = function(parent: Instance)
+	if layoutParents[parent] then
+		return
+	end
+	layoutParents[parent] = true
+	const pending = noOrderBinds[parent]
+	noOrderBinds[parent] = nil
+	local ownerOf: { [Instance]: ChildrenState }? = nil
+	local promoted: { [ChildrenState]: boolean }? = nil
+	if pending ~= nil then
+		const map: { [Instance]: ChildrenState } = {}
+		for _, bs in pending do
+			if childParent(bs) == parent then
+				for _, ch in bs.list do
+					if ch.Parent == parent then
+						map[ch] = bs
+					end
+				end
+			end
+		end
+		ownerOf, promoted = map, {}
+	end
+	const getCh: any = (parent :: any).GetChildren
+	if type(getCh) == "function" then
+		for _, ch in (getCh :: (any) -> { Instance })(parent) do
+			if isLayoutObject(ch) then
+				continue
+			end
+			const bs = if ownerOf ~= nil then ownerOf[ch] else nil
+			if bs ~= nil then
+				if not (promoted :: { [ChildrenState]: boolean })[bs] then
+					(promoted :: { [ChildrenState]: boolean })[bs] = true
+					promoteBindSlot(parent, bs)
+				end
+			else
+				placeChildOrder(parent, ch, false)
+			end
+		end
+	end
+	if pending ~= nil then
+		const prom = promoted :: { [ChildrenState]: boolean }
+		for _, bs in pending do
+			if not prom[bs] and childParent(bs) == parent and bs.noOrder then
+				prom[bs] = true
+				promoteBindSlot(parent, bs)
+			end
+		end
+	end
+end
+const function placeNewChildrenOrder(
+	parent: Instance,
+	props: { [any]: any },
+	childKeys: { number }?,
+	count: number,
+	floorOnly: boolean?
+)
+	local base = 0
+	const checkFloor = hasAutoFloor.v
+	for i = 1, count do
+		const child: Instance = props[if childKeys ~= nil then childKeys[i] else i] :: any
+		const floor = if checkFloor then autoOrderFloor[child] else nil
+		if floorOnly and floor == nil then
+			continue
+		end
+		const st = orderState[child]
+		if st == false or (st == nil and not child:IsA("GuiObject")) then
+			continue
+		end
+		const nextO = base + 1
+		if floor == nil then
+			const gui = child :: GuiObject
+			const cur = gui.LayoutOrder
+			if cur == 0 or cur == st then
+				if cur ~= nextO then
+					gui.LayoutOrder = nextO
+				end
+				orderState[child] = nextO
+				base = nextO
+			end
+		else
+			const eff, after = applySingleOrder(child, nextO, floor)
+			if after > eff then
+				base = eff
+			end
+		end
+	end
+	if base ~= 0 then
+		staticOrder[parent] = base
+	end
+end
+const function updateChildrenSlot(parent: Instance?, bindState: ChildrenState, endOrder: number?, verified: boolean?)
 	const sl = if parent ~= nil then parentSlots[parent] else nil
 	if sl == nil then
 		return
 	elseif endOrder ~= nil and sl.dirty then
-		refreshParentSlots(parent :: Instance)
+		refreshParentSlots(parent :: Instance, if verified then bindState else nil)
 		return
 	end
 	const slots, n = sl.slots, #sl.slots
@@ -608,16 +794,19 @@ const function collectChildren(value: any, into: { Instance }, portals: { any },
 	elseif isPortal(value) then
 		portals[#portals + 1] = value
 	elseif type(value) == "table" and not (seen ~= nil and seen[value]) then
-		local nextSeen, n = seen, #into
+		local nextSeen, n, pN = seen, #into, #portals
 		for _, child in value do
 			if kindOf(child) == "Instance" then
 				n += 1
 				into[n] = child
+			elseif type(child) == "table" and rawget(child, 1) == PORTAL_SYMBOL then
+				pN += 1
+				portals[pN] = child
 			else
 				nextSeen = nextSeen or {}
 				(nextSeen :: { [any]: true })[value] = true
 				collectChildren(child, into, portals, nextSeen)
-				n = #into
+				n, pN = #into, #portals
 			end
 		end
 	end
@@ -643,6 +832,7 @@ const function syncPortals(data: any, portals: { any }, count: number)
 		mounted[first], old[first] = old[first], false
 		first += 1
 	end
+	local hasNew = false
 	if first <= count then
 		-- Portal keys point to the first unused mount. Numeric keys link duplicate
 		-- occurrences so they are consumed in the same order they were mounted.
@@ -663,7 +853,7 @@ const function syncPortals(data: any, portals: { any }, count: number)
 			if j then
 				mounted[i], old[j], slots[spec] = old[j], false, slots[j]
 			else
-				mounted[i] = { spec = spec, stop = NOOP }
+				mounted[i], hasNew = { spec = spec, stop = NOOP }, true
 			end
 		end
 		table.clear(slots)
@@ -678,8 +868,13 @@ const function syncPortals(data: any, portals: { any }, count: number)
 		table.clear(old)
 	end
 	data.portals, data.nextPortals = mounted, old
-	for i = 1, count do
-		mounted[i].stop = if mounted[i].stop == NOOP then isolate(mountPortal, mounted[i].spec) else mounted[i].stop
+	if hasNew then
+		for i = first, count do
+			const m = mounted[i]
+			if m.stop == NOOP then
+				m.stop = isolate(mountPortal, m.spec)
+			end
+		end
 	end
 end
 const function attachRange(
@@ -692,9 +887,88 @@ const function attachRange(
 	endIdx: number,
 	skipUnchanged: boolean,
 	layoutOrder: number,
-	state: { number }?
+	state: { number }?,
+	noOrder: boolean?
 ): (boolean, number)
+	if noOrder then
+		if oldN == 0 then
+			for i = startIdx, endIdx do
+				const child = childList[i]
+				list[i] = child
+				if state ~= nil then
+					state[1], state[2], state[3] = i, layoutOrder, 0
+				end
+				if selfRemoved[child] ~= nil then
+					selfRemoved[child] = nil
+				end
+				child.Parent = parent
+				if not layoutParents[parent] and isLayoutObject(child) then
+					enableLayoutParent(parent)
+				end
+			end
+			return false, layoutOrder
+		end
+		for i = startIdx, endIdx do
+			const child = childList[i]
+			if skipUnchanged and i <= oldN and list[i] == child then
+				continue
+			end
+			if i > prefix and list[i] ~= child then
+				list[i] = child
+			end
+			if child.Parent ~= parent then
+				if state ~= nil then
+					state[1], state[2], state[3] = i, layoutOrder, 0
+				end
+				if selfRemoved[child] ~= nil then
+					selfRemoved[child] = nil
+				end
+				child.Parent = parent
+				if not layoutParents[parent] and isLayoutObject(child) then
+					enableLayoutParent(parent)
+				end
+			end
+		end
+		return false, layoutOrder
+	end
 	local allPinned = true
+	if oldN == 0 then
+		for i = startIdx, endIdx do
+			const child = childList[i]
+			const st = orderState[child]
+			if st == false then
+				-- pinned
+			elseif st ~= nil then
+				allPinned = false
+				const gui = child :: GuiObject
+				const cur = gui.LayoutOrder
+				if cur == 0 or cur == st then
+					if cur ~= layoutOrder then
+						gui.LayoutOrder = layoutOrder
+					end
+					if st ~= layoutOrder then
+						orderState[child] = layoutOrder
+					end
+					layoutOrder += 1
+				end
+			else
+				allPinned = false
+				layoutOrder = applyLayoutOrder(child, layoutOrder)
+			end
+			list[i] = child
+			if state ~= nil then
+				state[1], state[2], state[3] = i, layoutOrder, if allPinned then 1 else 0
+			end
+			if selfRemoved[child] ~= nil then
+				selfRemoved[child] = nil
+			end
+			child.Parent = parent
+			if not layoutParents[parent] and isLayoutObject(child) then
+				enableLayoutParent(parent)
+			end
+		end
+		return allPinned, layoutOrder
+	end
 	for i = startIdx, endIdx do
 		const child = childList[i]
 		if skipUnchanged and i <= oldN and list[i] == child then
@@ -723,11 +997,17 @@ const function attachRange(
 		if i > prefix and list[i] ~= child then
 			list[i] = child
 		end
-		if oldN == 0 or child.Parent ~= parent then
+		if child.Parent ~= parent then
 			if state ~= nil then
 				state[1], state[2], state[3] = i, layoutOrder, if allPinned then 1 else 0
 			end
+			if selfRemoved[child] ~= nil then
+				selfRemoved[child] = nil
+			end
 			child.Parent = parent
+			if not layoutParents[parent] and isLayoutObject(child) then
+				enableLayoutParent(parent)
+			end
 		end
 	end
 	return allPinned, layoutOrder
@@ -735,6 +1015,16 @@ end
 const function dropChild(child: Instance, data: ChildrenState)
 	const owner = childOwner[child]
 	if owner == nil or owner == data or childParent(owner) ~= child.Parent or table.find(owner.list, child) == nil then
+		const p = child.Parent
+		if p ~= nil then
+			const sl = parentSlots[p]
+			if sl ~= nil and not sl.dirty and sl.remConn ~= nil and #sl.slots == 1 then
+				const bs = sl.slots[1].bind
+				if bs == data and data.allPinned then
+					selfRemoved[child] = p
+				end
+			end
+		end
 		setParent(child, nil)
 	end
 end
@@ -748,6 +1038,13 @@ const function commitDom(
 	flatMeta: any?
 )
 	const list, oldN, newN = data.list, #data.list, #childList
+	if data.noOrder and parentHasLayout(parent) then
+		removeNoOrderBind(parent, data)
+		data.noOrder = nil
+		data.allPinned = false
+		data.order = attachChildrenSlot(parent, data, nil)
+	end
+	const noOrder = data.noOrder == true
 	local layoutOrder, prefix, removedCount = data.order or 1, 0, 0
 	local oldMidEnd, newMidEnd = oldN, newN
 	local skipUnchanged = oldN > 0 and data.allPinned == true
@@ -755,7 +1052,7 @@ const function commitDom(
 	data.lastFlatId = nil
 	const siblings = parentSlots[parent]
 	-- A child left the parent, and it can be one this list keeps.
-	skipUnchanged = skipUnchanged and siblings ~= nil and not siblings.dirty
+	skipUnchanged = skipUnchanged and not noOrder and siblings ~= nil and not siblings.dirty
 	if oldN > 0 then
 		const minN = if oldN < newN then oldN else newN
 		if validPrev and skipUnchanged then
@@ -773,11 +1070,27 @@ const function commitDom(
 			suffix += 1
 		end
 		oldMidEnd, newMidEnd = oldN - suffix, newN - suffix
-		if validPrev and flatMeta.pureReorder and skipUnchanged and oldN == newN then
+		if
+			validPrev
+			and skipUnchanged
+			and (
+				(flatMeta.pureReorder and oldN == newN)
+				or (flatMeta.allRemovedGone and flatMeta.noAdded and newN <= oldN)
+			)
+		then
 			const sl = parentSlots[parent]
-			if sl ~= nil and not sl.dirty then
-				if prefix < newMidEnd then
-					table.move(childList, prefix + 1, newMidEnd, prefix + 1, list)
+			if noOrder or (sl ~= nil and not sl.dirty) then
+				if oldN == newN then
+					if prefix < newMidEnd then
+						table.move(childList, prefix + 1, newMidEnd, prefix + 1, list)
+					end
+				else
+					if prefix < newN then
+						table.move(childList, prefix + 1, newN, prefix + 1, list)
+					end
+					for i = newN + 1, oldN do
+						list[i] = nil
+					end
 				end
 				data.lastFlatId = flatMeta.id
 				syncPortals(data, portalList, #portalList)
@@ -793,7 +1106,7 @@ const function commitDom(
 				return
 			end
 		end
-		if prefix < oldMidEnd then
+		if prefix < oldMidEnd and not (validPrev and flatMeta.allRemovedGone) then
 			const inc: { [Instance]: true } = bind.scratchIncoming or {}
 			bind.scratchIncoming = nil
 			local anyIncoming = false
@@ -827,6 +1140,7 @@ const function commitDom(
 	-- An error while attaching leaves a partial list, so the next commit has to check every child.
 	data.allPinned = false
 	local allPinned = true
+	local verifiedAll = false
 	if skipUnchanged and oldN == newN and removedCount == 0 and prefix == oldMidEnd then
 		-- Identical list with all pinned children: nothing to update.
 	else
@@ -837,19 +1151,25 @@ const function commitDom(
 		skipUnchanged = skipUnchanged and (removedCount == 0 or validPrev)
 		const startIdx = if skipUnchanged then prefix + 1 else 1
 		const endIdx = if skipUnchanged then newMidEnd else newN
-		if siblings ~= nil and #siblings.slots > 1 then
+		if (siblings ~= nil and #siblings.slots > 1) or (parentBindCount[parent] or 0) > 1 then
 			for i = prefix + 1, endIdx do
 				childOwner[childList[i]] = data
 			end
 		end
 		if startIdx <= endIdx then
+			verifiedAll = startIdx == 1 and endIdx == newN
+			local targetList = list
+			if oldN == 0 and newN > 4 then
+				targetList = table.create(newN) :: { Instance }
+				data.list = targetList
+			end
 			if IS_ROBLOX then
 				const state: { number } = bind.scratchAttach or { startIdx, layoutOrder, 1 }
 				bind.scratchAttach = nil
 				state[1], state[2], state[3] = startIdx, layoutOrder, 1
 				const ok, r1: any, r2: any = pcall(
 					attachRange,
-					list,
+					targetList,
 					childList,
 					parent,
 					oldN,
@@ -858,7 +1178,8 @@ const function commitDom(
 					endIdx,
 					skipUnchanged,
 					layoutOrder,
-					state
+					state,
+					noOrder
 				)
 				if ok then
 					allPinned, layoutOrder = r1 :: boolean, r2 :: number
@@ -871,25 +1192,31 @@ const function commitDom(
 					layoutOrder, allPinned = state[2], state[3] == 1
 					for i = failAt + 1, endIdx do
 						const child = childList[i]
-						if skipUnchanged and i <= oldN and list[i] == child then
+						if skipUnchanged and i <= oldN and targetList[i] == child then
 							continue
 						end
-						if orderState[child] ~= false then
+						if not noOrder and orderState[child] ~= false then
 							allPinned = false
 							layoutOrder = applyLayoutOrder(child, layoutOrder)
 						end
 						if i > prefix then
-							list[i] = child
+							targetList[i] = child
 						end
 						if child.Parent ~= parent then
+							if selfRemoved[child] ~= nil then
+								selfRemoved[child] = nil
+							end
 							setParent(child, parent)
+							if not layoutParents[parent] and isLayoutObject(child) then
+								enableLayoutParent(parent)
+							end
 						end
 					end
 				end
 				bind.scratchAttach = state
 			else
 				allPinned, layoutOrder = attachRange(
-					list,
+					targetList,
 					childList,
 					parent,
 					oldN,
@@ -898,7 +1225,8 @@ const function commitDom(
 					endIdx,
 					skipUnchanged,
 					layoutOrder,
-					nil
+					nil,
+					noOrder
 				)
 			end
 		end
@@ -914,7 +1242,11 @@ const function commitDom(
 		table.clear(portalList)
 	end
 	bind.scratchPortals = portalList
-	updateChildrenSlot(parent, data, layoutOrder)
+	if noOrder and not data.noOrder then
+		refreshParentSlots(parent, data)
+	else
+		updateChildrenSlot(parent, data, layoutOrder, verifiedAll)
+	end
 end
 const function applyChildren(bind: BindData, value: any)
 	const data = bind.children
@@ -1040,7 +1372,7 @@ const function releaseSignalEffectIfIdle<T>(node: Graph.Node<T>, data: BindData)
 		setBindData(node, nil)
 		data.destroyCleanup = nil
 		if fn ~= nil then
-			offDestroy(node, fn)
+			offInternalDestroy(node, fn)
 		end
 	end
 end
@@ -1101,14 +1433,23 @@ const function cleanupChildrenBind<T>(node: Graph.Node<T>, parent: Instance?)
 	end
 	ch.cleanupConnection, ch.eff = dropWeakConn(ch.cleanupConnection), dropNode(ch.eff)
 	const boundParent = parent or childParent(ch)
+	if ch.counted and boundParent ~= nil then
+		const cnt = (parentBindCount[boundParent] or 1) - 1
+		parentBindCount[boundParent] = if cnt > 0 then cnt else nil
+		ch.counted = nil
+	end
+	removeNoOrderBind(boundParent, ch)
 	updateChildrenSlot(boundParent, ch, nil)
 	syncPortals(ch, EMPTY_PORTALS, 0)
 	if boundParent ~= nil then
-		const list = ch.list
-		for i = #list, 1, -1 do
-			const child = list[i]
-			if child and child.Parent == boundParent then
-				dropChild(child, ch)
+		const inner = rawget(node :: any, 1)
+		if not (ch.lastFlatId ~= nil and inner ~= nil and inner.rowsDestroyed) then
+			const list = ch.list
+			for i = #list, 1, -1 do
+				const child = list[i]
+				if child and child.Parent == boundParent then
+					dropChild(child, ch)
+				end
 			end
 		end
 	end
@@ -1230,15 +1571,15 @@ const function ensureBindData<T>(node: Graph.Node<T>): BindData
 		setBindData(node, nil)
 	end
 	data.destroyCleanup = onNodeDestroy
-	onDestroyLast(node, onNodeDestroy)
+	onInternalDestroyLast(node, onNodeDestroy)
 	if promotedList ~= nil then
 		const binds: { BindEntry } = {}
 		const ver = nodeVersion(node)
 		for _, promotedFast in promotedList do
-			const ref = promotedFast[8]
+			const ref = promotedFast[7]
 			const inst = if type(ref) == "table" and getmetatable(ref) == WEAK_V then ref[1] else ref
 			const origTag = promotedFast[1]
-			const prop, attr, wasDirty = promotedFast[5], promotedFast[9] == true, promotedFast[3] == 0
+			const prop, attr, wasDirty = promotedFast[8], promotedFast[9] == true, promotedFast[3] == 0
 			promotedFast.origTag = origTag
 			disposeRaw(promotedFast)
 			if inst ~= nil then
@@ -1282,6 +1623,7 @@ const Bind = {
 		end
 		gui.LayoutOrder = order
 		if order > 0 then
+			hasAutoFloor.v = true
 			orderState[inst], autoOrderFloor[inst] = order, order
 		else
 			orderState[inst], autoOrderFloor[inst] = if order == 0 then false else nil, nil
@@ -1290,7 +1632,19 @@ const Bind = {
 	--- @ignore
 	placeChildOrder = placeChildOrder,
 	--- @ignore
+	placeNewChildrenOrder = placeNewChildrenOrder,
+	--- @ignore
 	applyLayoutOrder = applyLayoutOrder,
+	--- @ignore
+	isLayoutObject = isLayoutObject,
+	--- @ignore
+	markLayoutParent = markLayoutParent,
+	--- @ignore
+	enableLayoutParent = enableLayoutParent,
+	--- @ignore
+	autoOrderFloor = autoOrderFloor,
+	--- @ignore
+	hasAutoFloor = hasAutoFloor,
 	--- @ignore
 	setAttribute = setAttribute,
 	--- @ignore
@@ -1434,13 +1788,21 @@ function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: nu
 		const cur = data.children
 		if cur ~= nil and cur.token == token then
 			cur.cleanupConnection, cur.eff = dropWeakConn(cur.cleanupConnection), dropNode(cur.eff)
+			updateChildrenSlot(parentRef[1], cur, nil)
 		end
 	end
 	const ch: ChildrenState = data.children or { list = {} }
+	local prevParent: Instance? = nil
 	if data.children ~= nil then
 		ch.cleanupConnection, ch.eff = dropWeakConn(ch.cleanupConnection), dropNode(ch.eff)
-		const prevParent = childParent(ch)
+		prevParent = childParent(ch)
 		if prevParent ~= nil and prevParent ~= parent then
+			if ch.counted then
+				const cnt = (parentBindCount[prevParent] or 1) - 1
+				parentBindCount[prevParent] = if cnt > 0 then cnt else nil
+				ch.counted = nil
+			end
+			removeNoOrderBind(prevParent, ch)
 			updateChildrenSlot(prevParent, ch, nil)
 			for _, child in ch.list do
 				if child and child.Parent == prevParent then
@@ -1452,7 +1814,23 @@ function Bind.children<T>(node: Graph.Node<T>, parent: Instance, layoutOrder: nu
 		end
 	end
 	data.children = ch
-	const order = attachChildrenSlot(parent, ch, layoutOrder)
+	if not ch.counted then
+		parentBindCount[parent] = (parentBindCount[parent] or 0) + 1
+		ch.counted = true
+	end
+	const useOrder = layoutOrder ~= nil or parentHasLayout(parent)
+	if prevParent == parent then
+		if useOrder then
+			removeNoOrderBind(parent, ch)
+		else
+			updateChildrenSlot(parent, ch, nil)
+		end
+	end
+	const order = if useOrder then attachChildrenSlot(parent, ch, layoutOrder) else nil
+	ch.noOrder = if useOrder then nil else true
+	if not useOrder then
+		addNoOrderBind(parent, ch)
+	end
 	ch.cleanupConnection, ch.order, ch.parentRef, ch.token =
 		weakConn(parent.Destroying:Once(disconnectBind)), order, parentRef, token
 	const childEff = isolate(effect, function()

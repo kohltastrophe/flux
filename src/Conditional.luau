@@ -26,7 +26,7 @@ const computed, dispose, effect, newValue, raw, read, untrack, scope, isTracking
 	Graph.untrack,
 	Graph.scope,
 	Graph.isTracking
-const set, nodePeek, destroyNode, signalGet, isRawStale, isolate, kindOf, isStale, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, noteRemovedRows, bornAt, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawSignal =
+const set, nodePeek, destroyNode, signalGet, isRawStale, isolate, kindOf, isStale, destroyRowsBatch, disposePlainSignals, createSelectorNode, getRawSignal, setRawSignal, evictRawSignal, pruneRawSignal, flatArrays, setRowSignals, noteRemovedRows, bornAt, mountKeyedRow, fastSelectorGet, wrapReadOnlySignal, resolveRawSignal, onInternalDestroy, registerFastSelector =
 	gi.rawSet,
 	gi.Node.peek,
 	gi.Node.Destroy,
@@ -49,7 +49,9 @@ const set, nodePeek, destroyNode, signalGet, isRawStale, isolate, kindOf, isStal
 	gi.mountKeyedRow,
 	gi.fastSelectorGet,
 	gi.wrapReadOnlySignal,
-	gi.resolveRawSignal
+	gi.resolveRawSignal,
+	gi.onInternalDestroy,
+	gi.registerFastSelector
 --- @ignore
 type Node<T> = Graph.Node<T>
 --- @ignore
@@ -289,8 +291,8 @@ const function wireDriver(output: Node<any>, driver: Node<any>, onClean: () -> (
 		onClean()
 		output:Destroy()
 	end
-	driver:onDestroy(teardown)
-	output:onDestroy(teardown)
+	onInternalDestroy(driver, teardown)
+	onInternalDestroy(output, teardown)
 	const okPeek, peekErr = (pcall :: (any, any) -> (boolean, any))(nodePeek, driver)
 	if not okPeek then
 		warn(`[Flux] {label} branch error: {tostring(peekErr)}`)
@@ -700,7 +702,7 @@ const function keepChanged(buf: { any }, count: number): number
 		const node = buf[i]
 		const value = last[node]
 		last[node] = nil
-		if value ~= nil and not rawequal(nodePeek(node), value) then
+		if value ~= nil and not rawequal(node[1], value) then
 			buf[n + 1], buf[n + 2] = node, value
 			n += 2
 		end
@@ -724,14 +726,17 @@ const function itemKey(rk: any, value: any): any
 		warn("[Flux] forKey: NaN key fell back to item identity; keys must not be NaN")
 		key = value
 	end
-	return if key ~= key and not rawequal(key, key) then NAN_KEY else key
+	const tk = type(key)
+	return if (tk == "number" or tk == "vector") and key ~= key then NAN_KEY else key
 end
 const function trackFlat(
 	out: { any },
 	len: number,
 	pureReorder: boolean,
 	matchedPrefix: number,
-	prevId: number?
+	prevId: number?,
+	allRemovedGone: boolean?,
+	noAdded: boolean?
 ): number
 	nextFlatId += 1
 	flatArrays[out] = {
@@ -740,6 +745,8 @@ const function trackFlat(
 		id = nextFlatId,
 		prevId = prevId,
 		matchedPrefix = matchedPrefix,
+		allRemovedGone = allRemovedGone == true,
+		noAdded = noAdded == true,
 	}
 	return nextFlatId
 end
@@ -854,6 +861,130 @@ const function createMapper(
 		const curGen, prev, prevCount = gen, lastOut, lastOutCount
 		local matchedPrefix, seen, added, out, allInst, dense = 0, 0, 0, nil :: { any }?, true, true
 		const keyFn, slots = keyOf, lastSlots
+		if isArray and keyedByValue and keyFn == nil then
+			for index = 1, len do
+				const value = current[index]
+				if value == nil then
+					warnNil(label)
+					dense = false
+					continue
+				end
+				const tv = type(value)
+				const key = if (tv == "number" or tv == "vector") and value ~= value then NAN_KEY else value
+				local row: MapperRow? = rows[key]
+				if row == nil then
+					row = mountNewRow(key, index, value, index, curGen)
+					if row == nil then
+						return nil, 0, nil, 0, false, false
+					end
+					seen, added = seen + 1, added + 1
+					if slots ~= nil then
+						slots[index] = value
+					end
+				else
+					if row[R_GEN] == curGen then
+						warn(
+							"[Flux] forValue: duplicate values share one mapped instance (the value is the cache key); use Flux.forIndex"
+						)
+						dense, hasDuplicate = false, true
+					else
+						row[R_GEN], seen = curGen, seen + 1
+					end
+					if row[R_HELD] ~= index then
+						row[R_HELD] = index
+						const dn = dirtyN + 2
+						dirtyN, dirtyBuf[dn - 1], dirtyBuf[dn] = dn, row[R_NODE][1], index
+						if slots ~= nil then
+							slots[index] = value
+						end
+					end
+				end
+				const rowObj = row :: MapperRow
+				const mapped = rowObj[R_MAPPED]
+				if rowObj[R_FLAGS] == 0 then
+					allInst = false
+				end
+				if out ~= nil then
+					out[index] = mapped
+				elseif prev ~= nil and index == matchedPrefix + 1 and index <= prevCount and prev[index] == mapped then
+					matchedPrefix = index
+				else
+					const created: { any } = table.create(len)
+					if matchedPrefix > 0 and prev ~= nil then
+						table.move(prev, 1, matchedPrefix, 1, created)
+					end
+					created[index], out = mapped, created
+				end
+			end
+			return seen, added, out, matchedPrefix, allInst, dense
+		elseif isArray and keyedByValue then
+			const keyOfFn = keyFn :: (any) -> any
+			for index = 1, len do
+				const value = current[index]
+				if value == nil then
+					warnNil(label)
+					dense = false
+					continue
+				end
+				local key = keyOfFn(value)
+				if key == nil or key ~= key then
+					key = itemKey(key, value)
+				end
+				if destroyed or gen ~= curGen then
+					return nil, 0, nil, 0, false, false
+				end
+				local row: MapperRow? = rows[key]
+				if row == nil then
+					row = mountNewRow(key, index, value, index, curGen)
+					if row == nil then
+						return nil, 0, nil, 0, false, false
+					end
+					seen, added = seen + 1, added + 1
+					if slots ~= nil then
+						slots[index] = row
+					end
+				else
+					if row[R_GEN] == curGen then
+						warn("[Flux] forKey: duplicate keys share one mapped instance; keys must be unique")
+						dense, hasDuplicate = false, true
+					else
+						row[R_GEN], seen = curGen, seen + 1
+					end
+					if row[R_HELD] ~= index then
+						row[R_HELD] = index
+						const dn = dirtyN + 2
+						dirtyN, dirtyBuf[dn - 1], dirtyBuf[dn] = dn, row[R_NODE][1], index
+						if slots ~= nil then
+							slots[index] = row
+						end
+					end
+					if not rawequal(row[R_VAL], value) then
+						if differs(row[R_VAL], value) then
+							const dn = dirtyN + 2
+							dirtyN, dirtyBuf[dn - 1], dirtyBuf[dn] = dn, row[R_ITEM][1], value
+						end
+						row[R_VAL] = value
+					end
+				end
+				const rowObj = row :: MapperRow
+				const mapped = rowObj[R_MAPPED]
+				if rowObj[R_FLAGS] == 0 then
+					allInst = false
+				end
+				if out ~= nil then
+					out[index] = mapped
+				elseif prev ~= nil and index == matchedPrefix + 1 and index <= prevCount and prev[index] == mapped then
+					matchedPrefix = index
+				else
+					const created: { any } = table.create(len)
+					if matchedPrefix > 0 and prev ~= nil then
+						table.move(prev, 1, matchedPrefix, 1, created)
+					end
+					created[index], out = mapped, created
+				end
+			end
+			return seen, added, out, matchedPrefix, allInst, dense
+		end
 		for index, value in current do
 			local key: any, held: any = index, value
 			if keyedByValue then
@@ -871,7 +1002,7 @@ const function createMapper(
 					if destroyed or gen ~= curGen then
 						return nil, 0, nil, 0, false, false
 					end
-				elseif value ~= value and not rawequal(value, value) then
+				elseif (type(value) == "number" or type(value) == "vector") and value ~= value then
 					key = NAN_KEY
 				end
 			end
@@ -899,14 +1030,14 @@ const function createMapper(
 				-- A row still held at `index` is already in its slot.
 				if row[R_HELD] ~= held then
 					row[R_HELD] = held
-					markDirty(row[R_NODE], held)
+					markDirty(row[R_NODE][1], held)
 					if slots ~= nil then
 						slots[index] = if hasItems then row else value
 					end
 				end
 				if hasItems and not rawequal(row[R_VAL], value) then
 					if differs(row[R_VAL], value) then
-						markDirty(row[R_ITEM], value)
+						markDirty(row[R_ITEM][1], value)
 					end
 					row[R_VAL] = value
 				end
@@ -914,7 +1045,7 @@ const function createMapper(
 				row[R_GEN], seen = curGen, seen + 1
 				if differs(row[R_HELD], held) then
 					row[R_HELD] = held
-					markDirty(row[R_NODE], held)
+					markDirty(row[R_NODE][1], held)
 				end
 			end
 			const rowObj = row :: MapperRow
@@ -1041,11 +1172,11 @@ const function createMapper(
 			else
 				if row[R_HELD] ~= index then
 					row[R_HELD] = index
-					markDirty(row[R_NODE], index)
+					markDirty(row[R_NODE][1], index)
 				end
 				if hasItems and not rawequal(row[R_VAL], value) then
 					if differs(row[R_VAL], value) then
-						markDirty(row[R_ITEM], value)
+						markDirty(row[R_ITEM][1], value)
 					end
 					row[R_VAL] = value
 				end
@@ -1069,15 +1200,20 @@ const function createMapper(
 		if dirtyN > 0 then
 			flushDirty()
 		end
+		local allRemovedGone = true
 		if claimed < nVacated then
-			const gone: { [any]: MapperRow } = {}
+			const gone: { MapperRow } = {}
+			local gn = 0
 			for k = 1, nVacated do
 				const row = vacated[k]
 				if row[R_GEN] == VACATED then
-					rows[row[R_KEY]], gone[row[R_KEY]] = nil, row
+					rows[row[R_KEY]] = nil
+					gn += 1
+					gone[gn] = row
 				end
 			end
-			destroyRowsBatch(gone, disposeExtra)
+			const _, _, goneClean = destroyRowsBatch(nil, disposeExtra, nil, len > 0, gone, true)
+			allRemovedGone = goneClean
 			noteRemovedRows(dirtyBuf, born)
 			if gen ~= curGen then
 				return nil
@@ -1087,7 +1223,15 @@ const function createMapper(
 		if out == prev then
 			return prev
 		elseif allInst then
-			lastFlatId = trackFlat(out, len, claimed == nVacated and len == prevLen, matched, lastFlatId)
+			lastFlatId = trackFlat(
+				out,
+				len,
+				claimed == nVacated and len == prevLen,
+				matched,
+				lastFlatId,
+				allRemovedGone,
+				fresh == nil
+			)
 		else
 			lastFlatId = nil
 		end
@@ -1133,9 +1277,12 @@ const function createMapper(
 		-- The loop edits the slots in place, so an error from here on must not leave them behind.
 		const prev, prevCount, slots = lastOut, lastOutCount, lastSlots
 		lastSlots = nil
-		local removed = 0
+		local removed, allRemovedGone = 0, not mustScan
 		if mustScan or seen ~= cacheN + added then
-			const live, gone = destroyRowsBatch(rows, disposeExtra, curGen)
+			const live, gone, goneClean = destroyRowsBatch(rows, disposeExtra, curGen, seen > added)
+			if not goneClean then
+				allRemovedGone = false
+			end
 			if gone > 0 then
 				noteRemovedRows(dirtyBuf, born)
 			end
@@ -1177,7 +1324,8 @@ const function createMapper(
 				table.move(prev, 1, matchedPrefix, 1, shrunk)
 			end
 			if allInst and dense and matchedPrefix > 0 then
-				lastFlatId = trackFlat(shrunk, matchedPrefix, false, matchedPrefix, lastFlatId)
+				lastFlatId =
+					trackFlat(shrunk, matchedPrefix, false, matchedPrefix, lastFlatId, allRemovedGone, added == 0)
 			else
 				lastFlatId = nil
 			end
@@ -1189,8 +1337,15 @@ const function createMapper(
 			return shrunk
 		end
 		if allInst and dense and seen > 0 then
-			lastFlatId =
-				trackFlat(out, seen, removed == 0 and added == 0 and seen == prevCount, matchedPrefix, lastFlatId)
+			lastFlatId = trackFlat(
+				out,
+				seen,
+				removed == 0 and added == 0 and seen == prevCount,
+				matchedPrefix,
+				lastFlatId,
+				allRemovedGone,
+				added == 0
+			)
 		else
 			lastFlatId = nil
 		end
@@ -1202,8 +1357,14 @@ const function createMapper(
 		return out
 	end
 	const function clearRowsUntracked(keepGen: number?)
+		const slots = if keepGen == nil
+				and not rebuildAborted
+				and lastSlots ~= nil
+				and #lastSlots == cacheN
+			then lastSlots
+			else nil
 		cacheN, rebuildAborted, lastSlots = 0, true, nil
-		destroyRowsBatch(rows, disposeExtra, keepGen)
+		destroyRowsBatch(rows, disposeExtra, keepGen, false, slots, hasItems)
 	end
 	const rawList = resolveRawSignal(list)
 	const self = computed(function()
@@ -1238,10 +1399,14 @@ const function createMapper(
 		latest = untrack(runRebuild, items, len, plain, store)
 		return latest :: { any }
 	end)
-	self:onDestroy(function()
+	onInternalDestroy(self, function()
 		destroyed, lastOut, lastOutCount, lastFlatId, latest, failure = true, nil, -1, nil, nil, nil
 		clearFallback()
 		clearRowsUntracked()
+		const inner = rawget(self :: any, 1)
+		if inner ~= nil then
+			inner.rowsDestroyed = true
+		end
 	end)
 	return self
 end
@@ -1339,10 +1504,6 @@ Keyed O(1) reactive selection handle returned by `Flux.selector`. Notifies only 
 const SelectorMT = {}
 SelectorMT.__index = SelectorMT
 
-const function isPlainKey(key: any): boolean
-	const t = type(key)
-	return t == "number" or t == "string" or t == "boolean"
-end
 const function usesValueEq(v: any): boolean
 	const t = type(v)
 	if t == "table" then
@@ -1369,8 +1530,9 @@ function SelectorMT.get(self: SelectorData, key: any): boolean
 	end
 	const equals: ((any, any) -> boolean)? = self._equals
 	const tracking = isTracking()
+	const active = self[3]
 	if not tracking and equals == nil then
-		return self._active ~= UNSET and self._active == key
+		return active ~= UNSET and active == key
 	end
 	const kt = type(key)
 	const isPrim = kt == "number" or kt == "string" or kt == "boolean"
@@ -1380,11 +1542,11 @@ function SelectorMT.get(self: SelectorData, key: any): boolean
 	if node ~= nil then
 		return getRawSignal(node)
 	end
-	const selected = if self._active == UNSET
+	const selected = if active == UNSET
 		then false
-		elseif equals ~= nil then untrack(equals, self._active, key)
-		elseif isPrim or key == nil then self._active == key
-		else gi.sameValue(self._active, key)
+		elseif equals ~= nil then untrack(equals, active, key)
+		elseif isPrim or key == nil then active == key
+		else gi.sameValue(active, key)
 	if not tracking then
 		return selected
 	end
@@ -1392,7 +1554,7 @@ function SelectorMT.get(self: SelectorData, key: any): boolean
 	const isEqKey = not isPrim and equals == nil and (kt == "table" or kt == "userdata") and usesValueEq(key)
 	nodes[slot], self[5] = created, self[5] + 1
 	if isEqKey then
-		self._eqCount += 1
+		self[7] += 1
 		const eqSlots = self._eqSlots
 		if eqSlots ~= nil then
 			eqSlots[slot] = true
@@ -1443,20 +1605,20 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 	const nodes: { [any]: any } = {}
 	const pending: { [any]: any }, sweepSignal = {}, gi.rawSignal(false)
 	local selDestroyed = false
-	-- Lists every field so the table never has to grow. `Graph` reads the numbered ones: watcher, nodes, active, evict, count.
+	-- Lists every field so the table never has to grow. `Graph` reads the numbered ones: watcher, nodes, active, evict, count, nilKey, eqCount.
 	const self: any = setmetatable({
 		nil,
 		nodes,
 		UNSET,
 		nil,
 		0,
+		NIL_KEY,
+		0,
 		_nodes = nodes,
 		_pending = pending,
 		_sweepSignal = sweepSignal,
-		_eqCount = 0,
 		_eqSlots = nil,
 		_equals = equals,
-		_active = UNSET,
 		_isSignal = sourceIsSignal,
 		_evictSlot = nil,
 		_watcher = nil,
@@ -1473,7 +1635,7 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 			const eqSlots = self._eqSlots
 			if eqSlots ~= nil and eqSlots[slot] then
 				eqSlots[slot] = nil
-				self._eqCount -= 1
+				self[7] -= 1
 			end
 			-- Invalidate dormant computeds before they can reconnect to a dead key.
 			evictRawSignal(node)
@@ -1482,7 +1644,7 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 	self._evictSlot, self[4] = evictSlot, evictSlot
 	const function notifyKeys(prev: any, value: any)
 		if equals == nil then
-			if self._eqCount == 0 and not usesValueEq(prev) and not usesValueEq(value) then
+			if self[7] == 0 and not usesValueEq(prev) and not usesValueEq(value) then
 				const pn = if prev ~= UNSET and rawequal(prev, prev) then nodes[keyToSlot(prev)] else nil
 				if pn ~= nil then
 					setRawSignal(pn, false)
@@ -1507,17 +1669,24 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 		end
 	end
 	const watcher = effect(function()
-		const value, prev = if sourceIsSignal then getRawSignal(rawSource) else read(source), self._active
-		if equals == nil and prev ~= UNSET and gi.sameValue(prev, value) then
-			return
+		const value, prev = if sourceIsSignal then getRawSignal(rawSource) else read(source), self[3]
+		if equals == nil and prev ~= UNSET then
+			if rawequal(prev, value) then
+				return
+			elseif
+				(type(prev) == "table" or type(prev) == "userdata" or prev ~= prev) and gi.sameValue(prev, value)
+			then
+				return
+			end
 		end
-		self._active, self[3] = value, value
+		self[3] = value
 		if self[5] > 0 then
+			const pt, vt = type(prev), type(value)
 			if
 				equals ~= nil
-				or self._eqCount ~= 0
-				or not isPlainKey(prev)
-				or not isPlainKey(value)
+				or self[7] ~= 0
+				or (pt ~= "number" and pt ~= "string" and pt ~= "boolean")
+				or (vt ~= "number" and vt ~= "string" and vt ~= "boolean")
 				or not gi.setKeyPair(nodes[prev], nodes[value])
 			then
 				untrack(notifyKeys, prev, value)
@@ -1526,6 +1695,9 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 	end)
 	const watcherInner = rawget(watcher :: any, 1)
 	self._watcher, self._watcherInner, self[1] = watcher, watcherInner, watcherInner
+	if equals == nil and sourceIsSignal then
+		registerFastSelector(watcherInner, self)
+	end
 	const sweeper = effect(function()
 		getRawSignal(sweepSignal)
 		for node, slot in pending do
@@ -1535,7 +1707,7 @@ const function selector<S, K>(source: S, equals: ((sourceValue: Graph.Unwrap<S>,
 		end
 		table.clear(pending)
 	end)
-	watcher:onDestroy(function()
+	onInternalDestroy(watcher, function()
 		selDestroyed = true
 		sweeper:Destroy()
 		disposePlainSignals(nodes)

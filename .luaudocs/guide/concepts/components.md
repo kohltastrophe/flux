@@ -151,7 +151,7 @@ end
 
 ## Accepting Children
 
-Arrays placed at a numeric index inside `Flux.new` or `Flux.edit` flatten into children automatically while preserving sequential `LayoutOrder`.
+Arrays placed at a numeric index inside `Flux.new` or `Flux.edit` flatten into children automatically, preserving sequential `LayoutOrder` whenever the parent has a `UILayout` (or via `Flux.takeChildren(..., orderFrom)`).
 
 ```luau
 const function Panel(props: { title: Flux.Reactive<string>, children: Flux.Children? })

@@ -5726,3 +5726,163 @@ test("forKey / forValue / forIndex · an overtaken run takes the newest run's li
 		expect(not ok and string.find(tostring(err), "row failed", 1, true) ~= nil, "the newest run's error surfaces")
 	end
 end)
+
+test("selector · watcher keeps table __eq untracked and invokes it once per transition", function()
+	const probe = Flux.signal(0)
+	local eqCalls = 0
+	const mt = {
+		__eq = function(x: any, y: any)
+			eqCalls += 1
+			probe()
+			return x.v == y.v
+		end,
+	}
+	const function box(v: number)
+		return setmetatable({ v = v }, mt)
+	end
+	const src = Flux.signal(box(1), false)
+	const comp = Flux.computed(function()
+		return src()
+	end, false)
+	const sel = Flux.selector(comp)
+	flush()
+	eqCalls = 0
+	src:set(box(2))
+	flush()
+	expect.eq(eqCalls, 1, "watcher invokes table __eq once per change")
+	expect.eq(rawget(probe :: any, 1)[4], false, "signal read inside __eq does not leak into watcher deps")
+	probe:set(1)
+	flush()
+	expect.eq(eqCalls, 1, "writing probe does not spuriously re-run watcher")
+	sel:Destroy()
+	comp:Destroy()
+	src:Destroy()
+	probe:Destroy()
+end)
+
+test("pureShrink · allRemovedGone fast path and edge cases (pinned, non-Instance, mixed, empty)", function()
+	-- 1. Pinned forKey list under UIListLayout: pure shrink (both small patchRows and large runRebuild) + shrink to empty.
+	const items = Flux.signal({
+		{ id = 1 },
+		{ id = 2 },
+		{ id = 3 },
+		{ id = 4 },
+		{ id = 5 },
+		{ id = 6 },
+		{ id = 7 },
+		{ id = 8 },
+		{ id = 9 },
+		{ id = 10 },
+	})
+	const byId: { [number]: any } = {}
+	const host = Flux.new("Frame")({
+		Flux.list(),
+		Flux.forKey(items, function(x)
+			return x.id
+		end, function(idx, item)
+			const f = Flux.new("Frame")({
+				Name = tostring(item:peek().id),
+				LayoutOrder = idx,
+			})
+			byId[item:peek().id] = f
+			return f
+		end),
+	})
+	flush()
+	expect.eq(#host:GetChildren(), 11, "10 pinned rows + UIListLayout mounted")
+
+	-- Small removal (patchRows pureShrink: remove ids 2 and 9)
+	items:set({
+		{ id = 1 },
+		{ id = 3 },
+		{ id = 4 },
+		{ id = 5 },
+		{ id = 6 },
+		{ id = 7 },
+		{ id = 8 },
+		{ id = 10 },
+	})
+	flush()
+	expect(byId[2].Parent == nil and byId[9].Parent == nil, "patchRows pureShrink unparents removed rows")
+	expect(byId[1].Parent == host and byId[10].Parent == host, "patchRows pureShrink keeps surviving rows")
+	expect.eq({ byId[1].LayoutOrder, byId[3].LayoutOrder, byId[10].LayoutOrder }, { 1, 2, 8 }, "idx signals updated")
+
+	-- Mixed add + remove (noAdded == false): drop 3, add 11
+	items:set({
+		{ id = 1 },
+		{ id = 4 },
+		{ id = 5 },
+		{ id = 6 },
+		{ id = 7 },
+		{ id = 8 },
+		{ id = 10 },
+		{ id = 11 },
+	})
+	flush()
+	expect(byId[3].Parent == nil and byId[11].Parent == host, "mixed add+remove unparents dropped and mounts added")
+
+	-- Large removal exceeding patchRows limit (runRebuild pureShrink): drop 6 of 8 rows
+	items:set({ { id = 1 }, { id = 11 } })
+	flush()
+	expect(
+		byId[4].Parent == nil and byId[10].Parent == nil and byId[1].Parent == host and byId[11].Parent == host,
+		"runRebuild pureShrink unparents all dropped rows and keeps survivors"
+	)
+
+	-- Shrink all the way to empty via patchRows, then re-populate.
+	items:set({})
+	flush()
+	expect(byId[1].Parent == nil and byId[11].Parent == nil, "shrink to empty unparents all remaining rows")
+	items:set({ { id = 20 } })
+	flush()
+	expect(byId[20].Parent == host, "re-populating after shrink to empty mounts new row")
+	host:Destroy()
+	items:Destroy()
+
+	-- 2. Non-Instance row return (table wrapping an external Instance, row[8] == 0 -> allGone == false) still unparents via dropChild.
+	const extA, extB = Flux.new("Frame")({}), Flux.new("Frame")({})
+	const wrappedSrc = Flux.signal({ "a", "b" })
+	const wrapHost = Flux.new("Frame")({
+		Flux.list(),
+		Flux.forValue(wrappedSrc, function(_i, k)
+			return { if k == "a" then extA else extB }
+		end),
+	})
+	flush()
+	expect(extA.Parent == wrapHost and extB.Parent == wrapHost, "wrapped external instances mounted")
+	wrappedSrc:set({ "a" })
+	flush()
+	expect(extA.Parent == wrapHost and extB.Parent == nil, "non-Instance row falls back and unparents extB")
+	wrapHost:Destroy()
+	wrappedSrc:Destroy()
+	extA:Destroy()
+	extB:Destroy()
+end)
+
+test("forValue · maps NaN numbers and NaN vectors without table-index errors", function()
+	const nanNum = 0 / 0
+	const nanVec = vector.create(nanNum, 1, 0)
+	const src = Flux.signal({ nanVec, "ok" } :: { any })
+	local mounts = 0
+	const host = Flux.new("Frame")({
+		Flux.forValue(src, function(idx, item)
+			mounts += 1
+			return Flux.new("TextLabel")({
+				Name = if type(item) == "string" then item else "nan",
+				Text = function()
+					return tostring(idx())
+				end,
+			})
+		end),
+	})
+	flush()
+	expect.eq(mounts, 2, "NaN vector and string both mount")
+	src:set({ "ok", nanVec } :: { any })
+	flush()
+	expect.eq(mounts, 2, "reordering NaN vector reuses existing row")
+	src:set({ nanNum, "ok" } :: { any })
+	flush()
+	expect.eq(mounts, 2, "NaN number shares NAN_KEY slot cleanly")
+	host:Destroy()
+	src:Destroy()
+end)
