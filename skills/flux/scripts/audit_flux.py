@@ -41,7 +41,7 @@ RULE_CATALOG: list[tuple[str, str, str]] = [
     ("F012", "warning", "Dictionary table passed as deps to Flux.on (silently never subscribes)"),
     ("F013", "warning", "Standalone discarded Flux.portal(...) statement (mounts nothing)"),
     ("F014", "warning", "Legacy .destroy() / :destroy() on Flux or companion handle (use :Destroy())"),
-    ("F015", "error", "Invalid Virtualizer.mount size/rowSize configuration"),
+    ("F015", "error", "Invalid Virtualizer.new / Virtualizer.each size/rowSize configuration"),
     ("F016", "warning", "Raw next() or table.clear() on a Handles.new() proxy"),
     ("F017", "warning", "InstanceTree searchAsync() called directly inside a tracked computed or effect"),
     ("F018", "warning", "Flux.own() allocated inside a function body instead of hoisted to module scope"),
@@ -500,8 +500,8 @@ _RHS_KIND_RULES: list[tuple[re.Pattern[str], frozenset[str]]] = [
     (re.compile(r"^(?:FluxPrimitives\.)?Handles\.new\s*\("), frozenset({"handles"})),
     (
         re.compile(
-            r"^(?:(?:FluxPrimitives\.)?(?:DismissableLayer|Drag|Pressable|Swipe|WindowManager)\.new"
-            r"|(?:FluxPrimitives\.)?(?:Focus\.(?:scope|within|roving)|Controllable\.draft|Hotkeys\.bind|Popper\.attach|Virtualizer\.mount)"
+            r"^(?:(?:FluxPrimitives\.)?(?:DismissableLayer|Drag|Popper|Pressable|Swipe|Virtualizer|WindowManager)\.new"
+            r"|(?:FluxPrimitives\.)?(?:Adjust\.(?:drag|slider|pad)|Controllable\.(?:draft|textBox)|Focus\.(?:scope|within|roving)|Hotkeys\.bind|Virtualizer\.each|WindowManager\.attachDrag)"
             r"|(?:FluxInspect\.)?(?:InstanceTree|InstanceProperties)\.adapter)\s*(?:\(|[\"'])"
         ),
         frozenset({"destroyable"}),
@@ -1686,7 +1686,7 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     ),
     (
         re.compile(
-            r"\bFluxPrimitives\.(?:DragAxis|HotkeysOptions|HoverServices|LayerDisplayOverride|ValueListValue|ValueListOptions"
+            r"\bFluxPrimitives\.(?:HotkeysOptions|HoverServices|LayerDisplayOverride|ValueListValue|ValueListOptions"
             r"|DateRange|DateValue|DateMode|DateDayState|DateParts|HighlightOptions|RelativeStyle"
             r"|DurationFormatOptions|DurationUnit|RelativeOptions|TimeOfDayOptions"
             r"|FrameBudgetCheckpoint|FrameBudgetJob|FrameBudgetOptions"
@@ -1695,12 +1695,12 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
             r"|VariantStyle|VariantCompound|VariantSelection|VariantsDefinition)\b"
         ),
         "Removed/renamed 0.7.0 FluxPrimitives type export",
-        "Use `FluxPrimitives.PointerAxis`, `FluxPrimitives.HotkeyOptions`, or `FluxPrimitives.ListValue` / `ListOptions`, or remove pruned utility types (see references/migration.md).",
+        "Use `FluxPrimitives.HotkeyOptions` or `FluxPrimitives.ListValue` / `ListOptions`, or remove pruned utility types (see references/migration.md).",
     ),
     (
-        re.compile(r"\b(?:FluxPrimitives\.)?Drag\.(?:Axis|FollowOptions)\b"),
+        re.compile(r"\b(?:FluxPrimitives\.)?Drag\.FollowOptions\b"),
         "Removed 0.7.0 Drag pointer type export",
-        "Use `FluxPrimitives.PointerAxis` / `Pointer.Axis` or `FluxPrimitives.PointerFollowOptions` / `Pointer.FollowOptions` instead.",
+        "Use `FluxPrimitives.PointerFollowOptions` / `Pointer.FollowOptions` instead.",
     ),
     (
         re.compile(r"\b(?:FluxPrimitives\.)?Interact\.Services\b"),
@@ -1715,9 +1715,9 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
         "See references/migration.md for companion package migration details.",
     ),
     (
-        re.compile(r"\b(?:FluxPrimitives\.)?Virtualizer\.new\s*\("),
-        "Nonexistent Virtualizer.new() constructor",
-        "Use `Virtualizer.mount(scroller, options)`.",
+        re.compile(r"\b(?:FluxPrimitives\.)?Virtualizer\.mount\s*\("),
+        "Renamed Virtualizer.mount() constructor",
+        "Use `Virtualizer.new(scroller, options)` or `Virtualizer.each(scroller, items, options)`.",
     ),
     (
         re.compile(r"\b(?:FluxPrimitives\.)?Secondary\.on\s*\("),
@@ -1725,9 +1725,14 @@ F002_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
         "Use `Pressable.secondary(target, { onSecondary = ... })`.",
     ),
     (
-        re.compile(r"\b(?:FluxPrimitives\.)?Popper\.place\s*\("),
-        "Nonexistent Popper.place() method",
-        "Use `Popper.compute(options)` or `Popper.attach(anchor, element, options?)`.",
+        re.compile(r"\b(?:FluxPrimitives\.)?Popper\.(?:place|attach)\s*\("),
+        "Removed/nonexistent Popper method",
+        "Use `Popper.compute(options)` or `Popper.new(anchor, element, options?)`.",
+    ),
+    (
+        re.compile(r"\b(?:FluxPrimitives\.)?Overlay\.holdModal\s*\("),
+        "Renamed Overlay.holdModal() helper",
+        "Use `Overlay.modal(open, surface, options)` (positive `open` polarity).",
     ),
 ]
 
@@ -2267,18 +2272,21 @@ def _check_f012(ctx: _AuditContext) -> None:
 
 
 def _check_f015(ctx: _AuditContext) -> None:
-    for m in re.finditer(r"\b(?:FluxPrimitives\.)?Virtualizer\.mount\s*\(", ctx.masked):
+    for m in re.finditer(r"\b(?:FluxPrimitives\.)?Virtualizer\.(new|each)\s*\(", ctx.masked):
+        method = m.group(1)
+        opts_idx = 2 if method == "each" else 1
         close_p = _find_matching_paren(ctx.masked, m.end() - 1)
         if close_p is None:
             continue
         args = _split_top_args(ctx.masked[m.end() : close_p])
-        if len(args) < 2 or not (args[1].startswith("{") and args[1].endswith("}")):
+        if len(args) <= opts_idx or not (args[opts_idx].startswith("{") and args[opts_idx].endswith("}")):
             continue
-        opts_pos = ctx.masked.find(args[1], m.end(), close_p)
+        opts_arg = args[opts_idx]
+        opts_pos = ctx.masked.find(opts_arg, m.end(), close_p)
         base = m.start() if opts_pos == -1 else opts_pos + 1
         size_entry: tuple[int, str] | None = None
         row_entry: tuple[int, str] | None = None
-        for rel, entry in _top_level_table_entries(args[1][1:-1]):
+        for rel, entry in _top_level_table_entries(opts_arg[1:-1]):
             if re.match(r"^size\s*=(?!=)", entry):
                 size_entry = (base + rel, entry)
             elif re.match(r"^rowSize\s*=(?!=)", entry):
@@ -2288,7 +2296,7 @@ def _check_f015(ctx: _AuditContext) -> None:
                 row_entry[0],
                 "error",
                 "F015",
-                "`Virtualizer.mount` cannot specify both `size` and `rowSize`",
+                f"`Virtualizer.{method}` cannot specify both `size` and `rowSize`",
                 "Pass `size` for O(1) uniform row height OR `rowSize` for O(N) per-row height.",
             )
         elif size_entry is not None:
@@ -2298,7 +2306,7 @@ def _check_f015(ctx: _AuditContext) -> None:
                     size_entry[0],
                     "error",
                     "F015",
-                    "`Virtualizer.mount` `size` callback takes 0 arguments (uniform height); per-row callbacks throw",
+                    f"`Virtualizer.{method}` `size` callback takes 0 arguments (uniform height); per-row callbacks throw",
                     "Move `function(row) ... end` to `rowSize = ...`.",
                 )
 

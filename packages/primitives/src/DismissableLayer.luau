@@ -2,13 +2,13 @@
 --!optimize 2
 --[[
 Dismisses a floating element on a press outside it, on Escape, or on gamepad B. Layers stack per surface
-(`PluginGui` vs main screen): only the topmost layer in that stack responds, so a menu inside a dialog closes before
-the dialog does.
+(`PluginGui` vs main screen): only the topmost active layer in that stack responds, so a menu inside a dialog closes
+before the dialog does, and active `Hotkeys` bindings with `priority > 0` take precedence over Escape / gamepad B.
 
 ```luau
 const layer = DismissableLayer.new(menu, {
 	onDismiss = close,
-	inside = { anchorButton }, -- presses here don't dismiss (the button toggles the menu itself)
+	anchor = anchorButton, -- presses on the trigger button don't dismiss (the button toggles the menu itself)
 })
 DismissableLayer.new(drawer, { onDismiss = close, passThrough = false, focus = true })
 ```
@@ -19,6 +19,7 @@ DismissableLayer.new(drawer, { onDismiss = close, passThrough = false, focus = t
 const Flux = require("./Flux")
 const Focus = require("./Focus")
 const Handles = require("./Handles")
+const Hotkeys = require("./Hotkeys")
 const Input = require("./Input")
 const Interact = require("./Interact")
 const Internal = require("./Internal")
@@ -56,26 +57,34 @@ Configuration options accepted by `DismissableLayer.new`.
 export type Options = {
 	-- Called when the layer is topmost and dismissed by an outside press (`"outside"`) or Escape/gamepad B (`"escape"`).
 	onDismiss: (reason: Reason) -> (),
-	-- Whether presses outside the element (or `PluginGui` focus loss) dismiss the layer (`true` by default).
-	outsidePress: boolean?,
-	-- Dismiss on Escape and gamepad B (`true`, default), gamepad B only (`"gamepad"`), or disable (`false`).
-	escape: (boolean | "gamepad")?,
-	-- Extra `GuiObject` regions treated as inside the layer so presses on them do not trigger `"outside"` dismissal.
-	inside: { GuiObject }?,
-	-- When `false`, inserts a modal input catcher behind the element so outside presses do not reach underlying UI (`true` by default).
-	passThrough: boolean?,
+	-- Whether presses outside the element (or `PluginGui` focus loss) dismiss the layer (`true` by default; may be reactive).
+	outsidePress: Flux.Reactive<boolean>?,
+	-- Dismiss on Escape and gamepad B (`true`, default), gamepad B only (`"gamepad"`), or disable (`false`); may be reactive.
+	escape: Flux.Reactive<boolean | "gamepad">?,
+	-- Extra `GuiObject` region(s) treated as inside the layer so presses on them do not trigger `"outside"` dismissal.
+	inside: (GuiObject | { GuiObject })?,
+	-- Trigger/anchor `GuiObject`(s) automatically excluded from `"outside"` dismissal alongside `inside`.
+	anchor: (GuiObject | { GuiObject })?,
+	-- When `false`, inserts a modal input catcher behind the element so outside presses do not reach underlying UI (`true` by default; may be reactive).
+	passThrough: Flux.Reactive<boolean>?,
+	-- Sets `element.Active = true` while attached so pointer hover/clicks do not leak through floating `Frame` surfaces (`true` by default).
+	blockPointer: boolean?,
+	-- Reactive gate keeping the layer active on its stack (`true` by default; when `false`, underlying layers remain active).
+	enabled: Flux.Reactive<boolean>?,
+	-- Keeps blocking underlying layers even after `element` has shown and hidden again (`false` by default; initial opening frames always hold their place).
+	blockWhileHidden: Flux.Reactive<boolean>?,
 	-- Enables a `Focus.scope` for gamepad selection save/restore while mounted (`true` or a `Focus` descriptor).
 	focus: (boolean | Focus)?,
 }
 
 --[[
-Layer handle returned by `DismissableLayer.new`.
+Layer handle returned by `DismissableLayer.new` and `DismissableLayer.of`.
 
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#layer)
 ]]
 export type Layer = {
 	--[[
-	Reactive boolean node that is `true` while this layer is topmost in its surface stack.
+	Reactive boolean node that is `true` while this layer is topmost active in its surface stack.
 
 	[Open Documentation](https://flux.kohl.gg/api/DismissableLayer#layer)
 	]]
@@ -110,9 +119,11 @@ type Entry = {
 	onDismiss: (reason: Reason) -> (),
 	active: Flux.State<boolean>,
 	stackKey: any,
+	hasShown: boolean,
 	destroy: () -> (),
 }
 
+const registry = Handles.new() :: Handles.Handles<Instance, Layer>
 const stacks: { [any]: { Entry } } = {}
 local totalEntries = 0
 local inputStop: (() -> ())? = nil
@@ -138,31 +149,151 @@ const function stackKeyOf(element: GuiObject): any
 	return pluginGuiOf(element) or MAIN_STACK
 end
 
+const function isEntryEnabled(entry: Entry): boolean
+	const raw = entry.options.enabled
+	if raw == nil then
+		return true
+	end
+	return Flux.untrack(function(): boolean
+		return Flux.read(raw) ~= false
+	end)
+end
+
+const function readOutsidePress(entry: Entry): boolean
+	const raw = entry.options.outsidePress
+	if raw == nil then
+		return true
+	end
+	return Flux.untrack(function(): boolean
+		return Flux.read(raw) ~= false
+	end)
+end
+
+const function readEscape(entry: Entry): boolean | "gamepad"
+	const raw = entry.options.escape
+	if raw == nil then
+		return true
+	end
+	const val = Flux.untrack(function(): (boolean | "gamepad")?
+		return Flux.read(raw)
+	end)
+	return if val == nil then true else val
+end
+
+const function readPassThrough(entry: Entry): boolean
+	const raw = entry.options.passThrough
+	if raw == nil then
+		return true
+	end
+	return Flux.untrack(function(): boolean
+		return Flux.read(raw) ~= false
+	end)
+end
+
+const function isElementVisible(element: GuiObject): boolean
+	if IS_ROBLOX then
+		return Visible.now(element)
+	end
+	local cur: any = element
+	while cur ~= nil do
+		const okVis, vis = Internal.readProp(cur, "Visible")
+		if okVis and vis == false then
+			return false
+		end
+		const okEn, en = Internal.readProp(cur, "Enabled")
+		if okEn and en == false then
+			return false
+		end
+		const okParent, p = Internal.readProp(cur, "Parent")
+		cur = if okParent then p else nil
+	end
+	return true
+end
+
+const function isEntryBlocking(entry: Entry): boolean
+	if not isEntryEnabled(entry) then
+		return false
+	end
+	if isElementVisible(entry.element) then
+		entry.hasShown = true
+		return true
+	end
+	-- A layer that mounts hidden (e.g. awaiting `LayoutReady`) holds its place until its first reveal.
+	if not entry.hasShown then
+		return true
+	end
+	const rawHold = entry.options.blockWhileHidden
+	if rawHold == nil then
+		return false
+	end
+	return Flux.untrack(function(): boolean
+		return Flux.read(rawHold) == true
+	end)
+end
+
 const function top(list: { Entry }?): Entry?
-	return if list ~= nil then list[#list] else nil
+	if list == nil then
+		return nil
+	end
+	for i = #list, 1, -1 do
+		const candidate = list[i]
+		if isEntryBlocking(candidate) then
+			return candidate
+		end
+	end
+	return nil
 end
 
 const function refreshActive(list: { Entry }?)
 	if list == nil then
 		return
 	end
-	const topmost = list[#list]
+	const topmost = top(list)
 	for _, entry in list do
 		entry.active:set(entry == topmost)
 	end
 end
 
-const EMPTY_INSIDE: { GuiObject } = table.freeze({} :: { GuiObject })
+const function pointHitsRegion(region: (GuiObject | { GuiObject })?, point: Vector2): boolean
+	if region == nil then
+		return false
+	end
+	if typeof(region) == "Instance" or (type(region) == "table" and (region :: any)[1] == nil) then
+		const single: any = region
+		if single.AbsolutePosition ~= nil or typeof(region) == "Instance" then
+			return Interact.isViewport2D(region :: GuiObject) and Visible.inClip(region :: GuiObject, point)
+		end
+		return false
+	end
+	for _, object in region :: { GuiObject } do
+		if Interact.isViewport2D(object) and Visible.inClip(object, point) then
+			return true
+		end
+	end
+	return false
+end
 
 const function isInside(entry: Entry, x: number, y: number): boolean
 	const point = Vector2.new(x, y)
 	if Visible.inClip(entry.element, point) then
 		return true
 	end
-	for _, object in entry.options.inside or EMPTY_INSIDE do
-		if Interact.isViewport2D(object) and Visible.inClip(object, point) then
-			return true
-		end
+	if pointHitsRegion(entry.options.anchor, point) then
+		return true
+	end
+	if pointHitsRegion(entry.options.inside, point) then
+		return true
+	end
+	return false
+end
+
+const function hotkeyClaimsInput(input: InputObject?, source: PluginGui?): boolean
+	if input == nil then
+		return false
+	end
+	const willHandle: any = (Hotkeys :: any).willHandle
+	if type(willHandle) == "function" then
+		return (willHandle :: (InputObject, PluginGui?, number?) -> boolean)(input, source, 1) == true
 	end
 	return false
 end
@@ -178,12 +309,17 @@ const function handleContextAction(
 	if IS_ROBLOX and game:GetService("GuiService").MenuIsOpen then
 		return Enum.ContextActionResult.Pass
 	end
+	if hotkeyClaimsInput(input, nil) then
+		return Enum.ContextActionResult.Pass
+	end
 	const entry = top(stacks[MAIN_STACK])
-	const escape = if entry then entry.options.escape else nil
+	if entry == nil then
+		return Enum.ContextActionResult.Pass
+	end
+	const escape = readEscape(entry)
 	if
-		not entry
-		or escape == false
-		or not Visible.now(entry.element)
+		escape == false
+		or not isElementVisible(entry.element)
 		or (escape == "gamepad" and input ~= nil and input.KeyCode ~= Enum.KeyCode.ButtonB)
 	then
 		return Enum.ContextActionResult.Pass
@@ -211,8 +347,8 @@ const function syncGlobalListeners()
 					end
 					if PRESS_TYPES[input.UserInputType] then
 						if
-							entry.options.outsidePress == false
-							or not Visible.now(entry.element)
+							not readOutsidePress(entry)
+							or not isElementVisible(entry.element)
 							or not Interact.isViewport2D(entry.element)
 						then
 							return
@@ -222,14 +358,17 @@ const function syncGlobalListeners()
 							entry.onDismiss("outside")
 						end
 					else
-						const escape = entry.options.escape
-						if escape ~= false and Visible.now(entry.element) and input ~= lastDismissInput then
+						const escape = readEscape(entry)
+						if escape ~= false and isElementVisible(entry.element) and input ~= lastDismissInput then
 							const keyCode = input.KeyCode
 							const kind = input.UserInputType
 							const isEsc = kind == Enum.UserInputType.Keyboard and keyCode == Enum.KeyCode.Escape
 							const isGamepad = Internal.isGamepadKind(kind)
 							const isButtonB = isGamepad and keyCode == Enum.KeyCode.ButtonB
 							if (isEsc and escape ~= "gamepad") or isButtonB then
+								if hotkeyClaimsInput(input, source) then
+									return
+								end
 								markDismissInput(input)
 								entry.onDismiss("escape")
 							end
@@ -245,7 +384,7 @@ const function syncGlobalListeners()
 						return
 					end
 					const entry = top(stacks[source])
-					if entry ~= nil and entry.options.outsidePress ~= false and Visible.now(entry.element) then
+					if entry ~= nil and readOutsidePress(entry) and isElementVisible(entry.element) then
 						entry.onDismiss("outside")
 					end
 				end)
@@ -483,15 +622,30 @@ const function hold(element: GuiObject, focus: boolean | Focus): () -> ()
 end
 
 --[[
-Registers `element` onto its surface dismiss stack, managing outside-press, Escape/ButtonB dismissal, optional
-pointer-blocking catchers, and optional `Focus.scope`.
+Looks up the live `DismissableLayer` handle attached to `element`, or `nil` when none is registered.
 
-The newest layer handles dismissal even while its element is hidden, so one that is still opening keeps Escape from the
-layer below. For an element that stays mounted, create the layer when it opens and destroy it when it closes.
+[Open Documentation](https://flux.kohl.gg/api/DismissableLayer#of)
+]]
+function DismissableLayer.of(element: GuiObject): Layer?
+	return if element ~= nil and (element :: any).Destroying ~= nil then registry[element :: Instance] else nil
+end
+
+--[[
+Registers `element` onto its surface dismiss stack, managing outside-press (excluding `anchor` and `inside`),
+Escape/ButtonB dismissal (yielding to `Hotkeys` bindings with `priority > 0`), default pointer-blocking on `element`,
+optional modal input catchers (`passThrough = false`), and optional `Focus.scope`.
 
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#new)
 ]]
 function DismissableLayer.new(element: GuiObject, options: Options): Layer
+	const elementInst: Instance = element :: Instance
+	if element ~= nil and (element :: any).Destroying ~= nil then
+		const existing = registry[elementInst]
+		if existing ~= nil then
+			existing:Destroy()
+		end
+	end
+
 	const onDismiss = Flux.bindContext(options.onDismiss)
 	local destroyed = false
 	local catcher: Frame? = nil
@@ -502,7 +656,13 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 	local syncPluginWatch: (() -> ())? = nil
 	local pluginWatch: (() -> ())? = nil
 	local ancestryConn: RBXScriptConnection? = nil
+	local visibleConn: RBXScriptConnection? = nil
+	local reactiveOptsWatch: Flux.Node<nil>? = nil
 	local stopDestroying: (() -> ())? = nil
+	local releaseBlockPointer: (() -> ())? = if options.blockPointer ~= false
+		then Internal.blockPointer(element)
+		else nil
+	local handle: Layer? = nil
 
 	const function clearCatcher()
 		if catcherScope ~= nil then
@@ -519,14 +679,20 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		element = element,
 		options = options,
 		onDismiss = onDismiss,
-		active = Flux.signal(false),
+		active = Flux.withOwner(nil, function(): Flux.State<boolean>
+			return Flux.signal(false)
+		end),
 		stackKey = stackKeyOf(element),
+		hasShown = Visible.now(element),
 		destroy = function() end,
 	}
 
 	const function syncAncestry()
 		if destroyed then
 			return
+		end
+		if Visible.now(element) then
+			entry.hasShown = true
 		end
 		if syncPluginWatch ~= nil then
 			syncPluginWatch()
@@ -537,7 +703,8 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 				end
 			end)
 		end
-		if options.passThrough ~= false or not IS_ROBLOX or typeof(element) ~= "Instance" then
+		refreshActive(stacks[entry.stackKey])
+		if not isEntryEnabled(entry) or readPassThrough(entry) or not IS_ROBLOX or typeof(element) ~= "Instance" then
 			clearCatcher()
 			return
 		end
@@ -575,6 +742,21 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 			stopDestroying()
 			stopDestroying = nil
 		end
+		if releaseBlockPointer ~= nil then
+			const rel = releaseBlockPointer
+			releaseBlockPointer = nil
+			rel()
+		end
+		if reactiveOptsWatch ~= nil then
+			const w = reactiveOptsWatch
+			reactiveOptsWatch = nil
+			w:Destroy()
+		end
+		const vConn = visibleConn
+		if vConn ~= nil then
+			visibleConn = nil
+			vConn:Disconnect()
+		end
 		const aConn = ancestryConn
 		if aConn ~= nil then
 			ancestryConn = nil
@@ -590,6 +772,14 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 			focusRelease()
 			focusRelease = nil
 		end
+		if
+			handle ~= nil
+			and element ~= nil
+			and (element :: any).Destroying ~= nil
+			and registry[elementInst] == handle
+		then
+			registry[elementInst] = nil
+		end
 		removeEntry(entry)
 		entry.active:Destroy()
 	end
@@ -602,6 +792,34 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		if ancestrySig ~= nil then
 			ancestryConn = ancestrySig:Connect(syncAncestry) :: RBXScriptConnection
 		end
+		const propSigFn: any = (element :: any).GetPropertyChangedSignal
+		if type(propSigFn) == "function" then
+			const okVis, visSig = pcall(propSigFn, element, "Visible")
+			if okVis and visSig ~= nil then
+				visibleConn = (visSig :: RBXScriptSignal):Connect(function()
+					if not destroyed then
+						if isElementVisible(element) then
+							entry.hasShown = true
+						end
+						refreshActive(stacks[entry.stackKey])
+					end
+				end)
+			end
+		end
+		if
+			Flux.isReactive(options.passThrough)
+			or Flux.isReactive(options.enabled)
+			or Flux.isReactive(options.blockWhileHidden)
+		then
+			reactiveOptsWatch = Flux.withOwner(nil, function(): Flux.Node<nil>
+				return Flux.effect(function()
+					Flux.read(options.passThrough)
+					Flux.read(options.enabled)
+					Flux.read(options.blockWhileHidden)
+					Flux.untrack(syncAncestry)
+				end)
+			end)
+		end
 		if options.focus then
 			focusRelease = hold(element, options.focus)
 		end
@@ -611,12 +829,7 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		error(errInit, 0)
 	end
 
-	stopDestroying = Handles.onDestroying(element, destroy)
-	if Flux.getOwner() ~= nil then
-		Flux.cleanup(destroy)
-	end
-
-	return table.freeze({
+	const builtHandle: Layer = table.freeze({
 		active = entry.active,
 		dismiss = function()
 			if not destroyed then
@@ -625,6 +838,16 @@ function DismissableLayer.new(element: GuiObject, options: Options): Layer
 		end,
 		Destroy = destroy,
 	})
+	handle = builtHandle
+	if element ~= nil and (element :: any).Destroying ~= nil then
+		registry[elementInst] = builtHandle
+	end
+	stopDestroying = Handles.onDestroying(element, destroy)
+	if Flux.getOwner() ~= nil then
+		Flux.cleanup(destroy)
+	end
+
+	return builtHandle
 end
 
 --[[
@@ -638,8 +861,8 @@ function DismissableLayer.depth(pluginGui: PluginGui?): number
 end
 
 --[[
-Dismisses the topmost layer on the stack for `pluginGui` (or the main screen when `nil`) and returns `true` if one
-was present.
+Dismisses the topmost active layer on the stack for `pluginGui` (or the main screen when `nil`) and returns `true` if
+one was present.
 
 [Open Documentation](https://flux.kohl.gg/api/DismissableLayer#dismisstop)
 ]]
@@ -663,6 +886,7 @@ const function reset()
 	for _, entry in live do
 		entry.destroy()
 	end
+	Handles.clear(registry)
 	table.clear(stacks)
 	totalEntries = 0
 	clearDismissSlot:cancel()

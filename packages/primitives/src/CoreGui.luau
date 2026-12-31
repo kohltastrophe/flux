@@ -7,7 +7,7 @@ calling core scripts.
 
 ```luau
 const release = CoreGui.hide({ all = true, topbar = true, chat = true })
-const hold = CoreGui.hide({ touchControls = true }) -- modal dialog: hides thumbstick and jump, then restores
+const hold = CoreGui.hide({ touchControls = true, when = modalOpen })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -33,11 +33,13 @@ export type Request = {
 	topbar: boolean?,
 	-- The TextChatService chat window (`ChatWindowConfiguration.Enabled`) and input bar (`ChatInputBarConfiguration.Enabled`).
 	chat: boolean?,
-	-- The reset button (`SetCore("ResetButtonCallback", false)`). Release sets the callback to `true`, so a game
-	-- with its own `BindableEvent` callback must set it again.
-	resetButton: boolean?,
+	-- Hides the reset button (`true` -> `SetCore("ResetButtonCallback", false)`), or binds a custom `BindableEvent` while
+	-- held; releasing restores the callback configured via `CoreGui.setResetCallback` (default `true`).
+	resetButton: (boolean | BindableEvent)?,
 	-- Touch thumbstick and jump button (`GuiService.TouchControlsEnabled`).
 	touchControls: boolean?,
+	-- Optional reactive gate; acquires the hide lease while `true` and releases it while `false`.
+	when: Flux.Reactive<boolean>?,
 }
 
 --[[
@@ -144,6 +146,8 @@ type Held = {
 }
 
 local held: Held = { types = {}, topbar = 0, chat = 0, resetButton = 0, touchControls = 0 }
+const customResetStack: { BindableEvent } = {}
+local defaultResetCallback: boolean | BindableEvent = true
 local saved: Snapshot? = nil
 local savedChatWindow = true
 local savedChatInputBar = true
@@ -273,7 +277,7 @@ end
 
 --[[
 	What the game (and the player) have showing, so a player who closed their chat keeps it closed after a release.
-	The reset button has no getter, so it is taken as on.
+	The reset button has no getter, so it uses `defaultResetCallback ~= false`.
 ]]
 const function readSnapshot(): (Snapshot, boolean, boolean)
 	const types: { [Enum.CoreGuiType]: boolean } = {}
@@ -286,7 +290,7 @@ const function readSnapshot(): (Snapshot, boolean, boolean)
 			types = table.freeze(types),
 			topbar = true,
 			chat = true,
-			resetButton = true,
+			resetButton = defaultResetCallback ~= false,
 			touchControls = true,
 		}),
 			true,
@@ -304,7 +308,7 @@ const function readSnapshot(): (Snapshot, boolean, boolean)
 		types = table.freeze(types),
 		topbar = readCore("TopbarEnabled", true),
 		chat = chatEnabled,
-		resetButton = true,
+		resetButton = defaultResetCallback ~= false,
 		touchControls = readTouchControls(),
 	}),
 		chatWindowEnabled,
@@ -317,10 +321,21 @@ type Applied = {
 	types: { [Enum.CoreGuiType]: boolean },
 	topbar: boolean?,
 	chat: boolean?,
-	resetButton: boolean?,
+	resetTarget: (boolean | BindableEvent)?,
 	touchControls: boolean?,
 }
 local applied: Applied = { types = {} }
+
+const function desiredResetTarget(snapshot: Snapshot): boolean | BindableEvent
+	if held.resetButton > 0 then
+		return false
+	end
+	const topCustom = customResetStack[#customResetStack]
+	if topCustom ~= nil then
+		return topCustom
+	end
+	return if snapshot.resetButton then defaultResetCallback else false
+end
 
 const function apply()
 	local StarterGui: StarterGui = nil :: any
@@ -390,13 +405,15 @@ const function apply()
 	else
 		pending["TextChatService"] = nil
 	end
-	const reset = snapshot.resetButton and held.resetButton == 0
-	if reset ~= (if applied.resetButton == nil then snapshot.resetButton else applied.resetButton) then
+	const resetTarget = desiredResetTarget(snapshot)
+	const initialResetTarget: boolean | BindableEvent = if snapshot.resetButton then defaultResetCallback else false
+	const prevResetTarget = if applied.resetTarget == nil then initialResetTarget else applied.resetTarget
+	if resetTarget ~= prevResetTarget then
 		attempt("ResetButtonCallback", function()
-			StarterGui:SetCore("ResetButtonCallback", reset)
+			StarterGui:SetCore("ResetButtonCallback", resetTarget)
 		end)
 	end
-	applied.resetButton = reset
+	applied.resetTarget = resetTarget
 	const touch = snapshot.touchControls and held.touchControls == 0
 	if touch ~= (if applied.touchControls == nil then snapshot.touchControls else applied.touchControls) then
 		attempt("TouchControlsEnabled", function()
@@ -435,6 +452,10 @@ const function afterRelease()
 	end
 end
 
+const function isCustomBindable(value: any): boolean
+	return value ~= nil and type(value) ~= "boolean"
+end
+
 const function count(request: Request, by: number)
 	if request.all then
 		for _, kind in TYPES do
@@ -457,8 +478,20 @@ const function count(request: Request, by: number)
 	if request.chat then
 		held.chat += by
 	end
-	if request.resetButton then
+	if request.resetButton == true then
 		held.resetButton += by
+	elseif isCustomBindable(request.resetButton) then
+		const ev = request.resetButton :: BindableEvent
+		if by > 0 then
+			table.insert(customResetStack, ev)
+		else
+			for i = #customResetStack, 1, -1 do
+				if customResetStack[i] == ev then
+					table.remove(customResetStack, i)
+					break
+				end
+			end
+		end
 	end
 	if request.touchControls then
 		held.touchControls += by
@@ -466,25 +499,18 @@ const function count(request: Request, by: number)
 end
 
 const function cloneRequest(request: Request): Request
+	const rb = request.resetButton
 	return {
 		all = request.all == true,
 		types = if request.types ~= nil then table.clone(request.types) else nil,
 		topbar = request.topbar == true,
 		chat = request.chat == true,
-		resetButton = request.resetButton == true,
+		resetButton = if isCustomBindable(rb) then rb else (rb == true),
 		touchControls = request.touchControls == true,
 	}
 end
 
---[[
-Hides the elements named in `request` and returns an idempotent `release` callback. The engine's original state is
-snapshotted on the first request and restored once the last request releases. A request also releases when the active scope
-is destroyed.
-
-[Open Documentation](https://flux.kohl.gg/api/CoreGui#hide)
-]]
-function CoreGui.hide(request: Request): () -> ()
-	const snapshot = cloneRequest(request)
+const function acquireImmediate(snapshot: Request): () -> ()
 	if requests == 0 then
 		saved, savedChatWindow, savedChatInputBar = readSnapshot()
 	end
@@ -494,7 +520,7 @@ function CoreGui.hide(request: Request): () -> ()
 
 	local released = false
 	const gen = generation
-	const function release()
+	return function()
 		if released or gen ~= generation then
 			return
 		end
@@ -503,10 +529,90 @@ function CoreGui.hide(request: Request): () -> ()
 		count(snapshot, -1)
 		afterRelease()
 	end
-	if Flux.getOwner() then
-		Flux.cleanup(release)
+end
+
+--[[
+Configures the baseline `ResetButtonCallback` value (`true`, `false`, or a custom `BindableEvent`) restored when all
+`CoreGui.hide` `resetButton` holds release. Also applies immediately when no `resetButton` hold is active.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#setresetcallback)
+]]
+function CoreGui.setResetCallback(callback: (boolean | BindableEvent)?)
+	const resolved: boolean | BindableEvent = if callback == nil then true else callback
+	defaultResetCallback = resolved
+	if requests > 0 then
+		if saved ~= nil and held.resetButton == 0 and #customResetStack == 0 then
+			saved = table.freeze({
+				types = saved.types,
+				topbar = saved.topbar,
+				chat = saved.chat,
+				resetButton = resolved ~= false,
+				touchControls = saved.touchControls,
+			})
+		end
+		apply()
+	elseif isClientActive() then
+		const StarterGui = services()
+		attempt("ResetButtonCallback", function()
+			StarterGui:SetCore("ResetButtonCallback", resolved)
+		end)
 	end
-	return release
+end
+
+--[[
+Hides the elements named in `request` (optionally gated by `request.when`) and returns an idempotent `release` callback.
+The engine's original state is snapshotted on the first request and restored once the last request releases. A request
+also releases when the active scope is destroyed.
+
+[Open Documentation](https://flux.kohl.gg/api/CoreGui#hide)
+]]
+function CoreGui.hide(request: Request): () -> ()
+	const snapshot = cloneRequest(request)
+	const gate = request.when
+	if gate == nil then
+		const release = acquireImmediate(snapshot)
+		if Flux.getOwner() then
+			Flux.cleanup(release)
+		end
+		return release
+	end
+	local activeRelease: (() -> ())? = nil
+	local stopped = false
+	const function dropActive()
+		const rel = activeRelease
+		activeRelease = nil
+		if rel ~= nil then
+			rel()
+		end
+	end
+	const watch = Flux.withOwner(nil, function(): Flux.Node<nil>
+		return Flux.effect(function()
+			if stopped then
+				return
+			end
+			if Flux.read(gate) == true then
+				if activeRelease == nil then
+					activeRelease = Flux.untrack(function(): () -> ()
+						return acquireImmediate(snapshot)
+					end)
+				end
+			elseif activeRelease ~= nil then
+				Flux.untrack(dropActive)
+			end
+		end)
+	end)
+	const function stop()
+		if stopped then
+			return
+		end
+		stopped = true
+		watch:Destroy()
+		dropActive()
+	end
+	if Flux.getOwner() then
+		Flux.cleanup(stop)
+	end
+	return stop
 end
 
 --[[
@@ -517,6 +623,7 @@ Drops all active requests and restores the snapshotted CoreGui state immediately
 function CoreGui.releaseAll()
 	generation += 1
 	table.clear(pending)
+	table.clear(customResetStack)
 	if requests == 0 then
 		return
 	end
@@ -565,6 +672,7 @@ function CoreGui.resync()
 end
 
 const function resetForTest()
+	defaultResetCallback = true
 	CoreGui.releaseAll()
 	starterGuiOverride = nil
 	guiServiceOverride = nil

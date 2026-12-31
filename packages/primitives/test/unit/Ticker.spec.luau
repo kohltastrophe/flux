@@ -21,10 +21,10 @@ end
 test("ticker · frame and interval subscriptions tick, and stop with their scope", function()
 	local frames, seconds = 0, 0
 	const scope = Flux.scope(function()
-		Ticker.frame(nil, function(step)
+		Ticker.frame(function(step)
 			frames += step
 		end)
-		Ticker.every(nil, 1, function()
+		Ticker.every(1, function()
 			seconds += 1
 		end)
 	end)
@@ -45,7 +45,7 @@ end)
 
 test("ticker · stop ends a subscription, once", function()
 	local calls = 0
-	const stop = Ticker.frame(nil, function()
+	const stop = Ticker.frame(function()
 		calls += 1
 	end)
 	tick(1 / 60)
@@ -56,39 +56,75 @@ test("ticker · stop ends a subscription, once", function()
 	expect(Testing.seam("Ticker").count() == 0, "and forgotten")
 end)
 
-test("ticker · the active context pauses what is made under it", function()
+test("ticker · the active context and options.active pause subscriptions reactively", function()
 	const active = Flux.signal(false)
 	local calls = 0
 	const stop = Ticker.active:provide(active, function()
-		return Ticker.frame(nil, function()
+		return Ticker.frame(function()
 			calls += 1
 		end)
 	end)
 	tick(1 / 60)
 	expect(calls == 0, "paused while the context says false")
 	active:set(true)
+	Flux.flush()
 	tick(1 / 60)
 	expect(calls == 1, "and running once it says true")
 	local outside = 0
-	const stopOutside = Ticker.frame(nil, function()
+	const stopOutside = Ticker.frame(function()
 		outside += 1
 	end)
 	active:set(false)
+	Flux.flush()
 	tick(1 / 60)
 	expect(calls == 1 and outside == 1, "a subscriber made outside the context is not paused by it")
 	stop()
 	stopOutside()
+
+	-- Per-subscription options.active works independently and combines with Ticker.active context.
+	const optGate = Flux.signal(false)
+	const ctxGate = Flux.signal(true)
+	local gatedFrames, gatedEvery = 0, 0
+	const stopOptFrame = Ticker.active:provide(ctxGate, function()
+		return Ticker.frame(function()
+			gatedFrames += 1
+		end, { active = optGate })
+	end)
+	const stopOptEvery = Ticker.every(0.5, function()
+		gatedEvery += 1
+	end, {
+		active = function()
+			return optGate:get()
+		end,
+	})
+	tick(0.6)
+	expect.eq(gatedFrames, 0, "options.active = false pauses frame subscriber")
+	expect.eq(gatedEvery, 0, "options.active getter = false pauses every subscriber")
+
+	optGate:set(true)
+	Flux.flush()
+	tick(0.6)
+	expect.eq(gatedFrames, 1, "options.active = true resumes frame subscriber")
+	expect.eq(gatedEvery, 1, "options.active = true resumes every subscriber")
+
+	ctxGate:set(false)
+	Flux.flush()
+	tick(0.6)
+	expect.eq(gatedFrames, 1, "enclosing Ticker.active = false still pauses subscriber when options.active is true")
+
+	stopOptFrame()
+	stopOptEvery()
 end)
 
 test("ticker · a subscriber may stop another mid-tick", function()
 	local stopSecond
-	const first = Ticker.frame(nil, function()
+	const first = Ticker.frame(function()
 		if stopSecond then
 			stopSecond()
 		end
 	end)
 	local secondCalls = 0
-	stopSecond = Ticker.frame(nil, function()
+	stopSecond = Ticker.frame(function()
 		secondCalls += 1
 	end)
 	tick(1 / 60)
@@ -99,7 +135,7 @@ test("ticker · a subscriber may stop another mid-tick", function()
 end)
 
 test("ticker · the clock is listened to only while there are subscribers", function()
-	const stop = Ticker.frame(nil, function() end)
+	const stop = Ticker.frame(function() end)
 	expect(Testing.seam("Ticker").connected(), "a frame connection while there are subscribers")
 	stop()
 	expect(Testing.seam("Ticker").connected() == false, "and none once the last subscriber stops")
@@ -107,7 +143,7 @@ end)
 
 test("ticker · a reset forgets every subscriber, and the next one ticks again", function()
 	local calls = 0
-	const stop = Ticker.frame(nil, function()
+	const stop = Ticker.frame(function()
 		calls += 1
 	end)
 	Testing.seam("Ticker").reset()
@@ -116,7 +152,7 @@ test("ticker · a reset forgets every subscriber, and the next one ticks again",
 	stop()
 	expect(Testing.seam("Ticker").count() == 0, "a forgotten subscriber's stop does nothing")
 	local again = 0
-	const stopAgain = Ticker.frame(nil, function()
+	const stopAgain = Ticker.frame(function()
 		again += 1
 	end)
 	tick(1 / 60)
@@ -126,7 +162,7 @@ end)
 
 test("ticker · render subscriptions, anchored checks, and error isolation work cleanly", function()
 	local rendered = 0
-	const stopRender = Ticker.render(nil, function(step)
+	const stopRender = Ticker.render(function(step)
 		rendered += step
 	end)
 	tick(1 / 60)
@@ -135,24 +171,26 @@ test("ticker · render subscriptions, anchored checks, and error isolation work 
 
 	const anchor = Helpers.fakeElement(0, 0, 10, 10, { "AncestryChanged" })
 	local anchoredCalls = 0
-	const stopAnchor = Ticker.frame(anchor :: any, function()
+	const stopAnchor = Ticker.frame(function()
 		anchoredCalls += 1
-	end)
+	end, { anchor = anchor :: any })
 	tick(0.3)
 	anchor.AncestryChanged:Fire()
 	tick(0.05)
 	expect.eq(anchoredCalls, 2, "anchored ticks past SHOWN_INTERVAL and refreshes on AncestryChanged")
+	anchor.Destroying:Fire()
+	expect.eq(Testing.seam("Ticker").count(), 0, "anchor.Destroying stops subscription")
 	stopAnchor()
 
 	-- Failing callbacks warn without stopping sibling subscribers or throwing to caller.
 	local survived = 0
-	const stopErr1 = Ticker.frame(nil, function()
+	const stopErr1 = Ticker.frame(function()
 		error("boom-frame", 0)
 	end)
-	const stopErr2 = Ticker.every(nil, 0.01, function()
+	const stopErr2 = Ticker.every(0.01, function()
 		error("boom-every", 0)
 	end)
-	const stopOk = Ticker.frame(nil, function()
+	const stopOk = Ticker.frame(function()
 		survived += 1
 	end)
 	tick(0.02)
@@ -184,9 +222,9 @@ ctest("ticker · pauses when clipped off-screen in a ScrollingFrame and ticks wh
 	const offCanvasAnchor = mounted.built.offCanvasAnchor
 
 	local zeroCalls = 0
-	const stopZero = Ticker.frame(offCanvasAnchor, function()
+	const stopZero = Ticker.frame(function()
 		zeroCalls += 1
-	end)
+	end, { anchor = offCanvasAnchor })
 	expect.eq(scroller.AbsoluteWindowSize, Vector2.zero, "starts with zero AbsoluteWindowSize")
 	tick(1 / 60)
 	expect(zeroCalls == 1, "does not suppress initial ticks while AbsoluteWindowSize is Vector2.zero")
@@ -202,9 +240,9 @@ ctest("ticker · pauses when clipped off-screen in a ScrollingFrame and ticks wh
 	Helpers.frames(1)
 
 	local calls = 0
-	const stop = Ticker.frame(anchor, function()
+	const stop = Ticker.frame(function()
 		calls += 1
-	end)
+	end, { anchor = anchor })
 	tick(1 / 60)
 	expect(calls == 1, "ticks while visible inside ScrollingFrame")
 
@@ -231,13 +269,13 @@ test("ticker · auto-disconnects while all subscribers are paused and resets clo
 	local everyCalls = 0
 	const scope = Flux.scope(function()
 		Ticker.active:provide(active, function()
-			Ticker.frame(nil, function()
+			Ticker.frame(function()
 				frames += 1
 			end)
-			Ticker.every(nil, 0 / 0, function()
+			Ticker.every(0 / 0, function()
 				everyCalls += 1
 			end)
-			Ticker.every(nil, -1, function()
+			Ticker.every(-1, function()
 				everyCalls += 1
 			end)
 		end)
@@ -264,12 +302,12 @@ test("ticker · auto-disconnects while all subscribers are paused and resets clo
 	expect.eq(Testing.seam("Ticker").connected(), false)
 
 	-- Advance clock then reset, ensuring future every() starts at clock = 0.
-	const stopClock = Ticker.frame(nil, function() end)
+	const stopClock = Ticker.frame(function() end)
 	tick(5)
 	stopClock()
 	Testing.seam("Ticker").reset()
 	local firstAt: number? = nil
-	const stopEvery = Ticker.every(nil, 1, function(now)
+	const stopEvery = Ticker.every(1, function(now)
 		firstAt = now
 	end)
 	tick(0.4)
@@ -281,10 +319,10 @@ end)
 
 test("ticker · every with no interval still counts from its own subscription", function()
 	Testing.seam("Ticker").reset()
-	const stopEarlier = Ticker.frame(nil, function() end)
+	const stopEarlier = Ticker.frame(function() end)
 	tick(5)
 	const seen = {}
-	const stop = Ticker.every(nil, 0, function(now)
+	const stop = Ticker.every(0, function(now)
 		table.insert(seen, now)
 	end)
 	tick(0.25)
@@ -300,7 +338,7 @@ test("ticker · every uses Clock.slot timers (no Heartbeat loop) and pauses/resu
 	local calls = 0
 	local lastNow = 0
 	const stop = Ticker.active:provide(active, function()
-		return Ticker.every(nil, 2, function(now)
+		return Ticker.every(2, function(now)
 			calls += 1
 			lastNow = now
 		end)
@@ -327,7 +365,7 @@ test("ticker · every uses Clock.slot timers (no Heartbeat loop) and pauses/resu
 	expect.eq(calls, 1, "fires right when remaining 1.25s elapses")
 	expect(math.abs(lastNow - 2) < 1e-5, `accumulated active elapsed should be ~2, got {lastNow}`)
 
-	const stopInf = Ticker.every(nil, math.huge, function()
+	const stopInf = Ticker.every(math.huge, function()
 		calls += 100
 	end)
 	expect.eq(Testing.seam("Ticker").connected(), false, "infinite period never connects Heartbeat")
@@ -341,12 +379,12 @@ end)
 
 test("ticker · math.huge early returns noop and render ticks on PreRender", function()
 	Testing.seam("Ticker").reset()
-	const noopStop = Ticker.every(nil, math.huge, function() end)
+	const noopStop = Ticker.every(math.huge, function() end)
 	expect.eq(Testing.seam("Ticker").count(), 0, "math.huge returns noop without registering subscriber")
 	noopStop()
 
 	local renderCalls = 0
-	const stopRender = Ticker.render(nil, function()
+	const stopRender = Ticker.render(function()
 		renderCalls += 1
 	end)
 	tick(1 / 60)
@@ -369,9 +407,9 @@ ctest("ticker · ClipsDescendants toggle on ancestor pauses and resumes anchored
 	Helpers.frames(1)
 
 	local hits = 0
-	const stopAnchor = Ticker.frame(anchor, function()
+	const stopAnchor = Ticker.frame(function()
 		hits += 1
-	end)
+	end, { anchor = anchor })
 	tick(1 / 60)
 	expect.eq(hits, 1, "ticks while parent ClipsDescendants is false")
 
@@ -397,13 +435,13 @@ end)
 test("ticker · isolates throwing frame and every callbacks", function()
 	Testing.seam("Ticker").reset()
 	local goodCalls = 0
-	const s1 = Ticker.frame(nil, function()
+	const s1 = Ticker.frame(function()
 		error("frame boom", 0)
 	end)
-	const s2 = Ticker.frame(nil, function()
+	const s2 = Ticker.frame(function()
 		goodCalls += 1
 	end)
-	const s3 = Ticker.every(nil, 0, function()
+	const s3 = Ticker.every(0, function()
 		error("every boom", 0)
 	end)
 	tick(1 / 60)

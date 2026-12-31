@@ -703,3 +703,160 @@ ctest(
 		gui:Destroy()
 	end
 )
+
+test(
+	"pressable · lazy signals allocate 0 listeners at mount, AutoButtonColor restores, and timer onLongPress works across devices",
+	function()
+		Testing.reset()
+		const InputSeam = Testing.seam("Input")
+		InputSeam.setTyping(false)
+
+		-- 1. Lazy state signals: mounting Pressable without reading .hover/.press/.selected connects 0 MouseEnter/SelectionGained!
+		const btn = makeFakeButton()
+		btn.AutoButtonColor = true
+		const pLazy = Pressable.new(btn, {
+			sound = false,
+			haptics = false,
+			onPress = function() end,
+		})
+		expect.eq(btn.AutoButtonColor, false, "Pressable suppresses native AutoButtonColor by default")
+		expect.eq(btn.MouseEnter:listeners(), 0, "lazy .hover connects 0 MouseEnter listeners until observed")
+		expect.eq(
+			btn.SelectionGained:listeners(),
+			0,
+			"lazy .selected connects 0 SelectionGained listeners until observed"
+		)
+
+		-- Scoped activated() auto-unsubscribes when inner scope disposes.
+		local scopedHits = 0
+		const subScope = Flux.scope(function()
+			pLazy.activated(function()
+				scopedHits += 1
+			end)
+		end)
+		btn.Activated:Fire()
+		expect.eq(scopedHits, 1)
+		subScope:Destroy()
+		btn.Activated:Fire()
+		expect.eq(scopedHits, 1, "activated(fn) auto-cleans when owning Flux scope disposes")
+
+		pLazy:Destroy()
+		expect.eq(btn.AutoButtonColor, true, "Pressable:Destroy() restores prior AutoButtonColor = true")
+
+		-- 2. Cross-device timer onLongPress (mouse / gamepad hold) fires after longPressDelay and consumes release!
+		const heldMouse = Flux.signal(false)
+		const longBtn = makeFakeButton()
+		local longHits, clickHits = 0, 0
+		const pLong = Testing.seam("Pressable").with(longBtn, {
+			sound = false,
+			haptics = false,
+			longPressDelay = 0.25,
+			onLongPress = function(target)
+				expect.eq(target, longBtn)
+				longHits += 1
+			end,
+			onPress = function()
+				clickHits += 1
+			end,
+		}, heldMouse)
+		const m1 = { UserInputType = Compat.Enum.UserInputType.MouseButton1 }
+		longBtn.InputBegan:Fire(m1)
+		heldMouse:set(true)
+		Flux.flush()
+		Helpers.advance(0.15)
+		expect.eq(longHits, 0, "does not fire before longPressDelay")
+		Helpers.advance(0.12)
+		expect.eq(longHits, 1, "mouse hold fires onLongPress after longPressDelay")
+		longBtn.Activated:Fire()
+		expect.eq(clickHits, 0, "onLongPress consumes subsequent release activation")
+		heldMouse:set(false)
+		Flux.flush()
+		pLong:Destroy()
+		heldMouse:Destroy()
+
+		-- 3. Non-GuiButton Frame target supports pointer tap/click-release-in-bounds AND keyboard Return / gamepad ButtonA!
+		const card = Helpers.fakeElement(10, 10, 100, 50, { "InputBegan", "InputEnded" })
+		card.IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end
+		card.FindFirstAncestorWhichIsA = function()
+			return nil
+		end
+		local cardHits = 0
+		const pCard = Pressable.new(card :: any, {
+			sound = false,
+			haptics = false,
+			onPress = function(c)
+				expect.eq(c, card)
+				cardHits += 1
+			end,
+		})
+		expect.eq(card.Active, true, "non-GuiButton Frame automatically blocks pointer via Active = true")
+
+		-- Pointer press inside -> release outside does NOT activate; press inside -> release inside activates!
+		card.InputBegan:Fire({
+			UserInputType = Compat.Enum.UserInputType.MouseButton1,
+			Position = Compat.Vector3.new(30, 30, 0),
+		})
+		card.InputEnded:Fire({
+			UserInputType = Compat.Enum.UserInputType.MouseButton1,
+			Position = Compat.Vector3.new(300, 300, 0),
+		})
+		expect.eq(cardHits, 0, "releasing outside non-GuiButton Frame bounds does not activate")
+
+		card.InputBegan:Fire({
+			UserInputType = Compat.Enum.UserInputType.MouseButton1,
+			Position = Compat.Vector3.new(30, 30, 0),
+		})
+		card.InputEnded:Fire({
+			UserInputType = Compat.Enum.UserInputType.MouseButton1,
+			Position = Compat.Vector3.new(40, 35, 0),
+		})
+		expect.eq(cardHits, 1, "releasing inside non-GuiButton Frame bounds synthesizes activation")
+
+		-- Gamepad ButtonA while SelectedObject == card synthesizes activation on release!
+		InputSeam.setSelected(card :: any)
+		const padA: any = {
+			UserInputType = Compat.Enum.UserInputType.Gamepad1,
+			KeyCode = Compat.Enum.KeyCode.ButtonA,
+		}
+		InputSeam.dispatchBegan(padA, true, nil)
+		InputSeam.dispatchEnded(padA, true, nil)
+		expect.eq(cardHits, 2, "gamepad ButtonA activates selected non-GuiButton Frame")
+
+		-- Inline numeric hitArea = 48 lazily mounts and parents expander TextButton inside target!
+		const simEnv = Helpers.sert.env.new({
+			isClient = true,
+			signalBehavior = "Immediate",
+			datatypes = Compat,
+		})
+		const fluxCompat = require("@flux/Compat") :: any
+		const prevInst = fluxCompat.Instance
+		fluxCompat.Instance = simEnv.Instance
+		const okInline, errInline = pcall(function()
+			const iconFrame = simEnv.Instance.new("Frame")
+			iconFrame.Size = Compat.UDim2.fromOffset(20, 20)
+			const pInline = Pressable.new(iconFrame :: any, {
+				hitArea = 48,
+				sound = false,
+				haptics = false,
+				onPress = function() end,
+			})
+			Flux.flush()
+			const expander = iconFrame:FindFirstChild("HitArea")
+			expect(expander ~= nil, "inline hitArea = 48 parents HitArea expander inside target")
+			pInline:Destroy()
+			iconFrame:Destroy()
+		end)
+		fluxCompat.Instance = prevInst
+		simEnv:shutdown()
+		if not okInline then
+			error(errInline, 0)
+		end
+
+		pCard:Destroy()
+		InputSeam.setSelected(nil)
+		InputSeam.setTyping(nil)
+		Testing.reset()
+	end
+)

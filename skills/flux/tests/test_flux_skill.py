@@ -902,16 +902,10 @@ const function runSuite(): boolean
 		const host = Flux.new "Frame" { Size = UDim2.fromOffset(200, 120) }
 		const btn = Flux.new "TextButton" { Parent = host, Size = UDim2.fromOffset(80, 32), Text = "Item" }
 
-		const drag = FluxPrimitives.Drag.new({
-			size = function()
-				return Vector2.new(80, 32)
-			end,
-			area = function()
-				return Vector2.new(200, 120)
-			end,
+		const drag = FluxPrimitives.Drag.new(btn, {
+			bounds = host,
 		})
-		const detachDrag = drag.attach(host)
-		detachDrag()
+		assert(FluxPrimitives.Drag.of(btn) == drag)
 		drag:Destroy()
 
 		const roving = FluxPrimitives.Focus.roving(host, {
@@ -921,7 +915,7 @@ const function runSuite(): boolean
 		})
 		roving:Destroy()
 
-		assert(type(FluxPrimitives.TouchControls.areas()) == "table")
+		assert(type(FluxPrimitives.TouchControls.areas:get()) == "table")
 
 		const handles = FluxPrimitives.Handles.new()
 		assert(FluxPrimitives.Handles.isEmpty(handles))
@@ -1491,9 +1485,11 @@ const _t4 = FluxInspect.Testing
 const _t5 = LayerHost.measure(frame)
 const _t6 = Drag.SLOP
 const _t7 = FocusWithin.pressed
-const _t8 = Virtualizer.new(scroller, {})
+const _t8 = Virtualizer.mount(scroller, {})
 const _t9 = Secondary.on(btn, function() end)
 const _t10 = Popper.place({})
+const _t11 = Popper.attach(anchor, frame)
+const _t12 = Overlay.holdModal(exiting, frame, {})
 
 const slot = Flux.Clock.slot()
 slot.delay(0.1, function() end)
@@ -1513,11 +1509,11 @@ press:destroy()
 const tree = FluxInspect.InstanceTree.adapter({ root = game })
 tree.destroy()
 
-const v1 = FluxPrimitives.Virtualizer.mount(scroller, {
+const v1 = FluxPrimitives.Virtualizer.new(scroller, {
 	size = 32,
 	rowSize = function(_row) return 32 end,
 })
-const v2 = FluxPrimitives.Virtualizer.mount(scroller, {
+const v2 = FluxPrimitives.Virtualizer.each(scroller, items, {
 	size = function(row) return row * 10 end,
 })
 
@@ -1534,13 +1530,13 @@ Flux.effect(function()
 		tree.searchAsync("Frame")
 	end)
 end)
-return { _t1, _t2, _t3, _t4, _t5, _t6, _t7, _t8, _t9, _t10, v1, v2, _empty, _badSearch }
+return { _t1, _t2, _t3, _t4, _t5, _t6, _t7, _t8, _t9, _t10, _t11, _t12, v1, v2, _empty, _badSearch }
 """
         findings = audit_flux.audit_source("bad_f011_f017.luau", bad_src)
         codes = {f.code for f in findings}
         for expected in ("F002", "F011", "F012", "F013", "F014", "F015", "F016", "F017"):
             self.assertIn(expected, codes, f"Expected {expected} in {findings}")
-        self.assertEqual(sum(1 for f in findings if f.code == "F002"), 10)
+        self.assertEqual(sum(1 for f in findings if f.code == "F002"), 12)
         self.assertEqual(sum(1 for f in findings if f.code == "F011"), 2)
         self.assertEqual(sum(1 for f in findings if f.code == "F014"), 3)
         self.assertEqual(sum(1 for f in findings if f.code == "F015"), 2)
@@ -1579,10 +1575,10 @@ press:Destroy()
 const tree = FluxInspect.InstanceTree.adapter({ root = game })
 tree:Destroy()
 
-const v1 = FluxPrimitives.Virtualizer.mount(scroller, {
+const v1 = FluxPrimitives.Virtualizer.new(scroller, {
 	size = function() return 32 end,
 })
-const v2 = FluxPrimitives.Virtualizer.mount(scroller, {
+const v2 = FluxPrimitives.Virtualizer.each(scroller, items, {
 	rowSize = function(row) return row * 10 end,
 })
 
@@ -2311,8 +2307,11 @@ return { derived, onDerived }
 --!strict
 const FluxPrimitives = require(ReplicatedStorage.FluxPrimitives)
 const Pointer = FluxPrimitives.Pointer
+const Drag = FluxPrimitives.Drag
 export type Axis = FluxPrimitives.PointerAxis
 export type Axis2 = Pointer.Axis
+export type DAxis = FluxPrimitives.DragAxis
+export type DAxis2 = Drag.Axis
 export type Opts = FluxPrimitives.HotkeyOptions
 export type Lv = FluxPrimitives.ListValue<string>
 export type Lo = FluxPrimitives.ListOptions<string>
@@ -2326,19 +2325,18 @@ return {}
 
         bad_src = """\
 --!strict
-export type A = FluxPrimitives.DragAxis
 export type B = FluxPrimitives.HotkeysOptions
 export type C = FluxPrimitives.LayerDisplayOverride
 export type D = FluxPrimitives.ValueListValue<string>
 export type E = FluxPrimitives.ValueListOptions<string>
-export type F = Drag.Axis
-export type G = FluxPrimitives.Drag.Axis
+export type F = Drag.FollowOptions
+export type G = FluxPrimitives.Drag.FollowOptions
 """
         findings = audit_flux.audit_source("bad_primitives_types.luau", bad_src)
         codes = sorted((f.line, f.code) for f in findings)
         self.assertEqual(
             codes,
-            [(2, "F002"), (3, "F002"), (4, "F002"), (5, "F002"), (6, "F002"), (7, "F002"), (8, "F002")],
+            [(2, "F002"), (3, "F002"), (4, "F002"), (5, "F002"), (6, "F002"), (7, "F002")],
             f"Expected F002 on all 0.7.0 breaking FluxPrimitives types, got: {findings}",
         )
 

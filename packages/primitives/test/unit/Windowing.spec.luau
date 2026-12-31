@@ -30,7 +30,7 @@ const WindowManager = FluxPrimitives.WindowManager
 test("drag · moves by its handle, stays in its area, and reports the edge it parks against", function()
 	const scope, built = Flux.scope(function()
 		const position = Flux.signal(Vector2.new(200, 200))
-		const drag = Drag.new({
+		const drag = Drag.new(nil :: any, {
 			size = function(): Vector2
 				return Vector2.new(80, 240)
 			end,
@@ -38,6 +38,7 @@ test("drag · moves by its handle, stays in its area, and reports the edge it pa
 				return Vector2.new(800, 600)
 			end,
 			position = Flux.model(position),
+			bind = false,
 			snap = 24,
 			margin = 8,
 		})
@@ -69,7 +70,7 @@ end)
 
 test("drag · holding an edge does not park or turn until release, and reversal remains continuous", function()
 	const scope, drag = Flux.scope(function()
-		return Drag.new({
+		return Drag.new(nil :: any, {
 			size = function()
 				return Vector2.new(80, 60)
 			end,
@@ -77,6 +78,8 @@ test("drag · holding an edge does not park or turn until release, and reversal 
 				return Vector2.new(800, 600)
 			end,
 			defaultPosition = Vector2.new(300, 200),
+			bind = false,
+			snap = 24,
 			flush = true,
 			margin = 8,
 		})
@@ -96,10 +99,10 @@ test("drag · holding an edge does not park or turn until release, and reversal 
 	scope:Destroy()
 end)
 
-test("drag · one local pointer candidate commits all boundaries and stable corner ties", function()
+test("drag · box-based snap candidate commits all boundaries and stable corner ties", function()
 	const extent = Flux.signal(Vector2.new(80, 60))
 	const scope, drag = Flux.scope(function()
-		return Drag.new({
+		return Drag.new(nil :: any, {
 			size = function()
 				return extent:get()
 			end,
@@ -110,6 +113,8 @@ test("drag · one local pointer candidate commits all boundaries and stable corn
 				return Vector2.new(100, 50)
 			end,
 			defaultPosition = Vector2.new(300, 200),
+			bind = false,
+			snap = 24,
 			flush = true,
 		})
 	end)
@@ -125,7 +130,7 @@ test("drag · one local pointer candidate commits all boundaries and stable corn
 	do
 		drag.setPosition(Vector2.new(300, 200))
 		Testing.seam("Drag").gesture(drag, Vector2.new(440, 280), case[2], false)
-		expect.eq(drag.snapCandidate:get(), case[1], "preview uses the pointer translated by its host origin")
+		expect.eq(drag.snapCandidate:get(), case[1], "preview uses clamped element box in host coordinates")
 		Testing.seam("Drag").gesture(drag, case[2], case[2])
 		expect.eq(drag.edge:get(), case[1], "release commits the previewed edge, including ties")
 		expect.eq(drag.snapCandidate:get(), nil, "the transient candidate retires after drop")
@@ -138,10 +143,10 @@ test("drag · one local pointer candidate commits all boundaries and stable corn
 	scope:Destroy()
 end)
 
-test("drag · a disabled drag never starts, and `false` snapping never parks", function()
+test("drag · a disabled drag never starts, and default `false` snapping never parks", function()
 	const scope, built = Flux.scope(function()
 		const disabled = Flux.signal(true)
-		const drag = Drag.new({
+		const drag = Drag.new(nil :: any, {
 			size = function(): Vector2
 				return Vector2.new(100, 100)
 			end,
@@ -149,8 +154,8 @@ test("drag · a disabled drag never starts, and `false` snapping never parks", f
 				return Vector2.new(500, 500)
 			end,
 			defaultPosition = Vector2.new(50, 50),
+			bind = false,
 			disabled = disabled,
-			snap = false,
 		})
 		return { drag = drag, disabled = disabled }
 	end)
@@ -166,7 +171,7 @@ test("drag · a disabled drag never starts, and `false` snapping never parks", f
 	expect.eq(drag.position:get(), Vector2.new(60, 60), "and moves once it is allowed")
 
 	drag.setPosition(Vector2.new(0, 0))
-	expect.eq(drag.edge:get(), nil, "`snap = false` never reports an edge, however close it sits")
+	expect.eq(drag.edge:get(), nil, "default `snap = false` never reports an edge, however close it sits")
 	drag:Destroy()
 	scope:Destroy()
 end)
@@ -1203,11 +1208,109 @@ test("window manager · top-level keepClear and refresh delegate to current mana
 			WindowManager.version:peek() > versionAfterReg,
 			"WindowManager.refresh recomputes focus and bumps version"
 		)
+		const topDrag = WindowManager.attachDrag("refresh-win", bar :: any, { bind = false })
+		expect(topDrag.position ~= nil, "WindowManager.attachDrag delegates to current manager")
+		topDrag:Destroy()
 
 		unregister()
 		releaseClear()
 		expect.eq(#WindowManager.clearing:get(), 0, "releasing keepClear clears region")
 		bar:Destroy()
+	end)
+	simEnv:shutdown()
+	Testing.reset()
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+test("window manager · reactive Entry fields, auto-ZIndex, Destroying cleanup, and attachDrag persistence", function()
+	Testing.reset()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Helpers.Compat,
+	})
+	const ok, err = pcall(function()
+		const screen = simEnv.Instance.new("ScreenGui")
+		screen.Parent = simEnv.LocalPlayer.PlayerGui
+		const stage = simEnv.Instance.new("Frame")
+		stage.Size = Helpers.Compat.UDim2.fromOffset(800, 600)
+		stage.Parent = screen
+
+		const mgr = WindowManager.new()
+		const savedSnapshots: { [string]: any } = {}
+		mgr.configure({
+			load = function(id: string)
+				return savedSnapshots[id]
+			end,
+			save = function(id: string, geo: any)
+				savedSnapshots[id] = geo
+			end,
+		})
+		savedSnapshots["inspector"] = { x = 40, y = 60, width = 200, height = 140 }
+
+		const winA = simEnv.Instance.new("Frame")
+		winA.Visible = true
+		winA.Size = Helpers.Compat.UDim2.fromOffset(200, 140)
+		winA.Parent = stage
+
+		const winB = simEnv.Instance.new("Frame")
+		winB.Visible = true
+		winB.Size = Helpers.Compat.UDim2.fromOffset(220, 150)
+		winB.Parent = stage
+
+		const minB = Helpers.Flux.signal(false)
+		mgr.register({
+			element = winA :: any,
+			handle = "inspector",
+			zIndexBase = 10,
+		})
+		mgr.register({
+			element = winB :: any,
+			handle = "console",
+			minimized = minB,
+			zIndexBase = 10,
+		})
+
+		expect.eq(mgr.focused:get(), "console", "second visible window starts focused")
+		expect.eq(winA.ZIndex, 11, "back window receives zIndexBase + 1")
+		expect.eq(winB.ZIndex, 12, "front window receives zIndexBase + 2")
+		expect.eq(winA.Active, true, "blockPointer sets Active = true on window root")
+
+		-- Reactive minimized signal automatically transfers focus without manual refresh().
+		minB:set(true)
+		Helpers.Flux.flush()
+		expect.eq(mgr.focused:get(), "inspector", "minimizing front window reactively focuses next visible window")
+
+		minB:set(false)
+		Helpers.Flux.flush()
+		expect.eq(mgr.focused:get(), "console", "un-minimizing restores focus to frontmost window")
+
+		-- attachDrag restores saved geometry, focuses on press, and persists new position on drag end.
+		const dragA = mgr.attachDrag("inspector", winA :: any, { slop = 0 })
+		expect.eq(
+			dragA.position:get(),
+			Helpers.Compat.Vector2.new(40, 60),
+			"attachDrag restores saved geometry position"
+		)
+
+		Testing.seam("Drag")
+			.gesture(dragA, Helpers.Compat.Vector2.new(50, 70), Helpers.Compat.Vector2.new(110, 120), true)
+		expect.eq(mgr.focused:get(), "inspector", "pressing attached window brings it to focus")
+		expect.eq(winA.ZIndex, 12, "focused window advances ZIndex above background window")
+
+		expect.eq(savedSnapshots["inspector"].x, 100, "attachDrag saves updated x on drag end")
+		expect.eq(savedSnapshots["inspector"].y, 110, "attachDrag saves updated y on drag end")
+
+		-- Destroying a registered direct GuiObject automatically unregisters it.
+		winA:Destroy()
+		Helpers.Flux.flush()
+		expect.eq(mgr.focused:get(), "console", "destroying focused window auto-unregisters and focuses remaining")
+
+		dragA:Destroy()
+		mgr:Destroy()
+		screen:Destroy()
 	end)
 	simEnv:shutdown()
 	Testing.reset()

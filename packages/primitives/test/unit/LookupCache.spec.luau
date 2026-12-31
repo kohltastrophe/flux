@@ -109,7 +109,9 @@ test("lookup cache · LRU eviction, watch/keep pinning, clear and error non-cach
 	end)
 	unbounded.set("warm", 7)
 	unbounded.set("warm", 7)
-	expect.eq(warmWatched, 2, "set notifies active watchers")
+	expect.eq(warmWatched, 1, "equal set deduplicates redundant watcher notifications")
+	unbounded.set("warm", 8)
+	expect.eq(warmWatched, 2, "distinct set notifies active watchers")
 	unbounded.set("x", 1)
 	unbounded.set("y", 2)
 	unbounded.set("z", 3)
@@ -306,3 +308,82 @@ test(
 		)
 	end
 )
+
+test("lookup cache · fetch deduplicates misses and stores answers, and read subscribes Flux owners", function()
+	const cache = LookupCache.new(2)
+	local fetchCalls = 0
+	local parked: thread? = nil
+	const seen: { any } = {}
+
+	const function spawnFetch(slot: number)
+		const co = coroutine.create(function()
+			seen[slot] = cache.fetch("user:1", function()
+				fetchCalls += 1
+				parked = coroutine.running()
+				return coroutine.yield()
+			end)
+		end)
+		assert(coroutine.resume(co))
+	end
+	spawnFetch(1)
+	spawnFetch(2)
+	expect.eq(fetchCalls, 1, "concurrent fetch callers share one finder")
+	assert(coroutine.resume(parked :: thread, "Ada"))
+	expect.eq(seen, { "Ada", "Ada" })
+	expect.eq(cache.get("user:1"), "Ada", "fetch caches resolved value")
+
+	-- Subsequent fetch hits cache immediately without running finder.
+	const cached = cache.fetch("user:1", function()
+		fetchCalls += 1
+		return "Other"
+	end)
+	expect.eq(cached, "Ada")
+	expect.eq(fetchCalls, 1)
+
+	-- Failed fetch returns nil without caching.
+	const failed = cache.fetch("user:err", function()
+		error("offline", 0)
+	end)
+	expect.eq(failed, nil)
+	expect.eq(cache.get("user:err"), nil)
+
+	-- Reactive cache.read tracks key changes inside Flux.computed/Flux.effect and pins while observed.
+	expect.eq(cache.read("user:1"), "Ada", "untracked cache.read behaves like cache.get")
+	local runs = 0
+	local latest: any = nil
+	const scope = Flux.scope(function()
+		const derived = Flux.computed(function()
+			runs += 1
+			return cache.read("user:1")
+		end)
+		Flux.effect(function()
+			latest = derived:get()
+		end)
+	end)
+	Flux.flush()
+	expect.eq(latest, "Ada")
+	expect.eq(runs, 1)
+
+	-- Pinning while observed prevents LRU eviction under capacity = 2.
+	cache.set("other:1", "B")
+	cache.set("other:2", "C")
+	expect.eq(cache.get("user:1"), "Ada", "observed cache.read key stays pinned against LRU eviction")
+
+	-- Equal set does not re-trigger reactive reader.
+	cache.set("user:1", "Ada")
+	Flux.flush()
+	expect.eq(runs, 1, "equal set deduplicates reactive cache.read invalidation")
+
+	-- Distinct set updates reactive reader.
+	cache.set("user:1", "Grace")
+	Flux.flush()
+	expect.eq(latest, "Grace")
+	expect.eq(runs, 2)
+
+	-- clear() notifies reactive reader.
+	cache.clear()
+	Flux.flush()
+	expect.eq(latest, nil)
+
+	scope:Destroy()
+end)

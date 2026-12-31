@@ -6,7 +6,7 @@ preventing single-frame flicker before bounds stabilize. `LayoutReady.reveal` re
 `open` and layout stability, while `LayoutReady.new` invokes a one-shot callback.
 
 ```luau
-const ready = LayoutReady.reveal(panel, open) -- bind `Visible = ready`
+const ready = LayoutReady.reveal(panel, open) -- pair with GroupTransparency / offscreen if AutomaticSize pauses on Visible=false
 LayoutReady.new(frame, function() ready:set(true) end) -- one-shot form
 ```
 
@@ -142,6 +142,7 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 				stable = 0
 			end
 		end
+		watch(element)
 		for _, child in element:GetDescendants() do
 			watch(child)
 		end
@@ -179,10 +180,21 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 			const view = if collector then (collector :: LayerCollector).AbsoluteSize else Vector2.zero
 			const size, position = element.AbsoluteSize, element.AbsolutePosition
 			local same = size == previousSize and position == previousPosition and view == previousView
+			local hasWatchedLayout = false
+			local watchedPositiveX, watchedPositiveY = false, false
 			for child, previous in watched do
+				if child:IsA("UIGridStyleLayout") then
+					hasWatchedLayout = true
+				end
 				const current = if child:IsA("UIGridStyleLayout")
 					then child.AbsoluteContentSize
 					else (child :: GuiObject).AbsoluteSize
+				if current.X > 0 then
+					watchedPositiveX = true
+				end
+				if current.Y > 0 then
+					watchedPositiveY = true
+				end
 				if current ~= previous then
 					same = false
 					watched[child] = current
@@ -192,7 +204,19 @@ const function layoutReady(element: GuiObject, onReady: () -> (), options: Optio
 			if pending then
 				same = false
 			end
-			stable = if same and size.X > 0 and size.Y > 0 and view.X > 0 and view.Y > 0 then stable + 1 else 0
+			const autoMode = element.AutomaticSize
+			const emptyAutoX = (
+				autoMode == Enum.AutomaticSize.X
+				or autoMode == Enum.AutomaticSize.XY
+				or hasWatchedLayout
+			) and not watchedPositiveX
+			const emptyAutoY = (
+				autoMode == Enum.AutomaticSize.Y
+				or autoMode == Enum.AutomaticSize.XY
+				or hasWatchedLayout
+			) and not watchedPositiveY
+			const sizeValid = (size.X > 0 or emptyAutoX) and (size.Y > 0 or emptyAutoY)
+			stable = if same and sizeValid and view.X > 0 and view.Y > 0 then stable + 1 else 0
 			if stable >= need then
 				ready()
 			end

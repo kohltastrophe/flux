@@ -60,8 +60,11 @@ const _noRovingFocus = FluxPrimitives.RovingFocus -- expect-error: RovingFocus f
 
 const _leakedOpenProps: FluxPrimitives.OpenProps = nil :: any -- expect-error: bare OpenProps alias is not exported
 const _leakedSearchProps: FluxPrimitives.SearchProps = nil :: any -- expect-error: *Props aliases are not exported
-const _noDragAxis: FluxPrimitives.DragAxis = nil :: any -- expect-error: DragAxis removed; use PointerAxis
+const _noPopperAttached: FluxPrimitives.PopperAttached = nil :: any -- expect-error: PopperAttached renamed to Popper
 const _noHotkeysOptions: FluxPrimitives.HotkeysOptions = nil :: any -- expect-error: renamed to HotkeyOptions
+const _noVirtMount = FluxPrimitives.Virtualizer.mount -- expect-error: Virtualizer.mount renamed to Virtualizer.new
+const _noPopAttach = FluxPrimitives.Popper.attach -- expect-error: Popper.attach renamed to Popper.new
+const _noHoldModal = FluxPrimitives.Overlay.holdModal -- expect-error: Overlay.holdModal renamed to Overlay.modal
 
 const _badLayerName = FluxPrimitives.LayerHost.get("notALayer") -- expect-error: unknown LayerName
 const _badLayerOpts = FluxPrimitives.LayerHost.get("window", "bad") -- expect-error: options is Options?
@@ -88,7 +91,7 @@ const _noAdjustTuple: () -> () =
 
 const _badFwOpts: FluxPrimitives.FocusWithinOptions = { except = Instance.new("Frame") } -- expect-error: except is { GuiObject }?
 const _badFsOpts: FluxPrimitives.FocusScopeOptions = { trap = "yes" } -- expect-error: trap is boolean?
-const _badPopAttachOpts: FluxPrimitives.PopperAttachOptions = { side = "diagonal" } -- expect-error: side is PopperSide?
+const _badPopOpts: FluxPrimitives.PopperOptions = { side = "diagonal" } -- expect-error: side is PopperSide?
 const _badTrackProp: number = FluxPrimitives.Geometry.track(Instance.new("Frame"), "Name"):get() -- expect-error: Frame.Name is string, not number
 const cache = FluxPrimitives.LookupCache.new<<string, number>>()
 const function findNumber()
@@ -114,7 +117,7 @@ const _rowTypes: FluxPrimitives.VirtualizerOptions = {
 		return 20
 	end,
 	render = function(index)
-		const _badIndex: string = index() -- expect-error: index reads number?
+		const _badIndex: string = index() -- expect-error: index reads number
 		return Instance.new("Frame")
 	end,
 }
@@ -165,8 +168,11 @@ const _ = {
 	_noRovingFocus,
 	_leakedOpenProps,
 	_leakedSearchProps,
-	_noDragAxis,
+	_noPopperAttached,
 	_noHotkeysOptions,
+	_noVirtMount,
+	_noPopAttach,
+	_noHoldModal,
 	_badLayerName,
 	_badLayerOpts,
 	_badLayerInsets,
@@ -178,7 +184,7 @@ const _ = {
 	_badAdjust,
 	_badFwOpts,
 	_badFsOpts,
-	_badPopAttachOpts,
+	_badPopOpts,
 	_badTrackProp,
 	_badMaxPool,
 }

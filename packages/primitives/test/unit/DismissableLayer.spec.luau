@@ -18,6 +18,7 @@ const expect = Helpers.expect
 const settle = Helpers.settle
 
 const DismissableLayer = FluxPrimitives.DismissableLayer
+const Hotkeys = FluxPrimitives.Hotkeys
 const fakeSignal, fakeElement = Helpers.fakeSignal, Helpers.fakeElement
 
 const function press(x, y, kind)
@@ -42,16 +43,18 @@ test(
 					table.insert(dismissed, "menu")
 					seenCtx = Ctx:get()
 				end,
-				inside = { anchor },
+				anchor = anchor,
 			})
 		end)
+		expect.eq(DismissableLayer.of(menu), layer, "DismissableLayer.of resolves live layer")
+		expect.eq(menu.Active, true, "blockPointer defaults to setting Active = true")
 		expect.eq(DismissableLayer.depth(), 1)
 		expect.eq(layer.active:get(), true)
 
 		InputSeam.dispatchBegan(press(150, 150))
 		expect.eq(dismissed, {}, "a press inside does nothing")
 		InputSeam.dispatchBegan(press(120, 70))
-		expect.eq(dismissed, {}, "nor one on the anchor")
+		expect.eq(dismissed, {}, "nor one on options.anchor")
 		InputSeam.dispatchBegan(press(500, 500, Compat.Enum.UserInputType.MouseMovement))
 		expect.eq(dismissed, {}, "movement is not a press")
 		InputSeam.dispatchBegan(press(500, 500))
@@ -72,6 +75,7 @@ test(
 		sub.dismiss()
 		expect.eq(dismissed, { "menu", "submenu", "submenu" })
 		sub:Destroy()
+		expect.eq(DismissableLayer.of(submenu), nil, "DismissableLayer.of clears on Destroy")
 		expect.eq(DismissableLayer.depth(), 1)
 		expect.eq(layer.active:get(), true, "the menu is topmost again")
 		sub:Destroy()
@@ -163,8 +167,92 @@ test(
 
 		menu.Destroying:Fire()
 		expect.eq(DismissableLayer.depth(), 0, "an element's destruction removes its layer")
+		expect.eq(DismissableLayer.of(menu), nil)
 	end
 )
+
+test("dismissable layer · reactive options, post-show hidden skipping, and Hotkeys Escape priority", function()
+	Testing.reset()
+	const InputSeam = Testing.seam("Input")
+	InputSeam.setTyping(false)
+
+	const modalEl = fakeElement(0, 0, 300, 200)
+	const popoverEl = fakeElement(20, 20, 100, 80)
+	const visChanged = fakeSignal()
+	popoverEl.GetPropertyChangedSignal = function(_, prop: string)
+		return if prop == "Visible" then visChanged else fakeSignal()
+	end
+
+	const outsideGate = Flux.signal(false)
+	const escapeGate = Flux.signal(false :: boolean | "gamepad")
+	const enabledGate = Flux.signal(true)
+	const log: { string } = {}
+
+	const modalLayer = DismissableLayer.new(modalEl, {
+		onDismiss = function(r)
+			table.insert(log, `modal:{r}`)
+		end,
+	})
+	const popLayer = DismissableLayer.new(popoverEl, {
+		outsidePress = outsideGate,
+		escape = escapeGate,
+		enabled = enabledGate,
+		onDismiss = function(r)
+			table.insert(log, `pop:{r}`)
+		end,
+	})
+	Flux.flush()
+
+	-- Reactive outsidePress=false and escape=false block dismissal on popover.
+	InputSeam.dispatchBegan(press(500, 500), false, nil)
+	InputSeam.dispatchBegan(
+		{ UserInputType = Compat.Enum.UserInputType.Keyboard, KeyCode = Compat.Enum.KeyCode.Escape } :: any,
+		false,
+		nil
+	)
+	expect.eq(log, {}, "reactive outsidePress=false and escape=false block dismissal")
+
+	escapeGate:set(true)
+	outsideGate:set(true)
+	Flux.flush()
+
+	-- Hotkey on Escape with priority >= 1 yields DismissableLayer so the hotkey handles Escape first!
+	local hotkeyHits = 0
+	const hk = Hotkeys.bind("Escape", function()
+		hotkeyHits += 1
+	end, { priority = 1 })
+	InputSeam.dispatchBegan(
+		{ UserInputType = Compat.Enum.UserInputType.Keyboard, KeyCode = Compat.Enum.KeyCode.Escape } :: any,
+		false,
+		nil
+	)
+	Helpers.drain()
+	expect.eq(hotkeyHits, 1, "Escape hotkey with priority >= 1 fires")
+	expect.eq(log, {}, "DismissableLayer yields Escape to priority >= 1 hotkey")
+	hk:Destroy()
+
+	-- Once popover (which has already shown) becomes Visible = false, walking down the stack skips it so modal responds!
+	popoverEl.Visible = false
+	visChanged:Fire()
+	expect.eq(popLayer.active:get(), false, "post-show hidden popover yields active status")
+	expect.eq(modalLayer.active:get(), true, "underlying modal becomes active")
+	InputSeam.dispatchBegan(press(500, 500), false, nil)
+	expect.eq(log, { "modal:outside" }, "post-show hidden layer does not paralyze modal underneath")
+
+	-- Re-showing popover makes it active again, and enabled = false disables it cleanly.
+	popoverEl.Visible = true
+	visChanged:Fire()
+	expect.eq(popLayer.active:get(), true)
+	enabledGate:set(false)
+	Flux.flush()
+	expect.eq(popLayer.active:get(), false)
+	expect.eq(modalLayer.active:get(), true)
+
+	popLayer:Destroy()
+	modalLayer:Destroy()
+	InputSeam.setTyping(nil)
+	Testing.reset()
+end)
 
 test("dismissable layer · ButtonB + escape='gamepad' in headless PluginGui mock", function()
 	Testing.reset()
@@ -244,15 +332,12 @@ test("dismissable layer · main stack Escape via Input.onInputBegan dismisses an
 		UserInputType = Compat.Enum.UserInputType.Keyboard,
 		KeyCode = Compat.Enum.KeyCode.Escape,
 	}
-	-- Even when CoreGui consumes Escape (processed = true) and CAS never fires, InputBegan dismisses topmost layer.
 	InputSeam.dispatchBegan(escInput, true, nil)
 	expect.eq(reasons, { "upper:escape" }, "main stack Escape via InputBegan dismisses topmost layer")
-	-- Same InputObject arriving via CAS does not double-dismiss into lower layer.
 	triggerAction("FluxPrimitives.dismiss", Enum.UserInputState.Begin, escInput)
 	expect.eq(reasons, { "upper:escape" }, "deduplicates same InputObject between InputBegan and CAS")
 
 	upper:Destroy()
-	-- Distinct Escape press dismisses lower layer.
 	const escInput2: any = {
 		UserInputType = Compat.Enum.UserInputType.Keyboard,
 		KeyCode = Compat.Enum.KeyCode.Escape,
@@ -643,19 +728,16 @@ test(
 			end,
 		})
 
-		-- Single reused gamepad ButtonB InputObject (matching Roblox's reused gamepad InputObject behavior).
 		const buttonB: any = {
 			UserInputType = Compat.Enum.UserInputType.Gamepad1,
 			KeyCode = Compat.Enum.KeyCode.ButtonB,
 			Position = { X = 0, Y = 0 },
 		}
 
-		-- Same-frame CAS + UIS InputBegan deduplicates so only the topmost layer dismisses.
 		LayerSeam.triggerAction("FluxPrimitivesDismissableLayer", Compat.Enum.UserInputState.Begin, buttonB)
 		InputSeam.dispatchBegan(buttonB, false, nil)
 		expect.eq(dismissed, { "menu:escape" }, "same-frame CAS + UIS InputBegan deduplicates to topmost layer")
 
-		-- After defer settles, pressing the same reused ButtonB InputObject must dismiss the remaining layer (not wedge).
 		Helpers.advance(0)
 		InputSeam.dispatchBegan(buttonB, false, nil)
 		expect.eq(
@@ -664,7 +746,6 @@ test(
 			"reused ButtonB InputObject dismisses second layer after defer"
 		)
 
-		-- The mark outlives an empty stack, and the next frame clears it.
 		Helpers.advance(0)
 		const stayElem = fakeElement(0, 0, 100, 100)
 		const stayLayer = DismissableLayer.new(stayElem, {

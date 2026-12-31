@@ -1093,3 +1093,73 @@ test("hotkeys · blocks main-screen dispatch while GuiService.MenuIsOpen is true
 	pluginGui.Destroying:Fire()
 	Testing.reset()
 end)
+
+test(
+	"hotkeys · reactive combo rebinding, live Hotkeys.entries node, macOS Cmd label, and willHandle priority",
+	function()
+		Testing.reset()
+		const comboSig = Flux.signal("Ctrl+K" :: string | { string })
+		local hits = 0
+		const observedCounts: { number } = {}
+		local latestCombo = ""
+
+		const scope = Flux.scope(function()
+			Flux.effect(function()
+				const list = Hotkeys.entries:get()
+				table.insert(observedCounts, #list)
+				latestCombo = if list[1] ~= nil then list[1].combo else ""
+			end)
+		end)
+		Flux.flush()
+		expect.eq(observedCounts, { 0 })
+
+		const binding = Hotkeys.bind(comboSig, function()
+			hits += 1
+		end, { description = "Command palette", group = "Navigation", priority = 5 })
+		Flux.flush()
+		expect.eq(latestCombo, "Ctrl+K", "Hotkeys.entries updates reactively on bind")
+		expect.eq(binding.combos[1].key, "K")
+
+		press("Ctrl+K")
+		expect.eq(hits, 1)
+
+		-- Rebinding comboSig dynamically re-indexes byKey and updates binding.combos & Hotkeys.entries.
+		comboSig:set("Mod+P")
+		Flux.flush()
+		expect.eq(binding.combos[1].key, "P", "reactive combo updates binding.combos in place")
+		expect.eq(latestCombo, "Mod+P", "Hotkeys.entries reflects rebound shortcut")
+
+		press("Ctrl+K")
+		expect.eq(hits, 1, "old combo no longer fires after reactive rebind")
+		press("Ctrl+P")
+		expect.eq(hits, 2, "new combo fires immediately")
+
+		-- macOS Mod label renders Cmd instead of Ctrl.
+		HotkeysSeam.setMac(true)
+		Flux.flush()
+		expect.eq(Hotkeys.label("Mod+Slash"), "Cmd+/", "Mod renders Cmd on macOS")
+		expect.eq(Hotkeys.entries:get()[1].label, "Cmd+P")
+		HotkeysSeam.setMac(false)
+		expect.eq(Hotkeys.label("Mod+Slash"), "Ctrl+/", "Mod renders Ctrl on non-macOS")
+
+		-- willHandle queries active non-suspended bindings at >= minPriority.
+		const escActive = Flux.signal(true)
+		const escBind = Hotkeys.bind("Escape", function() end, { priority = 2, when = escActive })
+		const escInput = makeInput("Escape")
+		expect.eq(Hotkeys.willHandle(escInput :: any, nil, 1), true, "active priority-2 Escape matches minPriority = 1")
+		expect.eq(
+			Hotkeys.willHandle(escInput :: any, nil, 5),
+			false,
+			"priority-2 Escape does not match minPriority = 5"
+		)
+		escActive:set(false)
+		expect.eq(Hotkeys.willHandle(escInput :: any, nil, 1), false, "inactive when = false does not match willHandle")
+
+		escBind:Destroy()
+		binding:Destroy()
+		Flux.flush()
+		expect.eq(latestCombo, "", "Hotkeys.entries clears when binding is destroyed")
+		scope:Destroy()
+		Testing.reset()
+	end
+)

@@ -186,13 +186,14 @@ test("testing · production tracking off by default retains 0 entries across tra
 
 	const pressable = Pressable.new(fakeBtn, { sound = false, haptics = false })
 	const stopSec = Pressable.secondary(fakeBtn, { onSecondary = function() end })
-	const drag = Drag.new({
+	const drag = Drag.new(fakeBtn, {
 		size = function()
 			return Compat.Vector2.new(40, 40)
 		end,
 		area = function()
 			return Compat.Vector2.new(400, 300)
 		end,
+		bind = false,
 	})
 	const roving = Focus.roving(nil, {
 		items = function()
@@ -1208,3 +1209,65 @@ test(
 		Testing.reset()
 	end
 )
+
+test("layer host · provide({ root, base }, fn, ...), scrim full-bleed, and vr LayerHost.fill margin", function()
+	Testing.reset()
+	const prevPlatform = Flux.Responsive.platform:peek()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Compat,
+	})
+	const fluxCompat = require("@flux/Compat") :: any
+	const prevInst = fluxCompat.Instance
+	fluxCompat.Instance = simEnv.Instance
+
+	const ok, err = pcall(function()
+		const customRoot = simEnv.Instance.new("Frame")
+		customRoot.Size = Compat.UDim2.fromOffset(800, 600)
+		const baseSig = Flux.signal(400)
+
+		-- 1. LayerHost.provide({ root, base }, fn, ...) sets both root and base and forwards extra arguments/returns.
+		const a, b = LayerHost.provide({ root = customRoot :: any, base = baseSig }, function(x: number, y: string)
+			expect.eq(LayerHost.scopedRoot(), customRoot)
+			expect.eq(LayerHost.currentBase(), baseSig)
+			return x * 2, y .. "!"
+		end, 21, "ok")
+		expect.eq(a, 42)
+		expect.eq(b, "ok!")
+
+		-- 2. "scrim" tier is full-bleed (0, 0, 1, 1), ignoring LayerHost.reserve and TV/VR LayerHost.margin!
+		LayerHost.root:set(customRoot :: any)
+		LayerHost.reserve:set({ top = 36, bottom = 20, left = 12, right = 12 })
+		Flux.Responsive.platform:set("console")
+		const scrimHost = LayerHost.get("scrim")
+		const windowHost = LayerHost.get("window")
+		Flux.flush()
+		const hostScale = LayerHost.scale:get()
+		expect.eq(scrimHost.Position, Compat.UDim2.new(), "scrim host starts at full-bleed origin (0, 0)")
+		expect.eq(
+			scrimHost.Size,
+			Compat.UDim2.fromScale(1 / hostScale, 1 / hostScale),
+			"scrim host spans full-bleed (1 / scale, 1 / scale) ignoring reserve/margin"
+		)
+		expect(windowHost.Position ~= Compat.UDim2.new(), "non-scrim window host still insets by reserve/margin")
+
+		-- 3. LayerHost.fill compensates overscan margin on "vr" platform alongside "console".
+		Flux.Responsive.platform:set("vr")
+		Flux.flush()
+		const vrFill = LayerHost.fill:get()
+		expect(vrFill.inset > 0, "LayerHost.fill applies margin inset compensation on vr platform")
+		const vrSide = 1 - 2 * vrFill.inset
+		expect.eq(vrFill.position, Compat.UDim2.fromScale(-vrFill.inset / vrSide, -vrFill.inset / vrSide))
+
+		customRoot:Destroy()
+	end)
+
+	Flux.Responsive.platform:set(prevPlatform)
+	fluxCompat.Instance = prevInst
+	simEnv:shutdown()
+	Testing.reset()
+	if not ok then
+		error(err, 0)
+	end
+end)

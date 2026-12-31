@@ -269,3 +269,58 @@ test("core gui · releasing chat hide clears pending TextChatService retry and g
 	expect.eq(CoreGuiSeam.pendingCall("TextChatService"), nil)
 	CoreGuiSeam.reset()
 end)
+
+test("coregui · reactive when gate and custom BindableEvent resetButton restore cleanly", function()
+	const CoreGuiSeam = Testing.seam("CoreGui")
+	CoreGuiSeam.reset()
+
+	local lastResetTarget: any = true
+	const mockStarterGui: any = {
+		GetCore = function()
+			return true
+		end,
+		SetCore = function(_self: any, name: string, value: any)
+			if name == "ResetButtonCallback" then
+				lastResetTarget = value
+			end
+		end,
+		GetCoreGuiEnabled = function()
+			return true
+		end,
+		SetCoreGuiEnabled = function() end,
+	}
+	CoreGuiSeam.setServices(mockStarterGui, { TouchControlsEnabled = true })
+
+	const customReset: any = { ClassName = "BindableEvent" }
+	CoreGui.setResetCallback(customReset)
+	expect.eq(lastResetTarget, customReset, "setResetCallback applies custom BindableEvent baseline")
+
+	const inMatch = Flux.signal(false)
+	const scope = Flux.scope(function()
+		CoreGui.hide({ chat = true, resetButton = true, when = inMatch })
+	end)
+	expect.eq(CoreGui.hidden:get(), false, "when = false keeps CoreGui unheld")
+	expect.eq(lastResetTarget, customReset)
+
+	inMatch:set(true)
+	Flux.flush()
+	expect.eq(CoreGui.hidden:get(), true, "when = true acquires CoreGui hide")
+	expect.eq(CoreGui.state:get().chat, true)
+	expect.eq(lastResetTarget, false, "resetButton = true disables reset while active")
+
+	-- Scoped custom BindableEvent override stacks under modal boolean disable and restores when modal releases.
+	const modalReset: any = { ClassName = "BindableEvent", Name = "ScopedReset" }
+	const relCustom = CoreGui.hide({ resetButton = modalReset })
+	expect.eq(lastResetTarget, false, "boolean resetButton = true hold wins over custom BindableEvent")
+
+	inMatch:set(false)
+	Flux.flush()
+	expect.eq(lastResetTarget, modalReset, "releasing boolean hold restores active custom BindableEvent request")
+
+	relCustom()
+	expect.eq(CoreGui.hidden:get(), false)
+	expect.eq(lastResetTarget, customReset, "releasing last hold restores setResetCallback BindableEvent")
+
+	scope:Destroy()
+	CoreGuiSeam.reset()
+end)

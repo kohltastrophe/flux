@@ -217,7 +217,7 @@ function PluginHost.canSelect(object: GuiObject): boolean
 				top = at.Y
 				right = at.X + math.min(frameSize.X, win.X)
 				bottom = at.Y + math.min(frameSize.Y, win.Y)
-			elseif current.ClipsDescendants or current:IsA("CanvasGroup") then
+			elseif (current.ClipsDescendants and current.Rotation == 0) or current:IsA("CanvasGroup") then
 				const frameSize = current.AbsoluteSize
 				if frameSize.X <= 0 or frameSize.Y <= 0 then
 					return false

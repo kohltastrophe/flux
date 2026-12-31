@@ -50,7 +50,7 @@ const _unmount = Flux.mount(function()
 			Flux.show(open, function()
 				const panel = Flux.new("Frame")({ Size = UDim2.fromOffset(200, 120) })
 				FluxPrimitives.DismissableLayer.new(panel, {
-					inside = { button },
+					anchor = button,
 					onDismiss = function()
 						open:set(false)
 					end,
@@ -64,7 +64,7 @@ end, gui)
 
 ### Example: Slider {#slider}
 
-`Adjust.drag` reports the pointer while someone drags a track, with a mouse or by touch:
+`Adjust.slider` connects pointer drag, keyboard arrows, Home/End, PageUp/PageDown, and gamepad stepping to a track in one call:
 
 ```luau
 const function Slider(value: Flux.State<number>): Frame -- from 0 to 1
@@ -77,13 +77,9 @@ const function Slider(value: Flux.State<number>): Frame -- from 0 to 1
 			end,
 		},
 	}
-	FluxPrimitives.Adjust.drag({
-		targets = { track },
-		area = track,
-		onMove = function(position)
-			const offset = position.X - track.AbsolutePosition.X
-			value:set(math.clamp(offset / track.AbsoluteSize.X, 0, 1))
-		end,
+	FluxPrimitives.Adjust.slider(track, {
+		value = Flux.model(value),
+		step = 0.05,
 	})
 	return track
 end
@@ -115,18 +111,19 @@ Download `FluxPrimitives.rbxm` alongside `Flux.rbxm` from **[GitHub Releases](ht
 ## Module Overview
 
 - **Core re-export:** `Flux` (shared reactive singleton). Import `Node`, `Reactive`, `State`, `Signal`, and `Portal` from core Flux.
-- **Layer, focus & window coordination:** `LayerHost` portals (`base` through `drag` Z-order tiers), `DismissableLayer`, `Overlay` modal stacks, `WindowManager`, `Focus` (`scope`, `within`, `roving`, `blankSelectionImage`), `CoreGui` (`hide({ resetButton = true })`, `TextChatService`), `TouchControls`, `Hotkeys` (with `InputBinding` helpers), and `Ticker`.
-- **Interaction & layout:** `Pressable` (with `Pressable.secondary`, lazy `hitArea`, and ambient `Pressable.provide`), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag`, `Swipe`, `Adjust`, `Popper` (with lazy `anchorVisible`), `Geometry`, `LayoutReady`, `Virtualizer` (`size` for uniform O(1) height, `rowSize` for variable per-row height, `maxPool`, `VirtualizerMountOptions`), `Visible` (`new`, `now`, `onScreen`, `clipRect`, `inClip`, `clipped`, `once`), and `TextMeasure` (`maxWidth` with mixed `string | TextMeasureEntry` arrays that merge per-entry `options` field-by-field onto shared `options`).
-- **Headless state & handles:** `Controllable` (`value`, `field`, `open` accepting `Flux.Model<boolean>` and `Flux.Model<boolean?>`, `draft`, `list`), `Handles`, and `LookupCache`.
+- **Layer, focus & window coordination:** `LayerHost` portals (`base` through `drag` Z-order tiers, full-bleed `scrim` and `modal`), `DismissableLayer` (`anchor` exclusion, `.of`), `Overlay` (`hold(open, attach)`, `modal(open, surface, opts)`, `whenGone`), `WindowManager` (reactive `Entry` fields, auto-`ZIndex`, `attachDrag`), `Focus` (`scope`, `within`, `roving`, `blankSelectionImage`, `.scopeOf`/`.withinOf`/`.rovingOf`), `CoreGui` (`hide({ resetButton = true, when = ... })`, `setResetCallback`, `TextChatService`), `TouchControls` (`areas`/`keyboard` nodes + `areasFor`/`keyboardFor`), `Hotkeys` (reactive `combo`, `entries` node, `InputBinding` helpers), and `Ticker` (`frame(fn, opts?)`, `render(fn, opts?)`, `every(interval, fn, opts?)`).
+- **Interaction & layout:** `Pressable` (any `GuiObject`, inline `hitArea = "auto" | "compact" | number`, `onLongPress`, `Pressable.secondary`, and ambient `Pressable.provide`), `Interact` (`hover`, `press`, `selected`, `focused`), `Input`, `Pointer`, `Drag` (`Drag.new(element, opts?)`, auto-bound `Position`/`udim2`, `.of`), `Swipe`, `Adjust` (`slider`, `pad`, `drag`, `keys`), `Popper` (`Popper.new`, `Popper.compute`, `.of`, lazy `anchorVisible`), `Geometry`, `LayoutReady`, `Virtualizer` (`Virtualizer.new`, `Virtualizer.each`, `.of`, `size` for uniform O(1) height or `rowSize` for variable per-row height, `maxPool`), `Visible` (`new`, `now`, `onScreen`, `clipRect`, `inClip`, `clipped`, `once`), and `TextMeasure` (`from`, `Enum.Font`, `maxWidth` with mixed `string | TextMeasureEntry` arrays).
+- **Headless state & handles:** `Controllable` (`value`, `field`, `open`, `draft` with `attach(textBox)` & `textBox`, generic `list<T>`), `Handles` (`new`, `isEmpty`, `forEach`, `clear`, `onDestroying`), and `LookupCache` (`get`, `read`, `set`, `fetch`, `once`, `watch`, `keep`).
 
-Give `Virtualizer.mount` exactly one sizing option. Use `size` for uniform rows or `rowSize` for variable heights. Pass `key` to keep the view on its first row when rows above it arrive, leave, or change height. It needs a `count` that reads the list, such as `function() return #rows:get() end`, so a reorder that keeps the same length still updates. Destroy the mounted handle with `:Destroy()`.
+Give `Virtualizer.new` or `Virtualizer.each` exactly one sizing option: `size` for uniform rows or `rowSize` for variable heights. Pooled rows keep their last valid `number` in `index: Flux.Node<number>` while hidden so row bindings need no `nil` checks. Pass `key` to keep the view anchored when rows above it arrive, leave, or change height. Destroy the mounted handle with `:Destroy()`.
 
-Concurrent calls to `cache.once(key, finder)` share a result, but it is not cached until you pass it to `cache.set`. For a `FluxPrimitives.LookupCache<string, number>`, each key must be a string and each finder must return `number?`. `cache.keep(key)` pins an entry against LRU eviction, registers automatic cleanup with the active Flux scope if present, and returns an idempotent release callback. Call `cache.clear()` to drop cached values. Call the stop function returned by `cache.watch` to unsubscribe outside a scope.
+`cache.fetch(key, finder)` returns a cached hit immediately or deduplicates concurrent misses and caches a non-nil result, whereas `cache.once(key, finder)` deduplicates concurrent calls without caching. `cache.read(key)` subscribes the active `Flux.computed` or `Flux.effect` to updates on `key` and pins it while observed. `cache.keep(key)` pins an entry against LRU eviction and auto-cleans with the active Flux scope.
 
 ## Strict field names and shortcut bindings
 
 For `Controllable.field(props, "checked", false)`, declare at least one of `checked`, `defaultChecked`, or `onCheckedChange` in the props type. Each declared field must be compatible with the boolean fallback. Use a literal key so Luau can check the fields together. For a dynamic key, resolve the props first and pass them to `Controllable.value`.
 
-`Hotkeys.bind` freezes `binding.combos`, each combo, and its `held` list. Destroy the binding and create another to change the shortcut. `Hotkeys.parse` rejects empty keys. Unknown key names require Roblox to validate them.
+`Hotkeys.bind(combo, callback, options?)` accepts a static or reactive `combo` (`string | { string }` or `Flux.Reactive`), re-indexing live as a shortcut signal changes and updating `Hotkeys.entries` for live shortcut sheets. Each active `binding.combos` snapshot and its `held` list are frozen. `Hotkeys.parse` rejects empty keys; unknown key names require Roblox to validate them.
 
 See the [`FluxPrimitives` API reference](/api/FluxPrimitives) for full module exports, options, and types.
+

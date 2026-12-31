@@ -1131,3 +1131,110 @@ ptest("focus · scope watchLayout retries pending focus when an ancestor Scrolli
 	Responsive.input:set(prevInput)
 	gui:Destroy()
 end)
+
+test(
+	"focus · scopeOf/withinOf/rovingOf, auto-discovered roving items, hold-to-repeat, and partial grid row",
+	function()
+		Testing.reset()
+		const InputSeam = Testing.seam("Input")
+		const Enum = Compat.Enum
+
+		const function makeItem(name: string, order: number, parent: any)
+			return {
+				Name = name,
+				Visible = true,
+				Selectable = true,
+				LayoutOrder = order,
+				Parent = parent,
+				AncestryChanged = Helpers.fakeSignal(),
+				Destroying = Helpers.fakeSignal(),
+				IsA = function(_, cls: string)
+					return cls == "TextButton" or cls == "GuiButton" or cls == "GuiObject"
+				end,
+				FindFirstAncestorWhichIsA = function()
+					return nil
+				end,
+			}
+		end
+
+		const children: { any } = {}
+		const container: any = {
+			Name = "Grid",
+			Visible = true,
+			Parent = nil,
+			AncestryChanged = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject"
+			end,
+			GetChildren = function()
+				return children
+			end,
+			FindFirstAncestorWhichIsA = function()
+				return nil
+			end,
+		}
+
+		-- Add 5 items out of LayoutOrder to verify auto-discovery sorting + 3-column partial final row (row 1: 1,2,3; row 2: 4,5).
+		const i3 = makeItem("I3", 30, container)
+		const i1 = makeItem("I1", 10, container)
+		const i5 = makeItem("I5", 50, container)
+		const i2 = makeItem("I2", 20, container)
+		const i4 = makeItem("I4", 40, container)
+		table.insert(children, i3)
+		table.insert(children, i1)
+		table.insert(children, i5)
+		table.insert(children, i2)
+		table.insert(children, i4)
+
+		-- Focus.within seeds focused = true when focusedTextBoxNow() is inside container.
+		const box: any = makeItem("SearchBox", 5, container)
+		box.Selectable = false
+		InputSeam.setFocusedTextBox(box)
+		const within = Focus.within(container)
+		expect.eq(Focus.withinOf(container), within, "Focus.withinOf resolves active handle")
+		expect.eq(within.focused:get(), true, "Focus.within initializes focused = true when child TextBox is focused")
+		InputSeam.setFocusedTextBox(nil)
+
+		const scopeHandle = Focus.scope(container)
+		expect.eq(Focus.scopeOf(container), scopeHandle, "Focus.scopeOf resolves active handle")
+
+		-- Roving with omitted options.items auto-discovers sorted children and supports partial final grid row Down + hold-repeat.
+		const roving = Focus.roving(container, { columns = 3, loop = true })
+		expect.eq(Focus.rovingOf(container), roving, "Focus.rovingOf resolves active handle")
+
+		roving.setActive(i3)
+		expect.eq(roving.active:get(), i3)
+
+		-- Pressing Down from col 3 of row 1 (i3) moves into short final row (clamping to i5 instead of stalling!).
+		const downKey: any = { UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.Down }
+		InputSeam.dispatchBegan(downKey, false, nil)
+		expect.eq(roving.active:get(), i5, "Down into partial final grid row clamps to last item")
+		InputSeam.dispatchEnded(downKey, false, nil)
+
+		-- Hold-to-repeat on Right arrow advances after initial 0.35s delay and 0.06s repeat intervals, stopping on InputEnded.
+		roving.setActive(i1)
+		const rightKey: any = { UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.Right }
+		InputSeam.dispatchBegan(rightKey, false, nil)
+		expect.eq(roving.active:get(), i2, "initial press steps once")
+		Helpers.advance(0.36)
+		expect.eq(roving.active:get(), i3, "holding key past 0.35s triggers repeat step")
+		Helpers.advance(0.07)
+		expect.eq(roving.active:get(), i4, "continued hold steps at 0.06s interval")
+		InputSeam.dispatchEnded(rightKey, false, nil)
+		Helpers.advance(0.2)
+		expect.eq(roving.active:get(), i4, "releasing key cancels hold-to-repeat")
+
+		-- Destroying the active item clears roving.active automatically.
+		i4.Destroying:Fire()
+		expect.eq(roving.active:get(), nil, "Destroying active item clears roving.active")
+
+		roving:Destroy()
+		scopeHandle:Destroy()
+		within:Destroy()
+		expect.eq(Focus.rovingOf(container), nil)
+		expect.eq(Focus.scopeOf(container), nil)
+		expect.eq(Focus.withinOf(container), nil)
+		Testing.reset()
+	end
+)

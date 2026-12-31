@@ -373,3 +373,65 @@ test(
 		expect.eq(Visible.inClip(laidOutChild, Vector2.new(102, 50), rootLayer), false)
 	end
 )
+
+test(
+	"visible · ScreenGui topbar inset band stays unclipped and rotated containers skip AABB ClipsDescendants",
+	function()
+		const Vector2 = Compat.Vector2
+		-- ScreenGui offset by GuiInset (e.g. AbsolutePosition = (0, 58)): controls at y = 12 in topbar band remain inClip.
+		const insetScreen: any = {
+			Enabled = true,
+			AbsolutePosition = Vector2.new(0, 58),
+			AbsoluteSize = Vector2.new(1280, 662),
+			IsA = function(_, cls: string)
+				return cls == "LayerCollector" or cls == "ScreenGui"
+			end,
+		}
+		const topbarBtn: any = {
+			Visible = true,
+			ClipsDescendants = false,
+			AbsolutePosition = Vector2.new(20, 8),
+			AbsoluteSize = Vector2.new(36, 36),
+			Parent = insetScreen,
+			IsA = function(_, cls: string)
+				return cls == "GuiObject" or cls == "TextButton"
+			end,
+		}
+		expect.eq(
+			Visible.inClip(topbarBtn, Vector2.new(30, 20)),
+			true,
+			"ScreenGui topbar band [0, AbsolutePosition.Y] is not falsely clipped away"
+		)
+		const tbMin, tbMax = Visible.clipRect(topbarBtn)
+		expect.eq(tbMin, Vector2.new(20, 8))
+		expect.eq(tbMax, Vector2.new(56, 44))
+
+		-- Roblox disables ClipsDescendants on rotated containers (Rotation ~= 0).
+		const rotatedClip: any = {
+			Visible = true,
+			ClipsDescendants = true,
+			Rotation = 15,
+			AbsolutePosition = Vector2.new(100, 100),
+			AbsoluteSize = Vector2.new(50, 50),
+			Parent = insetScreen,
+			IsA = function(_, cls: string)
+				return cls == "GuiObject" or cls == "Frame"
+			end,
+		}
+		const spillChild: any = {
+			Visible = true,
+			ClipsDescendants = false,
+			AbsolutePosition = Vector2.new(180, 180),
+			AbsoluteSize = Vector2.new(40, 40),
+			Parent = rotatedClip,
+			IsA = function(_, cls: string)
+				return cls == "GuiObject" or cls == "Frame"
+			end,
+		}
+		expect.eq(
+			Visible.inClip(spillChild, Vector2.new(190, 190)),
+			true,
+			"rotated ClipsDescendants container does not AABB-clip spilled child"
+		)
+	end
+)

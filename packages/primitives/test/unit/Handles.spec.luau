@@ -282,3 +282,52 @@ test(
 		end
 	end
 )
+
+test("instance handles · forEach snapshots entries safely and destroyed instances do not stick", function()
+	const registry = Handles.new()
+	const function makeLive(id: string)
+		return {
+			id = id,
+			Destroying = Helpers.fakeSignal(),
+		}
+	end
+	const a = makeLive("a")
+	const b = makeLive("b")
+	registry[a] = 1
+	registry[b] = 2
+
+	const visited: { [string]: number } = {}
+	Handles.forEach(registry, function(key: any, val: number)
+		visited[key.id] = val
+		registry[key] = nil
+	end)
+	expect.eq(visited.a, 1)
+	expect.eq(visited.b, 2)
+	expect.eq(Handles.isEmpty(registry), true, "mid-forEach removals empty registry cleanly")
+
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Helpers.Compat,
+	})
+	const ok, err = pcall(function()
+		const dead = simEnv.Instance.new("Frame")
+		dead.Parent = simEnv.LocalPlayer.PlayerGui
+		dead:Destroy()
+
+		registry[dead :: any] = "ghost"
+		expect.eq(registry[dead :: any], nil, "already-destroyed Instance is not stored in Handles.new()")
+		expect.eq(Handles.isEmpty(registry), true)
+
+		local immediateDestroyed = 0
+		const stop = Handles.onDestroying(dead :: any, function()
+			immediateDestroyed += 1
+		end)
+		expect.eq(immediateDestroyed, 1, "onDestroying fires immediately for already-destroyed Instance")
+		stop()
+	end)
+	simEnv:shutdown()
+	if not ok then
+		error(err, 0)
+	end
+end)

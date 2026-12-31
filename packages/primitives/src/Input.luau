@@ -518,15 +518,47 @@ const function watchPluginInstance(root: Instance): () -> ()
 			activeGui = pluginGui
 			retainFocusWatcher(pluginGui)
 			const onBegan, onEnded = makePluginHandlers(pluginGui)
+			const function isInteractiveSink(descendant: Instance): boolean
+				if descendant == pluginGui then
+					return false
+				end
+				const d: any = descendant
+				const dIsA = d.IsA
+				if type(dIsA) == "function" then
+					const okInt, interactable = readProp(d, "Interactable")
+					if okInt and interactable == false then
+						return false
+					end
+					const okBtn, isBtn = pcall(dIsA, d, "GuiButton")
+					if okBtn and isBtn == true then
+						return true
+					end
+					const okBox, isBox = pcall(dIsA, d, "TextBox")
+					if okBox and isBox == true then
+						return true
+					end
+				end
+				return Internal.hasActiveInputSink(d)
+			end
 			const function bindChild(descendant: Instance)
 				childBound[descendant] = true
 				const beganSig = (descendant :: any).InputBegan
 				if beganSig ~= nil then
-					childBegan[descendant] = beganSig:Connect(onBegan)
+					childBegan[descendant] = beganSig:Connect(function(input: InputObject, gameProcessed: any)
+						const resolved = if gameProcessed ~= nil
+							then gameProcessed == true
+							else isInteractiveSink(descendant)
+						onBegan(input, resolved)
+					end)
 				end
 				const endedSig = (descendant :: any).InputEnded
 				if endedSig ~= nil then
-					childEnded[descendant] = endedSig:Connect(onEnded)
+					childEnded[descendant] = endedSig:Connect(function(input: InputObject, gameProcessed: any)
+						const resolved = if gameProcessed ~= nil
+							then gameProcessed == true
+							else isInteractiveSink(descendant)
+						onEnded(input, resolved)
+					end)
 				end
 			end
 			const function attachDescendant(descendant: Instance)
@@ -1030,7 +1062,12 @@ const function isChatInputFocused(): boolean
 	if game == nil and chatServiceOverride == nil then
 		return false
 	end
-	return readChatBarFocused(ensureChatConfig())
+	if wantsChatFocusWatch() then
+		return readChatBarFocused(ensureChatConfig())
+	end
+	const svc = if chatServiceOverride ~= nil then chatServiceOverride else getService("TextChatService")
+	const bar = if svc ~= nil then svc:FindFirstChildOfClass("ChatInputBarConfiguration") else nil
+	return readChatBarFocused(bar)
 end
 
 const Input = {}
@@ -1049,6 +1086,22 @@ Returns the currently focused `TextBox` synchronously, or `nil` when none is foc
 ]]
 function Input.focusedTextBoxNow(): TextBox?
 	return readFocusedTextBox()
+end
+
+--[[
+Returns the currently selected `GuiObject` synchronously, or `nil` when nothing is selected.
+
+[Open Documentation](https://flux.kohl.gg/api/Input#selectedobjectnow)
+]]
+function Input.selectedObjectNow(): GuiObject?
+	const guiService = getService("GuiService")
+	if guiService ~= nil then
+		const ok, sel = readProp(guiService, "SelectedObject")
+		if ok and sel ~= nil then
+			return sel :: GuiObject
+		end
+	end
+	return lastSelected
 end
 
 const function isEditableTextBox(box: TextBox?): boolean
@@ -1289,6 +1342,15 @@ Testing.register("Input", {
 			map[input.KeyCode] = true
 		end
 		dispatchBegan(input, processed == true, source)
+	end,
+	dispatchEnded = function(input: InputObject, processed: boolean?, source: PluginGui?)
+		if source ~= nil and isKeyOrButtonInput(input) then
+			const map = downKeys[source]
+			if map ~= nil then
+				map[input.KeyCode] = nil
+			end
+		end
+		dispatchEnded(input, processed == true, source)
 	end,
 	dispatchFocusReleased = dispatchFocusReleased,
 	setTyping = function(value: boolean?)

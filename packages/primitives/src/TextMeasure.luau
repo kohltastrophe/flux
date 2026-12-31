@@ -4,7 +4,7 @@
 Cached text measurement via `TextService:GetTextBoundsAsync` with character-width estimation before the async result lands.
 
 ```luau
-const width = TextMeasure.width("Ctrl+Shift+K", { font = Font.fromEnum(Enum.Font.Gotham), size = 14 })
+const width = TextMeasure.width("Ctrl+Shift+K", { font = Enum.Font.Gotham, size = 14 })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -15,6 +15,7 @@ const Internal = require("./Internal")
 const LookupCache = require("./LookupCache")
 const Testing = require("./Testing")
 
+const Font = Flux.Compat.Font
 const Vector2 = Flux.Compat.Vector2
 
 --[[
@@ -23,8 +24,8 @@ Measurement options controlling font face, text size, wrap width, and rich-text 
 [Open Documentation](https://flux.kohl.gg/api/TextMeasure#options)
 ]]
 export type Options = {
-	-- Font face to measure with; defaults to the engine's default `GetTextBoundsParams.Font`.
-	read font: Font?,
+	-- Font face (or `Enum.Font`) to measure with; defaults to the engine's default `GetTextBoundsParams.Font`.
+	read font: (Font | Enum.Font)?,
 	-- Text size in pixels (clamped to 1..100 for `TextService`); defaults to `14`.
 	read size: number?,
 	-- Maximum line width before wrapping; measures as a single unwrapped line when omitted.
@@ -76,6 +77,23 @@ const function spawnAsync(fn: (...any) -> ...any, ...: any)
 	end
 end
 
+const function resolveFont(raw: (Font | Enum.Font)?): Font?
+	if raw == nil then
+		return nil
+	end
+	const rawAny: any = raw
+	if rawAny.Family ~= nil then
+		return raw :: Font
+	end
+	if Font ~= nil and type((Font :: any).fromEnum) == "function" then
+		const ok, converted = pcall((Font :: any).fromEnum, raw)
+		if ok and converted ~= nil then
+			return converted
+		end
+	end
+	return nil
+end
+
 const function normalizeSize(raw: number?): number
 	if raw ~= nil and math.isfinite(raw) and raw > 0 then
 		return math.clamp(math.round(raw), 1, 100)
@@ -90,18 +108,51 @@ const function widthKeyOf(width: number?): any
 	return if width == 0 then 0 else width
 end
 
+const function fontFaceKey(raw: (Font | Enum.Font)?): string
+	const font = resolveFont(raw)
+	if font ~= nil then
+		return `{font.Family}|{font.Weight.Name}|{font.Style.Name}`
+	elseif raw ~= nil then
+		const rawAny: any = raw
+		return if type(rawAny.Name) == "string" then `enum:{rawAny.Name}` else tostring(raw)
+	end
+	return "default"
+end
+
 const function keyOf(text: string, options: Options?, textSize: any): string
 	const opts: Options = options or EMPTY_OPTIONS
-	const font = opts.font
-	const face = if font then `{font.Family}|{font.Weight.Name}|{font.Style.Name}` else "default"
 	-- TextService applies this preference itself. It belongs in the key, not in a second size multiplier.
-	return `{textSize}|{face}|{normalizeSize(opts.size)}|{widthKeyOf(opts.width)}|{opts.rich == true}|{text}`
+	return `{textSize}|{fontFaceKey(opts.font)}|{normalizeSize(opts.size)}|{widthKeyOf(opts.width)}|{opts.rich == true}|{text}`
+end
+
+const ENTITIES: { [string]: string } = {
+	["&amp;"] = "&",
+	["&lt;"] = "<",
+	["&gt;"] = ">",
+	["&quot;"] = '"',
+	["&apos;"] = "'",
+	["&#39;"] = "'",
+}
+
+const function decodeEntities(text: string): string
+	if string.find(text, "&", 1, true) == nil then
+		return text
+	end
+	const decoded = string.gsub(text, "&[#%w]+;", function(entity: string): string
+		return ENTITIES[string.lower(entity)] or entity
+	end)
+	return decoded
+end
+
+const function isBreakTag(inner: string): boolean
+	const trimmed = string.match(string.lower(inner), "^%s*(.-)%s*$") or ""
+	return trimmed == "br" or trimmed == "br/" or string.match(trimmed, "^br%s*/$") ~= nil
 end
 
 const function stripRichTags(text: string): string
 	const firstLt = string.find(text, "<", 1, true)
 	if firstLt == nil then
-		return text
+		return decodeEntities(text)
 	end
 	const out: { string } = {}
 	local pos = 1
@@ -110,10 +161,13 @@ const function stripRichTags(text: string): string
 		const gt = string.find(text, ">", lt + 1, true)
 		if gt == nil then
 			table.insert(out, string.sub(text, pos))
-			return table.concat(out)
+			return decodeEntities(table.concat(out))
 		end
 		if lt > pos then
 			table.insert(out, string.sub(text, pos, lt - 1))
+		end
+		if isBreakTag(string.sub(text, lt + 1, gt - 1)) then
+			table.insert(out, "\n")
 		end
 		pos = gt + 1
 		lt = string.find(text, "<", pos, true)
@@ -121,7 +175,45 @@ const function stripRichTags(text: string): string
 	if pos <= #text then
 		table.insert(out, string.sub(text, pos))
 	end
-	return table.concat(out)
+	return decodeEntities(table.concat(out))
+end
+
+--[[
+Extracts `TextMeasure.Options` (`font`, `size`, `rich`, and wrapped `width`) from an existing `TextLabel`, `TextButton`,
+or `TextBox`, merging optional `overrides` on top.
+
+[Open Documentation](https://flux.kohl.gg/api/TextMeasure#from)
+]]
+function TextMeasure.from(textObject: GuiObject, overrides: Options?): Options
+	const okFace, fontFace = Internal.readProp(textObject, "FontFace")
+	const okFont, enumFont = Internal.readProp(textObject, "Font")
+	const okSize, textSize = Internal.readProp(textObject, "TextSize")
+	const okRich, richText = Internal.readProp(textObject, "RichText")
+	const okWrap, wrapped = Internal.readProp(textObject, "TextWrapped")
+	const okAbs, absSize = Internal.readProp(textObject, "AbsoluteSize")
+	local inferredWidth: number? = nil
+	if okWrap and wrapped == true and okAbs and absSize ~= nil and absSize.X > 0 then
+		inferredWidth = absSize.X
+	end
+	const baseFont: (Font | Enum.Font)? = if okFace and fontFace ~= nil
+		then fontFace
+		elseif okFont and enumFont ~= nil then enumFont
+		else nil
+	const base: Options = {
+		font = baseFont,
+		size = if okSize and type(textSize) == "number" then textSize else nil,
+		width = inferredWidth,
+		rich = if okRich and type(richText) == "boolean" then richText else nil,
+	}
+	if overrides == nil then
+		return base
+	end
+	return {
+		font = if overrides.font ~= nil then overrides.font else base.font,
+		size = if overrides.size ~= nil then overrides.size else base.size,
+		width = if overrides.width ~= nil then overrides.width else base.width,
+		rich = if overrides.rich ~= nil then overrides.rich else base.rich,
+	}
 end
 
 --[[
@@ -252,8 +344,9 @@ const function configureBoundsParams(params: GetTextBoundsParams, text: string, 
 	const rawWidth = opts.width
 	params.Width = if rawWidth ~= nil and not math.isnan(rawWidth) and rawWidth >= 0 then rawWidth else math.huge
 	params.RichText = opts.rich == true
-	if opts.font ~= nil then
-		params.Font = opts.font
+	const resolvedFont = resolveFont(opts.font)
+	if resolvedFont ~= nil then
+		params.Font = resolvedFont
 	elseif defaultFont ~= nil then
 		params.Font = defaultFont
 	end
@@ -298,6 +391,22 @@ const function measureNow(text: string, options: Options?): Vector2?
 	end
 end
 
+const function normalizeOverrideOptions(options: Options?): Options?
+	if options == nil or options.font == nil then
+		return options
+	end
+	const resolved = resolveFont(options.font)
+	if resolved == nil or (resolved :: unknown) == (options.font :: unknown) then
+		return options
+	end
+	return {
+		font = resolved,
+		size = options.size,
+		width = options.width,
+		rich = options.rich,
+	}
+end
+
 const function boundsForKey(
 	text: string,
 	options: Options?,
@@ -305,6 +414,7 @@ const function boundsForKey(
 	onFallback: ((fallback: Vector2) -> ())?
 ): Vector2
 	local currentKey = key
+	const normalizedOpts = normalizeOverrideOptions(options)
 	for _ = 0, MAX_KEY_RETRIES do
 		const known = cache.get(currentKey)
 		if known ~= nil then
@@ -316,7 +426,9 @@ const function boundsForKey(
 		end
 		const result = cache.once(currentKey, function(): Vector2?
 			const generation = poolGeneration
-			const bounds = if measureOverride ~= nil then measureOverride(text, options) else measureNow(text, options)
+			const bounds = if measureOverride ~= nil
+				then measureOverride(text, normalizedOpts)
+				else measureNow(text, normalizedOpts)
 			if bounds == nil then
 				return nil
 			end
@@ -364,29 +476,21 @@ size during subsequent re-measurements to avoid layout flicker on changing text.
 [Open Documentation](https://flux.kohl.gg/api/TextMeasure#node)
 ]]
 function TextMeasure.node(text: Flux.Reactive<string>, options: Flux.Reactive<Options>?): Flux.Node<Vector2>
-	const revision = Flux.signal(0)
+	const revision = Flux.withOwner(nil, function(): Flux.State<number>
+		return Flux.signal(0)
+	end)
 	local last: Vector2? = nil
-	local evaluated = false
 	local watchedKey: string? = nil
 	local stopWatch: (() -> ())? = nil
-	local seenKey: string? = nil
 	local destroyed = false
-	local curValue = ""
-	local curOpts: Options? = nil
-
-	const specKey = Flux.withOwner(nil, function(): Flux.Node<string>
-		return Flux.computed(function(): string
-			const value = Flux.read(text) or ""
-			const opts = Flux.read(options)
-			curValue = value
-			curOpts = opts
-			return keyOf(value, opts, Flux.Responsive.textSize:get())
-		end)
-	end)
+	local lastFallbackKey: string? = nil
+	local lastFallbackBounds: Vector2? = nil
+	local requestId = 0
+	local seenEpoch = clearEpoch:peek()
 
 	const function bump()
 		if not destroyed then
-			revision:update(function(n)
+			revision:update(function(n: number): number
 				return n + 1
 			end)
 		end
@@ -401,15 +505,19 @@ function TextMeasure.node(text: Flux.Reactive<string>, options: Flux.Reactive<Op
 		end
 	end
 
-	local lastFallbackKey: string? = nil
-	local lastFallbackBounds: Vector2? = nil
-	local requestId = 0
-
 	const node = Flux.computed(function(): Vector2
 		revision:get()
-		evaluated = true
-		const key = specKey:get()
-		const known = cache.get(key)
+		const epoch = clearEpoch:get()
+		if epoch ~= seenEpoch then
+			seenEpoch = epoch
+			last = nil
+			lastFallbackKey = nil
+			lastFallbackBounds = nil
+		end
+		const value = Flux.read(text) or ""
+		const opts = Flux.read(options)
+		const key = keyOf(value, opts, Flux.Responsive.textSize:get())
+		const known = cache.read(key)
 		if known ~= nil then
 			last = known
 			lastFallbackKey = nil
@@ -419,28 +527,20 @@ function TextMeasure.node(text: Flux.Reactive<string>, options: Flux.Reactive<Op
 		if lastFallbackKey == key and lastFallbackBounds ~= nil then
 			return lastFallbackBounds
 		end
-		if last ~= nil and (curValue == "" or last.X > 0 or last.Y > 0) then
+		if last ~= nil and (value == "" or last.X > 0 or last.Y > 0) then
 			return last
 		end
-		return TextMeasure.guess(curValue, curOpts)
+		return TextMeasure.guess(value, opts)
 	end)
 
-	local seenEpoch = clearEpoch:peek()
 	const watcher = Flux.effect(function()
 		if destroyed then
 			return
 		end
-		const epoch = clearEpoch:get()
-		if epoch ~= seenEpoch then
-			seenEpoch = epoch
-			lastFallbackKey = nil
-			lastFallbackBounds = nil
-			if last ~= nil then
-				last = nil
-				bump()
-			end
-		end
-		const key = specKey:get()
+		clearEpoch:get()
+		const value = Flux.read(text) or ""
+		const opts = Flux.read(options)
+		const key = keyOf(value, opts, Flux.Responsive.textSize:get())
 		if watchedKey ~= key then
 			stopWaiting()
 			watchedKey = key
@@ -448,23 +548,14 @@ function TextMeasure.node(text: Flux.Reactive<string>, options: Flux.Reactive<Op
 				return cache.watch(key, bump)
 			end)
 		end
-		const known = cache.get(key)
-		if known ~= nil then
-			const shouldBump = (evaluated and last ~= known) or (seenKey ~= nil and last ~= nil and last ~= known)
-			seenKey = key
-			if shouldBump then
-				bump()
-			end
-		else
-			seenKey = key
+		if cache.get(key) == nil then
 			requestId += 1
 			const myId = requestId
-			const reqText, reqOpts = curValue, curOpts
 			spawnAsync(function()
 				if destroyed or requestId ~= myId then
 					return
 				end
-				boundsForKey(reqText, reqOpts, key, function(fallback: Vector2)
+				boundsForKey(value, opts, key, function(fallback: Vector2)
 					if not destroyed and requestId == myId and watchedKey == key then
 						last = nil
 						lastFallbackKey = key
@@ -480,7 +571,6 @@ function TextMeasure.node(text: Flux.Reactive<string>, options: Flux.Reactive<Op
 		destroyed = true
 		requestId += 1
 		watcher:Destroy()
-		specKey:Destroy()
 		stopWaiting()
 		revision:Destroy()
 	end)

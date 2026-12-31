@@ -2,11 +2,11 @@
 --!optimize 2
 --[[
 Shared `Flux.Clock.connect` coordinator for continuous animations, pulses, and periodic updates. Keeps a single frame
-connection per phase only while active subscribers exist, and skips subscribers whose `anchor` is off-screen or whose
-`Ticker.active` context node is `false`.
+connection per phase only while active subscribers exist, and skips subscribers whose `options.anchor` is off-screen or
+whose `options.active` / `Ticker.active` gate is `false`.
 
 ```luau
-const stop = Ticker.frame(frame, function(step) spin(step) end)
+const stop = Ticker.frame(function(step) spin(step) end, { anchor = frame })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -27,11 +27,25 @@ Cleanup function returned by `Ticker` subscription methods; disconnects and unre
 ]]
 export type Stop = () -> ()
 
+--[[
+Subscription options accepted by `Ticker.frame`, `Ticker.render`, and `Ticker.every`.
+
+[Open Documentation](https://flux.kohl.gg/api/Ticker#options)
+]]
+export type Options = {
+	-- Optional `Instance` whose screen visibility gates ticking and whose `Destroying` stops the subscription.
+	read anchor: Instance?,
+	-- Optional reactive boolean gate pausing ticks while `false` (combined with any enclosing `Ticker.active` context).
+	read active: Flux.Reactive<boolean>?,
+}
+
 --- @ignore
 type Subscriber = {
 	fn: (number, number) -> (),
 	anchor: Instance?,
-	active: Flux.Node<boolean>?,
+	contextActive: Flux.Reactive<boolean>?,
+	optionActive: Flux.Reactive<boolean>?,
+	activeAllowed: boolean,
 	shown: boolean,
 	checkedAt: number,
 	-- `every` subscribers: the timer state.
@@ -42,26 +56,24 @@ type Subscriber = {
 	stopped: boolean?,
 	ancestry: any?,
 	destroying: (() -> ())?,
-	unlistenActive: (() -> ())?,
-	visNode: Flux.Node<boolean>?,
-	unlistenVis: (() -> ())?,
+	activeWatch: Flux.Node<nil>?,
 	geomConns: { any }?,
 }
 
 const IS_ROBLOX = game ~= nil
--- How often a shown anchor's visibility is re-read from inside the tick.
+-- Fallback re-read interval when non-signal external state moves an anchor without firing layout signals.
 const SHOWN_INTERVAL = 0.25
 
 const Ticker = {}
 
 --[[
-Context holding an optional `Flux.Node<boolean>` that gates whether subscriptions created inside it tick.
-Window and panel callers can provide an open/not-minimized node so hidden or minimized surfaces pause animations
+Context holding an optional `Flux.Reactive<boolean>` that gates whether subscriptions created inside it tick.
+Window and panel callers can provide an open/not-minimized source so hidden or minimized surfaces pause animations
 automatically.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#active)
 ]]
-Ticker.active = Flux.context(nil :: Flux.Node<boolean>?)
+Ticker.active = Flux.context(nil :: Flux.Reactive<boolean>?)
 
 --- @ignore
 type Phase = {
@@ -92,12 +104,36 @@ const function shows(anchor: Instance): boolean
 	return if anchor:IsA("GuiObject") then Visible.onScreen(anchor) else Visible.now(anchor)
 end
 
-const function subscriberRunnable(subscriber: Subscriber): boolean
-	if not subscriber.shown then
-		return false
+const function evalActive(
+	contextActive: Flux.Reactive<boolean>?,
+	optionActive: Flux.Reactive<boolean>?,
+	trackReads: boolean
+): boolean
+	if contextActive ~= nil then
+		const allowed = if trackReads
+			then Flux.read(contextActive)
+			else Flux.untrack(function(): boolean
+				return Flux.read(contextActive) == true
+			end)
+		if allowed ~= true then
+			return false
+		end
 	end
-	const active = subscriber.active
-	return active == nil or active:peek() == true
+	if optionActive ~= nil then
+		const allowed = if trackReads
+			then Flux.read(optionActive)
+			else Flux.untrack(function(): boolean
+				return Flux.read(optionActive) == true
+			end)
+		if allowed ~= true then
+			return false
+		end
+	end
+	return true
+end
+
+const function subscriberRunnable(subscriber: Subscriber): boolean
+	return subscriber.shown and subscriber.activeAllowed
 end
 
 const function release(subscriber: Subscriber)
@@ -116,23 +152,12 @@ const function release(subscriber: Subscriber)
 		subscriber.destroying = nil
 		destroying()
 	end
-	if subscriber.unlistenActive ~= nil then
-		subscriber.unlistenActive()
-		subscriber.unlistenActive = nil
-	end
-	if subscriber.unlistenVis ~= nil then
-		subscriber.unlistenVis()
-		subscriber.unlistenVis = nil
-	end
-	if subscriber.visNode ~= nil then
-		subscriber.visNode:Destroy()
-		subscriber.visNode = nil
+	if subscriber.activeWatch ~= nil then
+		subscriber.activeWatch:Destroy()
+		subscriber.activeWatch = nil
 	end
 	if subscriber.geomConns ~= nil then
-		for _, conn in subscriber.geomConns do
-			conn:Disconnect()
-		end
-		table.clear(subscriber.geomConns)
+		Internal.disconnectList(subscriber.geomConns)
 		subscriber.geomConns = nil
 	end
 end
@@ -163,8 +188,14 @@ const function tick(on: Phase, step: number)
 		if on.subscribers[subscriber] == nil then
 			continue
 		end
-		const active = subscriber.active
-		if active ~= nil and not active:peek() then
+		if subscriber.contextActive ~= nil or subscriber.optionActive ~= nil then
+			const nextAllowed = evalActive(subscriber.contextActive, subscriber.optionActive, false)
+			if nextAllowed ~= subscriber.activeAllowed then
+				subscriber.activeAllowed = nextAllowed
+				needsSync = true
+			end
+		end
+		if not subscriber.activeAllowed then
 			continue
 		end
 		const anchor = subscriber.anchor
@@ -210,53 +241,69 @@ syncPhase = function(on: Phase)
 	end
 end
 
-const function watchAnchorGeometry(subscriber: Subscriber, refresh: () -> ())
+const function watchAnchor(subscriber: Subscriber, refresh: () -> ())
 	const conns = subscriber.geomConns
 	if conns ~= nil then
 		Internal.disconnectList(conns)
 	end
 	const anchor = subscriber.anchor
-	if not IS_ROBLOX or anchor == nil or not anchor:IsA("GuiObject") then
+	if not IS_ROBLOX or anchor == nil then
 		return
 	end
 	const list = conns or {}
 	subscriber.geomConns = list
-	Internal.tryConnectProp(anchor, "AbsolutePosition", refresh, list)
-	Internal.tryConnectProp(anchor, "AbsoluteSize", refresh, list)
-	Internal.watchClipAncestors(anchor, nil, list, refresh, function()
-		if not subscriber.stopped then
-			watchAnchorGeometry(subscriber, refresh)
-			refresh()
+	if anchor:IsA("GuiObject") then
+		Internal.tryConnectProp(anchor, "Visible", refresh, list)
+		Internal.tryConnectProp(anchor, "AbsolutePosition", refresh, list)
+		Internal.tryConnectProp(anchor, "AbsoluteSize", refresh, list)
+		Internal.watchClipAncestors(anchor, nil, list, refresh, function()
+			if not subscriber.stopped then
+				watchAnchor(subscriber, refresh)
+				refresh()
+			end
+		end, true)
+	else
+		local current: Instance? = anchor
+		while current ~= nil do
+			if current:IsA("GuiObject") then
+				Internal.tryConnectProp(current, "Visible", refresh, list)
+			elseif current:IsA("LayerCollector") then
+				Internal.tryConnectProp(current, "Enabled", refresh, list)
+			end
+			current = current.Parent
 		end
-	end, false)
+	end
 end
 
 const function attachWatchers(subscriber: Subscriber, onActiveChange: () -> (), refreshShown: () -> (), stop: () -> ())
-	const activeNode = subscriber.active
-	if activeNode ~= nil then
-		subscriber.unlistenActive = Flux.withOwner(nil, function()
-			return Flux.listen(activeNode, function()
-				onActiveChange()
+	const ctxActive = subscriber.contextActive
+	const optActive = subscriber.optionActive
+	if (ctxActive ~= nil and type(ctxActive) ~= "boolean") or (optActive ~= nil and type(optActive) ~= "boolean") then
+		local firstRun = true
+		subscriber.activeWatch = Flux.withOwner(nil, function(): Flux.Node<nil>
+			return Flux.effect(function()
+				const nextAllowed = evalActive(ctxActive, optActive, true)
+				if firstRun then
+					firstRun = false
+					if nextAllowed == subscriber.activeAllowed then
+						return
+					end
+				end
+				if nextAllowed ~= subscriber.activeAllowed then
+					subscriber.activeAllowed = nextAllowed
+					onActiveChange()
+				end
 			end)
 		end)
 	end
 	const anchor = subscriber.anchor
 	if anchor ~= nil then
 		if IS_ROBLOX then
-			const visNode = Flux.withOwner(nil, function()
-				return Visible.new(anchor)
-			end)
-			subscriber.visNode = visNode
-			subscriber.unlistenVis = Flux.withOwner(nil, function()
-				return Flux.listen(visNode, function()
-					refreshShown()
-				end)
-			end)
-			watchAnchorGeometry(subscriber, refreshShown)
+			watchAnchor(subscriber, refreshShown)
 		end
 		if (anchor :: any).AncestryChanged ~= nil then
 			subscriber.ancestry = anchor.AncestryChanged:Connect(function()
-				watchAnchorGeometry(subscriber, refreshShown)
+				watchAnchor(subscriber, refreshShown)
 				refreshShown()
 			end)
 		end
@@ -267,12 +314,16 @@ const function attachWatchers(subscriber: Subscriber, onActiveChange: () -> (), 
 	end
 end
 
-const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> ()): Stop
-	const activeNode = Ticker.active:get()
+const function subscribe(on: Phase, fn: (number, number) -> (), options: Options?): Stop
+	const anchor = if options ~= nil then options.anchor else nil
+	const ctxActive = Ticker.active:get()
+	const optActive = if options ~= nil then options.active else nil
 	const subscriber: Subscriber = {
 		fn = fn,
 		anchor = anchor,
-		active = activeNode,
+		contextActive = ctxActive,
+		optionActive = optActive,
+		activeAllowed = evalActive(ctxActive, optActive, false),
 		shown = if anchor ~= nil then shows(anchor) else true,
 		checkedAt = on.clock,
 	}
@@ -304,33 +355,37 @@ const function subscribe(on: Phase, anchor: Instance?, fn: (number, number) -> (
 end
 
 --[[
-Calls `fn(step, now)` on `Heartbeat` each frame `anchor` is visible and `Ticker.active` permits (or every frame when
-`anchor` is `nil`). Returns a `Stop` callback that unregisters on call, on `anchor.Destroying`, or on active scope teardown.
-`now` counts the seconds this phase has been ticking.
+Calls `fn(step, now)` on `Heartbeat` each frame `options.anchor` is visible and `options.active` / `Ticker.active`
+permits (or every frame when `options` is omitted). Returns a `Stop` callback that unregisters on call, on
+`anchor.Destroying`, or on active scope teardown. `now` counts the seconds this phase has been ticking.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#frame)
 ]]
-function Ticker.frame(anchor: Instance?, fn: (step: number, now: number) -> ()): Stop
-	return subscribe(heartbeat, anchor, fn)
+function Ticker.frame(fn: (step: number, now: number) -> (), options: Options?): Stop
+	return subscribe(heartbeat, fn, options)
 end
 
 --[[
-Calls `fn(step, now)` on `PreRender` (falling back to `Heartbeat` on servers) each frame `anchor` is visible and
-`Ticker.active` permits. Intended for camera or pointer-following updates before the frame draws.
+Calls `fn(step, now)` on `PreRender` (falling back to `Heartbeat` on servers) each frame `options.anchor` is visible and
+`options.active` / `Ticker.active` permits. Intended for camera or pointer-following updates before the frame draws.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#render)
 ]]
-function Ticker.render(anchor: Instance?, fn: (step: number, now: number) -> ()): Stop
-	return subscribe(render, anchor, fn)
+function Ticker.render(fn: (step: number, now: number) -> (), options: Options?): Stop
+	return subscribe(render, fn, options)
 end
 
-const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: number) -> ()): Stop
-	const activeNode = Ticker.active:get()
+const function subscribeEveryTimer(period: number, fn: (now: number) -> (), options: Options?): Stop
+	const anchor = if options ~= nil then options.anchor else nil
+	const ctxActive = Ticker.active:get()
+	const optActive = if options ~= nil then options.active else nil
 	const slot = Flux.withOwner(nil, Flux.Clock.slot)
 	const subscriber: Subscriber = {
 		fn = fn :: any,
 		anchor = anchor,
-		active = activeNode,
+		contextActive = ctxActive,
+		optionActive = optActive,
+		activeAllowed = evalActive(ctxActive, optActive, false),
 		shown = if anchor ~= nil then shows(anchor) else true,
 		checkedAt = 0,
 		slot = slot,
@@ -354,6 +409,7 @@ const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: 
 		if anchor ~= nil then
 			subscriber.shown = shows(anchor)
 		end
+		subscriber.activeAllowed = evalActive(ctxActive, optActive, false)
 		if not subscriberRunnable(subscriber) then
 			subscriber.remaining = math.max(0, (subscriber.remaining or period) - delta)
 			return
@@ -409,25 +465,24 @@ const function subscribeEveryTimer(anchor: Instance?, period: number, fn: (now: 
 end
 
 --[[
-Calls `fn(now)` every `seconds` while `anchor` is visible and `Ticker.active` permits, starting one period after
-subscription. Positive finite intervals run on a `Flux.Clock.slot()` timer (zero Heartbeat overhead while waiting) and
-pause/resume their remaining duration cleanly; non-positive or `NaN` intervals fall back to every `Heartbeat`; infinite
-intervals return a no-op stop without registering a subscriber. `now` counts the seconds `anchor` has been visible since
-you subscribed.
+Calls `fn(now)` every `seconds` while `options.anchor` is visible and `options.active` / `Ticker.active` permits,
+starting one period after subscription. Positive finite intervals run on a `Flux.Clock.slot()` timer (zero Heartbeat
+overhead while waiting) and pause/resume their remaining duration cleanly; non-positive or `NaN` intervals fall back to
+every `Heartbeat`; infinite intervals return a no-op stop without registering a subscriber.
 
 [Open Documentation](https://flux.kohl.gg/api/Ticker#every)
 ]]
-function Ticker.every(anchor: Instance?, seconds: number, fn: (now: number) -> ()): Stop
+function Ticker.every(seconds: number, fn: (now: number) -> (), options: Options?): Stop
 	if math.isnan(seconds) or seconds <= 0 then
 		local shownFor = 0
-		return subscribe(heartbeat, anchor, function(step: number)
+		return subscribe(heartbeat, function(step: number)
 			shownFor += step
 			fn(shownFor)
-		end)
+		end, options)
 	elseif not math.isfinite(seconds) then
 		return noop
 	end
-	return subscribeEveryTimer(anchor, seconds, fn)
+	return subscribeEveryTimer(seconds, fn, options)
 end
 
 Testing.register("Ticker", {

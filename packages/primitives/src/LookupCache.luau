@@ -2,13 +2,13 @@
 --!optimize 2
 --[[
 Shared lookup cache for asynchronous Roblox queries (user names, catalog prices, favorites): deduplicates concurrent
-in-flight lookups per slot, caches answers by key, and notifies mounted watchers when values change.
+in-flight lookups per slot, caches answers by key, exposes reactive `read`, and notifies mounted watchers when values
+change.
 
 ```luau
 const cache = LookupCache.new<<string, boolean>>()
-const found = cache.once(key, function() return service.get(id) end) -- yields; nil when it errored
-if found ~= nil then cache.set(key, found) end
-cache.watch(key, refresh) -- auto-cleaned under active scope
+const found = cache.fetch(key, function() return service.get(id) end) -- yields once; caches non-nil answers
+const live = Flux.computed(function() return cache.read(key) end)
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -30,7 +30,15 @@ export type Cache<K, V> = {
 	]]
 	read get: (key: K) -> V?,
 	--[[
-	Stores `value` under `key` (passing `nil` removes it), trims excess entries if bounded, and notifies watchers.
+	Reads the cached value for `key` reactively when called inside a tracked `Flux.computed` or `Flux.effect` (pinning `key`
+	against LRU eviction while observed), or behaves like `get(key)` when untracked.
+
+	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
+	]]
+	read read: (key: K) -> V?,
+	--[[
+	Stores `value` under `key` (passing `nil` removes it), trims excess entries if bounded, and notifies watchers when the
+	stored value changes.
 
 	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
 	]]
@@ -43,11 +51,19 @@ export type Cache<K, V> = {
 	read clear: () -> (),
 	--[[
 	Shares one `finder` result across concurrent callers for the same key. Doesn't cache the result, so call `set` with
-	it. Returns `nil` if the lookup fails or `clear()` runs before it finishes.
+	it (or use `fetch` to check the cache and store non-nil results automatically). Returns `nil` if the lookup fails or
+	`clear()` runs before it finishes.
 
 	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
 	]]
 	read once: (slot: K, finder: () -> V?) -> V?,
+	--[[
+	Returns the cached value for `key` immediately on hit, or shares one in-flight `finder` call across concurrent callers
+	and stores non-nil results in the cache once before waking waiters.
+
+	[Open Documentation](https://flux.kohl.gg/api/LookupCache#cache)
+	]]
+	read fetch: (key: K, finder: () -> V?) -> V?,
 	--[[
 	Subscribes `callback` to value changes for `key`, pins `key` against LRU eviction while active, registers automatic
 	cleanup with the active Flux scope if present, and returns an idempotent unsubscribe function.
@@ -115,7 +131,10 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 	end
 	const answers: { [K]: V } = {}
 	const waiting: { [K]: { thread } } = {}
+	const fetching: { [K]: boolean } = {}
 	const watchers: { [K]: { [() -> ()]: number } } = {}
+	const reactiveSignals: { [K]: Flux.State<number> } = {}
+	const reactiveObserved: { [K]: boolean } = {}
 	const kept: { [K]: number } = {}
 	const lruNodes: { [K]: LruNode<K> } = {}
 	local head: LruNode<K>? = nil
@@ -162,7 +181,7 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 	end
 
 	const function isPinned(key: K): boolean
-		return watchers[key] ~= nil or kept[key] ~= nil or waiting[key] ~= nil
+		return watchers[key] ~= nil or reactiveObserved[key] == true or kept[key] ~= nil or waiting[key] ~= nil
 	end
 
 	const function syncNode(key: K, moveToTail: boolean)
@@ -214,6 +233,12 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 	end
 
 	const function notify(key: K)
+		const sig = reactiveSignals[key]
+		if sig ~= nil then
+			sig:update(function(n: number): number
+				return n + 1
+			end)
+		end
 		const set = watchers[key]
 		if set then
 			for callback in table.clone(set) do
@@ -224,72 +249,136 @@ const function build<K, V>(capacity: number?, onEvict: ((key: K, value: V) -> ()
 		end
 	end
 
+	const function get(key: K): V?
+		const value = answers[key]
+		const node = if value ~= nil and capacity ~= nil then lruNodes[key] else nil
+		if node ~= nil and node.linked then
+			appendTail(node)
+		end
+		return value
+	end
+
+	const function setEntry(key: K, value: V?)
+		const prev = answers[key]
+		if rawequal(prev, value) then
+			if value ~= nil then
+				syncNode(key, true)
+			end
+			return
+		end
+		if prev == nil and value ~= nil then
+			count += 1
+		elseif prev ~= nil and value == nil then
+			count -= 1
+		end
+		answers[key] = value :: any
+		syncNode(key, value ~= nil)
+		trim()
+		notify(key)
+	end
+
+	const function runShared(slot: K, finder: () -> V?, storeResult: boolean): V?
+		if storeResult then
+			fetching[slot] = true
+		end
+		const queue = waiting[slot]
+		if queue then
+			table.insert(queue, coroutine.running())
+			return coroutine.yield()
+		end
+		const leader = coroutine.running()
+		local settled = false
+		local result: V? = nil
+		const activeQueue: { thread } = { leader }
+		const callGen = generation
+		const find = Flux.bindContext(finder)
+		waiting[slot] = activeQueue
+		syncNode(slot, false)
+		spawnWorker(function()
+			const ok, found = pcall(find)
+			const stale = callGen ~= generation
+			const value = if ok and not stale then found else nil
+			const shouldStore = fetching[slot] == true
+			if not stale and waiting[slot] == activeQueue then
+				waiting[slot] = nil
+				fetching[slot] = nil
+				syncNode(slot, false)
+			end
+			if not stale and shouldStore and value ~= nil then
+				setEntry(slot, value)
+			elseif not stale then
+				trim()
+			end
+			result = value
+			settled = true
+			for _, thread in activeQueue do
+				resumeThread(thread, value)
+			end
+		end)
+		if settled then
+			return result
+		end
+		return coroutine.yield()
+	end
+
 	return table.freeze({
-		get = function(key: K): V?
-			const value = answers[key]
-			const node = if value ~= nil and capacity ~= nil then lruNodes[key] else nil
-			if node ~= nil and node.linked then
-				appendTail(node)
+		get = get,
+		read = function(key: K): V?
+			if Flux.isTracking() then
+				local sig = reactiveSignals[key]
+				if sig == nil then
+					const created = Flux.withOwner(nil, function(): Flux.State<number>
+						return Flux.signal(0)
+					end)
+					created:onObserved(function()
+						reactiveObserved[key] = true
+						syncNode(key, false)
+					end)
+					created:onUnobserved(function()
+						reactiveObserved[key] = nil
+						if reactiveSignals[key] == created then
+							reactiveSignals[key] = nil
+							created:Destroy()
+						end
+						syncNode(key, false)
+						trim()
+					end)
+					reactiveSignals[key] = created
+					sig = created
+				end
+				(sig :: Flux.State<number>):get()
 			end
-			return value
+			return get(key)
 		end,
-		set = function(key: K, value: V?)
-			if answers[key] == nil and value ~= nil then
-				count += 1
-			elseif answers[key] ~= nil and value == nil then
-				count -= 1
-			end
-			answers[key] = value :: any
-			syncNode(key, value ~= nil)
-			trim()
-			notify(key)
-		end,
+		set = setEntry,
 		clear = function()
 			generation += 1
 			table.clear(answers)
 			table.clear(waiting)
+			table.clear(fetching)
 			table.clear(lruNodes)
 			head, tail = nil, nil
 			count = 0
-			for key in table.clone(watchers) do
+			const keysToNotify: { [K]: true } = {}
+			for key in watchers do
+				keysToNotify[key] = true
+			end
+			for key in reactiveSignals do
+				keysToNotify[key] = true
+			end
+			for key in keysToNotify do
 				notify(key)
 			end
 		end,
 		once = function(slot: K, finder: () -> V?): V?
-			const queue = waiting[slot]
-			if queue then
-				table.insert(queue, coroutine.running())
-				return coroutine.yield()
+			return runShared(slot, finder, false)
+		end,
+		fetch = function(key: K, finder: () -> V?): V?
+			const hit = get(key)
+			if hit ~= nil then
+				return hit
 			end
-			const leader = coroutine.running()
-			local settled = false
-			local result: V? = nil
-			const activeQueue: { thread } = { leader }
-			const callGen = generation
-			const find = Flux.bindContext(finder)
-			waiting[slot] = activeQueue
-			syncNode(slot, false)
-			spawnWorker(function()
-				const ok, found = pcall(find)
-				const stale = callGen ~= generation
-				const value = if ok and not stale then found else nil
-				if not stale and waiting[slot] == activeQueue then
-					waiting[slot] = nil
-					syncNode(slot, false)
-				end
-				result = value
-				settled = true
-				if not stale then
-					trim()
-				end
-				for _, thread in activeQueue do
-					resumeThread(thread, value)
-				end
-			end)
-			if settled then
-				return result
-			end
-			return coroutine.yield()
+			return runShared(key, finder, true)
 		end,
 		watch = function(key: K, callback: () -> ()): () -> ()
 			local set = watchers[key]

@@ -199,6 +199,7 @@ type Record = {
 	combos: { Combo },
 	callback: (input: InputObject?) -> (),
 	options: Options,
+	when: Flux.Reactive<boolean>?,
 	order: number,
 	index: number,
 	keyIndices: { [string]: number },
@@ -434,11 +435,59 @@ function Hotkeys.parse(combo: string): Combo
 	return parsed
 end
 
+local macOverride: boolean? = nil
+local detectedMac: boolean? = nil
+
+const function isMac(): boolean
+	if macOverride ~= nil then
+		return macOverride
+	end
+	if not IS_ROBLOX then
+		return false
+	end
+	if detectedMac == nil then
+		local mac = false
+		const uis = Internal.getService("UserInputService")
+		if uis ~= nil and Enum ~= nil and (Enum :: any).Platform ~= nil then
+			const okPlat, plat = pcall(uis.GetPlatform, uis)
+			if okPlat and plat ~= nil and plat ~= (Enum :: any).Platform.None then
+				const isOsx = plat == (Enum :: any).Platform.OSX
+				detectedMac = isOsx
+				return isOsx
+			end
+		end
+		const rs = Internal.getService("RunService")
+		const guiService = Internal.getService("GuiService")
+		if
+			uis ~= nil
+			and guiService ~= nil
+			and rs ~= nil
+			and (rs:IsClient() or rs:IsStudio())
+			and uis.KeyboardEnabled
+			and uis.MouseEnabled
+			and not uis.TouchEnabled
+			and not uis.VREnabled
+		then
+			const okTenFoot, tenFoot = pcall(guiService.IsTenFootInterface, guiService)
+			if not (okTenFoot and tenFoot == true) then
+				const okWin, isWin = Internal.readProp(guiService, "IsWindows")
+				mac = okWin and isWin == false
+			end
+		end
+		detectedMac = mac
+	end
+	return detectedMac :: boolean
+end
+
 const function formatCombo(combo: Combo, human: boolean): string
 	const parts: { string } = {}
 	if human then
-		if combo.ctrl or combo.mod then
+		const mac = combo.mod and isMac()
+		if combo.ctrl or (combo.mod and not mac) then
 			table.insert(parts, "Ctrl")
+		end
+		if mac then
+			table.insert(parts, "Cmd")
 		end
 	else
 		if combo.ctrl then
@@ -739,8 +788,16 @@ const function isHeldDown(input: any, name: string, source: PluginGui?, gamepad:
 	return Input.isKeyDown(keyCode, nil)
 end
 
+const entriesRev = Flux.withOwner(nil, function(): Flux.State<number>
+	return Flux.signal(0)
+end)
+
+const function bumpEntries()
+	entriesRev:set(entriesRev:peek() + 1)
+end
+
 const function holds(record: Record): boolean
-	const when = record.options.when
+	const when = record.when
 	return when == nil or Flux.raw(when) == true
 end
 
@@ -918,6 +975,86 @@ const function dispatch(input: any, processed: boolean, source: PluginGui?)
 	end
 end
 
+--[[
+Returns `true` if `Hotkeys` is not suspended and has at least one currently active registered binding matching `input`
+(for `source`, respecting `when` and `typing`) whose `priority >= (minPriority or 1)`.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#willhandle)
+]]
+function Hotkeys.willHandle(input: InputObject, source: PluginGui?, minPriority: number?): boolean
+	if suspended > 0 then
+		return false
+	end
+	const keyName, gamepad = keyNameOfInput(input)
+	if keyName == nil then
+		return false
+	end
+	const bucket = recordsByKey[keyName]
+	if bucket == nil or #bucket == 0 then
+		return false
+	end
+	const menuOpen = if menuOpenOverride ~= nil
+		then menuOpenOverride
+		else IS_ROBLOX and game:GetService("GuiService").MenuIsOpen
+	if source == nil and menuOpen then
+		return false
+	end
+	const threshold = if minPriority ~= nil then minPriority else 1
+	const own = SELF_MODIFIERS[keyName]
+	const snapshot = if #bucket == 1 then bucket else table.clone(bucket)
+	local modsReady = gamepad
+	local ctrl, shift, alt, meta = false, false, false, false
+	local typing: boolean? = nil
+	for idx = 1, #snapshot do
+		const record = snapshot[idx]
+		if record.index == 0 or (record.options.priority or 0) < threshold then
+			continue
+		end
+		const target = record.options.target
+		if target ~= nil and (unmounted(target) or PluginHost.of(target) ~= source) then
+			continue
+		end
+		local matched = false
+		const combos = record.combos
+		for ci = 1, #combos do
+			const combo = combos[ci]
+			if combo.key ~= keyName or (#combo.held > 0 and not heldDownMatches(combo, input, source, gamepad)) then
+				continue
+			end
+			if gamepad then
+				if hasKeyboardModifiers(combo) then
+					continue
+				end
+				matched = true
+				break
+			end
+			if not modsReady then
+				modsReady = true
+				ctrl, shift, alt, meta = modifiersOfInput(input)
+			end
+			if modifiersMatch(combo, own, ctrl, shift, alt, meta) then
+				matched = true
+				break
+			end
+		end
+		if not matched then
+			continue
+		end
+		if not record.options.typing then
+			if typing == nil then
+				typing = Input.isTyping()
+			end
+			if typing then
+				continue
+			end
+		end
+		if holds(record) and record.index ~= 0 then
+			return true
+		end
+	end
+	return false
+end
+
 const watchPluginTarget = PluginHost.watchAncestry
 
 const function listen()
@@ -962,20 +1099,7 @@ const function unlisten()
 	end
 end
 
-const function swapRemoveRecord(record: Record)
-	const index = record.index
-	if index == 0 then
-		return
-	end
-	record.index = 0
-	const lastIndex = #records
-	if index ~= lastIndex then
-		const last = records[lastIndex]
-		records[index] = last
-		last.index = index
-	end
-	records[lastIndex] = nil :: any
-
+const function unindexRecordKeys(record: Record)
 	for key, bucketIndex in record.keyIndices do
 		const bucket = recordsByKey[key]
 		if bucket ~= nil then
@@ -994,28 +1118,118 @@ const function swapRemoveRecord(record: Record)
 	table.clear(record.keyIndices)
 end
 
+const function indexRecordKeys(record: Record)
+	const keyIndices = record.keyIndices
+	for _, item in record.combos do
+		const key = item.key
+		if key ~= "" and keyIndices[key] == nil then
+			const bucket = recordsByKey[key]
+			if bucket == nil then
+				recordsByKey[key] = { record }
+				keyIndices[key] = 1
+			else
+				const bucketIndex = #bucket + 1
+				bucket[bucketIndex] = record
+				keyIndices[key] = bucketIndex
+			end
+		end
+	end
+end
+
+const function swapRemoveRecord(record: Record)
+	const index = record.index
+	if index == 0 then
+		return
+	end
+	record.index = 0
+	const lastIndex = #records
+	if index ~= lastIndex then
+		const last = records[lastIndex]
+		records[index] = last
+		last.index = index
+	end
+	records[lastIndex] = nil :: any
+	unindexRecordKeys(record)
+end
+
+const function parseComboList(raw: string | { string }, errorLevel: number): { Combo }
+	const combos: { Combo } = {}
+	if type(raw) == "table" then
+		for _, text in raw do
+			table.insert(combos, parseCombo(text, errorLevel + 1))
+		end
+	else
+		table.insert(combos, parseCombo(raw, errorLevel + 1))
+	end
+	return table.freeze(combos)
+end
+
+const function sameCombos(a: { Combo }, b: { Combo }): boolean
+	if #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		const ca, cb = a[i], b[i]
+		if
+			ca.key ~= cb.key
+			or ca.ctrl ~= cb.ctrl
+			or ca.shift ~= cb.shift
+			or ca.alt ~= cb.alt
+			or ca.meta ~= cb.meta
+			or ca.mod ~= cb.mod
+			or #ca.held ~= #cb.held
+		then
+			return false
+		end
+		for j = 1, #ca.held do
+			if ca.held[j] ~= cb.held[j] then
+				return false
+			end
+		end
+	end
+	return true
+end
+
 --[[
-Binds one or more combo strings to `callback`, returning a `Binding` handle (also cleaned up with the caller's scope or
-when `options.target` is destroyed). Among active bindings whose `when` holds, the highest `priority` (then newest)
-wins.
+Binds one or more combo strings (or a reactive source of combo string(s)) to `callback`, returning a `Binding` handle
+(also cleaned up with the caller's scope or when `options.target` is destroyed). Among active bindings whose `when`
+holds, the highest `priority` (then newest) wins.
 
 [Open Documentation](https://flux.kohl.gg/api/Hotkeys#bind)
 ]]
 function Hotkeys.bind(
-	combo: string | { string },
+	combo: Flux.Reactive<string | { string }>,
 	callback: ((input: InputObject?) -> ()) | (() -> ()),
 	options: Options?
 ): Binding
-	const combos: { Combo } = {}
-	for _, text in (if type(combo) == "table" then combo else { combo }) :: { string } do
-		table.insert(combos, parseCombo(text, 3))
+	const reactiveCombo = Flux.isReactive(combo)
+	local combos: { Combo }
+	local comboSource: Flux.Reactive<string | { string }>? = nil
+	local lastComboText: string? = nil
+	if reactiveCombo then
+		const boundSource: Flux.Reactive<string | { string }> = if type(combo) == "function"
+			then Flux.bindContext(combo :: () -> string | { string })
+			else combo
+		comboSource = boundSource
+		local initialRaw: string | { string } = ""
+		Flux.untrack(function()
+			initialRaw = Flux.read(boundSource)
+		end)
+		lastComboText = if type(initialRaw) == "string" then initialRaw else nil
+		combos = parseComboList(initialRaw, 3)
+	else
+		combos = parseComboList(combo :: string | { string }, 3)
 	end
-	table.freeze(combos)
+
 	order += 1
 	const opts: Options = options or {}
+	const whenSource: Flux.Reactive<boolean>? = if type(opts.when) == "function"
+		then Flux.bindContext(opts.when :: () -> boolean)
+		else opts.when
 	const boundRoot: any = if opts.target ~= nil then opts.target else LayerHost.scopedRoot()
 	local watchStop: (() -> ())? = if boundRoot ~= nil then watchPluginTarget(boundRoot) else nil
 	local stopDestroying: (() -> ())? = nil
+	local comboWatch: Flux.Node<nil>? = nil
 
 	local destroyed = false
 	local record: Record
@@ -1024,6 +1238,10 @@ function Hotkeys.bind(
 			return
 		end
 		destroyed = true
+		if comboWatch ~= nil then
+			comboWatch:Destroy()
+			comboWatch = nil
+		end
 		if stopDestroying ~= nil then
 			stopDestroying()
 			stopDestroying = nil
@@ -1033,6 +1251,9 @@ function Hotkeys.bind(
 			watchStop = nil
 		end
 		swapRemoveRecord(record)
+		if opts.description ~= nil then
+			bumpEntries()
+		end
 		unlisten()
 	end
 
@@ -1046,33 +1267,59 @@ function Hotkeys.bind(
 		combos = combos,
 		callback = Flux.bindContext(callback),
 		options = opts,
+		when = whenSource,
 		order = order,
 		index = recordIndex,
 		keyIndices = keyIndices,
 		destroy = destroy,
 	}
 	records[recordIndex] = record
-	for _, item in combos do
-		const key = item.key
-		if key ~= "" and keyIndices[key] == nil then
-			local bucket = recordsByKey[key]
-			if bucket == nil then
-				bucket = { record }
-				recordsByKey[key] = bucket
-				keyIndices[key] = 1
-			else
-				const bucketIndex = #bucket + 1
-				bucket[bucketIndex] = record
-				keyIndices[key] = bucketIndex
-			end
-		end
+	indexRecordKeys(record)
+
+	if comboSource ~= nil then
+		const activeSource = comboSource
+		comboWatch = Flux.withOwner(nil, function(): Flux.Node<nil>
+			return Flux.effect(function()
+				const nextRaw = Flux.read(activeSource)
+				if destroyed or record.index == 0 then
+					return
+				end
+				if type(nextRaw) == "string" and nextRaw == lastComboText then
+					return
+				end
+				lastComboText = if type(nextRaw) == "string" then nextRaw else nil
+				const nextCombos = parseComboList(nextRaw, 2)
+				if not sameCombos(record.combos, nextCombos) then
+					unindexRecordKeys(record)
+					record.combos = nextCombos
+					indexRecordKeys(record)
+					if opts.description ~= nil then
+						bumpEntries()
+					end
+				end
+			end)
+		end)
+	end
+
+	if opts.description ~= nil then
+		bumpEntries()
 	end
 	listen()
 
 	if Flux.getOwner() ~= nil then
 		Flux.cleanup(destroy)
 	end
-	return table.freeze({ combos = combos, Destroy = destroy })
+	if comboWatch == nil then
+		return table.freeze({ combos = combos, Destroy = destroy })
+	end
+	return table.freeze(setmetatable({ Destroy = destroy }, {
+		__index = function(_, key: string): any
+			if key == "combos" then
+				return record.combos
+			end
+			return nil
+		end,
+	})) :: any
 end
 
 const function comboMatchesTrigger(bound: Combo, wanted: Combo, wantedKey: string): boolean
@@ -1169,21 +1416,28 @@ function Hotkeys.suspended(): boolean
 	return suspended > 0
 end
 
---[[
-Returns described bindings deduplicated by canonical `Hotkeys.format` combo, sorted by `group`, `label`, and `combo`.
-
-[Open Documentation](https://flux.kohl.gg/api/Hotkeys#list)
-]]
-function Hotkeys.list(): { Entry }
+const function buildEntries(trackWhen: boolean): { Entry }
 	const byCombo: { [string]: Record } = {}
 	const combos: { [string]: Combo } = {}
-	for _, record in records do
-		if record.options.description then
+	const activeByRecord: { [Record]: boolean } = {}
+	const sourceRecords: { Record } = if trackWhen and #records > 1 then table.clone(records) else records
+	for _, record in sourceRecords do
+		if record.index ~= 0 and record.options.description ~= nil then
+			const when: Flux.Reactive<boolean>? = record.when
+			const isActive = if when == nil
+				then true
+				elseif trackWhen then Flux.read(when) == true
+				else Flux.raw(when) == true
+			if record.index == 0 then
+				continue
+			end
+			activeByRecord[record] = isActive
 			for _, combo in record.combos do
 				const key = Hotkeys.format(combo)
 				const current = byCombo[key]
+				const currentActive = if current ~= nil then activeByRecord[current] == true else false
 				const better = current == nil
-					or (if holds(record) ~= holds(current) then holds(record) else outranks(record, current))
+					or (if isActive ~= currentActive then isActive else outranks(record, current))
 				if better then
 					byCombo[key] = record
 					combos[key] = combo
@@ -1191,18 +1445,18 @@ function Hotkeys.list(): { Entry }
 			end
 		end
 	end
-	const entries: { Entry } = {}
+	const list: { Entry } = {}
 	for key, record in byCombo do
 		const combo = combos[key]
-		table.insert(entries, {
+		table.insert(list, {
 			label = Hotkeys.label(combo),
 			combo = key,
 			description = record.options.description :: string,
 			group = record.options.group,
-			active = holds(record),
+			active = activeByRecord[record] == true,
 		})
 	end
-	table.sort(entries, function(a: Entry, b: Entry): boolean
+	table.sort(list, function(a: Entry, b: Entry): boolean
 		if (a.group or "") ~= (b.group or "") then
 			return (a.group or "") < (b.group or "")
 		end
@@ -1211,8 +1465,49 @@ function Hotkeys.list(): { Entry }
 		end
 		return a.combo < b.combo
 	end)
-	return entries
+	return list
 end
+
+const function sameEntries(a: { Entry }, b: { Entry }): boolean
+	if #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		const ea, eb = a[i], b[i]
+		if
+			ea.combo ~= eb.combo
+			or ea.label ~= eb.label
+			or ea.description ~= eb.description
+			or ea.group ~= eb.group
+			or ea.active ~= eb.active
+		then
+			return false
+		end
+	end
+	return true
+end
+
+--[[
+Returns described bindings deduplicated by canonical `Hotkeys.format` combo, sorted by `group`, `label`, and `combo`.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#list)
+]]
+function Hotkeys.list(): { Entry }
+	return buildEntries(false)
+end
+
+--[[
+Read-only reactive node mirroring `Hotkeys.list()`, updating lazily when described bindings are added, removed,
+rebound, or their `when` conditions change.
+
+[Open Documentation](https://flux.kohl.gg/api/Hotkeys#entries)
+]]
+Hotkeys.entries = Flux.withOwner(nil, function(): Flux.Node<{ Entry }>
+	return Flux.computed(function(): { Entry }
+		entriesRev:get()
+		return buildEntries(true)
+	end, sameEntries)
+end) :: Flux.Node<{ Entry }>
 
 --[[
 Returns `true` if `input` matches `combo` (either a combo string or parsed `Combo`).
@@ -1264,6 +1559,8 @@ const function reset()
 	suspended = 0
 	order = 0
 	menuOpenOverride = nil
+	macOverride = nil
+	bumpEntries()
 	unlisten()
 end
 
@@ -1274,6 +1571,10 @@ Testing.register("Hotkeys", {
 	end,
 	setMenuOpen = function(value: boolean?)
 		menuOpenOverride = value
+	end,
+	setMac = function(value: boolean?)
+		macOverride = value
+		bumpEntries()
 	end,
 })
 

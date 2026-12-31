@@ -34,8 +34,10 @@ test("touch controls · scoped display override, caller ownership, and synchrono
 		end,
 		AbsolutePosition = Vector2.new(10, 20),
 	} :: any
-	const globalAreas = TouchControls.areas()
-	const globalKeyboard = TouchControls.keyboard()
+	const globalAreas = TouchControls.areasFor()
+	const globalKeyboard = TouchControls.keyboardFor()
+	expect.eq(TouchControls.areas:get(), {}, "shared TouchControls.areas node reads default root")
+	expect.eq(TouchControls.keyboard:get(), nil, "shared TouchControls.keyboard node reads default root")
 	expect.eq(Input.focusedTextBox:get(), nil)
 
 	const displaySignal = Flux.signal({
@@ -46,10 +48,10 @@ test("touch controls · scoped display override, caller ownership, and synchrono
 	local scopedAreas, scopedAreasOther, scopedKeyboard, scopedKeyboardOther
 	Testing.provideDisplay(displaySignal, function()
 		LayerHost.provide(root, function()
-			scopedAreas = TouchControls.areas()
-			scopedAreasOther = TouchControls.areas()
-			scopedKeyboard = TouchControls.keyboard()
-			scopedKeyboardOther = TouchControls.keyboard()
+			scopedAreas = TouchControls.areasFor()
+			scopedAreasOther = TouchControls.areasFor()
+			scopedKeyboard = TouchControls.keyboardFor()
+			scopedKeyboardOther = TouchControls.keyboardFor()
 			expect.eq(TouchControls.origin(), Vector2.new(-10, -20))
 			expect.eq(#scopedAreas:get(), 1)
 			expect.eq(scopedAreas:get()[1].left, 700)
@@ -139,7 +141,7 @@ ctest("touch controls · areas report empty when TouchControlsEnabled is false",
 		touchAreas = { { left = 700, top = 300, right = 770, bottom = 370 } },
 	}, function()
 		LayerHost.provide(m.target, function()
-			const areas = TouchControls.areas()
+			const areas = TouchControls.areasFor()
 			expect.eq(#areas:get(), 1)
 			GuiService.TouchControlsEnabled = false
 			settle()
@@ -190,7 +192,7 @@ ptest("touch controls · reparented InputBinding reacts to newly attached InputC
 	(inputCtx :: any).Enabled = true
 	binding.Parent = inputAct
 	inputAct.Parent = stage
-	const areas = TouchControls.areas()
+	const areas = TouchControls.areasFor()
 	settle()
 	expect(#areas:get() >= 1, "initial mounted InputBinding UIButton is discovered")
 
@@ -412,7 +414,7 @@ ptest("touch controls · hiding an intermediate ancestor Frame updates InputBind
 		return
 	end
 	binding.Parent = stage
-	const areas = TouchControls.areas()
+	const areas = TouchControls.areasFor()
 	settle()
 	expect(#areas:get() >= 1, "mounted InputBinding UIButton area is reported")
 
@@ -437,7 +439,7 @@ ptest("touch controls · stops following the player's bindings once the last are
 	const seam = Testing.seam("TouchControls")
 	seam.reset()
 	binding.Parent = Helpers.stage()
-	const first, second = TouchControls.areas(), TouchControls.areas()
+	const first, second = TouchControls.areasFor(), TouchControls.areasFor()
 	expect(seam.trackedBindingCount() >= 1, "followed while a node is alive")
 	first:Destroy()
 	expect(seam.trackedBindingCount() >= 1, "and while another still is")
@@ -445,14 +447,14 @@ ptest("touch controls · stops following the player's bindings once the last are
 	expect.eq(seam.trackedBindingCount(), 0)
 
 	const scope = Flux.scope(function()
-		TouchControls.areas()
+		TouchControls.areasFor()
 	end)
 	expect(seam.trackedBindingCount() >= 1, "a later node follows them again")
 	scope:Destroy()
 	expect.eq(seam.trackedBindingCount(), 0, "a scope's teardown counts too")
 
 	TouchControls.areasNow()
-	TouchControls.areas():Destroy()
+	TouchControls.areasFor():Destroy()
 	expect(seam.trackedBindingCount() >= 1, "a caller that polls doesn't scan again on each read")
 	seam.reset()
 	binding:Destroy()
@@ -480,7 +482,7 @@ ptest("touch controls · InputBinding UIButton in ScreenInsets.None uses GuiInse
 		return
 	end
 	binding.Parent = stage
-	const areas = TouchControls.areas()
+	const areas = TouchControls.areasFor()
 	settle()
 	const list = areas:get()
 	expect(#list >= 1, "mounted InputBinding UIButton area is reported")

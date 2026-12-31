@@ -5,7 +5,7 @@ Windowed list and grid virtualizer for `ScrollingFrame`: renders only visible it
 instances as the user scrolls so large collections pay only for on-screen elements.
 
 ```luau
-const list = Virtualizer.mount(scroller, { count = function() return #rows:get() end, size = 48, render = row })
+const list = Virtualizer.each(scroller, rows, { size = 48, render = row })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -15,6 +15,7 @@ const Flux = require("./Flux")
 const Geometry = require("./Geometry")
 const Handles = require("./Handles")
 const Internal = require("./Internal")
+const Testing = require("./Testing")
 
 const Compat = Flux.Compat
 const Enum = Compat.Enum
@@ -35,19 +36,47 @@ Inputs for `Virtualizer.layout` describing item count, row sizing, spacing, and 
 [Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
 ]]
 export type LayoutOptions = {
-	-- Total number of items in the collection.
+	--[[
+	Total number of items in the collection.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	count: number,
-	-- Row length along the scroll axis: a fixed pixel size or a 1-based `(row) -> number` callback.
+	--[[
+	Row length along the scroll axis: a fixed pixel size or a 1-based `(row) -> number` callback.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	size: number | (row: number) -> number,
-	-- Pixel gap inserted between consecutive rows (`0` by default).
+	--[[
+	Pixel gap inserted between consecutive rows (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	gap: number?,
-	-- Leading canvas padding in pixels before row 1 (`0` by default).
+	--[[
+	Leading canvas padding in pixels before row 1 (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	paddingStart: number?,
-	-- Trailing canvas padding in pixels after the final row (`0` by default).
+	--[[
+	Trailing canvas padding in pixels after the final row (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	paddingEnd: number?,
-	-- Items per row (`1` by default).
+	--[[
+	Items per row (`1` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	columns: number?,
-	-- Optional prior layout whose cached prefix sums can extend incrementally as `count` grows.
+	--[[
+	Optional prior layout whose cached prefix sums can extend incrementally as `count` grows.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#layoutoptions)
+	]]
 	previous: Layout?,
 }
 
@@ -107,9 +136,17 @@ Inclusive 1-based item index window; `last < first` indicates an empty range.
 [Open Documentation](https://flux.kohl.gg/api/Virtualizer#range)
 ]]
 export type Range = {
-	-- First 1-based item index in range.
+	--[[
+	First 1-based item index in range.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#range)
+	]]
 	first: number,
-	-- Last 1-based item index in range (less than `first` when empty).
+	--[[
+	Last 1-based item index in range (less than `first` when empty).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#range)
+	]]
 	last: number,
 }
 
@@ -119,49 +156,210 @@ Shared configuration shape parameterized by uniform `Size` or variable `RowSize`
 [Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
 ]]
 export type MountOptions<Size, RowSize> = {
-	-- Reactive total item count.
+	--[[
+	Reactive total item count.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	count: Flux.Reactive<number>,
-	-- Reactive uniform row size in pixels.
+	--[[
+	Reactive uniform row size in pixels.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	size: Size,
-	-- 1-based callback for variable row heights.
+	--[[
+	1-based callback for variable row heights.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	rowSize: RowSize,
-	-- Reactive pixel gap between rows (`0` by default).
+	--[[
+	Reactive pixel gap between rows (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	gap: Flux.Reactive<number>?,
-	-- Reactive leading canvas padding in pixels (`0` by default).
+	--[[
+	Reactive leading canvas padding in pixels (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	paddingStart: Flux.Reactive<number>?,
-	-- Reactive trailing canvas padding in pixels (`0` by default).
+	--[[
+	Reactive trailing canvas padding in pixels (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	paddingEnd: Flux.Reactive<number>?,
-	-- Reactive column count per row (`1` by default).
+	--[[
+	Reactive column count per row (`1` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	columns: Flux.Reactive<number>?,
-	-- Extra rows built past each viewport edge (`2` by default).
+	--[[
+	Extra rows built past each viewport edge (`2` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	overscan: number?,
-	-- Builds an item `GuiObject` driven by a reactive `index` node (`nil` while pooled).
-	render: (index: Flux.Node<number?>) -> GuiObject,
-	-- Stable identity key per index, so the view stays on its first item when rows above it arrive, leave, or change
-	-- height. Needs a `count` that changes with the list, such as `function() return #rows:get() end`.
+	--[[
+	Builds an item `GuiObject` driven by a reactive 1-based `index` node (retaining its last valid index while pooled).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
+	render: (index: Flux.Node<number>) -> GuiObject,
+	--[[
+	Stable identity key per index, so the view stays on its first item when rows above it arrive, leave, or change
+	height. Needs a `count` that changes with the list, such as `function() return #rows:get() end`.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	key: ((index: number) -> unknown)?,
-	-- Reactive cross-axis size of the canvas (`UDim.new(0, 0)` by default).
+	--[[
+	Reactive cross-axis size of the canvas (`UDim.new(0, 0)` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	crossSize: Flux.Reactive<UDim>?,
-	-- Scroll horizontally along X instead of vertically along Y.
+	--[[
+	Scroll horizontally along X instead of vertically along Y.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	horizontal: boolean?,
-	-- Hold the viewport scroll position when items are prepended above a scrolled or paused view without item keys.
-	-- Leave nil/false when appending to the bottom so growing the list does not shift the scroll offset.
+	--[[
+	Hold the viewport scroll position when items are prepended above a scrolled or paused view without item keys.
+	Leave nil/false when appending to the bottom so growing the list does not shift the scroll offset.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	anchorPrepend: boolean?,
-	-- Reactive pause flag used with `anchorPrepend` when the viewport offset is at `0`.
+	--[[
+	Reactive pause flag used with `anchorPrepend` when the viewport offset is at `0`.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	paused: Flux.Reactive<boolean>?,
-	-- Maximum number of hidden pooled item elements retained when the visible window shrinks (defaults to `math.max(16, visibleCount)`).
+	--[[
+	Maximum number of hidden pooled item elements retained when the visible window shrinks (defaults to `math.max(16, visibleCount)`).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mountoptions)
+	]]
 	maxPool: number?,
 }
 
 --[[
-Configures `Virtualizer.mount`. Supply either a uniform reactive `size` or a `rowSize` callback for variable heights.
+Configures `Virtualizer.new`. Supply either a uniform reactive `size` or a `rowSize` callback for variable heights.
 
 [Open Documentation](https://flux.kohl.gg/api/Virtualizer#options)
 ]]
 export type Options = MountOptions<Flux.Reactive<number>, nil> | MountOptions<nil, (row: number) -> number>
 
 --[[
-Handle returned by `Virtualizer.mount` exposing reactive scroll state and imperative scroll/lookup helpers.
+Shared configuration shape parameterized by item `T` and uniform `Size` or variable `RowSize` for `Virtualizer.EachOptions`.
+
+[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+]]
+export type EachMountOptions<T, Size, RowSize> = {
+	--[[
+	Reactive uniform row size in pixels.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	size: Size,
+	--[[
+	1-based callback for variable row heights.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	rowSize: RowSize,
+	--[[
+	Reactive pixel gap between rows (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	gap: Flux.Reactive<number>?,
+	--[[
+	Reactive leading canvas padding in pixels (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	paddingStart: Flux.Reactive<number>?,
+	--[[
+	Reactive trailing canvas padding in pixels (`0` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	paddingEnd: Flux.Reactive<number>?,
+	--[[
+	Reactive column count per row (`1` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	columns: Flux.Reactive<number>?,
+	--[[
+	Extra rows built past each viewport edge (`2` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	overscan: number?,
+	--[[
+	Builds an item `GuiObject` driven by reactive `item` and 1-based `index` nodes (retaining their last valid values while pooled).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	render: (item: Flux.Node<T>, index: Flux.Node<number>) -> GuiObject,
+	--[[
+	Stable identity key per `(item, index)` so the view stays anchored on its top visible item when items above arrive, leave, or resize.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	key: ((item: T, index: number) -> unknown)?,
+	--[[
+	Reactive cross-axis size of the canvas (`UDim.new(0, 0)` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	crossSize: Flux.Reactive<UDim>?,
+	--[[
+	Scroll horizontally along X instead of vertically along Y.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	horizontal: boolean?,
+	--[[
+	Hold the viewport scroll position when items are prepended above a scrolled or paused view without item keys.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	anchorPrepend: boolean?,
+	--[[
+	Reactive pause flag used with `anchorPrepend` when the viewport offset is at `0`.
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	paused: Flux.Reactive<boolean>?,
+	--[[
+	Maximum number of hidden pooled item elements retained when the visible window shrinks (defaults to `math.max(16, visibleCount)`).
+
+	[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachmountoptions)
+	]]
+	maxPool: number?,
+}
+
+--[[
+Configures `Virtualizer.each`. Supply either a uniform reactive `size` or a `rowSize` callback for variable heights.
+
+[Open Documentation](https://flux.kohl.gg/api/Virtualizer#eachoptions)
+]]
+export type EachOptions<T> =
+	EachMountOptions<T, Flux.Reactive<number>, nil>
+	| EachMountOptions<T, nil, (row: number) -> number>
+
+--[[
+Handle returned by `Virtualizer.new` and `Virtualizer.each` exposing reactive scroll state and imperative scroll/lookup helpers.
 
 [Open Documentation](https://flux.kohl.gg/api/Virtualizer#virtualizer-1)
 ]]
@@ -234,6 +432,7 @@ type PrefixCache = {
 	shared: PrefixShared,
 }
 const prefixCaches: { [Layout]: PrefixCache } = setmetatable({}, { __mode = "k" }) :: any
+const registry = Handles.new() :: Handles.Handles<ScrollingFrame, Virtualizer>
 
 const Virtualizer = {}
 
@@ -526,7 +725,7 @@ end
 type Slot = {
 	scope: Flux.Scope,
 	element: GuiObject,
-	index: Flux.State<number?>,
+	index: Flux.State<number>,
 	lastIndex: number?,
 	lastAlong: number?,
 	lastLength: number?,
@@ -535,32 +734,33 @@ type Slot = {
 	visible: boolean?,
 }
 
---[[
-Mounts a virtualized list or grid onto `scroller`. Drives `scroller.CanvasSize` along the scroll axis and pools item
-elements, rendering visible rows immediately and deferring `overscan` rows by one tick in Roblox to minimize first paint.
-Sets each item's `Parent`, `Position`, `Size`, and `Visible`, so leave those to it. Stops when the active scope is
-destroyed.
-
-[Open Documentation](https://flux.kohl.gg/api/Virtualizer#mount)
-]]
-function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtualizer
-	const sizeOption = options.size
-	const rowSizeOption = options.rowSize
+const function validateSizing(sizeOption: unknown, rowSizeOption: unknown, fnName: string)
 	if sizeOption == nil and rowSizeOption == nil then
-		error("[FluxPrimitives] Virtualizer.mount: requires options.size or options.rowSize", 2)
+		error(`[FluxPrimitives] {fnName}: requires options.size or options.rowSize`, 3)
 	end
 	if sizeOption ~= nil and rowSizeOption ~= nil then
-		error("[FluxPrimitives] Virtualizer.mount: accepts either options.size or options.rowSize, not both", 2)
+		error(`[FluxPrimitives] {fnName}: accepts either options.size or options.rowSize, not both`, 3)
 	end
 	if type(sizeOption) == "function" then
-		const arity = debug.info(sizeOption, "a")
+		const arity = debug.info(sizeOption :: (...any) -> ...any, "a")
 		if arity ~= 0 then
 			error(
-				"[FluxPrimitives] Virtualizer.mount: per-row sizing requires options.rowSize (options.size accepts a uniform number, Node<number>, or 0-arg getter)",
-				2
+				`[FluxPrimitives] {fnName}: per-row sizing requires options.rowSize (options.size accepts a uniform number, Node<number>, or 0-arg getter)`,
+				3
 			)
 		end
 	end
+end
+
+const function mountScroller(scroller: ScrollingFrame, options: Options): Virtualizer
+	if scroller ~= nil then
+		const existing = registry[scroller]
+		if existing ~= nil then
+			existing:Destroy()
+		end
+	end
+	const sizeOption = options.size
+	const rowSizeOption = options.rowSize
 	const outerOwner = Flux.getOwner()
 	const prevAutoSize = scroller.AutomaticCanvasSize
 	const prevCanvasSize = scroller.CanvasSize
@@ -574,6 +774,9 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 			return
 		end
 		destroyed = true
+		if scroller ~= nil and registry[scroller] == handle then
+			registry[scroller] = nil
+		end
 		if destroyingConn ~= nil then
 			const stopDestroy = destroyingConn
 			destroyingConn = nil
@@ -585,11 +788,11 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 	end
 
 	const keyOf = if options.key ~= nil then Flux.bindContext(options.key) else nil
-	const renderSlot = Flux.bindContext(function(index: number): (Flux.Scope, GuiObject, Flux.State<number?>)
-		local createdIndex: Flux.State<number?>
+	const renderSlot = Flux.bindContext(function(index: number): (Flux.Scope, GuiObject, Flux.State<number>)
+		local createdIndex: Flux.State<number>
 		local createdElement: GuiObject
 		const childScope = Flux.scope(function()
-			createdIndex = Flux.signal(index :: number?)
+			createdIndex = Flux.signal(index)
 			createdElement = options.render(createdIndex)
 			createdElement.Parent = scroller
 		end)
@@ -950,8 +1153,8 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 						slot.index:set(index)
 					else
 						const slotScope, element, indexNode = Flux.untrack(
-							function(): (Flux.Scope, GuiObject, Flux.State<number?>)
-								return Flux.withOwner(nil, function(): (Flux.Scope, GuiObject, Flux.State<number?>)
+							function(): (Flux.Scope, GuiObject, Flux.State<number>)
+								return Flux.withOwner(nil, function(): (Flux.Scope, GuiObject, Flux.State<number>)
 									return renderSlot(index)
 								end)
 							end
@@ -991,6 +1194,8 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 			local anchorDelta = 0
 			local lastCount = 0
 			local lastTotal = 0
+			local currentFirst = 1
+			local currentLast = 0
 
 			const function holdAnchor(current: Layout): boolean
 				if keyOf == nil then
@@ -1073,6 +1278,8 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 				else
 					first, last = now.first, now.last
 				end
+				currentFirst = first
+				currentLast = last
 				const gap = finiteOr(Flux.raw(options.gap), 0)
 				const needsPlace = placedLayoutGen ~= layoutGen
 				placedLayoutGen = layoutGen
@@ -1118,9 +1325,6 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 							leftover.visible = false
 							leftover.element.Visible = false
 							if not destroyed then
-								leftover.index:set(nil)
-							end
-							if not destroyed then
 								pool[#pool + 1] = leftover
 								continue
 							end
@@ -1152,15 +1356,24 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 					return
 				end
 				-- A layout change waiting in the same flush holds the anchor where this scroll moves it.
-				const before = offsetWithin(layout:peek(), offset:peek(), length:peek())
+				const current = layout:peek()
+				const window = length:peek()
+				const before = offsetWithin(current, offset:peek(), window)
 				readOffset()
-				anchorDelta += offset:peek() - before
-				-- Place the new rows before this frame draws.
-				Flux.flush()
-				if destroyed then
-					return
+				const nextOffset = offset:peek()
+				anchorDelta += nextOffset - before
+				const nextFirst, nextLast =
+					computeRange(current, offsetWithin(current, nextOffset, window), window, overscan:peek())
+				if nextFirst ~= currentFirst or nextLast ~= currentLast or current ~= pendingLayout then
+					-- Place the new rows before this frame draws.
+					Flux.flush()
+					if destroyed then
+						return
+					end
+					recordAnchor(layout:peek())
+				else
+					recordAnchor(current)
 				end
-				recordAnchor(layout:peek())
 			end))
 			Flux.cleanup(scroller:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(function()
 				-- Let the scheduled pass settle a resize outside Roblox's layout callback.
@@ -1231,11 +1444,110 @@ function Virtualizer.mount(scroller: ScrollingFrame, options: Options): Virtuali
 	end)
 	scope, handle = Flux.withOwner(nil, buildMount)
 
+	if not destroyed and scroller ~= nil then
+		registry[scroller] = handle
+	end
 	destroyingConn = Handles.onDestroying(scroller, destroy)
 	if outerOwner ~= nil then
 		Flux.cleanup(destroy)
 	end
 	return handle
 end
+
+--[[
+Returns the active `Virtualizer` handle currently mounted on `scroller`, or `nil` if none is attached.
+
+[Open Documentation](https://flux.kohl.gg/api/Virtualizer#of)
+]]
+function Virtualizer.of(scroller: ScrollingFrame): Virtualizer?
+	return if scroller ~= nil then registry[scroller] else nil
+end
+
+--[[
+Mounts a virtualized list or grid onto `scroller`. Drives `scroller.CanvasSize` along the scroll axis and pools item
+elements, rendering visible rows immediately and deferring `overscan` rows by one tick in Roblox to minimize first paint.
+Sets each item's `Parent`, `Position`, `Size`, and `Visible`, so leave those to it. Stops when the active scope is
+destroyed.
+
+[Open Documentation](https://flux.kohl.gg/api/Virtualizer#new)
+]]
+function Virtualizer.new(scroller: ScrollingFrame, options: Options): Virtualizer
+	validateSizing(options.size, options.rowSize, "Virtualizer.new")
+	return mountScroller(scroller, options)
+end
+
+--[[
+Mounts a virtualized list or grid onto `scroller` backed directly by a reactive `{ T }` array. Derives `count` from
+`#items`, supplies a per-slot reactive `item: Flux.Node<T>` alongside `index: Flux.Node<number>` to `options.render`,
+and forwards optional `(item, index) -> key` anchoring to `Virtualizer.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/Virtualizer#each)
+]]
+function Virtualizer.each<T>(scroller: ScrollingFrame, items: Flux.Reactive<{ T }>, options: EachOptions<T>): Virtualizer
+	validateSizing(options.size, options.rowSize, "Virtualizer.each")
+	const itemsSource: Flux.Reactive<{ T }> = if type(items) == "function"
+		then Flux.bindContext(items :: () -> { T })
+		else items
+	const renderItem = Flux.bindContext(options.render)
+	const userKey = if options.key ~= nil then Flux.bindContext(options.key) else nil
+	const count = function(): number
+		const list = (Flux.read(itemsSource) :: any) :: { T }?
+		return if list ~= nil then #list else 0
+	end
+	const wrappedKey: ((index: number) -> unknown)? = if userKey ~= nil
+		then function(index: number): unknown
+			const list = (Flux.read(itemsSource) :: any) :: { T }?
+			return if list ~= nil and list[index] ~= nil then userKey(list[index], index) else index
+		end
+		else nil
+	const wrappedRender = function(index: Flux.Node<number>): GuiObject
+		local lastItem: T = nil :: any
+		const initialList = (Flux.raw(itemsSource) :: any) :: { T }?
+		if initialList ~= nil then
+			const seed = initialList[index:peek()]
+			if seed ~= nil then
+				lastItem = seed
+			end
+		end
+		const itemNode = Flux.computed(function(): T
+			const list = (Flux.read(itemsSource) :: any) :: { T }?
+			const idx = index:get()
+			if list ~= nil then
+				const current = list[idx]
+				if current ~= nil then
+					lastItem = current
+				end
+			end
+			return lastItem :: T
+		end)
+		return renderItem(itemNode, index)
+	end
+	return mountScroller(
+		scroller,
+		{
+			count = count,
+			size = (options :: any).size,
+			rowSize = (options :: any).rowSize,
+			gap = options.gap,
+			paddingStart = options.paddingStart,
+			paddingEnd = options.paddingEnd,
+			columns = options.columns,
+			overscan = options.overscan,
+			render = wrappedRender,
+			key = wrappedKey,
+			crossSize = options.crossSize,
+			horizontal = options.horizontal,
+			anchorPrepend = options.anchorPrepend,
+			paused = options.paused,
+			maxPool = options.maxPool,
+		} :: any
+	)
+end
+
+Testing.register("Virtualizer", {
+	reset = function()
+		Handles.clear(registry)
+	end,
+})
 
 return table.freeze(Virtualizer)

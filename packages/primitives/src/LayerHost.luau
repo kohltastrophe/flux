@@ -83,6 +83,12 @@ Scoped options passed to `LayerHost.provide`.
 ]]
 export type ProvideOptions = {
 	--[[
+	Scoped host root `Instance` override (`nil` falls back to `PlayerGui`).
+
+	[Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
+	]]
+	read root: Instance?,
+	--[[
 	Scoped base order override active within the `provide` callback.
 
 	[Open Documentation](https://flux.kohl.gg/api/LayerHost#provideoptions)
@@ -156,13 +162,21 @@ const RootContext: Flux.Context<Instance?> = Flux.context(nil :: Instance?)
 const BaseContext: Flux.Context<Flux.Reactive<number>?> = Flux.context(nil :: Flux.Reactive<number>?)
 
 --[[
-Provides a scoped host `root` (and optional `base` order) while calling `fn(...)`, then restores the previous context
-values.
+Provides a scoped host `root` (or `{ root, base }` config table) while calling `fn(...)`, then restores the previous
+context values.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#provide)
 ]]
-function LayerHost.provide<R..., A...>(root: Instance?, fn: (A...) -> R..., options: ProvideOptions?, ...: A...): R...
-	const base = if options ~= nil then options.base else nil
+function LayerHost.provide<R..., A...>(rootOrConfig: (Instance | ProvideOptions)?, fn: (A...) -> R..., ...: A...): R...
+	local root: Instance? = nil
+	local base: Flux.Reactive<number>? = nil
+	if type(rootOrConfig) == "table" and (rootOrConfig :: any).IsA == nil then
+		const cfg = rootOrConfig :: ProvideOptions
+		root = cfg.root
+		base = cfg.base
+	else
+		root = rootOrConfig :: Instance?
+	end
 	if base == nil then
 		return Internal.provideWithArgs(RootContext, root, fn, ...)
 	end
@@ -672,7 +686,7 @@ const function place(entry: Canvas)
 	if frame.Parent == nil then
 		return
 	end
-	const modal = entry.layer == "modal"
+	const modal = entry.layer == "modal" or entry.layer == "scrim"
 	const native = entry.layer == "topbar"
 	const margin = if modal or native then 0 else LayerHost.margin:peek()
 	const reserve = if modal or native then NO_RESERVE else LayerHost.reserve:peek()
@@ -735,7 +749,9 @@ const function place(entry: Canvas)
 	local uiScale = entry.scale
 	if scale ~= 1 then
 		if uiScale == nil or uiScale.Parent ~= frame then
-			uiScale = Instance.new("UIScale")
+			uiScale = Flux.withOwner(nil, function(): UIScale
+				return Flux.scale(1)
+			end)
 			entry.scale = uiScale
 		end
 		const own = uiScale :: UIScale
@@ -877,13 +893,14 @@ end
 
 --[[
 Read-only node computing full-bleed `position`, `size`, and `inset` compensation for backdrop frames inside an inset
-console host.
+console or VR host.
 
 [Open Documentation](https://flux.kohl.gg/api/LayerHost#fill-1)
 ]]
 LayerHost.fill = Flux.withOwner(nil, function(): Flux.Node<Fill>
 	return Flux.computed(function(): Fill
-		const margin = if Flux.Responsive.platform:get() == "console" then LayerHost.margin:get() else 0
+		const platform = Flux.Responsive.platform:get()
+		const margin = if platform == "console" or platform == "vr" then LayerHost.margin:get() else 0
 		if margin <= 0 then
 			return { position = UDim2.new(), size = UDim2.fromScale(1, 1), inset = 0 }
 		end

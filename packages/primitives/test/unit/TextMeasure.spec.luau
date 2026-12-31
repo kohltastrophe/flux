@@ -558,3 +558,50 @@ test("text measure · maxWidth merges per-entry options over shared options", fu
 	mixed:Destroy()
 	seam.reset()
 end)
+
+test("text measure · Enum.Font option, TextMeasure.from, and rich <br> + HTML entity guess decoding", function()
+	const seam = Testing.seam("TextMeasure")
+	seam.reset()
+
+	-- RichText <br> / <br/> / <br /> line breaks and HTML entities (&amp;, &lt;, &gt;, &quot;, &apos;).
+	const brBounds = TextMeasure.guess("Line1<br/>Line2<br />Line3", { size = 16, rich = true })
+	expect.eq(
+		brBounds,
+		TextMeasure.guess("Line1\nLine2\nLine3", { size = 16 }),
+		"rich guess treats <br> variants as newlines"
+	)
+
+	const entityBounds = TextMeasure.guess("&lt;A &amp; &quot;B&quot; &apos;C&apos;&gt;", { size = 14, rich = true })
+	expect.eq(
+		entityBounds,
+		TextMeasure.guess("<A & \"B\" 'C'>", { size = 14 }),
+		"rich guess decodes standard HTML entities to single characters"
+	)
+
+	-- Enum.Font normalizes cleanly via Font.fromEnum without throwing.
+	const enumMeasured = TextMeasure.bounds("GothamText", {
+		font = Compat.Enum.Font.GothamBold,
+		size = 18,
+	})
+	expect(enumMeasured.X > 0 and enumMeasured.Y > 0, "Enum.Font normalizes via Font.fromEnum")
+
+	-- TextMeasure.from extracts FontFace, TextSize, RichText, and wrap width from a UI text object.
+	const fakeLabel: any = {
+		FontFace = Compat.Font.fromEnum(Compat.Enum.Font.Gotham),
+		TextSize = 20,
+		RichText = true,
+		TextWrapped = true,
+		AbsoluteSize = Compat.Vector2.new(180, 40),
+	}
+	const extracted = TextMeasure.from(fakeLabel)
+	expect.eq(extracted.font, fakeLabel.FontFace)
+	expect.eq(extracted.size, 20)
+	expect.eq(extracted.rich, true)
+	expect.eq(extracted.width, 180)
+
+	const overridden = TextMeasure.from(fakeLabel, { size = 24, width = 300 })
+	expect.eq(overridden.size, 24, "overrides win over extracted properties")
+	expect.eq(overridden.width, 300)
+
+	seam.reset()
+end)

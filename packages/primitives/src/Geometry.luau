@@ -30,24 +30,13 @@ local syncing = false
 const Geometry = {}
 
 --[[
-Returns the combined `UIScale` multiplier on `object` and its ancestors up to its enclosing `LayerCollector` (or `1` off-Roblox).
+Returns the combined `UIScale` multiplier on `object` and its ancestors up to and including its enclosing
+`LayerCollector` (or `1` off-Roblox).
 
 [Open Documentation](https://flux.kohl.gg/api/Geometry#scaleof)
 ]]
 function Geometry.scaleOf(object: Instance): number
-	if game == nil then
-		return 1
-	end
-	local scale = 1
-	local current: Instance? = object
-	while current ~= nil and not current:IsA("LayerCollector") do
-		const uiScale = current:FindFirstChildWhichIsA("UIScale")
-		if uiScale then
-			scale *= (uiScale :: UIScale).Scale
-		end
-		current = current.Parent
-	end
-	return scale
+	return Internal.scaleOf(object)
 end
 
 --[[
@@ -280,7 +269,7 @@ Returns a caller-owned node tracking `object[property]`, refreshed synchronously
 Geometry.track = (track :: any) :: typeof(Flux.property)
 
 const function watchScales(object: Instance, onScaleChange: () -> ()): () -> ()
-	if game == nil or object:IsA("LayerCollector") then
+	if game == nil then
 		return function() end
 	end
 	return Internal.watchScale(object, onScaleChange)
@@ -321,11 +310,13 @@ function Geometry.measure(
 	end)
 	const measured = Flux.computed(function(): Vector2
 		if scaleNode ~= nil then
-			scaleNode:get()
+			const hostScale = scaleNode:get()
+			-- Re-read when host scale changes before `ChildAdded`/`Scale` fires on native hosts.
+			const _ = hostScale
 		end
-		committedUnit:get()
+		const watchedScale = committedUnit:get()
 		const size = absolute:get()
-		const rawScale = Geometry.scaleOf(object)
+		const rawScale = if scaleNode ~= nil then Geometry.scaleOf(object) else watchedScale
 		const scale = if rawScale > 0 then rawScale else 1
 		return if scale == 1 then size else size / scale
 	end)
@@ -449,9 +440,11 @@ Reads and returns the current unscaled viewport size of `target`'s enclosing `La
 function Geometry.viewportNow(target: Instance?): Vector2
 	const collector = collectorOf(target)
 	if collector ~= nil then
-		const size = (collector :: any).AbsoluteSize
+		const size: Vector2? = (collector :: any).AbsoluteSize
 		if size ~= nil then
-			return size
+			const rawScale = Geometry.scaleOf(collector)
+			const scale = if rawScale > 0 then rawScale else 1
+			return if scale == 1 then size else size / scale
 		end
 	end
 	return Flux.Responsive.viewport:peek() or Vector2.zero

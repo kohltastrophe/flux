@@ -259,22 +259,21 @@ sert.bench("virtualizer · 10k row scroll steps", function(b)
 	const varScroller, varCanvasSig, _, varHierarchy = makeMockScroller()
 
 	const fixedView = withCompatInstance(function()
-		return Virtualizer.mount(fixedScroller :: any, {
+		return Virtualizer.new(fixedScroller :: any, {
 			count = 10000,
 			size = 32,
 			overscan = 2,
 			render = function(index)
 				const row = makeMockRow()
 				Flux.effect(function()
-					const idx = index:get()
-					row.Name = if idx ~= nil then tostring(idx) else ""
+					row.Name = tostring(index:get())
 				end)
 				return row
 			end,
 		})
 	end)
 	const varView = withCompatInstance(function()
-		return Virtualizer.mount(varScroller :: any, {
+		return Virtualizer.new(varScroller :: any, {
 			count = 10000,
 			rowSize = function(row: number): number
 				return 24 + (row % 5) * 8
@@ -283,8 +282,7 @@ sert.bench("virtualizer · 10k row scroll steps", function(b)
 			render = function(index)
 				const row = makeMockRow()
 				Flux.effect(function()
-					const idx = index:get()
-					row.Name = if idx ~= nil then tostring(idx) else ""
+					row.Name = tostring(index:get())
 				end)
 				return row
 			end,
@@ -570,6 +568,72 @@ sert.bench("input · watchPluginGui 250 descendants", function(b)
 		b:startTimer()
 	end)
 	pluginGui.Destroying:Fire()
+	Testing.reset()
+end)
+
+sert.bench("drag · 100 clamped pointer move steps", function(b)
+	Testing.reset()
+	const Drag = FluxPrimitives.Drag
+	const parentBox = {
+		AbsolutePosition = Vector2.zero,
+		AbsoluteSize = Vector2.new(1280, 720),
+		Destroying = Helpers.fakeSignal(),
+		AncestryChanged = Helpers.fakeSignal(),
+		IsA = function(_: any, cls: string): boolean
+			return cls == "Frame" or cls == "GuiObject" or cls == "GuiBase2d"
+		end,
+		FindFirstChildWhichIsA = function(): any
+			return nil
+		end,
+		GetPropertyChangedSignal = function(): any
+			return Helpers.fakeSignal()
+		end,
+	}
+	const panel = {
+		Parent = parentBox,
+		Position = UDim2.fromOffset(100, 100),
+		Size = UDim2.fromOffset(240, 160),
+		AnchorPoint = Vector2.zero,
+		AbsolutePosition = Vector2.new(100, 100),
+		AbsoluteSize = Vector2.new(240, 160),
+		Visible = true,
+		Active = true,
+		InputSink = Enum.InputSink.Activate,
+		Destroying = Helpers.fakeSignal(),
+		AncestryChanged = Helpers.fakeSignal(),
+		InputBegan = Helpers.fakeSignal(),
+		InputChanged = Helpers.fakeSignal(),
+		InputEnded = Helpers.fakeSignal(),
+		IsA = function(_: any, cls: string): boolean
+			return cls == "Frame" or cls == "GuiObject" or cls == "GuiBase2d"
+		end,
+		FindFirstAncestorWhichIsA = function(): any
+			return nil
+		end,
+		FindFirstChildWhichIsA = function(): any
+			return nil
+		end,
+		GetPropertyChangedSignal = function(): any
+			return Helpers.fakeSignal()
+		end,
+	}
+	const drag = withCompatInstance(function()
+		return Drag.new(panel :: any, {
+			bounds = parentBox :: any,
+			defaultPosition = Vector2.new(100, 100),
+			snap = 24,
+			slop = 0,
+		})
+	end)
+	b:iter(function()
+		for step = 1, 100 do
+			drag.setPosition(Vector2.new((step * 11) % 1040, (step * 7) % 560))
+		end
+	end)
+	drag:Destroy()
+	panel.Destroying:Fire()
+	parentBox.Destroying:Fire()
+	Flux.flush()
 	Testing.reset()
 end)
 

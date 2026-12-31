@@ -11,33 +11,34 @@ const Flux = Helpers.Flux
 const FluxPrimitives = Helpers.FluxPrimitives
 const Overlay = FluxPrimitives.Overlay
 const DismissableLayer = FluxPrimitives.DismissableLayer
+const Compat = Helpers.Compat
 
 const test = Helpers.test
 const ctest = Helpers.ctest
 const expect = Helpers.expect
 const settle = Helpers.settle
 
-test("overlay · hold, modal counting, openStamp, whenGone, and group lifecycle", function()
+test("overlay · positive Overlay.hold, modal counting, openStamp, whenGone cancel(), and group lifecycle", function()
 	local released = 0
-	const scope, exiting = Flux.scope(function()
-		const ex = Flux.signal(false)
-		Overlay.hold(ex, function()
+	const scope, openSig = Flux.scope(function()
+		const open = Flux.signal(true)
+		Overlay.hold(open, function()
 			return function()
 				released += 1
 			end
 		end)
-		return ex
+		return open
 	end)
 	expect.eq(released, 0)
-	exiting:set(true)
+	openSig:set(false)
 	Flux.flush()
-	expect.eq(released, 1, "exiting releases attach once")
-	exiting:set(false)
+	expect.eq(released, 1, "closing releases attach once")
+	openSig:set(true)
 	Flux.flush()
-	expect.eq(released, 1, "reversing exit re-attaches without extra release")
-	exiting:set(true)
+	expect.eq(released, 1, "re-opening re-attaches without extra release")
+	openSig:set(false)
 	Flux.flush()
-	expect.eq(released, 2, "subsequent exit releases re-attached handle")
+	expect.eq(released, 2, "subsequent close releases re-attached handle")
 	scope:Destroy()
 	expect.eq(released, 2, "cleanup does not double-release")
 
@@ -209,9 +210,9 @@ ctest("overlay · closeFloats keeps floats owned by over itself or its descendan
 	stopChild()
 end)
 
-ctest("overlay · holdModal stacks DismissableLayer, counts modal, joins Overlay group, and dismisses", function()
+ctest("overlay · modal stacks DismissableLayer, counts modal, joins Overlay group, and dismisses", function()
 	const m = Helpers.mount(function(gui)
-		const exiting = Flux.signal(false)
+		const isOpen = Flux.signal(true)
 		const surface = Flux.new "Frame" {
 			Name = "DialogCard",
 			Size = UDim2.fromOffset(220, 140),
@@ -219,15 +220,15 @@ ctest("overlay · holdModal stacks DismissableLayer, counts modal, joins Overlay
 		} :: Frame
 		const group = Overlay.group()
 		local closed = 0
-		Overlay.holdModal(exiting, surface, {
+		Overlay.modal(isOpen, surface, {
 			group = group,
 			close = function()
 				closed += 1
-				exiting:set(true)
+				isOpen:set(false)
 			end,
 		})
 		return {
-			exiting = exiting,
+			isOpen = isOpen,
 			surface = surface,
 			group = group,
 			getClosed = function()
@@ -249,20 +250,20 @@ ctest("overlay · holdModal stacks DismissableLayer, counts modal, joins Overlay
 	expect.eq(built.group.count(), 0)
 end)
 
-test("overlay · reactive exiting getters, pre-exiting skip, mock closeFloats, and owner auto-cleanup", function()
+test("overlay · reactive open getters, initially-closed skip, mock closeFloats, and owner auto-cleanup", function()
 	Helpers.Testing.reset()
-	const exited = Flux.signal(true)
+	const closedStart = Flux.signal(false)
 	local attached = 0
 	const holdScope = Flux.scope(function()
-		Overlay.hold(exited, function()
+		Overlay.hold(closedStart, function()
 			attached += 1
 			return function() end
 		end)
 	end)
-	expect.eq(attached, 0, "pre-exiting hold skips attach")
+	expect.eq(attached, 0, "initially-closed hold skips attach")
 	holdScope:Destroy()
 
-	const flag = Flux.signal(false)
+	const flag = Flux.signal(true)
 	local released = 0
 	const getterScope = Flux.scope(function()
 		Overlay.hold(function()
@@ -275,9 +276,9 @@ test("overlay · reactive exiting getters, pre-exiting skip, mock closeFloats, a
 		end)
 	end)
 	expect.eq(attached, 1)
-	flag:set(true)
+	flag:set(false)
 	Flux.flush()
-	expect.eq(released, 1, "reactive getter exiting triggers release once")
+	expect.eq(released, 1, "reactive getter open -> false triggers release once")
 	getterScope:Destroy()
 	expect.eq(released, 1)
 
@@ -319,55 +320,106 @@ test("overlay · reactive exiting getters, pre-exiting skip, mock closeFloats, a
 	expect.eq(floatClosed, 1, "distinct mock owner without IsDescendantOf closes")
 end)
 
-test("Overlay.holdModal coordinates float closing, group membership, and modal counting", function()
-	const exiting = Flux.signal(false)
-	const group = Overlay.group()
-	local floatClosed = 0
-	local modalClosed = 0
-	const surface: any = {
-		IsDescendantOf = function()
+test(
+	"Overlay.modal coordinates float closing, anchor/onDismiss forwarding, reactive dismissable, and modal counting",
+	function()
+		Helpers.Testing.reset()
+		const InputSeam = Helpers.Testing.seam("Input")
+		const isOpen = Flux.signal(true)
+		const dismissable = Flux.signal(false)
+		const group = Overlay.group()
+		local floatClosed = 0
+		const reasons: { string } = {}
+		const surface = Helpers.fakeElement(100, 100, 200, 120)
+		surface.IsDescendantOf = function()
 			return false
-		end,
-	}
-	const stopFloat = Overlay.float(function()
-		return {} :: any
-	end, function()
-		floatClosed += 1
-	end)
-	const scoped = Flux.scope(function()
-		Overlay.holdModal(exiting, surface, {
-			close = function()
-				modalClosed += 1
-			end,
-			group = group,
-			dismissable = true,
-		})
-	end)
-	Flux.flush()
-	expect.eq(floatClosed, 1, "holdModal closes open floats on mount")
-	expect.eq(Overlay.modalOpen:get(), true, "holdModal increments modal count while open")
-	expect.eq(group.count(), 1, "holdModal joins provided overlay group")
+		end
+		const anchor = Helpers.fakeElement(100, 50, 80, 40)
 
-	group.closeAll()
-	expect.eq(modalClosed, 1, "group.closeAll invokes holdModal close callback")
+		const stopFloat = Overlay.float(function()
+			return {} :: any
+		end, function()
+			floatClosed += 1
+		end)
+		const scoped = Flux.scope(function()
+			Overlay.modal(isOpen, surface :: any, {
+				close = function(reason)
+					table.insert(reasons, `close:{reason or "nil"}`)
+				end,
+				onDismiss = function(reason)
+					table.insert(reasons, `dismiss:{reason}`)
+				end,
+				anchor = anchor :: any,
+				group = group,
+				dismissable = dismissable,
+				focus = false,
+			})
+		end)
+		Flux.flush()
+		expect.eq(floatClosed, 1, "Overlay.modal closes open floats on mount")
+		expect.eq(Overlay.modalOpen:get(), true, "Overlay.modal increments modal count while open")
+		expect.eq(group.count(), 1, "Overlay.modal joins provided overlay group")
 
-	exiting:set(true)
-	Flux.flush()
-	expect.eq(Overlay.modalOpen:get(), false, "holdModal releases modal count on exit")
-	expect.eq(group.count(), 0, "holdModal leaves group on exit")
+		-- While dismissable is false, outside press and Escape are suppressed.
+		InputSeam.dispatchBegan(
+			{
+				UserInputType = Compat.Enum.UserInputType.MouseButton1,
+				Position = { X = 500, Y = 500 },
+			} :: any,
+			false,
+			nil
+		)
+		expect.eq(reasons, {}, "reactive dismissable=false blocks outside press")
 
-	scoped:Destroy()
-	stopFloat()
-end)
+		-- Turning dismissable=true enables dismissal, while pressing anchor is excluded!
+		dismissable:set(true)
+		Flux.flush()
+		InputSeam.dispatchBegan(
+			{
+				UserInputType = Compat.Enum.UserInputType.MouseButton1,
+				Position = { X = 120, Y = 65 },
+			} :: any,
+			false,
+			nil
+		)
+		expect.eq(reasons, {}, "anchor excluded from outside press in Overlay.modal")
 
-test("overlay · hold does not track exiting in caller scope and whenGone cancels on same-frame remount", function()
-	const exiting = Flux.signal(false)
+		InputSeam.dispatchBegan(
+			{
+				UserInputType = Compat.Enum.UserInputType.MouseButton1,
+				Position = { X = 500, Y = 500 },
+			} :: any,
+			false,
+			nil
+		)
+		expect.eq(
+			reasons,
+			{ "dismiss:outside", "close:outside" },
+			"outside press forwards reason to onDismiss and close"
+		)
+
+		group.closeAll()
+		expect.eq(reasons[#reasons], "close:group", "group.closeAll invokes close('group')")
+
+		isOpen:set(false)
+		Flux.flush()
+		expect.eq(Overlay.modalOpen:get(), false, "Overlay.modal releases modal count when open turns false")
+		expect.eq(group.count(), 0, "Overlay.modal leaves group when open turns false")
+
+		scoped:Destroy()
+		stopFloat()
+		Helpers.Testing.reset()
+	end
+)
+
+test("overlay · hold does not track open in caller scope and whenGone cancel() stops same-frame remount", function()
+	const isOpen = Flux.signal(true)
 	local outerRuns = 0
 	local released = 0
 	const scope = Flux.scope(function()
 		Flux.effect(function()
 			outerRuns += 1
-			Overlay.hold(exiting, function()
+			Overlay.hold(isOpen, function()
 				return function()
 					released += 1
 				end
@@ -376,17 +428,18 @@ test("overlay · hold does not track exiting in caller scope and whenGone cancel
 	end)
 	Flux.flush()
 	expect.eq(outerRuns, 1)
-	exiting:set(true)
+	isOpen:set(false)
 	Flux.flush()
-	expect.eq(outerRuns, 1, "Overlay.hold must not subscribe outer reaction to exiting")
-	expect.eq(released, 1, "Overlay.hold releases once on exit")
+	expect.eq(outerRuns, 1, "Overlay.hold must not subscribe outer reaction to open")
+	expect.eq(released, 1, "Overlay.hold releases once on close")
 	scope:Destroy()
 
 	const el = Flux.signal("mounted" :: string?)
 	local goneCalls = 0
-	const w = Overlay.whenGone(el, function()
+	const cancel = Overlay.whenGone(el, function()
 		goneCalls += 1
 	end)
+	expect.eq(type(cancel), "function", "Overlay.whenGone returns a cancel callback")
 	Flux.flush()
 	el:set(nil)
 	Flux.flush()
@@ -394,7 +447,8 @@ test("overlay · hold does not track exiting in caller scope and whenGone cancel
 	Flux.flush()
 	Helpers.Clock.drain()
 	expect.eq(goneCalls, 0, "whenGone does not fire when element remounts before deferred callback")
-	w:Destroy()
+	cancel()
+	cancel()
 end)
 
 test("overlay · module singletons survive when Overlay is exercised inside a disposed Flux.scope", function()
@@ -407,7 +461,6 @@ test("overlay · module singletons survive when Overlay is exercised inside a di
 	end)
 	s1:Destroy()
 
-	-- After s1 is destroyed, Overlay.modalOpen and foremostModal must still update cleanly.
 	const r2 = Overlay.countModal(surface)
 	expect.eq(Overlay.modalOpen:get(), true, "Overlay.modalOpen survives outer scope disposal")
 	expect.eq(Overlay.foremostModal:get(), surface, "Overlay.foremostModal survives outer scope disposal")
@@ -440,16 +493,14 @@ test("overlay · whenGone fires once after element clears and cancels on teardow
 
 	const lateElem = Flux.signal("shown" :: any)
 	local firedLate = 0
-	const lateScope = Flux.scope(function()
-		return Overlay.whenGone(lateElem, function()
-			firedLate += 1
-		end)
+	const lateCancel = Overlay.whenGone(lateElem, function()
+		firedLate += 1
 	end)
 	lateElem:set(nil)
 	Flux.flush()
-	lateScope:Destroy()
+	lateCancel()
 	Helpers.drain()
-	expect.eq(firedLate, 0, "cancelled deferred finish never fires")
+	expect.eq(firedLate, 0, "explicit cancel() stops pending deferred callback")
 end)
 
 test("overlay group · what opened inside it joins, and closing it closes them, newest first", function()
@@ -530,13 +581,13 @@ end)
 test("Overlay.hold preserves active Flux.context and Overlay.provideGroup membership", function()
 	const Theme = Flux.context("default")
 	const group = Overlay.group()
-	const exiting = Flux.signal(false)
+	const isOpen = Flux.signal(true)
 	local seenTheme = ""
 	local closed = false
 	const scope = Flux.scope(function()
 		Theme:provide("dark", function()
 			Overlay.provideGroup(group, function()
-				Overlay.hold(exiting, function()
+				Overlay.hold(isOpen, function()
 					seenTheme = Theme:get()
 					return Overlay.joinGroup(function()
 						closed = true
@@ -550,5 +601,5 @@ test("Overlay.hold preserves active Flux.context and Overlay.provideGroup member
 	group.closeAll()
 	expect.eq(closed, true, "group.closeAll invokes entry registered inside Overlay.hold")
 	scope:Destroy()
-	exiting:Destroy()
+	isOpen:Destroy()
 end)

@@ -105,9 +105,10 @@ test("swipe · disabled reactive state suppresses callbacks", function()
 	handle:Destroy()
 end)
 
-test("swipe · pointer drag tracking recognizes swipes via InputBegan", function()
+test("swipe · pointer drag tracking recognizes swipes via InputBegan and passes swiped flag to onRelease", function()
 	const target = fakeElement()
 	const received = {}
+	const releaseFlags: { boolean } = {}
 	const handle = Swipe.new(target :: any, {
 		axis = "x",
 		minDistance = 25,
@@ -115,12 +116,22 @@ test("swipe · pointer drag tracking recognizes swipes via InputBegan", function
 		onSwipe = function(dir)
 			table.insert(received, dir)
 		end,
+		onRelease = function(_vel, _delta, swiped)
+			table.insert(releaseFlags, swiped)
+		end,
 	})
 
 	const input, finish = fakeInput(Enum.UserInputType.Touch, Vector2.new(100, 50), Vector2.new(50, 50))
 	target.InputBegan:Fire(input)
 	finish()
 	expect.eq(received, { "left" }, "touch drag recognized as swipe left")
+	expect.eq(releaseFlags, { true }, "onRelease receives swiped = true when threshold swipe fired")
+
+	nextGesture()
+	const shortInput, finishShort = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(60, 50))
+	target.InputBegan:Fire(shortInput)
+	finishShort()
+	expect.eq(releaseFlags, { true, false }, "onRelease receives swiped = false when drag did not swipe")
 
 	handle:Destroy()
 end)
@@ -149,15 +160,17 @@ test("swipe · small movement or vertical drag does not trigger horizontal swipe
 	handle:Destroy()
 end)
 
-test("swipe · native TouchSwipe event deduplicates with pointer tracking", function()
+test("swipe · native TouchSwipe event deduplicates with pointer tracking and sets swiped=true on release", function()
 	const target = fakeElement()
 	const received = {}
 	local releases = 0
+	local lastSwiped: boolean? = nil
 	const handle = Swipe.new(target :: any, {
 		axis = "x",
 		minDistance = 25,
-		onRelease = function()
+		onRelease = function(_vel, _delta, swiped)
 			releases += 1
+			lastSwiped = swiped
 		end,
 		onSwipe = function(dir)
 			table.insert(received, dir)
@@ -173,6 +186,7 @@ test("swipe · native TouchSwipe event deduplicates with pointer tracking", func
 	finish()
 	expect.eq(#received, 1, "finger lift did not double-trigger swipe")
 	expect.eq(releases, 1, "native recognition still releases direct manipulation")
+	expect.eq(lastSwiped, true, "onRelease reports swiped = true after native TouchSwipe")
 	target.TouchSwipe:Fire(Enum.SwipeDirection.Left, 1)
 	expect.eq(#received, 1, "a native event without a tracked gesture is ignored")
 
@@ -209,10 +223,11 @@ test("swipe · cancellation releases once and teardown disconnects a held gestur
 		onDrag = function()
 			moves += 1
 		end,
-		onRelease = function(velocity, delta)
+		onRelease = function(velocity, delta, swiped)
 			releases += 1
 			expect.eq(velocity, Vector2.zero)
 			expect.eq(delta, Vector2.zero)
+			expect.eq(swiped, false)
 		end,
 	})
 	const input, finish, changed = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(150, 50))
@@ -238,8 +253,8 @@ test("swipe · disabling a held gesture releases it as canceled", function()
 		onSwipe = function(direction)
 			table.insert(swipes, direction)
 		end,
-		onRelease = function(velocity, delta)
-			table.insert(releases, { velocity, delta })
+		onRelease = function(velocity, delta, swiped)
+			table.insert(releases, { velocity, delta, swiped })
 		end,
 	})
 	const input, finish, move = fakeInput(Enum.UserInputType.Touch, Vector2.new(50, 50), Vector2.new(150, 50))
@@ -248,7 +263,7 @@ test("swipe · disabling a held gesture releases it as canceled", function()
 	target.InputChanged:Fire(input)
 	disabled:set(true)
 	finish()
-	expect.eq(releases, { { Vector2.zero, Vector2.zero } }, "a dragged sheet hears that it should settle back")
+	expect.eq(releases, { { Vector2.zero, Vector2.zero, false } }, "a dragged sheet hears that it should settle back")
 	expect.eq(swipes, {})
 	handle:Destroy()
 end)
@@ -273,31 +288,90 @@ test("swipe · a press heard twice is judged once", function()
 	handle:Destroy()
 end)
 
-test("swipe · mouse movement tracking with allowMouse works via InputChanged", function()
+test("swipe · allowMouse defaults to true, supports reactive opt-out, and normalizes delta by UIScale", function()
 	const target = fakeElement()
+	const allowMouse = Flux.signal(true)
 	const received = {}
-	const handle = Swipe.new(target :: any, {
+	const deltas: { Vector2 } = {}
+
+	-- Attach a 2x UIScale ancestor to verify UIScale normalization!
+	const uiScale = {
+		Scale = 2,
+		IsA = function(_, cls: string)
+			return cls == "UIScale"
+		end,
+	}
+	const scaledParent = {
+		Parent = nil,
+		IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject"
+		end,
+		GetChildren = function()
+			return { uiScale }
+		end,
+	}
+	target.Parent = scaledParent
+	target.GetChildren = function()
+		return {}
+	end
+
+	-- Note: allowMouse omitted on first handle -> defaults to true!
+	const defaultHandle = Swipe.new(target :: any, {
 		axis = "x",
-		allowMouse = true,
-		minDistance = 25,
+		minDistance = 40, -- 40 unscaled units == 80 screen pixels under 2x UIScale
 		onSwipe = function(dir)
 			table.insert(received, dir)
 		end,
+		onDrag = function(delta)
+			table.insert(deltas, delta)
+		end,
 	})
 
-	const mouseBtn, finishMouse = fakeInput(Enum.UserInputType.MouseButton1, Vector2.new(100, 50), Vector2.new(100, 50))
-	target.InputBegan:Fire(mouseBtn)
-
-	const mouseMove = {
+	-- 60 screen pixels under 2x UIScale is only 30 unscaled units (< 40 minDistance) -> must NOT swipe!
+	const shortMouse, finishShortMouse =
+		fakeInput(Enum.UserInputType.MouseButton1, Vector2.new(10, 50), Vector2.new(10, 50))
+	target.InputBegan:Fire(shortMouse)
+	target.InputChanged:Fire({
 		UserInputType = Enum.UserInputType.MouseMovement,
-		Position = Vector2.new(200, 50),
-	}
-	target.InputChanged:Fire(mouseMove)
+		Position = Vector2.new(70, 50),
+	})
+	finishShortMouse()
+	expect.eq(deltas[1], Vector2.new(30, 0), "onDrag delta divides screen movement by 2x UIScale")
+	expect.eq(received, {}, "60 screen px under 2x UIScale is 30 unscaled px (< 40 minDistance)")
 
+	-- 100 screen pixels under 2x UIScale is 50 unscaled units (>= 40 minDistance) -> swipes right by default with mouse!
+	nextGesture()
+	const mouseBtn, finishMouse = fakeInput(Enum.UserInputType.MouseButton1, Vector2.new(10, 50), Vector2.new(10, 50))
+	target.InputBegan:Fire(mouseBtn)
+	target.InputChanged:Fire({
+		UserInputType = Enum.UserInputType.MouseMovement,
+		Position = Vector2.new(110, 50),
+	})
 	finishMouse()
-	expect.eq(received, { "right" }, "mouse drag recognized as swipe right")
+	expect.eq(received, { "right" }, "mouse drag recognized by default without specifying allowMouse = true")
+	defaultHandle:Destroy()
 
-	handle:Destroy()
+	-- Reactive allowMouse = false disables mouse while preserving touch.
+	nextGesture()
+	allowMouse:set(false)
+	const optOutHandle = Swipe.new(target :: any, {
+		axis = "x",
+		allowMouse = allowMouse,
+		minDistance = 20,
+		onSwipe = function(dir)
+			table.insert(received, `opt:{dir}`)
+		end,
+	})
+	const blockedMouse, finishBlocked =
+		fakeInput(Enum.UserInputType.MouseButton1, Vector2.new(10, 50), Vector2.new(10, 50))
+	target.InputBegan:Fire(blockedMouse)
+	target.InputChanged:Fire({
+		UserInputType = Enum.UserInputType.MouseMovement,
+		Position = Vector2.new(110, 50),
+	})
+	finishBlocked()
+	expect.eq(received, { "right" }, "allowMouse = false suppresses mouse swipes")
+	optOutHandle:Destroy()
 end)
 
 ptest("swipe · LayerCollector descendant hit paths and global UserInputService cleanup", function()

@@ -49,7 +49,7 @@ const function waitForFlux(containers: { any }, watchPesdeFolder: boolean): any
 		end
 	end
 	const taskLib: any = task
-	if taskLib == nil then
+	if taskLib == nil or not coroutine.isyieldable() then
 		return nil
 	end
 	const thread = coroutine.running()

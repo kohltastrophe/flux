@@ -122,7 +122,7 @@ ctest("popper · a popup waits for layout before its first visible placement", f
 			Flux.list({ direction = "y" }),
 			Flux.new "Frame" { Size = UDim2.fromOffset(200, 24) },
 		}
-		const attached = Popper.attach(anchor, popup, { side = "bottom", align = "start" })
+		const attached = Popper.new(anchor, popup, { side = "bottom", align = "start" })
 		Flux.edit(popup) { Position = attached.position, Visible = attached.ready }
 		return { anchor = anchor, popup = popup, attached = attached }
 	end)
@@ -159,7 +159,7 @@ ctest("popper · attach cleans up on destroy and does not leak watchers across r
 		Parent = gui,
 	}
 	const scope, attached = Flux.scope(function()
-		return Popper.attach(anchor, popup, { side = "bottom", align = "start" })
+		return Popper.new(anchor, popup, { side = "bottom", align = "start" })
 	end)
 	settle()
 	const firstPos = attached.placement:get()
@@ -253,7 +253,7 @@ test(
 			const popup = makeGui("Frame", 0, 0, 120, 80, parentFrame)
 
 			const scope, attached = Flux.scope(function()
-				return Popper.attach(anchor, popup, { side = "bottom", align = "start" })
+				return Popper.new(anchor, popup, { side = "bottom", align = "start" })
 			end)
 			expect.eq(attached.placement:get().side, "bottom", "fits below anchor in initial 600px viewport")
 			expect.eq(parentFrame._sizeSig:listeners(), 1, "watches parent AbsoluteSize")
@@ -380,4 +380,50 @@ ctest("popper · viewport applies TouchControls.origin consistently on IgnoreGui
 
 	gui:Destroy()
 	Testing.reset()
+end)
+
+test("popper · Popper.of lookup, blockPointer Active default, and element Destroying auto-cleanup", function()
+	const function makeFake(x: number, y: number, w: number, h: number, parent: any?)
+		return {
+			Parent = parent,
+			Visible = true,
+			Active = false,
+			AbsolutePosition = Compat.Vector2.new(x, y),
+			AbsoluteSize = Compat.Vector2.new(w, h),
+			AncestryChanged = Helpers.fakeSignal(),
+			Destroying = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject" or cls == "GuiBase2d"
+			end,
+			GetPropertyChangedSignal = function()
+				return Helpers.fakeSignal()
+			end,
+			FindFirstAncestorWhichIsA = function()
+				return nil
+			end,
+			FindFirstChildWhichIsA = function()
+				return nil
+			end,
+		}
+	end
+
+	const host = makeFake(0, 0, 800, 600, nil)
+	const anchor = makeFake(100, 100, 60, 30, host)
+	const popup = makeFake(0, 0, 140, 80, host)
+
+	const pop = Popper.new(anchor :: any, popup :: any, { side = "bottom" })
+	expect.eq(Popper.of(popup :: any), pop, "Popper.of resolves active handle")
+	expect.eq(popup.Active, true, "Popper.new enables Active = true by default to block pointer pass-through")
+
+	pop:Destroy()
+	expect.eq(Popper.of(popup :: any), nil, "Destroy clears Popper.of entry")
+	expect.eq(popup.Active, false, "Destroy restores original Active = false")
+
+	-- blockPointer = false leaves Active untouched, and Destroying cleans up handle.
+	const tooltip = makeFake(0, 0, 100, 32, host)
+	const tipPop = Popper.new(anchor :: any, tooltip :: any, { blockPointer = false })
+	expect.eq(tooltip.Active, false, "blockPointer = false preserves Active = false")
+	expect.eq(Popper.of(tooltip :: any), tipPop)
+	tooltip.Destroying:Fire()
+	expect.eq(Popper.of(tooltip :: any), nil, "element Destroying clears Popper.of entry")
 end)

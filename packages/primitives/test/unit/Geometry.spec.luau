@@ -566,3 +566,50 @@ ctest("geometry · sync refreshes tracked and measured real Instances on Roblox"
 	measured:Destroy()
 	gui:Destroy()
 end)
+
+test("geometry · scaleOf and viewportNow include UIScale on LayerCollector and multiply sibling UIScales", function()
+	const simEnv = Helpers.sert.env.new({
+		isClient = true,
+		signalBehavior = "Immediate",
+		datatypes = Compat,
+	})
+	const ok, err = pcall(function()
+		const screen = simEnv.Instance.new("ScreenGui")
+		screen.Parent = simEnv.LocalPlayer.PlayerGui
+		const rootScale = simEnv.Instance.new("UIScale")
+		rootScale.Scale = 2
+		rootScale.Parent = screen
+
+		const container = simEnv.Instance.new("Frame")
+		container.Parent = screen
+		const s1 = simEnv.Instance.new("UIScale")
+		s1.Scale = 1.5
+		s1.Parent = container
+		const s2 = simEnv.Instance.new("UIScale")
+		s2.Scale = 0.5
+		s2.Parent = container
+
+		const leaf = simEnv.Instance.new("Frame")
+		leaf.Parent = container
+
+		-- Product: 2 (on ScreenGui) * 1.5 * 0.5 (siblings on container) = 1.5
+		expect.near(Geometry.scaleOf(leaf :: any), 1.5, 1e-6, "scaleOf includes ScreenGui UIScale and sibling UIScales")
+		expect.near(Geometry.scaleOf(screen :: any), 2, 1e-6, "scaleOf on LayerCollector reads direct UIScale children")
+
+		const rawScreen = screen.AbsoluteSize
+		const unscaledVp = Geometry.viewportNow(leaf :: any)
+		expect.near(
+			unscaledVp.X,
+			rawScreen.X / 2,
+			0.01,
+			"viewportNow divides LayerCollector AbsoluteSize by its UIScale"
+		)
+		expect.near(unscaledVp.Y, rawScreen.Y / 2, 0.01)
+
+		screen:Destroy()
+	end)
+	simEnv:shutdown()
+	if not ok then
+		error(err, 0)
+	end
+end)

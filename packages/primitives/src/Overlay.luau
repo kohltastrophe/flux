@@ -2,15 +2,13 @@
 --!optimize 2
 --[[
 Global overlay coordinator: tracks open modal surfaces and overlay groups, hides `CoreGui` touch controls while modals
-are open, tracks open floats so modals or newer floats can dismiss older ones, and retires transient watches.
+are open, tracks open floats so modals or newer floats can dismiss older ones, and retires transient exit watches.
 
 ```luau
-Overlay.hold(exiting, function()
-	const layer = DismissableLayer.new(surface, { onDismiss = close })
-	return function()
-		layer:Destroy()
-	end
-end)
+Overlay.modal(isOpen, dialogSurface, {
+	close = function() isOpen:set(false) end,
+	anchor = openButton,
+})
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
@@ -45,46 +43,91 @@ export type Group = {
 }
 
 --[[
-Configuration passed to `Overlay.holdModal`.
+Configuration passed to `Overlay.modal`.
 
-[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 ]]
-export type HoldModalOptions = {
+export type ModalOptions = {
 	--[[
-	Callback invoked on outside press, Escape, gamepad B, or `group.closeAll()`.
+	Callback invoked on outside press, Escape, gamepad B, or `group.closeAll()` (receives the dismiss reason or
+	`"group"`).
 
-	[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 	]]
-	close: () -> (),
+	close: ((reason: (DismissableLayer.Reason | "group")?) -> ())?,
 	--[[
-	Whether Escape, gamepad B, and outside clicks may call `close` (default `true`); when `false`, the modal still holds
-	its place on the layer stack.
+	Alias for `close` matching `DismissableLayer.Options.onDismiss` (invoked on outside press, Escape, or gamepad B).
 
-	[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 	]]
-	dismissable: boolean?,
+	onDismiss: ((reason: DismissableLayer.Reason) -> ())?,
 	--[[
-	Whether an outside pointer press dismisses the modal (default `true`).
+	Whether Escape, gamepad B, and outside clicks may dismiss the modal (`true` by default; may be reactive). When
+	`false`, the modal still holds its place on the layer stack.
 
-	[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 	]]
-	outsidePress: boolean?,
+	dismissable: Flux.Reactive<boolean>?,
+	--[[
+	Whether an outside pointer press dismisses the modal (`true` by default; may be reactive).
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	outsidePress: Flux.Reactive<boolean>?,
+	--[[
+	Escape and gamepad B policy (`true` by default, `"gamepad"` for gamepad B only, or `false`; may be reactive).
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	escape: Flux.Reactive<boolean | "gamepad">?,
+	--[[
+	Extra `GuiObject` region(s) treated as inside the modal surface for outside-press checks.
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	inside: (GuiObject | { GuiObject })?,
+	--[[
+	Trigger/anchor `GuiObject`(s) excluded from outside-press dismissal.
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	anchor: (GuiObject | { GuiObject })?,
+	--[[
+	Whether outside pointer events pass through (`false` by default for modals, mounting a `DismissCatcher`; may be
+	reactive).
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	passThrough: Flux.Reactive<boolean>?,
+	--[[
+	Sets `surface.Active = true` while open so clicks do not leak through (`true` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	blockPointer: boolean?,
+	--[[
+	Gamepad `Focus.scope` configuration (`true` / `{ ready = options.ready }` by default; pass `false` to disable or a
+	`DismissableLayer.Focus` descriptor).
+
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
+	]]
+	focus: (boolean | DismissableLayer.Focus)?,
 	--[[
 	Group to join while open (defaults to `Overlay.currentGroup()`).
 
-	[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 	]]
 	group: Group?,
 	--[[
 	Open stamp (`Overlay.openStamp()`); closes only floats opened before this stamp.
 
-	[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 	]]
 	opened: number?,
 	--[[
-	Reactive gate controlling when gamepad focus traps inside the modal surface.
+	Shorthand reactive gate controlling when gamepad focus enters the modal surface.
 
-	[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodaloptions)
+	[Open Documentation](https://flux.kohl.gg/api/Overlay#modaloptions)
 	]]
 	ready: Flux.Reactive<boolean>?,
 }
@@ -238,38 +281,59 @@ function Overlay.joinGroup(close: () -> (), group: Group?): () -> ()
 end
 
 --[[
-Runs `fn` once, deferred by one frame, after `element` has held a non-nil value and returned to `nil`.
+Runs `fn` once, deferred by one frame, after `element` has held a non-nil value and returned to `nil`. Returns an
+idempotent cancel callback (also cleaned up with the caller's scope if present).
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#whengone)
 ]]
-function Overlay.whenGone<T>(element: Flux.Node<T>, fn: () -> ()): Flux.Node<nil>
-	const slot = Flux.Clock.slot()
+function Overlay.whenGone<T>(element: Flux.Node<T>, fn: () -> ()): () -> ()
+	const runFn = Flux.bindContext(fn)
+	const slot = Flux.withOwner(nil, Flux.Clock.slot)
 	local shown = false
 	local fired = false
 	local ended = false
-	local watch: Flux.Node<nil>
-	watch = Flux.effect(function()
-		if element:get() ~= nil then
-			shown = true
-			fired = false
-			slot:cancel()
-		elseif shown and not fired then
-			fired = true
-			slot:defer(function()
-				if ended or element:peek() ~= nil then
-					fired = false
-					return
-				end
-				watch:Destroy()
-				fn()
-			end)
+	local watch: Flux.Node<nil>? = nil
+
+	const function cancel()
+		if ended then
+			return
 		end
-	end)
-	watch:onDestroy(function()
 		ended = true
 		slot:cancel()
+		if watch ~= nil then
+			const w = watch
+			watch = nil
+			w:Destroy()
+		end
+	end
+
+	watch = Flux.withOwner(nil, function(): Flux.Node<nil>
+		return Flux.effect(function()
+			if ended then
+				return
+			end
+			if element:get() ~= nil then
+				shown = true
+				fired = false
+				slot:cancel()
+			elseif shown and not fired then
+				fired = true
+				slot:defer(function()
+					if ended or element:peek() ~= nil then
+						fired = false
+						return
+					end
+					cancel()
+					runFn()
+				end)
+			end
+		end)
 	end)
-	return watch
+
+	if Flux.getOwner() ~= nil then
+		Flux.cleanup(cancel)
+	end
+	return cancel
 end
 
 --[[
@@ -305,12 +369,12 @@ function Overlay.countModal(surface: GuiObject): () -> ()
 end
 
 --[[
-Keeps `attach()` active whenever `exiting` is `false`, invoking its returned release callback when `exiting` turns
-`true` or the owning scope disposes. Re-attaches automatically if an exit reverses back to `false` before disposal.
+Keeps `attach()` active whenever `open` evaluates to `true`, invoking its returned release callback when `open` turns
+`false` or the owning scope disposes. Re-attaches automatically if `open` turns `true` again before disposal.
 
 [Open Documentation](https://flux.kohl.gg/api/Overlay#hold)
 ]]
-function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ()): () -> ()
+function Overlay.hold(open: Flux.Reactive<boolean>, attach: () -> () -> ()): () -> ()
 	const boundAttach = Flux.bindContext(attach)
 	local release: (() -> ())? = nil
 	local watch: Flux.Node<nil>? = nil
@@ -358,11 +422,11 @@ function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ()): 
 		if disposed then
 			return
 		end
-		if Flux.read(exiting) == true then
+		if Flux.read(open) ~= true then
 			detach()
 		elseif release == nil then
 			const nextRelease = Flux.untrack(runAttach)
-			if disposed or Flux.raw(exiting) == true then
+			if disposed or Flux.raw(open) ~= true then
 				nextRelease()
 			else
 				release = nextRelease
@@ -381,15 +445,17 @@ function Overlay.hold(exiting: Flux.Reactive<boolean>, attach: () -> () -> ()): 
 		end
 		detach()
 	end
-	if Flux.raw(exiting) ~= true then
+	if Flux.raw(open) == true then
 		const nextRelease = Flux.untrack(runAttach)
-		if disposed or Flux.raw(exiting) == true then
+		if disposed or Flux.raw(open) ~= true then
 			nextRelease()
 		else
 			release = nextRelease
 		end
 	end
-	watch = Flux.effect(sync)
+	watch = Flux.withOwner(nil, function(): Flux.Node<nil>
+		return Flux.effect(sync)
+	end)
 	if disposed and watch ~= nil then
 		const w = watch
 		watch = nil
@@ -464,29 +530,99 @@ function Overlay.closeFloats(over: GuiObject, options: CloseFloatsOptions?)
 	end
 end
 
---[[
-Coordinates a modal surface across `Overlay.hold`: closes older floats, pushes a `DismissableLayer` with focus trapping,
-joins the active or provided `Overlay.Group`, and increments `Overlay.countModal`.
+const function resolveFocusOption(
+	focusOpt: (boolean | DismissableLayer.Focus)?,
+	ready: Flux.Reactive<boolean>?
+): (boolean | DismissableLayer.Focus)?
+	if focusOpt == false then
+		return false
+	end
+	if type(focusOpt) == "table" then
+		if focusOpt.ready == nil and ready ~= nil then
+			const merged = table.clone(focusOpt)
+			merged.ready = ready
+			return merged
+		end
+		return focusOpt
+	end
+	return { ready = ready }
+end
 
-[Open Documentation](https://flux.kohl.gg/api/Overlay#holdmodal)
+--[[
+Coordinates a modal `surface` while `open` is `true`: closes older floats, pushes a `DismissableLayer` with focus
+management and outside-click/Escape handling, joins the active or provided `Overlay.Group`, and increments
+`Overlay.countModal`.
+
+[Open Documentation](https://flux.kohl.gg/api/Overlay#modal)
 ]]
-function Overlay.holdModal(exiting: Flux.Reactive<boolean>, surface: GuiObject, options: HoldModalOptions): () -> ()
-	const close = options.close
-	const dismissable = options.dismissable ~= false
-	return Overlay.hold(exiting, function(): () -> ()
+function Overlay.modal(open: Flux.Reactive<boolean>, surface: GuiObject, options: ModalOptions): () -> ()
+	const closeFn = options.close
+	const onDismissFn = options.onDismiss
+	const rawDismissable = options.dismissable
+	const rawOutside = options.outsidePress
+	const rawEscape = options.escape
+	const rawPassThrough = options.passThrough
+	const focusOpt = resolveFocusOption(options.focus, options.ready)
+
+	const function canDismiss(): boolean
+		return rawDismissable == nil or Flux.read(rawDismissable) ~= false
+	end
+
+	const outsideOpt: Flux.Reactive<boolean> = if Flux.isReactive(rawDismissable) or Flux.isReactive(rawOutside)
+		then function(): boolean
+			return canDismiss() and (rawOutside == nil or Flux.read(rawOutside) ~= false)
+		end
+		else (rawDismissable ~= false and rawOutside ~= false)
+
+	const escapeOpt: Flux.Reactive<boolean | "gamepad"> = if Flux.isReactive(rawDismissable)
+			or Flux.isReactive(rawEscape)
+		then function(): boolean | "gamepad"
+			if not canDismiss() then
+				return false
+			end
+			const e = if rawEscape ~= nil then Flux.read(rawEscape) else true
+			return if e == nil then true else e
+		end
+		else if rawDismissable == false
+			then false
+			elseif rawEscape ~= nil then rawEscape :: boolean | "gamepad"
+			else true
+
+	const passThroughOpt: Flux.Reactive<boolean> = if rawPassThrough ~= nil then rawPassThrough else false
+
+	const function dismissWithReason(reason: DismissableLayer.Reason)
+		if not Flux.untrack(canDismiss) then
+			return
+		end
+		if onDismissFn ~= nil then
+			onDismissFn(reason)
+		end
+		if closeFn ~= nil then
+			closeFn(reason)
+		end
+	end
+
+	const function closeFromGroup()
+		if closeFn ~= nil then
+			closeFn("group")
+		elseif onDismissFn ~= nil then
+			onDismissFn("escape")
+		end
+	end
+
+	return Overlay.hold(open, function(): () -> ()
 		Overlay.closeFloats(surface, { opened = options.opened })
 		const layer = DismissableLayer.new(surface, {
-			onDismiss = function()
-				if dismissable then
-					close()
-				end
-			end,
-			outsidePress = dismissable and options.outsidePress ~= false,
-			escape = dismissable,
-			passThrough = false,
-			focus = { ready = options.ready },
+			onDismiss = dismissWithReason,
+			outsidePress = outsideOpt,
+			escape = escapeOpt,
+			inside = options.inside,
+			anchor = options.anchor,
+			passThrough = passThroughOpt,
+			blockPointer = options.blockPointer,
+			focus = focusOpt,
 		})
-		const leave = Overlay.joinGroup(close, options.group)
+		const leave = Overlay.joinGroup(closeFromGroup, options.group)
 		const uncount = Overlay.countModal(surface)
 		const function release()
 			const idx = table.find(modalReleases, release)

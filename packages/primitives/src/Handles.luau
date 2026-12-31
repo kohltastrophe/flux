@@ -43,6 +43,31 @@ const destroyWatchers: { [any]: DestroyWatcher } = {}
 
 const function noop() end
 
+const function assignNilParent(inst: any)
+	inst.Parent = nil
+end
+
+const function isAlreadyDestroyed(instance: any): boolean
+	if instance == nil then
+		return true
+	end
+	if type(instance) == "table" and rawget(instance, "_destroyed") == true then
+		return true
+	end
+	if typeof(instance) == "Instance" and instance ~= game then
+		const okParent, parent = pcall(function()
+			return (instance :: Instance).Parent
+		end)
+		if okParent and parent == nil then
+			const ok, err = pcall(assignNilParent, instance)
+			if not ok and string.find(tostring(err), "locked", 1, true) ~= nil then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 const function fireDestroy(instance: any)
 	const watcher = destroyWatchers[instance]
 	if watcher == nil then
@@ -95,12 +120,20 @@ end
 
 --[[
 Shares a single `Destroying` connection per `instance` across callers, returning an idempotent unwatch callback.
+If `instance` has already been `:Destroy()`ed, invokes `callback` immediately and retains nothing.
 
 [Open Documentation](https://flux.kohl.gg/api/Handles#ondestroying)
 ]]
 function Handles.onDestroying(instance: unknown, callback: () -> ()): () -> ()
 	const destroySig = if instance ~= nil then (instance :: any).Destroying else nil
 	if destroySig == nil then
+		return noop
+	end
+	if isAlreadyDestroyed(instance) then
+		const ok, err = pcall(callback)
+		if not ok then
+			warn(`[FluxPrimitives] Destroying callback failed: {err}`)
+		end
 		return noop
 	end
 	const existing = destroyWatchers[instance]
@@ -202,8 +235,8 @@ function Handles.onDestroying(instance: unknown, callback: () -> ()): () -> ()
 	end
 end
 
--- Iterates the live keys; `next(map)` and `table.clear(map)` see only the empty proxy, so `isEmpty` and
--- `clear` below stand in for them.
+-- Iterates the live keys; `next(map)` and `table.clear(map)` see only the empty proxy, so `isEmpty`, `forEach`,
+-- and `clear` below stand in for them.
 const function iterate(map: any): () -> (Instance?, any)
 	const entries: { [Instance]: Entry } = getmetatable(map).entries
 	local key: Instance? = nil
@@ -219,8 +252,8 @@ end
 
 --[[
 Creates a strong-keyed instance map whose entries drop automatically when their key instance fires `Destroying`.
-Supports `[]` indexing and `for k, v in map` iteration; use `Handles.isEmpty` and `Handles.clear` instead of `next` or
-`table.clear`.
+Supports `[]` indexing and `for k, v in map` iteration; use `Handles.isEmpty`, `Handles.forEach`, and `Handles.clear`
+instead of `next` or `table.clear`.
 
 [Open Documentation](https://flux.kohl.gg/api/Handles#new)
 ]]
@@ -244,6 +277,9 @@ function Handles.new<K, V>(): Handles<K, V>
 					end
 					entries[key] = nil
 				end
+				return
+			end
+			if isAlreadyDestroyed(key) then
 				return
 			end
 			if entry ~= nil then
@@ -277,6 +313,20 @@ function Handles.isEmpty<K, V>(map: Handles<K, V>): boolean
 		return false
 	end
 	return true
+end
+
+--[[
+Invokes `fn(key, value)` for each snapshot entry currently stored in `map`.
+
+[Open Documentation](https://flux.kohl.gg/api/Handles#foreach)
+]]
+function Handles.forEach<K, V>(map: Handles<K, V>, fn: (key: K, value: V) -> ())
+	const entries: { [any]: Entry } = getmetatable(map :: any).entries
+	for key, entry in table.clone(entries) do
+		if entries[key] == entry then
+			fn(key, entry.value)
+		end
+	end
 end
 
 --[[

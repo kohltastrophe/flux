@@ -26,15 +26,17 @@ test(
 		const events = {}
 		local seenCtx = ""
 		local drag: any
+		const el = Helpers.fakeElement(0, 0, 40, 40)
 
 		drag = Ctx:provide("dragCtx", function()
-			return Drag.new({
+			return Drag.new(el :: any, {
 				size = function()
 					return Compat.Vector2.new(40, 40)
 				end,
 				area = function()
 					return Compat.Vector2.new(300, 200)
 				end,
+				bind = false,
 				snap = 24,
 				onDragStart = function()
 					table.insert(events, "start")
@@ -48,6 +50,7 @@ test(
 				end,
 			})
 		end)
+		expect.eq(Drag.of(el :: any), drag, "Drag.of resolves registered drag handle")
 
 		-- Active gesture runs callbacks inside captured context.
 		Testing.seam("Drag").gesture(drag, Compat.Vector2.new(10, 10), Compat.Vector2.new(80, 40), false)
@@ -57,9 +60,82 @@ test(
 		-- Destroying mid-gesture suppresses onPositionChange and onDragEnd; post-destroy methods are safe no-ops.
 		const countBeforeDestroy = #events
 		drag:Destroy()
+		expect.eq(Drag.of(el :: any), nil, "Drag.of clears on Destroy")
 		expect.eq(#events, countBeforeDestroy, "Destroy() does not fire onDragEnd or onPositionChange")
 		drag.setPosition(Compat.Vector2.new(100, 100))
 		expect.eq(#events, countBeforeDestroy, "post-destroy setPosition suppresses callbacks cleanly")
+		Testing.reset()
+	end
+)
+
+test(
+	"drag · element-first auto-measurement, AnchorPoint udim2, box-based snapCandidate, axis, and keepClear",
+	function()
+		Testing.reset()
+		const parentSizeSig = Helpers.fakeSignal()
+		const parent: any = {
+			AbsolutePosition = Compat.Vector2.new(100, 50),
+			AbsoluteSize = Compat.Vector2.new(400, 300),
+			Destroying = Helpers.fakeSignal(),
+			IsA = function(_, cls: string)
+				return cls == "Frame" or cls == "GuiObject" or cls == "GuiBase2d"
+			end,
+			GetChildren = function()
+				return {}
+			end,
+			GetPropertyChangedSignal = function(_, prop: string)
+				return if prop == "AbsoluteSize" then parentSizeSig else Helpers.fakeSignal()
+			end,
+		}
+		const panel: any = Helpers.fakeElement(180, 110, 120, 80, { "InputBegan" })
+		panel.Parent = parent
+		panel.AnchorPoint = Compat.Vector2.new(0.5, 0.5)
+		panel.Position = Compat.UDim2.fromScale(0.5, 0.5)
+		panel.IsA = function(_, cls: string)
+			return cls == "Frame" or cls == "GuiObject" or cls == "GuiBase2d"
+		end
+		panel.GetChildren = function()
+			return {}
+		end
+		panel.GetPropertyChangedSignal = function()
+			return Helpers.fakeSignal()
+		end
+
+		const clearBox = Helpers.fakeElement(100, 50, 80, 300)
+		const drag = Drag.new(panel, {
+			snap = 20,
+			keepClear = { clearBox :: any },
+		})
+		Flux.flush()
+
+		-- Preserves initial rendered top-left offset (180 - 100 = 80, 110 - 50 = 60) and pairs udim2 with AnchorPoint (0.5, 0.5)!
+		expect.eq(
+			drag.position:get(),
+			Compat.Vector2.new(80, 60),
+			"preserves initial layout top-left offset in parent units"
+		)
+		expect.eq(
+			drag.udim2:get(),
+			Compat.UDim2.fromOffset(80 + 60, 60 + 40),
+			"drag.udim2 offsets by AnchorPoint * size"
+		)
+		expect.eq(panel.Position, Compat.UDim2.fromOffset(140, 100), "bind = true writes Position = drag.udim2")
+
+		-- Box-based snapCandidate: grabbing left side of 120px-wide panel at screen x=190 (offset 10 inside panel)
+		-- and dragging to screen x=385 places panel top-left at 275, right edge at 395 (5px from 400 right edge <= 20 snap)!
+		-- Old cursor-based snap saw cursor x=285 (115px from right edge) and failed to snap!
+		const gesture = Testing.seam("Drag").gesture
+		gesture(drag, Compat.Vector2.new(190, 130), Compat.Vector2.new(385, 130), false)
+		expect.eq(drag.snapCandidate:get(), "right", "box-based snapCandidate detects right edge of wide panel")
+		gesture(drag, Compat.Vector2.new(385, 130), Compat.Vector2.new(385, 130), true)
+		expect.eq(drag.edge:get(), "right", "wide panel snaps to right boundary on release")
+		expect.eq(drag.position:get().X, 400 - 120)
+
+		-- Dropping over keepClear region (x = 0..80 in parent coordinates) pushes panel clear to x = 80!
+		drag.setPosition(Compat.Vector2.new(10, 80))
+		expect.eq(drag.position:get().X, 80, "keepClear nudges settled panel clear of reserved region")
+
+		drag:Destroy()
 		Testing.reset()
 	end
 )
@@ -69,7 +145,18 @@ test("drag · a parent resized mid-drag leaves later size, margin, and edge chan
 	const area = Flux.signal(Compat.Vector2.new(300, 200))
 	const size = Flux.signal(Compat.Vector2.new(40, 40))
 	const margin = Flux.signal(0)
-	const drag = Drag.new({ size = size, area = area, margin = margin, snap = false })
+	const drag = Drag.new(nil :: any, {
+		size = function()
+			return size:get()
+		end,
+		area = function()
+			return area:get()
+		end,
+		defaultPosition = Compat.Vector2.zero,
+		bind = false,
+		margin = margin,
+		snap = false,
+	})
 	const gesture = Testing.seam("Drag").gesture
 	gesture(drag, Compat.Vector2.zero, Compat.Vector2.new(260, 100), false)
 	area:set(Compat.Vector2.new(280, 200))
@@ -87,54 +174,89 @@ test("drag · a parent resized mid-drag leaves later size, margin, and edge chan
 	Testing.reset()
 end)
 
-ctest("drag · disabling a held drag ends it on the next move", function()
-	Testing.reset()
-	const target: any = {
-		InputBegan = Helpers.fakeSignal(),
-		IsA = function(_, className)
-			return className == "LayerCollector"
-		end,
-		FindFirstAncestorWhichIsA = function()
-			return nil
-		end,
-	}
-	const disabled = Flux.signal(false)
-	const log = {}
-	const drag = Drag.new({
-		size = function()
-			return Compat.Vector2.new(40, 40)
-		end,
-		area = function()
-			return Compat.Vector2.new(300, 200)
-		end,
-		disabled = disabled,
-		snap = false,
-		onDragStart = function()
-			table.insert(log, "start")
-		end,
-		onDragEnd = function(position)
-			table.insert(log, position.X)
-		end,
-	})
-	drag.attach(target)
-	const function pointer(kind: any, x: number): any
-		return { UserInputType = kind, Position = Compat.Vector3.new(x, 0, 0) }
+ctest(
+	"drag · waits for Pointer.SLOP by default while firing onPress immediately, and disabling ends held drag",
+	function()
+		Testing.reset()
+		const target: any = {
+			InputBegan = Helpers.fakeSignal(),
+			IsA = function(_, className)
+				return className == "LayerCollector"
+			end,
+			FindFirstAncestorWhichIsA = function()
+				return nil
+			end,
+		}
+		const function pointer(kind: any, x: number): any
+			return { UserInputType = kind, Position = Compat.Vector3.new(x, 0, 0) }
+		end
+		const Kind = Compat.Enum.UserInputType
+		const move = Testing.seam("Pointer").dispatchMove
+
+		-- 1. Default slop = Pointer.SLOP: onPress runs immediately, <10px movement does NOT enter dragging!
+		local pressCalls, slopStarts = 0, 0
+		const slopDrag = Drag.new(target, {
+			size = function()
+				return Compat.Vector2.new(40, 40)
+			end,
+			area = function()
+				return Compat.Vector2.new(300, 200)
+			end,
+			defaultPosition = Compat.Vector2.zero,
+			bind = false,
+			onPress = function()
+				pressCalls += 1
+			end,
+			onDragStart = function()
+				slopStarts += 1
+			end,
+		})
+		target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
+		expect.eq(pressCalls, 1, "onPress fires immediately on InputBegan before slop")
+		expect.eq(slopStarts, 0, "onDragStart waits for Pointer.SLOP")
+		move(pointer(Kind.MouseMovement, 5))
+		expect.eq(slopDrag.dragging:peek(), false, "5px movement (< Pointer.SLOP) does not start drag")
+		move(pointer(Kind.MouseMovement, 25))
+		expect.eq(slopDrag.dragging:peek(), true, "crossing Pointer.SLOP activates dragging")
+		expect.eq(slopStarts, 1)
+		slopDrag:Destroy()
+
+		-- 2. slop = 0 immediate drag + disabling mid-drag ends it on the next move.
+		const disabled = Flux.signal(false)
+		const log = {}
+		const drag = Drag.new(target, {
+			size = function()
+				return Compat.Vector2.new(40, 40)
+			end,
+			area = function()
+				return Compat.Vector2.new(300, 200)
+			end,
+			defaultPosition = Compat.Vector2.zero,
+			bind = false,
+			slop = 0,
+			disabled = disabled,
+			snap = false,
+			onDragStart = function()
+				table.insert(log, "start")
+			end,
+			onDragEnd = function(position)
+				table.insert(log, position.X)
+			end,
+		})
+		target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
+		move(pointer(Kind.MouseMovement, 50))
+		disabled:set(true)
+		move(pointer(Kind.MouseMovement, 90))
+		move(pointer(Kind.MouseMovement, 120))
+		expect.eq(log, { "start", 50 }, "the drag ends where it was")
+		expect.eq(drag.dragging:peek(), false)
+		disabled:set(false)
+		target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
+		expect.eq(#log, 3, "the next press starts a new drag without waiting for the old release")
+		drag:Destroy()
+		Testing.reset()
 	end
-	const Kind = Compat.Enum.UserInputType
-	const move = Testing.seam("Pointer").dispatchMove
-	target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
-	move(pointer(Kind.MouseMovement, 50))
-	disabled:set(true)
-	move(pointer(Kind.MouseMovement, 90))
-	move(pointer(Kind.MouseMovement, 120))
-	expect.eq(log, { "start", 50 }, "the drag ends where it was")
-	expect.eq(drag.dragging:peek(), false)
-	disabled:set(false)
-	target.InputBegan:Fire(pointer(Kind.MouseButton1, 0))
-	expect.eq(#log, 3, "the next press starts a new drag without waiting for the old release")
-	drag:Destroy()
-	Testing.reset()
-end)
+)
 
 test("pointer · isPrimary and headless follow returns safe noop", function()
 	Testing.reset()
@@ -215,18 +337,18 @@ ctest("drag · works under non-PlayerGui LayerCollectors and snaps to edge", fun
 			Size = UDim2.fromOffset(48, 48),
 			Parent = scroller,
 		})
-		const drag = Drag.new({
+		const drag = Drag.new(handle, {
 			size = function()
 				return Vector2.new(48, 48)
 			end,
 			area = function()
 				return Vector2.new(240, 160)
 			end,
+			defaultPosition = Vector2.zero,
 			snap = 24,
 			flush = true,
 		})
-		const detach = drag.attach(handle)
-		return { drag = drag, detach = detach }
+		return { drag = drag }
 	end)
 
 	Testing.seam("Drag").gesture(built.drag, Vector2.new(10, 10), Vector2.new(220, 20), false)
@@ -236,7 +358,6 @@ ctest("drag · works under non-PlayerGui LayerCollectors and snaps to edge", fun
 	expect.eq(built.drag.dragging:get(), false)
 	expect.eq(built.drag.edge:get(), "right", "parks against edge on release")
 
-	built.detach()
 	built.drag:Destroy()
 	scope:Destroy()
 	hostFolder:Destroy()
@@ -285,7 +406,7 @@ ctest(
 test("drag · Flux.model position syncs bidirectionally", function()
 	Testing.reset()
 	const posSig = Flux.signal(Compat.Vector2.new(10, 20))
-	const drag = Drag.new({
+	const drag = Drag.new(nil :: any, {
 		size = function()
 			return Compat.Vector2.new(40, 40)
 		end,
@@ -293,6 +414,7 @@ test("drag · Flux.model position syncs bidirectionally", function()
 			return Compat.Vector2.new(200, 200)
 		end,
 		position = Flux.model(posSig),
+		bind = false,
 		snap = false,
 	})
 	expect.eq(drag.position:get(), Compat.Vector2.new(10, 20))
@@ -338,7 +460,6 @@ ctest(
 		expect.eq(scroller.ScrollingEnabled, true, "synchronous stop during claim restores ScrollingEnabled")
 		expect.eq(moveCalls, 0, "synchronous stop during claim suppresses onMove")
 
-		-- PluginGui mouse follow synthesizes UserInputState.Change and per-frame Delta.
 		local mousePos = Compat.Vector2.new(10, 20)
 		const fakePluginGui: any = {
 			WindowFocusReleased = Helpers.fakeSignal(),
@@ -401,11 +522,10 @@ ctest(
 test("drag · Destroy disposes derived controlled position node but preserves Flux.model signal", function()
 	Testing.reset()
 
-	-- Controlled Flux.signal position: Drag:Destroy() destroys the derived computed node without touching the source signal.
 	const sourceSig = Flux.signal(Compat.Vector2.new(12, 24))
 	local controlledPosDestroyed = 0
 	const scope = Flux.scope(function()
-		const drag = Drag.new({
+		const drag = Drag.new(nil :: any, {
 			size = function()
 				return Compat.Vector2.new(40, 40)
 			end,
@@ -413,6 +533,7 @@ test("drag · Destroy disposes derived controlled position node but preserves Fl
 				return Compat.Vector2.new(200, 200)
 			end,
 			position = sourceSig,
+			bind = false,
 			snap = false,
 		})
 		expect.eq(drag.position:get(), Compat.Vector2.new(12, 24))
@@ -427,12 +548,11 @@ test("drag · Destroy disposes derived controlled position node but preserves Fl
 	scope:Destroy()
 	expect.eq(controlledPosDestroyed, 1, "scope teardown does not double-dispose controlled Drag position")
 
-	-- Controlled Flux.computed position: Drag:Destroy() destroys the derived position node without touching the source computed.
 	const sourceComputed = Flux.computed(function()
 		return sourceSig:get() + Compat.Vector2.new(1, 2)
 	end)
 	local computedDragPosDestroyed = 0
-	const dragComputed = Drag.new({
+	const dragComputed = Drag.new(nil :: any, {
 		size = function()
 			return Compat.Vector2.new(40, 40)
 		end,
@@ -440,6 +560,7 @@ test("drag · Destroy disposes derived controlled position node but preserves Fl
 			return Compat.Vector2.new(200, 200)
 		end,
 		position = sourceComputed,
+		bind = false,
 		snap = false,
 	})
 	expect.eq(dragComputed.position:get(), Compat.Vector2.new(51, 62))
@@ -453,13 +574,12 @@ test("drag · Destroy disposes derived controlled position node but preserves Fl
 	sourceComputed:Destroy()
 	sourceSig:Destroy()
 
-	-- Flux.model position: Drag:Destroy() must NOT destroy the caller's model signal.
 	const modelSig = Flux.signal(Compat.Vector2.new(5, 10))
 	local modelDestroyed = 0
 	modelSig:onDestroy(function()
 		modelDestroyed += 1
 	end)
-	const dragModel = Drag.new({
+	const dragModel = Drag.new(nil :: any, {
 		size = function()
 			return Compat.Vector2.new(40, 40)
 		end,
@@ -467,6 +587,7 @@ test("drag · Destroy disposes derived controlled position node but preserves Fl
 			return Compat.Vector2.new(200, 200)
 		end,
 		position = Flux.model(modelSig),
+		bind = false,
 		snap = false,
 	})
 	expect.eq(dragModel.position, modelSig)
@@ -541,7 +662,7 @@ test("drag · re-entrant detach during onDragStart skips Pointer.follow and fini
 	local detach: (() -> ())? = nil
 	local startCount = 0
 	local endCount = 0
-	const drag = Drag.new({
+	const drag = Drag.new(nil :: any, {
 		size = function()
 			return Compat.Vector2.new(40, 40)
 		end,
@@ -549,6 +670,8 @@ test("drag · re-entrant detach during onDragStart skips Pointer.follow and fini
 			return Compat.Vector2.new(200, 200)
 		end,
 		defaultPosition = Compat.Vector2.new(10, 20),
+		bind = false,
+		slop = 0,
 		snap = false,
 		onDragStart = function()
 			startCount += 1
@@ -589,7 +712,6 @@ test("drag · re-entrant detach during onDragStart skips Pointer.follow and fini
 	expect.eq(endCount, 1, "onDragEnd fired once on re-entrant detach")
 	expect.eq(beganSig:listeners(), 0, "target InputBegan was disconnected")
 
-	-- Subsequent pointer movement must not move the detached drag (no leaked Pointer.follow).
 	PointerSeam.dispatchMove({
 		UserInputType = Compat.Enum.UserInputType.MouseMovement,
 		Position = Compat.Vector3.new(90, 120, 0),
@@ -609,7 +731,7 @@ ctest("drag · re-entrant detach during onDragStart skips live Pointer.follow on
 	local detach: (() -> ())? = nil
 	local startCount = 0
 	local endCount = 0
-	const drag = Drag.new({
+	const drag = Drag.new(nil :: any, {
 		size = function()
 			return Vector2.new(40, 40)
 		end,
@@ -617,6 +739,8 @@ ctest("drag · re-entrant detach during onDragStart skips live Pointer.follow on
 			return Vector2.new(200, 200)
 		end,
 		defaultPosition = Vector2.new(10, 20),
+		bind = false,
+		slop = 0,
 		snap = false,
 		onDragStart = function()
 			startCount += 1

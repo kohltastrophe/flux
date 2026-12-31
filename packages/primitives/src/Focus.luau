@@ -18,6 +18,7 @@ const Flux = require("./Flux")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const InteractHit = require("./InteractHit")
 const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
@@ -154,27 +155,73 @@ Configuration options accepted by `Focus.roving`.
 [Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
 ]]
 export type RovingOptions = {
-	-- Returns the ordered list of navigable item elements.
-	items: () -> { GuiObject },
-	-- Reactive gate disabling navigation and activation when `false` (`true` by default).
+	--[[
+	Ordered list (or reactive node/getter) of navigable item elements; when omitted, auto-discovers visible interactive
+	`GuiObject` children of `container` ordered by `LayoutOrder`.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
+	items: Flux.Reactive<{ GuiObject }>?,
+	--[[
+	Reactive gate disabling navigation and activation when `false` (`true` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	enabled: Flux.Reactive<boolean>?,
-	-- Navigation axes for arrow and D-pad input (`"vertical"` by default).
+	--[[
+	Navigation axes for arrow and D-pad input (`"vertical"` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	orientation: RovingOrientation?,
-	-- Wrap past the first and last items when moving with arrow keys (`false` by default).
+	--[[
+	Wrap past the first and last items when moving with arrow keys (`false` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	loop: boolean?,
-	-- Callback invoked by `activate()` or `Enter`/`Space` when an item is active.
+	--[[
+	Callback invoked by `activate()` or `Enter`/`Space` when an item is active.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	onActivate: ((item: GuiObject) -> ())?,
-	-- Maps an item to searchable text for alphanumeric prefix typeahead (1-second buffer reset).
+	--[[
+	Maps an item to searchable text for alphanumeric prefix typeahead (1-second buffer reset).
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	typeahead: ((item: GuiObject) -> string)?,
-	-- Allow arrow and `Home`/`End` navigation while a `TextBox` has focus (`false` by default).
+	--[[
+	Allow arrow and `Home`/`End` navigation while a `TextBox` has focus (`false` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	withTextBox: boolean?,
-	-- Grid column count; enables 2D vertical row stepping across columns.
+	--[[
+	Grid column count; enables 2D vertical row stepping across columns.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	columns: Flux.Reactive<number>?,
-	-- Mirror `GuiService.SelectedObject` / container selection changes into `active` and push `active` back to `SelectedObject` (`false` by default).
+	--[[
+	Mirror `GuiService.SelectedObject` / container selection changes into `active` and push `active` back to
+	`SelectedObject` (`false` by default).
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	followSelection: boolean?,
-	-- Focus gate: `true` creates a `Focus.within` watcher on `container`, or pass an existing `WithinHandle`.
+	--[[
+	Focus gate: `true` creates a `Focus.within` watcher on `container`, or pass an existing `WithinHandle`.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	within: (boolean | WithinHandle)?,
-	-- Intercept key/gamepad input before default navigation; return `true` to consume the event.
+	--[[
+	Intercept key/gamepad input before default navigation; return `true` to consume the event.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingoptions)
+	]]
 	onKey: ((input: InputObject) -> boolean?)?,
 }
 
@@ -242,8 +289,12 @@ export type RovingHandle = {
 
 const IS_ROBLOX = game ~= nil
 const TYPEAHEAD_RESET = 1
+const ROVING_REPEAT_DELAY = 0.35
+const ROVING_REPEAT_INTERVAL = 0.06
 const BEHAVIORS = { "SelectionBehaviorUp", "SelectionBehaviorDown", "SelectionBehaviorLeft", "SelectionBehaviorRight" }
 const PRESSES = Internal.PRESS_TYPES
+const EMPTY_ROVING_OPTIONS: RovingOptions = table.freeze({}) :: RovingOptions
+const EMPTY_ITEMS: { GuiObject } = table.freeze({}) :: any
 
 const pluginGuiOf = PluginHost.of
 const getSelectionChangedSignal = PluginHost.selectionChangedSignal
@@ -251,10 +302,26 @@ const canSelect = PluginHost.canSelect
 const canSelectHost = PluginHost.canSelectHost
 const isDescendantOrSelf = PluginHost.isDescendantOrSelf
 
+const scopes = Handles.new() :: Handles.Handles<GuiObject, ScopeHandle>
+const withins = Handles.new() :: Handles.Handles<GuiObject, WithinHandle>
+const rovings = Handles.new() :: Handles.Handles<GuiObject, RovingHandle>
 const activeDestroys = Testing.tracker()
 local blankFrame: Frame? = nil
 
 const function noop(_self: any?) end
+const NOOP_SCOPE: ScopeHandle = table.freeze({ focus = noop, restore = noop, Destroy = noop })
+
+const function scopeOf(root: GuiObject): ScopeHandle?
+	return if root ~= nil then scopes[root] else nil
+end
+
+const function withinOf(root: GuiObject): WithinHandle?
+	return if root ~= nil then withins[root] else nil
+end
+
+const function rovingOf(container: GuiObject): RovingHandle?
+	return if container ~= nil then rovings[container] else nil
+end
 
 const function currentSelected(): GuiObject?
 	return if IS_ROBLOX then game:GetService("GuiService").SelectedObject else nil
@@ -264,27 +331,110 @@ const function setSelectedObject(guiService: GuiService, target: GuiObject?)
 	Internal.tryWriteProp(guiService, "SelectedObject", target)
 end
 
+const function canSelectInLayer(object: GuiObject, validLayer: LayerCollector): boolean
+	if not object.Selectable or not object.Interactable then
+		return false
+	end
+	const size = object.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then
+		return false
+	end
+	const pos = object.AbsolutePosition
+	local left, top, right, bottom = pos.X, pos.Y, pos.X + size.X, pos.Y + size.Y
+	local hostLayer: LayerCollector? = nil
+	local current: Instance? = object.Parent
+	while current ~= nil do
+		if current:IsA("LayerCollector") then
+			hostLayer = current
+			break
+		elseif current:IsA("GuiObject") then
+			if not current.Visible or not current.Interactable then
+				return false
+			end
+			if current:IsA("ScrollingFrame") then
+				const frameSize = current.AbsoluteSize
+				const win = current.AbsoluteWindowSize
+				if frameSize.X <= 0 or frameSize.Y <= 0 or win.X <= 0 or win.Y <= 0 then
+					return false
+				end
+				const at = current.AbsolutePosition
+				left = at.X
+				top = at.Y
+				right = at.X + math.min(frameSize.X, win.X)
+				bottom = at.Y + math.min(frameSize.Y, win.Y)
+			elseif (current.ClipsDescendants and current.Rotation == 0) or current:IsA("CanvasGroup") then
+				const frameSize = current.AbsoluteSize
+				if frameSize.X <= 0 or frameSize.Y <= 0 then
+					return false
+				end
+				const at = current.AbsolutePosition
+				left = math.max(left, at.X)
+				top = math.max(top, at.Y)
+				right = math.min(right, at.X + frameSize.X)
+				bottom = math.min(bottom, at.Y + frameSize.Y)
+				if right <= left or bottom <= top then
+					return false
+				end
+			end
+		end
+		current = current.Parent
+	end
+	if hostLayer == nil then
+		return false
+	elseif hostLayer ~= validLayer and (not hostLayer.Enabled or not canSelectHost(hostLayer)) then
+		return false
+	end
+	const layerSize = hostLayer.AbsoluteSize
+	if layerSize.X > 0 and layerSize.Y > 0 then
+		const layerPos = hostLayer.AbsolutePosition
+		const minX = if hostLayer:IsA("ScreenGui") then 0 else layerPos.X
+		const minY = if hostLayer:IsA("ScreenGui") then 0 else layerPos.Y
+		left = math.max(left, minX)
+		top = math.max(top, minY)
+		right = math.min(right, layerPos.X + layerSize.X)
+		bottom = math.min(bottom, layerPos.Y + layerSize.Y)
+		if right <= left or bottom <= top then
+			return false
+		end
+	end
+	return true
+end
+
 const function firstSelectable(container: GuiObject): GuiObject?
-	if not (Visible.now(container) and canSelectHost(container)) then
+	const validLayer: LayerCollector? = if container:IsA("LayerCollector")
+		then container
+		else container:FindFirstAncestorWhichIsA("LayerCollector")
+	if validLayer == nil or not validLayer.Enabled or not Visible.now(container) or not canSelectHost(validLayer) then
 		return nil
 	end
 	local hidden: GuiObject? = nil
 	const function search(parent: Instance): GuiObject?
 		const children = parent:GetChildren()
-		-- LayoutOrder only ranks siblings. The fraction keeps siblings with the same order in child order.
-		const rank: { [Instance]: number } = {}
-		for index, child in children do
-			rank[child] = (if child:IsA("GuiObject") then child.LayoutOrder else 0) + index / (#children + 1)
+		const childCount = #children
+		if childCount == 0 then
+			return nil
 		end
-		table.sort(children, function(a: Instance, b: Instance): boolean
-			return rank[a] < rank[b]
-		end)
+		if childCount > 1 then
+			-- LayoutOrder only ranks siblings. The fraction keeps siblings with the same order in child order.
+			const rank: { [Instance]: number } = {}
+			for index, child in children do
+				rank[child] = (if child:IsA("GuiObject") then child.LayoutOrder else 0) + index / (childCount + 1)
+			end
+			table.sort(children, function(a: Instance, b: Instance): boolean
+				return rank[a] < rank[b]
+			end)
+		end
 		for _, child in children do
-			if child:IsA("GuiObject") and canSelect(child) then
-				if Visible.onScreen(child, container) then
-					return child
+			const isGui = child:IsA("GuiObject")
+			if isGui and not (child :: GuiObject).Visible then
+				continue
+			end
+			if isGui and canSelectInLayer(child :: GuiObject, validLayer) then
+				const gui = child :: GuiObject
+				if Visible.onScreen(gui, container) then
+					return gui
 				end
-				hidden = hidden or child
+				hidden = hidden or gui
 			end
 			const found = search(child)
 			if found ~= nil then
@@ -330,7 +480,39 @@ end
 
 const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHandle
 	if not IS_ROBLOX then
-		return table.freeze({ focus = noop, restore = noop, Destroy = noop })
+		if container == nil then
+			return NOOP_SCOPE
+		end
+		local destroyedHeadless = false
+		local stopHeadlessDestroy: (() -> ())? = nil
+		local headlessHandle: ScopeHandle
+		const function destroyHeadless(_self: any?)
+			if destroyedHeadless then
+				return
+			end
+			destroyedHeadless = true
+			activeDestroys.untrack(destroyHeadless)
+			if stopHeadlessDestroy ~= nil then
+				const stop = stopHeadlessDestroy
+				stopHeadlessDestroy = nil
+				stop()
+			end
+			if scopes[container] == headlessHandle then
+				scopes[container] = nil
+			end
+		end
+		headlessHandle = table.freeze({
+			focus = function() end,
+			restore = function() end,
+			Destroy = destroyHeadless,
+		}) :: ScopeHandle
+		scopes[container] = headlessHandle
+		activeDestroys.track(destroyHeadless)
+		stopHeadlessDestroy = Handles.onDestroying(container, destroyHeadless)
+		if Flux.getOwner() ~= nil then
+			Flux.cleanup(destroyHeadless)
+		end
+		return headlessHandle
 	end
 	const opts: ScopeOptions = options or {}
 	const containsFn: ((object: GuiObject) -> boolean)? = if opts.contains ~= nil
@@ -533,6 +715,7 @@ const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHa
 	end
 
 	local stopDestroying: (() -> ())? = nil
+	local handle: ScopeHandle
 	const function destroy(_self: any?)
 		if destroyed then
 			return
@@ -546,6 +729,9 @@ const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHa
 			stopDestroying = nil
 			stop()
 		end
+		if container ~= nil and scopes[container] == handle then
+			scopes[container] = nil
+		end
 		-- The container may already be destroyed or locked during teardown.
 		const _okRestore = pcall(function()
 			container.SelectionGroup = wasGroup
@@ -556,13 +742,17 @@ const function focusScope(container: GuiObject, options: ScopeOptions?): ScopeHa
 		restoreSelection()
 	end
 
+	handle = table.freeze({ focus = focus, restore = restoreSelection, Destroy = destroy })
+	if container ~= nil then
+		scopes[container] = handle
+	end
 	activeDestroys.track(destroy)
 	stopDestroying = Handles.onDestroying(container, destroy)
 	if Flux.getOwner() then
 		Flux.cleanup(destroy)
 	end
 
-	return table.freeze({ focus = focus, restore = restoreSelection, Destroy = destroy })
+	return handle
 end
 
 -- Focus.within ----------------------------------------------------------------
@@ -684,6 +874,22 @@ const function leaveWithin(member: WithinMember)
 	end
 end
 
+const function isDescendantOrSelfSafe(object: Instance, ancestor: Instance): boolean
+	if isDescendantOrSelf(object, ancestor) then
+		return true
+	end
+	if typeof(object) ~= "Instance" and type((object :: any).IsDescendantOf) ~= "function" then
+		local cur: any = (object :: any).Parent
+		while cur ~= nil do
+			if cur == ancestor then
+				return true
+			end
+			cur = cur.Parent
+		end
+	end
+	return false
+end
+
 const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHandle
 	const except = if options then options.except else nil
 	const focused = Flux.signal(false)
@@ -700,7 +906,7 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 			return false
 		end
 		for _, part in except do
-			if isDescendantOrSelf(object, part) then
+			if isDescendantOrSelfSafe(object, part) then
 				return true
 			end
 		end
@@ -708,7 +914,7 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 	end
 
 	const function within(object: Instance): boolean
-		return isDescendantOrSelf(object, root) and not excepted(object)
+		return isDescendantOrSelfSafe(object, root) and not excepted(object)
 	end
 
 	const function inside(x: number, y: number, input: InputObject?, source: PluginGui?): boolean
@@ -771,7 +977,7 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 					end
 					return
 				end
-				if not amISelected and not isDescendantOrSelf(newSelection, root) then
+				if not amISelected and not isDescendantOrSelfSafe(newSelection, root) then
 					setFocused(false, "selection")
 					return
 				end
@@ -782,6 +988,7 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 
 	local ancestryConn: RBXScriptConnection? = nil
 	local stopDestroying: (() -> ())? = nil
+	local handle: WithinHandle
 	const syncPlugin, stopPlugin = PluginHost.watch(root)
 
 	const ancestrySig = (root :: any).AncestryChanged
@@ -797,6 +1004,12 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 		const selected = currentSelected()
 		if selected ~= nil and within(selected) then
 			setFocused(true, "selection")
+		end
+	end
+	if not focused:peek() then
+		const focusedBox = Input.focusedTextBoxNow()
+		if focusedBox ~= nil and within(focusedBox) then
+			setFocused(true, "manual")
 		end
 	end
 
@@ -822,16 +1035,14 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 			stopDestroying = nil
 			stop()
 		end
+		if root ~= nil and withins[root] == handle then
+			withins[root] = nil
+		end
 		stopPlugin()
 		focused:Destroy()
 	end
-	activeDestroys.track(destroy)
-	stopDestroying = Handles.onDestroying(root, destroy)
-	if Flux.getOwner() ~= nil then
-		Flux.cleanup(destroy)
-	end
 
-	return table.freeze({
+	handle = table.freeze({
 		focused = focused :: Flux.Node<boolean>,
 		active = function(): boolean
 			return not destroyed and focused:peek() and Visible.now(root)
@@ -843,6 +1054,16 @@ const function focusWithin(root: GuiObject, options: WithinOptions?): WithinHand
 		end,
 		Destroy = destroy,
 	})
+	if root ~= nil then
+		withins[root] = handle
+	end
+	activeDestroys.track(destroy)
+	stopDestroying = Handles.onDestroying(root, destroy)
+	if Flux.getOwner() ~= nil then
+		Flux.cleanup(destroy)
+	end
+
+	return handle
 end
 
 -- Focus.roving ----------------------------------------------------------------
@@ -861,26 +1082,128 @@ const function isInsideContainer(object: GuiObject?, container: GuiObject?): boo
 	return type(isDesc) ~= "function"
 end
 
-const function rovingFocus(container: GuiObject?, options: RovingOptions): RovingHandle
+const function discoverContainerItems(container: GuiObject?): { GuiObject }
+	if container == nil then
+		return EMPTY_ITEMS
+	end
+	const getChildren: unknown = (container :: any).GetChildren
+	if type(getChildren) ~= "function" then
+		return EMPTY_ITEMS
+	end
+	const children: { Instance } = (getChildren :: (any) -> { Instance })(container)
+	if #children == 0 then
+		return EMPTY_ITEMS
+	end
+	const discovered: { GuiObject } = {}
+	local prevOrder = -math.huge
+	local needsSort = false
+	for _, child in children do
+		const isA = (child :: any).IsA
+		if type(isA) == "function" and child:IsA("GuiObject") then
+			const gui = child :: GuiObject
+			if
+				gui.Visible ~= false
+				and gui.Selectable ~= false
+				and InteractHit.isInteractable(gui)
+				and (gui.Selectable == true or gui:IsA("GuiButton") or gui:IsA("TextBox"))
+			then
+				const orderVal = gui.LayoutOrder or 0
+				if orderVal < prevOrder then
+					needsSort = true
+				else
+					prevOrder = orderVal
+				end
+				table.insert(discovered, gui)
+			end
+		end
+	end
+	if needsSort and #discovered > 1 then
+		const indexOf: { [GuiObject]: number } = {}
+		for i, gui in discovered do
+			indexOf[gui] = i
+		end
+		table.sort(discovered, function(a: GuiObject, b: GuiObject): boolean
+			const oa, ob = a.LayoutOrder or 0, b.LayoutOrder or 0
+			if oa ~= ob then
+				return oa < ob
+			end
+			return indexOf[a] < indexOf[b]
+		end)
+	end
+	return discovered
+end
+
+const function rovingFocus(container: GuiObject?, options: RovingOptions?): RovingHandle
+	const opts: RovingOptions = options or EMPTY_ROVING_OPTIONS
 	const active = Flux.signal(nil :: GuiObject?)
 	const enabled = Flux.computed(function(): boolean
-		return Flux.read(options.enabled) ~= false
+		return Flux.read(opts.enabled) ~= false
 	end)
-	const orientation = options.orientation or "vertical"
-	const getItems = Flux.bindContext(options.items)
-	const onActivate = if options.onActivate then Flux.bindContext(options.onActivate) else nil
-	const typeaheadFn = if options.typeahead then Flux.bindContext(options.typeahead) else nil
-	const onKeyHook = if options.onKey then Flux.bindContext(options.onKey) else nil
+	const orientation = opts.orientation or "vertical"
+	const rawItems = opts.items
+	const itemsSource: Flux.Reactive<{ GuiObject }>? = if type(rawItems) == "function"
+		then Flux.bindContext(rawItems :: () -> { GuiObject })
+		else rawItems
+	const function getItems(): { GuiObject }
+		if itemsSource == nil then
+			return discoverContainerItems(container)
+		end
+		const resolved = Flux.untrack(function(): { GuiObject }?
+			return Flux.read(itemsSource)
+		end)
+		return if resolved ~= nil then resolved else EMPTY_ITEMS
+	end
+	const onActivate = if opts.onActivate then Flux.bindContext(opts.onActivate) else nil
+	const typeaheadFn = if opts.typeahead then Flux.bindContext(opts.typeahead) else nil
+	const onKeyHook = if opts.onKey then Flux.bindContext(opts.onKey) else nil
 
 	local destroyed = false
 	local buffer = ""
 	local typedAt = -math.huge
+	local stopActiveDestroy: (() -> ())? = nil
+
+	const function clearActiveDestroy()
+		if stopActiveDestroy ~= nil then
+			const stop = stopActiveDestroy
+			stopActiveDestroy = nil
+			stop()
+		end
+	end
+
+	const function assignActive(item: GuiObject?)
+		if destroyed then
+			return
+		end
+		if active:peek() == item and (item == nil or stopActiveDestroy ~= nil) then
+			return
+		end
+		clearActiveDestroy()
+		active:set(item)
+		if
+			item ~= nil
+			and not destroyed
+			and (type(item) == "table" or typeof(item) == "Instance")
+			and (item :: any).Destroying ~= nil
+		then
+			local cleared = false
+			stopActiveDestroy = Handles.onDestroying(item, function()
+				cleared = true
+				stopActiveDestroy = nil
+				if not destroyed and active:peek() == item then
+					active:set(nil)
+				end
+			end)
+			if cleared then
+				stopActiveDestroy = nil
+			end
+		end
+	end
 
 	const function setSelected(item: GuiObject?)
 		if destroyed or not enabled:peek() then
 			return
 		end
-		active:set(item)
+		assignActive(item)
 	end
 
 	const function setActive(item: GuiObject?)
@@ -906,7 +1229,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		local index: number
 		if current == nil then
 			index = if delta >= 0 then 1 else count
-		elseif options.loop then
+		elseif opts.loop then
 			index = (current + delta - 1) % count + 1
 		else
 			index = math.clamp(current + delta, 1, count)
@@ -918,17 +1241,34 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		if destroyed or not enabled:peek() then
 			return
 		end
-		const columns = math.max(1, math.floor(Flux.read(options.columns) or 1))
+		const cols = math.max(1, math.floor(Flux.read(opts.columns) or 1))
 		const items = getItems()
+		const count = #items
+		if count == 0 then
+			setSelected(nil)
+			return
+		end
 		const held = active:peek()
 		const current = if held then table.find(items, held) else nil
 		if current == nil then
 			move(direction)
 			return
 		end
-		const index = current + direction * columns
-		if index >= 1 and index <= #items then
-			setSelected(items[index])
+		const totalRows = math.ceil(count / cols)
+		const row = math.ceil(current / cols)
+		const col = (current - 1) % cols + 1
+		if direction > 0 then
+			if row < totalRows then
+				setSelected(items[math.min(current + cols, count)])
+			elseif opts.loop then
+				setSelected(items[math.min(col, count)])
+			end
+		elseif direction < 0 then
+			if row > 1 then
+				setSelected(items[current - cols])
+			elseif opts.loop then
+				setSelected(items[math.min((totalRows - 1) * cols + col, count)])
+			end
 		end
 	end
 
@@ -998,20 +1338,93 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 	end
 
 	const cleanups: { () -> () } = {}
-	const follow = options.followSelection == true
+	const follow = opts.followSelection == true
 	const focused = Flux.signal(not follow)
 	local gate: WithinHandle? = nil
 	local ownGate: WithinHandle? = nil
-	const withinOpt = options.within
+	const withinOpt = opts.within
 	if type(withinOpt) == "table" then
 		gate = withinOpt
 	elseif withinOpt == true and container ~= nil and IS_ROBLOX then
 		ownGate = focusWithin(container)
 		gate = ownGate
 	end
-	const grid = options.columns ~= nil
+	const grid = opts.columns ~= nil
 	const vertical = orientation ~= "horizontal" or grid
 	const horizontal = orientation ~= "vertical" or grid
+
+	const repeatSlot = Flux.withOwner(nil, Flux.Clock.slot)
+	local repeatKey: any = nil
+	local repeatSource: PluginGui? = nil
+	local repeatStep: (() -> ())? = nil
+
+	const function cancelRepeat()
+		repeatKey = nil
+		repeatSource = nil
+		repeatStep = nil
+		repeatSlot:cancel()
+	end
+
+	const function canContinueRepeat(): boolean
+		if destroyed or not enabled:peek() or not focused:peek() then
+			return false
+		end
+		if gate ~= nil and not gate.active() then
+			return false
+		end
+		if IS_ROBLOX and repeatSource == nil and game:GetService("GuiService").MenuIsOpen then
+			return false
+		end
+		if container ~= nil then
+			if IS_ROBLOX and typeof(container) == "Instance" and not container:IsDescendantOf(game) then
+				return false
+			end
+			if pluginGuiOf(container) ~= repeatSource then
+				return false
+			end
+		end
+		const box = Input.focusedTextBoxNow()
+		if box ~= nil then
+			if opts.withTextBox ~= true then
+				return false
+			end
+		elseif Input.isTyping() then
+			return false
+		end
+		return true
+	end
+
+	const function startRepeat(key: any, source: PluginGui?, stepFn: () -> ())
+		cancelRepeat()
+		repeatKey = key
+		repeatSource = source
+		repeatStep = stepFn
+		const function tick()
+			if repeatKey ~= key or repeatStep ~= stepFn or not canContinueRepeat() then
+				cancelRepeat()
+				return
+			end
+			stepFn()
+			if repeatKey == key and repeatStep == stepFn and not destroyed then
+				repeatSlot:delay(ROVING_REPEAT_INTERVAL, tick)
+			end
+		end
+		if not destroyed then
+			repeatSlot:delay(ROVING_REPEAT_DELAY, tick)
+		end
+	end
+
+	const function stepDirectional(key: any, source: PluginGui?, isRow: boolean, delta: number)
+		const function stepFn()
+			if isRow then
+				moveRow(delta)
+			else
+				move(delta)
+			end
+		end
+		stepFn()
+		startRepeat(key, source, stepFn)
+	end
 
 	const function onKey(input: InputObject, processed: boolean, source: PluginGui?)
 		if destroyed then
@@ -1041,7 +1454,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		if not inTextBox and Input.isTyping() then
 			return
 		end
-		if inTextBox and options.withTextBox ~= true then
+		if inTextBox and opts.withTextBox ~= true then
 			return
 		end
 		-- Roblox passes `processed = true` for all key events while a `TextBox` is focused, and for gamepad D-pad
@@ -1055,7 +1468,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 				allowGamepadProcessed = true
 			end
 		end
-		if processed and not (inTextBox and options.withTextBox == true) and not allowGamepadProcessed then
+		if processed and not (inTextBox and opts.withTextBox == true) and not allowGamepadProcessed then
 			return
 		end
 		if onKeyHook and onKeyHook(input) == true then
@@ -1068,35 +1481,27 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 			end
 			if vertical and (key == Enum.KeyCode.DPadUp or key == Enum.KeyCode.DPadDown) then
 				const direction = if key == Enum.KeyCode.DPadUp then -1 else 1
-				if grid then
-					moveRow(direction)
-				else
-					move(direction)
-				end
+				stepDirectional(key, source, grid, direction)
 			elseif horizontal and key == Enum.KeyCode.DPadLeft then
-				move(-1)
+				stepDirectional(key, source, false, -1)
 			elseif horizontal and key == Enum.KeyCode.DPadRight then
-				move(1)
+				stepDirectional(key, source, false, 1)
 			end
 			return
 		end
-		local delta: number? = nil
 		if vertical and (key == Enum.KeyCode.Up or key == Enum.KeyCode.Down) then
 			const direction = if key == Enum.KeyCode.Up then -1 else 1
-			if grid then
-				moveRow(direction)
-			else
-				move(direction)
-			end
+			stepDirectional(key, source, grid, direction)
 			return
 		elseif horizontal and key == Enum.KeyCode.Left then
-			delta = -1
+			stepDirectional(key, source, false, -1)
+			return
 		elseif horizontal and key == Enum.KeyCode.Right then
-			delta = 1
+			stepDirectional(key, source, false, 1)
+			return
 		end
-		if delta then
-			move(delta)
-		elseif key == Enum.KeyCode.Home or key == Enum.KeyCode.End then
+		cancelRepeat()
+		if key == Enum.KeyCode.Home or key == Enum.KeyCode.End then
 			if key == Enum.KeyCode.Home then
 				first()
 			else
@@ -1156,6 +1561,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		end
 	end
 	const function stopKeys()
+		cancelRepeat()
 		if keyStop ~= nil then
 			const stop = keyStop
 			keyStop = nil
@@ -1163,7 +1569,7 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		end
 	end
 
-	const watch = Flux.effect(function()
+	const function syncRovingListeners()
 		if enabled:get() then
 			if rovingSelectedStop == nil then
 				rovingSelectedStop = Flux.withOwner(nil, function(): () -> ()
@@ -1213,13 +1619,32 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		if enabled:get() and focused:get() and (gate == nil or gate.focused:get()) then
 			if keyStop == nil then
 				keyStop = Flux.withOwner(nil, function(): () -> ()
-					return Input.onInputBegan(onKey)
+					const stopBegan = Input.onInputBegan(onKey)
+					const stopEnded = Input.onInputEnded(function(input: InputObject)
+						if repeatKey ~= nil and input.KeyCode == repeatKey then
+							cancelRepeat()
+						end
+					end)
+					const stopBlur = Input.onWindowFocusReleased(function(source: PluginGui?)
+						if repeatKey ~= nil and source == repeatSource then
+							cancelRepeat()
+						end
+					end)
+					return function()
+						cancelRepeat()
+						stopBegan()
+						stopEnded()
+						stopBlur()
+					end
 				end)
 			end
 		else
 			stopKeys()
 		end
-	end)
+	end
+
+	Flux.untrack(syncRovingListeners)
+	const watch = Flux.effect(syncRovingListeners)
 	table.insert(cleanups, function()
 		watch:Destroy()
 		stopKeys()
@@ -1251,14 +1676,20 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		end)
 	end
 
+	local handle: RovingHandle
 	const function destroy(_self: any?)
 		if destroyed then
 			return
 		end
 		destroyed = true
 		activeDestroys.untrack(destroy)
+		cancelRepeat()
+		clearActiveDestroy()
 		for _, cleanup in cleanups do
 			cleanup()
+		end
+		if container ~= nil and rovings[container] == handle then
+			rovings[container] = nil
 		end
 		if ownGate ~= nil then
 			ownGate:Destroy()
@@ -1270,15 +1701,8 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		focused:Destroy()
 		active:Destroy()
 	end
-	activeDestroys.track(destroy)
-	if container ~= nil then
-		table.insert(cleanups, Handles.onDestroying(container, destroy))
-	end
-	if Flux.getOwner() ~= nil then
-		Flux.cleanup(destroy)
-	end
 
-	return table.freeze({
+	handle = table.freeze({
 		active = active :: Flux.Node<GuiObject?>,
 		setActive = setActive,
 		move = move,
@@ -1289,6 +1713,18 @@ const function rovingFocus(container: GuiObject?, options: RovingOptions): Rovin
 		focused = if follow then focused :: Flux.Node<boolean> elseif keysOn ~= nil then keysOn else enabled,
 		Destroy = destroy,
 	})
+	if container ~= nil then
+		rovings[container] = handle
+	end
+	activeDestroys.track(destroy)
+	if container ~= nil then
+		table.insert(cleanups, Handles.onDestroying(container, destroy))
+	end
+	if Flux.getOwner() ~= nil then
+		Flux.cleanup(destroy)
+	end
+
+	return handle
 end
 
 -- Testing & Exports -----------------------------------------------------------
@@ -1301,6 +1737,9 @@ end
 
 const function reset()
 	activeDestroys.reset()
+	Handles.clear(scopes)
+	Handles.clear(withins)
+	Handles.clear(rovings)
 	table.clear(withinMembers)
 	memberSnapshot = nil
 	withinCount = 0
@@ -1326,11 +1765,23 @@ return table.freeze({
 	]]
 	scope = focusScope,
 	--[[
+	Returns the active `ScopeHandle` attached to `root`, or `nil` if none is attached.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#scopeof)
+	]]
+	scopeOf = scopeOf,
+	--[[
 	Creates a region focus handle tracking keyboard and gamepad focus inside `root`.
 
 	[Open Documentation](https://flux.kohl.gg/api/Focus#within)
 	]]
 	within = focusWithin,
+	--[[
+	Returns the active `WithinHandle` attached to `root`, or `nil` if none is attached.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#withinof)
+	]]
+	withinOf = withinOf,
 	--[[
 	Creates a roving focus controller bound to optional `container` and `options`. Cleans up automatically on
 	`container.Destroying` or active Flux scope teardown.
@@ -1338,6 +1789,12 @@ return table.freeze({
 	[Open Documentation](https://flux.kohl.gg/api/Focus#roving)
 	]]
 	roving = rovingFocus,
+	--[[
+	Returns the active `RovingHandle` attached to `container`, or `nil` if none is attached.
+
+	[Open Documentation](https://flux.kohl.gg/api/Focus#rovingof)
+	]]
+	rovingOf = rovingOf,
 	--[[
 	Returns a shared transparent `Frame` suitable for `GuiObject.SelectionImageObject` when drawing custom focus rings.
 

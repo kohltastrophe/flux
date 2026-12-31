@@ -51,6 +51,11 @@ const function isVisibleLocal(object: Instance, root: Instance?): boolean
 	return true
 end
 
+const function isUnrotated(gui: GuiObject): boolean
+	const okRot, rot = Internal.readProp(gui, "Rotation")
+	return not okRot or type(rot) ~= "number" or rot == 0
+end
+
 const function computeClipBounds(
 	object: GuiObject,
 	root: Instance?,
@@ -78,6 +83,7 @@ const function computeClipBounds(
 			or (not allowEdgeTouch and ((nonZeroX and right <= left) or (nonZeroY and bottom <= top)))
 		)
 	end
+	local anyRotated = not isUnrotated(object)
 	local current: Instance? = (object :: any).Parent
 	while current ~= nil do
 		const isA = (current :: any).IsA
@@ -89,8 +95,12 @@ const function computeClipBounds(
 		end
 		if current:IsA("GuiObject") then
 			const gui = current :: GuiObject
-			if gui.ClipsDescendants or gui:IsA("ScrollingFrame") or gui:IsA("CanvasGroup") then
-				const isScrolling = gui:IsA("ScrollingFrame")
+			if not isUnrotated(gui) then
+				anyRotated = true
+			end
+			const isScrolling = gui:IsA("ScrollingFrame")
+			const isCanvasGroup = gui:IsA("CanvasGroup")
+			if isScrolling or isCanvasGroup or (gui.ClipsDescendants and not anyRotated) then
 				const window: Vector2 = if isScrolling
 					then (gui :: ScrollingFrame).AbsoluteWindowSize
 					else gui.AbsoluteSize
@@ -116,10 +126,14 @@ const function computeClipBounds(
 		const viewSize: Vector2? = (current :: any).AbsoluteSize
 		if viewSize ~= nil and viewSize.X > 0 and viewSize.Y > 0 then
 			const viewPos: Vector2? = (current :: any).AbsolutePosition
-			if
-				viewPos ~= nil and not clampRect(viewPos.X, viewPos.Y, viewPos.X + viewSize.X, viewPos.Y + viewSize.Y)
-			then
-				return false, 0, 0, 0, 0
+			if viewPos ~= nil then
+				-- ScreenGui includes the topbar/safe-inset band above `AbsolutePosition` down to `AbsolutePosition + AbsoluteSize`.
+				const isScreenGui = current:IsA("ScreenGui")
+				const minX = if isScreenGui then math.min(0, viewPos.X) else viewPos.X
+				const minY = if isScreenGui then math.min(0, viewPos.Y) else viewPos.Y
+				if not clampRect(minX, minY, viewPos.X + viewSize.X, viewPos.Y + viewSize.Y) then
+					return false, 0, 0, 0, 0
+				end
 			end
 		end
 	end
@@ -315,6 +329,11 @@ function Visible.clipped(object: GuiObject, root: Instance?): Flux.Node<boolean>
 		connectProp(object, "Visible", update, conns)
 		connectProp(object, "AbsolutePosition", update, conns)
 		connectProp(object, "AbsoluteSize", update, conns)
+		connectProp(object, "Rotation", function()
+			if not stopped then
+				follow()
+			end
+		end, conns)
 		Internal.watchClipAncestors(object, root, conns, update, function()
 			if not stopped then
 				follow()

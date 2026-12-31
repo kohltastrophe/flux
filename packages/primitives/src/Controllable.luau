@@ -12,6 +12,17 @@ const checked = Controllable.field(props, "checked", false) -- checked, defaultC
 ]]
 
 const Flux = require("./Flux")
+const Handles = require("./Handles")
+const Input = require("./Input")
+const Internal = require("./Internal")
+const PluginHost = require("./PluginHost")
+
+const Enum = Flux.Compat.Enum
+
+--- @ignore
+type function NoInfer(t: type)
+	return t
+end
 
 --[[
 Prop descriptor accepted by `Controllable.value`.
@@ -121,9 +132,10 @@ const function createControllableState<T>(
 		end
 end
 
-const function controllable<T>(props: Props<T>, fallback: T): Controllable<T>
-	const initial: T = if props.defaultValue ~= nil then props.defaultValue :: T else fallback
-	const value, controlled, set = createControllableState(props.value, initial, props.onValueChange, nil)
+const function controllable<T>(props: Props<NoInfer<T>>, fallback: T): Controllable<T>
+	const rawProps = props :: Props<T>
+	const initial: T = if rawProps.defaultValue ~= nil then rawProps.defaultValue :: T else fallback
+	const value, controlled, set = createControllableState(rawProps.value, initial, rawProps.onValueChange, nil)
 	return table.freeze({
 		value = value,
 		controlled = controlled,
@@ -187,13 +199,25 @@ export type Open = {
 }
 
 --[[
+Options accepted by `Draft.attach` and `Controllable.textBox`.
+
+[Open Documentation](https://flux.kohl.gg/api/Controllable#draftattachoptions)
+]]
+export type DraftAttachOptions = {
+	-- Resets the draft to its formatted value and releases focus when Escape is pressed (`true` by default).
+	read resetOnEscape: boolean?,
+	-- Commits the draft on blur even when Enter was not pressed (`true` by default; `false` resets on non-Enter blur).
+	read commitOnBlur: boolean?,
+}
+
+--[[
 Configuration options accepted by `Controllable.draft`.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#draftoptions)
 ]]
 export type DraftOptions = {
 	-- Formatted text representation read reactively so the field follows external value changes.
-	format: () -> string,
+	format: Flux.Reactive<string>,
 	-- Called on each edit with the typed text to update the underlying value eagerly when valid.
 	input: ((text: string) -> ())?,
 	-- Called on blur or Enter; return `true` to keep the typed text on screen until the value changes.
@@ -245,7 +269,14 @@ export type Draft = {
 	]]
 	read reset: () -> (),
 	--[[
-	Stops tracking `options.format` and disposes the draft's reactive nodes.
+	Binds `textBox` to this draft (`Text`, `Focused`, `FocusLost`, Escape reset, and echo-free typing updates) and returns
+	an idempotent `detach` callback.
+
+	[Open Documentation](https://flux.kohl.gg/api/Controllable#draft)
+	]]
+	read attach: (textBox: TextBox, options: DraftAttachOptions?) -> () -> (),
+	--[[
+	Stops tracking `options.format`, detaches any bound `TextBox`es, and disposes the draft's reactive nodes.
 
 	[Open Documentation](https://flux.kohl.gg/api/Controllable#draft)
 	]]
@@ -257,7 +288,7 @@ Single selected value, list of selected values, or `nil` when nothing is selecte
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#listvalue)
 ]]
-export type ListValue = string | { string } | nil
+export type ListValue<T = string> = T | { T } | nil
 
 --[[
 Configuration for `Controllable.list` helpers controlling single or multi-selection, required constraints, and sort
@@ -265,23 +296,23 @@ order.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#listoptions)
 ]]
-export type ListOptions = {
-	-- Hold a list of values rather than a single string.
+export type ListOptions<T = string> = {
+	-- Hold a list of values rather than a single value.
 	read multiple: boolean?,
 	-- Prevent removing or toggling off the last selected value.
 	read required: boolean?,
 	-- Canonical value order for multi-select lists; unlisted entries sort last in their original relative order.
-	read order: { string }?,
+	read order: { T }?,
 }
 
-const EMPTY_LIST_OPTIONS: ListOptions = table.freeze({}) :: ListOptions
+const EMPTY_LIST_OPTIONS: ListOptions<any> = table.freeze({}) :: ListOptions<any>
 
-const function orderList(list: { string }, canonical: { string }): { string }
+const function orderList<T>(list: { T }, canonical: { T }): { T }
 	const count = #list
 	if count <= 1 or #canonical == 0 then
 		return table.clone(list)
 	end
-	const rank: { [string]: number } = {}
+	const rank: { [any]: number } = {}
 	for index, value in canonical do
 		if rank[value] == nil then
 			rank[value] = index
@@ -299,26 +330,38 @@ const function orderList(list: { string }, canonical: { string }): { string }
 		end
 		return i < j
 	end)
-	const result = table.create(count) :: { string }
+	const result = table.create(count) :: { T }
 	for i = 1, count do
 		result[i] = list[indices[i]]
 	end
 	return result
 end
 
+const compatTypeof = Flux.Compat.typeof
+
+const function isListArray(value: unknown): boolean
+	if compatTypeof(value) ~= "table" then
+		return false
+	end
+	const tbl = value :: { [any]: any }
+	if tbl[1] ~= nil then
+		return true
+	end
+	return next(tbl) == nil
+end
+
 const listHelpers = {}
 
 --[[
-Normalizes `value` to a fresh string array: clones tables, wraps a single string in a 1-element array, or returns `{}`
-for `nil`.
+Normalizes `value` to a fresh array: clones tables, wraps a single value in a 1-element array, or returns `{}` for `nil`.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#of)
 ]]
-function listHelpers.of(value: ListValue): { string }
-	if type(value) == "table" then
-		return table.clone(value)
-	elseif type(value) == "string" then
-		return { value }
+function listHelpers.of<T>(value: ListValue<T>): { T }
+	if isListArray(value) then
+		return table.clone(value :: { T })
+	elseif value ~= nil then
+		return { value :: T }
 	end
 	return {}
 end
@@ -328,25 +371,25 @@ Returns `true` if `value` equals `entry` or contains `entry` when `value` is a l
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#has)
 ]]
-function listHelpers.has(value: ListValue, entry: string): boolean
-	if type(value) == "table" then
-		return table.find(value, entry) ~= nil
+function listHelpers.has<T>(value: ListValue<NoInfer<T>>, entry: T): boolean
+	if isListArray(value) then
+		return table.find(value :: { T }, entry) ~= nil
 	end
 	return value == entry
 end
 
 --[[
-Returns a new string array ordered according to `canonical`, placing unlisted items last while preserving their original
+Returns a new array ordered according to `canonical`, placing unlisted items last while preserving their original
 relative order.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#order)
 ]]
-function listHelpers.order(list: { string }, canonical: { string }): { string }
+function listHelpers.order<T>(list: { T }, canonical: { T }): { T }
 	return orderList(list, canonical)
 end
 
-const function filterWithout(list: { string }, entry: string): ({ string }, boolean)
-	const remaining: { string } = {}
+const function filterWithout<T>(list: { T }, entry: T): ({ T }, boolean)
+	const remaining: { T } = {}
 	local found = false
 	for _, item in list do
 		if item == entry then
@@ -364,27 +407,28 @@ absent or `options.required` blocks removing the last value.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#remove)
 ]]
-function listHelpers.remove(current: ListValue, entry: string, options: ListOptions?): ListValue
-	const opts: ListOptions = options or EMPTY_LIST_OPTIONS
+function listHelpers.remove<T>(current: ListValue<NoInfer<T>>, entry: T, options: ListOptions<NoInfer<T>>?): ListValue<T>
+	const opts: ListOptions<T> = (options :: any) or (EMPTY_LIST_OPTIONS :: ListOptions<T>)
+	const cur = current :: ListValue<T>
 	if not opts.multiple then
-		if type(current) == "table" then
-			const remaining, found = filterWithout(current, entry)
+		if isListArray(cur) then
+			const remaining, found = filterWithout(cur :: { T }, entry)
 			if not found then
-				return current
+				return cur
 			end
 			if #remaining == 0 then
-				return if opts.required then current else nil
+				return if opts.required then cur else nil
 			end
 			return if #remaining == 1 then remaining[1] else remaining
 		end
-		if current == entry then
-			return if opts.required then current else nil
+		if cur == entry then
+			return if opts.required then cur else nil
 		end
-		return current
+		return cur
 	end
-	const remaining, removed = filterWithout(listHelpers.of(current), entry)
+	const remaining, removed = filterWithout(listHelpers.of(cur), entry)
 	if not removed or (opts.required and #remaining == 0) then
-		return current
+		return cur
 	end
 	return remaining
 end
@@ -397,12 +441,14 @@ last value, so `next ~= current` indicates a change.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#toggle)
 ]]
-function listHelpers.toggle(current: ListValue, entry: string, options: ListOptions?): ListValue
-	const opts: ListOptions = options or EMPTY_LIST_OPTIONS
+function listHelpers.toggle<T>(current: ListValue<NoInfer<T>>, entry: T, options: ListOptions<NoInfer<T>>?): ListValue<T>
+	const opts: ListOptions<T> = (options :: any) or (EMPTY_LIST_OPTIONS :: ListOptions<T>)
+	const cur = current :: ListValue<T>
 	if not opts.multiple then
-		if type(current) == "table" then
-			local onlyEntry = #current > 0
-			for _, item in current do
+		if isListArray(cur) then
+			const curList = cur :: { T }
+			local onlyEntry = #curList > 0
+			for _, item in curList do
 				if item ~= entry then
 					onlyEntry = false
 					break
@@ -415,16 +461,16 @@ function listHelpers.toggle(current: ListValue, entry: string, options: ListOpti
 			end
 			return entry
 		end
-		if current == entry then
-			return if opts.required then current else nil
+		if cur == entry then
+			return if opts.required then cur else nil
 		end
 		return entry
 	end
-	const list = listHelpers.of(current)
+	const list = listHelpers.of(cur)
 	const remaining, found = filterWithout(list, entry)
 	if found then
 		if opts.required and #remaining == 0 then
-			return current
+			return cur
 		end
 		return remaining
 	end
@@ -440,10 +486,10 @@ const Controllable = {}
 
 --[[
 Creates a `Controllable<T>` from `props.value`, `props.defaultValue`, and `props.onValueChange`, falling back to
-`fallback` when `defaultValue` is `nil`. Luau can't infer the value type, so pass it explicitly.
+`fallback` when `defaultValue` is `nil`. Infers `T` automatically from `fallback`.
 
 ```luau
-const volume = Controllable.value<<number>>({ value = props.volume, onValueChange = props.onVolume }, 0.5)
+const volume = Controllable.value({ value = props.volume, onValueChange = props.onVolume }, 0.5)
 ```
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#value)
@@ -582,10 +628,11 @@ without mistaking external value updates on an untouched focused field for user 
 ]]
 function Controllable.draft(options: DraftOptions): Draft
 	const formatted = Flux.computed(function(): string
-		return options.format()
+		return Flux.read(options.format)
 	end)
 	const text = Flux.signal(formatted:peek())
 	const dirty = Flux.signal(false)
+	const detaches: { [() -> ()]: true } = {}
 	local focused = false
 	local destroyed = false
 
@@ -621,11 +668,204 @@ function Controllable.draft(options: DraftOptions): Draft
 		text:set(formatted:peek())
 	end
 
+	const function setDraft(nextText: string)
+		if destroyed then
+			return
+		end
+		if nextText ~= text:peek() or nextText ~= formatted:peek() then
+			dirty:set(true)
+		end
+		text:set(nextText)
+		if options.input then
+			options.input(nextText)
+		end
+	end
+
+	const function focusDraft()
+		if destroyed then
+			return
+		end
+		focused = true
+	end
+
+	const function commitDraft()
+		if destroyed then
+			return
+		end
+		focused = false
+		const canonical = formatted:peek()
+		local committed, changed = canonical, false
+		if not dirty:peek() then
+			if text:peek() ~= canonical then
+				text:set(canonical)
+			end
+		else
+			committed = text:peek()
+			changed = committed ~= canonical
+		end
+		const keep = if options.commit then options.commit(committed, changed) else nil
+		if keep ~= true then
+			reset()
+		end
+	end
+
+	const function attach(textBox: TextBox, attachOptions: DraftAttachOptions?): () -> ()
+		local detached = false
+		local boxFocused = false
+		local syncingText = false
+		local escaped = false
+		const resetOnEscape = if attachOptions and attachOptions.resetOnEscape == false then false else true
+		const commitOnBlur = if attachOptions and attachOptions.commitOnBlur == false then false else true
+		const conns: { RBXScriptConnection } = {}
+		local stopEscape: (() -> ())? = nil
+		local stopDestroy: (() -> ())? = nil
+		local syncEffect: Flux.Node<nil>? = nil
+
+		const function clearEscapeWatch()
+			if stopEscape ~= nil then
+				const stop = stopEscape
+				stopEscape = nil
+				stop()
+			end
+		end
+
+		const function writeBoxText(nextText: string)
+			if detached or destroyed then
+				return
+			end
+			const okCur, cur = Internal.readProp(textBox, "Text")
+			if okCur and cur == nextText then
+				return
+			end
+			syncingText = true
+			Internal.tryWriteProp(textBox, "Text", nextText)
+			syncingText = false
+		end
+
+		const function detach()
+			if detached then
+				return
+			end
+			detached = true
+			detaches[detach] = nil
+			clearEscapeWatch()
+			Internal.disconnectList(conns)
+			if syncEffect ~= nil then
+				syncEffect:Destroy()
+				syncEffect = nil
+			end
+			if stopDestroy ~= nil then
+				const stop = stopDestroy
+				stopDestroy = nil
+				stop()
+			end
+		end
+
+		if destroyed then
+			return detach
+		end
+
+		writeBoxText(text:peek())
+		syncEffect = Flux.withOwner(nil, function(): Flux.Node<nil>
+			return Flux.effect(function()
+				writeBoxText(text:get())
+			end)
+		end)
+
+		const boxAny: any = textBox
+		if boxAny.Focused ~= nil then
+			conns[#conns + 1] = boxAny.Focused:Connect(function()
+				if detached or destroyed then
+					return
+				end
+				boxFocused = true
+				escaped = false
+				focusDraft()
+				if resetOnEscape and stopEscape == nil and Enum ~= nil then
+					stopEscape = Flux.withOwner(nil, function(): () -> ()
+						return Input.onInputBegan(function(input: InputObject, _processed: boolean, source: PluginGui?)
+							if
+								not detached
+								and boxFocused
+								and source == PluginHost.of(textBox)
+								and input.KeyCode == Enum.KeyCode.Escape
+							then
+								escaped = true
+								focused = false
+								reset()
+								writeBoxText(text:peek())
+								const releaseFn = boxAny.ReleaseFocus
+								if type(releaseFn) == "function" then
+									pcall(releaseFn, textBox, false)
+								end
+							end
+						end)
+					end)
+				end
+			end)
+		end
+
+		Internal.tryConnectProp(textBox, "Text", function()
+			if detached or destroyed or syncingText then
+				return
+			end
+			const isFocusedFn = boxAny.IsFocused
+			const currentlyFocused = boxFocused
+				or (type(isFocusedFn) == "function" and (isFocusedFn :: (any) -> boolean)(textBox) == true)
+			if not currentlyFocused then
+				return
+			end
+			const okCur, cur = Internal.readProp(textBox, "Text")
+			if okCur and type(cur) == "string" and cur ~= text:peek() then
+				setDraft(cur)
+			end
+		end, conns)
+
+		if boxAny.FocusLost ~= nil then
+			conns[#conns + 1] = boxAny.FocusLost:Connect(function(enterPressed: boolean?, causeInput: InputObject?)
+				if detached or destroyed then
+					return
+				end
+				boxFocused = false
+				clearEscapeWatch()
+				const wasEscape = escaped
+					or (
+						resetOnEscape
+						and Enum ~= nil
+						and causeInput ~= nil
+						and (causeInput :: any).KeyCode == Enum.KeyCode.Escape
+					)
+				escaped = false
+				if wasEscape then
+					focused = false
+					reset()
+				elseif commitOnBlur or enterPressed == true then
+					commitDraft()
+				else
+					focused = false
+					reset()
+				end
+				writeBoxText(text:peek())
+			end)
+		end
+
+		stopDestroy = Handles.onDestroying(textBox, detach)
+		detaches[detach] = true
+		if Flux.getOwner() ~= nil then
+			Flux.cleanup(detach)
+		end
+		return detach
+	end
+
 	const function destroy(_self: any?)
 		if destroyed then
 			return
 		end
 		destroyed = true
+		for detach in table.clone(detaches) do
+			detach()
+		end
+		table.clear(detaches)
 		watch:Destroy()
 		editing:Destroy()
 		formatted:Destroy()
@@ -639,52 +879,29 @@ function Controllable.draft(options: DraftOptions): Draft
 	return table.freeze({
 		text = text :: Flux.Node<string>,
 		editing = editing,
-		set = function(next: string)
-			if destroyed then
-				return
-			end
-			if next ~= text:peek() or next ~= formatted:peek() then
-				dirty:set(true)
-			end
-			text:set(next)
-			if options.input then
-				options.input(next)
-			end
-		end,
-		focus = function()
-			if destroyed then
-				return
-			end
-			focused = true
-		end,
-		commit = function()
-			if destroyed then
-				return
-			end
-			focused = false
-			const canonical = formatted:peek()
-			local committed, changed = canonical, false
-			if not dirty:peek() then
-				if text:peek() ~= canonical then
-					text:set(canonical)
-				end
-			else
-				committed = text:peek()
-				changed = committed ~= canonical
-			end
-			const keep = if options.commit then options.commit(committed, changed) else nil
-			if keep ~= true then
-				reset()
-			end
-		end,
+		set = setDraft,
+		focus = focusDraft,
+		commit = commitDraft,
 		reset = reset,
+		attach = attach,
 		Destroy = destroy,
 	})
 end
 
 --[[
-Selection state helpers (`of`, `has`, `toggle`, `remove`, `order`) for controls that hold one string or a list of
-strings.
+Creates a `Draft` text controller and immediately attaches it to `textBox`, cleaning up on scope disposal or
+`textBox.Destroying`.
+
+[Open Documentation](https://flux.kohl.gg/api/Controllable#textbox)
+]]
+function Controllable.textBox(textBox: TextBox, options: DraftOptions & DraftAttachOptions): Draft
+	const draft = Controllable.draft(options)
+	draft.attach(textBox, options)
+	return draft
+end
+
+--[[
+Selection state helpers (`of`, `has`, `toggle`, `remove`, `order`) for controls that hold one value or a list of values.
 
 [Open Documentation](https://flux.kohl.gg/api/Controllable#list)
 ]]

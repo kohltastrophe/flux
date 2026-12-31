@@ -165,3 +165,21 @@ ctest("layout ready · a surface that never lays out still shows after the timeo
 	expect.eq(ready, true, "the timeout shows it anyway")
 	frame:Destroy()
 end)
+
+ctest("layout ready · empty AutomaticSize container settles promptly without waiting for timeout", function()
+	local ready = false
+	const gui = Helpers.screen("FluxPrimitives.EmptyAutoSpec")
+	const frame = Instance.new("Frame")
+	frame.Size = UDim2.fromOffset(0, 0)
+	frame.AutomaticSize = Enum.AutomaticSize.XY
+	frame.Parent = gui
+	const list = Instance.new("UIListLayout")
+	list.Parent = frame
+
+	LayoutReady.new(frame, function()
+		ready = true
+	end, { timeout = 0.5, stable = 2 })
+	Helpers.frames(4)
+	expect.eq(ready, true, "empty AutomaticSize container settles after stable frames without 0.5s timeout stall")
+	gui:Destroy()
+end)

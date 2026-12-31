@@ -1,24 +1,25 @@
 --!strict
 --!optimize 2
 --[[
-Window stacking, focus tracking, geometry persistence, and keep-clear region coordinator for floating windows and panels.
-Supports isolated instances via `WindowManager.new()` and `WindowManager.provide`, alongside a default shared manager.
+Window stacking, focus tracking, automatic `ZIndex` layering, geometry persistence, keep-clear region coordination, and
+one-call `attachDrag` integration for floating windows and panels. Supports isolated instances via `WindowManager.new()`
+and `WindowManager.provide`, alongside a default shared manager.
 
 ```luau
-WindowManager.configure({
-	load = function(id) return settings.windows[id] end,
-	save = function(id, geometry) settings.windows[id] = geometry end,
-})
+WindowManager.register({ element = windowFrame, visible = isOpen, close = closeWindow, handle = "inventory" })
+const drag = WindowManager.attachDrag("inventory", windowFrame, { handle = titleBar })
 ```
 
 [Open Documentation](https://flux.kohl.gg/guide/packages/primitives)
 ]]
 
+const Drag = require("./Drag")
 const Flux = require("./Flux")
 const Geometry = require("./Geometry")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
+const Internal = require("./Internal")
 const PluginHost = require("./PluginHost")
 const Testing = require("./Testing")
 const Visible = require("./Visible")
@@ -52,20 +53,38 @@ Registration record describing a managed window or overlay submitted to `WindowM
 [Open Documentation](https://flux.kohl.gg/api/WindowManager#entry)
 ]]
 export type Entry = {
-	-- Returns the window's root `GuiObject`, or `nil` while unmounted.
-	element: () -> GuiObject?,
-	-- Returns whether the window is currently visible on screen.
-	visible: () -> boolean,
-	-- Closes the window when `WindowManager.closeAll` runs.
-	close: () -> (),
-	-- Opaque handle identifying the window across focus, depth, and exclusion calls.
-	handle: unknown,
-	-- Optional predicate returning `true` for non-focusable overlay entries.
-	overlay: (() -> boolean)?,
-	-- Optional reader returning whether the window is currently minimized.
-	minimized: (() -> boolean)?,
+	-- Window root `GuiObject`, or a reactive node/getter resolving to `GuiObject?` while mounted.
+	element: GuiObject | Flux.Reactive<GuiObject?>,
+	-- Reactive visibility state (defaults to `Visible.new(element)` when `element` is a `GuiObject`).
+	visible: Flux.Reactive<boolean>?,
+	-- Optional callback closing the window when `WindowManager.closeAll` runs.
+	close: (() -> ())?,
+	-- Identifier across `focus`, `depth`, and `others` calls (defaults to `element` when omitted).
+	handle: unknown?,
+	-- Optional boolean or reactive flag marking non-focusable overlay entries (`false` by default).
+	overlay: Flux.Reactive<boolean>?,
+	-- Optional boolean or reactive flag indicating whether the window is currently minimized.
+	minimized: Flux.Reactive<boolean>?,
 	-- Optional setter used by `WindowManager.minimizeOthers` and its restore callback.
 	setMinimized: ((minimized: boolean, quiet: boolean?) -> ())?,
+	-- Automatically updates `element.ZIndex` from stacking depth (`true` by default; pass `false` to opt out).
+	manageZIndex: boolean?,
+	-- Base offset added to 1-based `depth` when `manageZIndex` updates `element.ZIndex` (`0` by default).
+	zIndexBase: Flux.Reactive<number>?,
+	-- Sets `element.Active = true` while mounted so clicks do not leak through floating `Frame`s (`true` by default).
+	blockPointer: boolean?,
+}
+
+--[[
+Options accepted by `WindowManager.attachDrag` (extending `Drag.Options`).
+
+[Open Documentation](https://flux.kohl.gg/api/WindowManager#dragoptions)
+]]
+export type DragOptions = Drag.Options & {
+	-- Explicit window `handle` focused on pointer press (defaults to the registered `Entry.handle` for `element`, `id`, or `element`).
+	windowHandle: unknown?,
+	-- Optional reactive maximized flag persisted alongside window bounds on drag end.
+	maximized: Flux.Reactive<boolean>?,
 }
 
 --[[
@@ -120,7 +139,7 @@ Window coordinator interface returned by `WindowManager.new` and `WindowManager.
 ]]
 export type Manager = {
 	--[[
-	Handle of the frontmost visible non-overlay window, or `nil` when none is visible.
+	Handle of the frontmost visible un-minimized non-overlay window, or `nil` when none is visible.
 
 	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
 	]]
@@ -150,6 +169,13 @@ export type Manager = {
 	]]
 	read register: (entry: Entry) -> () -> (),
 	--[[
+	Attaches a `Drag` controller to `element` wired to focus the window on press, avoid `clearing` regions, restore
+	initial `defaultPosition` from `geometry(id)`, and persist position via `remember(id, ...)` on drag end.
+
+	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
+	]]
+	read attachDrag: (id: string?, element: GuiObject, options: DragOptions?) -> Drag.Drag,
+	--[[
 	Brings `handle` to the top of the stacking order and updates focus.
 
 	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
@@ -162,7 +188,7 @@ export type Manager = {
 	]]
 	read depth: (handle: unknown) -> number,
 	--[[
-	Re-syncs entry plugin hosts and recomputes `focused` and `version`.
+	Re-syncs entry plugin hosts and recomputes `focused`, `ZIndex`, and `version`.
 
 	[Open Documentation](https://flux.kohl.gg/api/WindowManager#manager)
 	]]
@@ -230,22 +256,99 @@ export type Manager = {
 }
 
 const pluginGuiOf = PluginHost.of
+const EMPTY_DRAG_OPTS: DragOptions = (table.freeze({}) :: any) :: DragOptions
 
-const function isOverlay(entry: Entry): boolean
-	return entry.overlay ~= nil and entry.overlay()
+const function isDirectElement(raw: any): boolean
+	if raw == nil or type(raw) == "function" or Flux.isNode(raw) then
+		return false
+	end
+	return true
+end
+
+--- @ignore
+type Record = {
+	raw: Entry,
+	handle: unknown,
+	directElement: GuiObject?,
+	visibleSource: Flux.Reactive<boolean>?,
+	ownedVisible: Flux.Node<boolean>?,
+	watchEffect: Flux.Node<nil>?,
+	stopPlugin: (() -> ())?,
+	stopBlockPointer: (() -> ())?,
+	stopDestroying: (() -> ())?,
+	currentElement: GuiObject?,
+	currentPlugin: PluginGui?,
+}
+
+const function readElementTracked(rec: Record): GuiObject?
+	if rec.directElement ~= nil then
+		return rec.directElement
+	end
+	return Flux.read(rec.raw.element :: Flux.Reactive<GuiObject?>)
+end
+
+const function readElementNow(rec: Record): GuiObject?
+	if rec.directElement ~= nil then
+		return rec.directElement
+	end
+	return Flux.untrack(function(): GuiObject?
+		return Flux.read(rec.raw.element :: Flux.Reactive<GuiObject?>)
+	end)
+end
+
+const function readVisibleTracked(rec: Record): boolean
+	const src = rec.visibleSource
+	if src ~= nil then
+		return Flux.read(src) == true
+	end
+	const el = readElementTracked(rec)
+	return if el ~= nil then Visible.now(el) else false
+end
+
+const function readVisibleNow(rec: Record): boolean
+	return Flux.untrack(function(): boolean
+		return readVisibleTracked(rec)
+	end)
+end
+
+const function readOverlayTracked(rec: Record): boolean
+	const src = rec.raw.overlay
+	return src ~= nil and Flux.read(src) == true
+end
+
+const function readOverlayNow(rec: Record): boolean
+	const src = rec.raw.overlay
+	if src == nil then
+		return false
+	end
+	return Flux.untrack(function(): boolean
+		return Flux.read(src) == true
+	end)
+end
+
+const function readMinimizedTracked(rec: Record): boolean
+	const src = rec.raw.minimized
+	return src ~= nil and Flux.read(src) == true
+end
+
+const function readMinimizedNow(rec: Record): boolean
+	const src = rec.raw.minimized
+	if src == nil then
+		return false
+	end
+	return Flux.untrack(function(): boolean
+		return Flux.read(src) == true
+	end)
 end
 
 const function createManager(owned: boolean): (Manager, () -> ())
-	const order: { Entry } = {}
-	const entries: { [Entry]: true } = {}
+	const order: { Record } = {}
+	const recordsByEntry: { [Entry]: Record } = {}
 	const remembered: { [string]: Geometry } = {}
 	local config: Config = {}
 	const depths: { [any]: number } = {}
 	local depthsVersion = -1
 	const clearDisposers: { [Clear]: () -> () } = {}
-	const entryWatches: { [Entry]: () -> () } = {}
-	const entryElements: { [Entry]: GuiObject? } = {}
-	const entryPlugins: { [Entry]: PluginGui? } = {}
 	local inputStop: (() -> ())? = nil
 	local destroyed = false
 
@@ -259,15 +362,50 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		focusedSignal, versionSignal, clearingSignal = Flux.withOwner(nil, makeSignals)
 	end
 
+	const function applyZIndices()
+		local winCount = 0
+		for _, rec in order do
+			if not readOverlayNow(rec) then
+				winCount += 1
+				if rec.raw.manageZIndex ~= false then
+					const el = rec.currentElement or readElementNow(rec)
+					if el ~= nil then
+						const base = if rec.raw.zIndexBase ~= nil
+							then (Flux.untrack(function(): number?
+								return Flux.read(rec.raw.zIndexBase)
+							end) or 0)
+							else 0
+						Internal.tryWriteProp(el, "ZIndex", base + winCount)
+					end
+				end
+			end
+		end
+		const overlayDepth = winCount + 1
+		for _, rec in order do
+			if readOverlayNow(rec) and rec.raw.manageZIndex ~= false then
+				const el = rec.currentElement or readElementNow(rec)
+				if el ~= nil then
+					const base = if rec.raw.zIndexBase ~= nil
+						then (Flux.untrack(function(): number?
+							return Flux.read(rec.raw.zIndexBase)
+						end) or 0)
+						else 0
+					Internal.tryWriteProp(el, "ZIndex", base + overlayDepth)
+				end
+			end
+		end
+	end
+
 	const function changed()
 		if destroyed then
 			return
 		end
+		applyZIndices()
 		local front: any = nil
 		for index = #order, 1, -1 do
-			const entry = order[index]
-			if entry.visible() and not isOverlay(entry) then
-				front = entry.handle
+			const rec = order[index]
+			if readVisibleNow(rec) and not readOverlayNow(rec) and not readMinimizedNow(rec) then
+				front = rec.handle
 				break
 			end
 		end
@@ -278,11 +416,11 @@ const function createManager(owned: boolean): (Manager, () -> ())
 	end
 
 	const function focus(handle: unknown)
-		for index, entry in order do
-			if entry.handle == handle then
+		for index, rec in order do
+			if rec.handle == handle then
 				if index ~= #order then
 					table.remove(order, index)
-					table.insert(order, entry)
+					table.insert(order, rec)
 				end
 				changed()
 				return
@@ -290,12 +428,12 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		end
 	end
 
-	const function hit(entry: Entry, x: number, y: number, source: PluginGui?): boolean
-		const element = entry.element()
-		if element == nil or not entry.visible() or not Interact.isViewport2D(element) then
+	const function hit(rec: Record, x: number, y: number, source: PluginGui?): boolean
+		const element = readElementNow(rec)
+		if element == nil or not readVisibleNow(rec) or not Interact.isViewport2D(element) then
 			return false
 		end
-		const cachedPlugin = if entryElements[entry] == element then entryPlugins[entry] else pluginGuiOf(element)
+		const cachedPlugin = if rec.currentElement == element then rec.currentPlugin else pluginGuiOf(element)
 		if cachedPlugin ~= source then
 			return false
 		end
@@ -311,23 +449,23 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			return
 		end
 		const x, y = input.Position.X, input.Position.Y
-		for _, entry in order do
-			if isOverlay(entry) and hit(entry, x, y, source) then
+		for _, rec in order do
+			if readOverlayNow(rec) and hit(rec, x, y, source) then
 				return
 			end
 		end
 		for index = #order, 1, -1 do
-			const entry = order[index]
-			if not isOverlay(entry) and hit(entry, x, y, source) then
-				const element = entry.element() :: GuiObject
+			const rec = order[index]
+			if not readOverlayNow(rec) and hit(rec, x, y, source) then
+				const element = readElementNow(rec) :: GuiObject
 				if
 					type((element :: any).FindFirstAncestorWhichIsA) == "function"
 					and Interact.covered(x, y, element, input)
 				then
 					return
 				end
-				if entry.handle ~= focusedSignal:peek() then
-					focus(entry.handle)
+				if rec.handle ~= focusedSignal:peek() then
+					focus(rec.handle)
 				end
 				return
 			end
@@ -351,29 +489,61 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		end
 	end
 
-	const function unsyncEntry(entry: Entry)
-		const stop = entryWatches[entry]
-		if stop ~= nil then
-			entryWatches[entry] = nil
+	const function detachRecordElement(rec: Record)
+		if rec.stopPlugin ~= nil then
+			const stop = rec.stopPlugin
+			rec.stopPlugin = nil
 			stop()
 		end
-		entryPlugins[entry] = nil
-		entryElements[entry] = nil
+		if rec.stopBlockPointer ~= nil then
+			const rel = rec.stopBlockPointer
+			rec.stopBlockPointer = nil
+			rel()
+		end
+		rec.currentPlugin = nil
+		rec.currentElement = nil
 	end
 
-	const function syncEntry(entry: Entry)
-		const element = entry.element()
+	const function teardownRecord(rec: Record)
+		if rec.watchEffect ~= nil then
+			const w = rec.watchEffect
+			rec.watchEffect = nil
+			w:Destroy()
+		end
+		if rec.stopDestroying ~= nil then
+			const stopD = rec.stopDestroying
+			rec.stopDestroying = nil
+			stopD()
+		end
+		if rec.ownedVisible ~= nil then
+			const vis = rec.ownedVisible
+			rec.ownedVisible = nil
+			vis:Destroy()
+		end
+		detachRecordElement(rec)
+	end
+
+	const function syncRecord(rec: Record)
+		const element = readElementNow(rec)
 		const nextPlugin = pluginGuiOf(element)
-		if element == entryElements[entry] and nextPlugin == entryPlugins[entry] and entryWatches[entry] ~= nil then
+		if
+			element == rec.currentElement
+			and nextPlugin == rec.currentPlugin
+			and (element == nil or rec.stopPlugin ~= nil)
+		then
 			return
 		end
-		unsyncEntry(entry)
-		entryElements[entry] = element
+		detachRecordElement(rec)
+		rec.currentElement = element
+		rec.currentPlugin = nextPlugin
 		if element == nil then
 			return
 		end
-		entryWatches[entry] = PluginHost.watchAncestry(element, function(nextGui: PluginGui?)
-			entryPlugins[entry] = nextGui
+		if rec.raw.blockPointer ~= false then
+			rec.stopBlockPointer = Internal.blockPointer(element)
+		end
+		rec.stopPlugin = PluginHost.watchAncestry(element, function(nextGui: PluginGui?)
+			rec.currentPlugin = nextGui
 		end)
 	end
 
@@ -431,18 +601,14 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		if destroyed then
 			return function() end
 		end
-		if not entries[entry] then
-			entries[entry] = true
-			table.insert(order, entry)
-			listen()
-			syncEntry(entry)
-			changed()
-		end
-		const function unregister()
-			if entries[entry] then
-				entries[entry] = nil
-				unsyncEntry(entry)
-				const index = table.find(order, entry)
+		local rec = recordsByEntry[entry]
+		local unregister: () -> ()
+		unregister = function()
+			const activeRec = recordsByEntry[entry]
+			if activeRec ~= nil then
+				recordsByEntry[entry] = nil
+				teardownRecord(activeRec)
+				const index = table.find(order, activeRec)
 				if index then
 					table.remove(order, index)
 				end
@@ -450,6 +616,91 @@ const function createManager(owned: boolean): (Manager, () -> ())
 				changed()
 			end
 		end
+
+		if rec == nil then
+			const direct = if isDirectElement(entry.element) then entry.element :: GuiObject else nil
+			local ownedVisible: Flux.Node<boolean>? = nil
+			local visibleSource: Flux.Reactive<boolean>? = entry.visible
+			if visibleSource == nil and direct ~= nil then
+				ownedVisible = Flux.withOwner(nil, function(): Flux.Node<boolean>
+					return Visible.new(direct)
+				end)
+				visibleSource = ownedVisible
+			end
+			const resolvedHandle: unknown = if entry.handle ~= nil then entry.handle else entry.element
+			const created: Record = {
+				raw = entry,
+				handle = resolvedHandle,
+				directElement = direct,
+				visibleSource = visibleSource,
+				ownedVisible = ownedVisible,
+				watchEffect = nil,
+				stopPlugin = nil,
+				stopBlockPointer = nil,
+				stopDestroying = nil,
+				currentElement = nil,
+				currentPlugin = nil,
+			}
+			rec = created
+			recordsByEntry[entry] = created
+			table.insert(order, created)
+			listen()
+			syncRecord(created)
+			if direct ~= nil then
+				created.stopDestroying = Handles.onDestroying(direct, unregister)
+			end
+
+			const needsWatch = direct == nil
+				or Flux.isReactive(visibleSource)
+				or Flux.isReactive(entry.overlay)
+				or Flux.isReactive(entry.minimized)
+				or Flux.isReactive(entry.zIndexBase)
+			if needsWatch and recordsByEntry[entry] == created and not destroyed then
+				local prevEl = readElementNow(created)
+				local prevVis = readVisibleNow(created)
+				local prevOv = readOverlayNow(created)
+				local prevMin = readMinimizedNow(created)
+				local prevZBase: number? = if entry.zIndexBase ~= nil
+					then Flux.untrack(function(): number?
+						return Flux.read(entry.zIndexBase)
+					end)
+					else nil
+				created.watchEffect = Flux.withOwner(nil, function(): Flux.Node<nil>
+					return Flux.effect(function()
+						const nextEl = readElementTracked(created)
+						const nextVis = readVisibleTracked(created)
+						const nextOv = readOverlayTracked(created)
+						const nextMin = readMinimizedTracked(created)
+						const nextZBase: number? = if entry.zIndexBase ~= nil then Flux.read(entry.zIndexBase) else nil
+						if
+							nextEl == prevEl
+							and nextVis == prevVis
+							and nextOv == prevOv
+							and nextMin == prevMin
+							and nextZBase == prevZBase
+						then
+							return
+						end
+						prevEl = nextEl
+						prevVis = nextVis
+						prevOv = nextOv
+						prevMin = nextMin
+						prevZBase = nextZBase
+						if recordsByEntry[entry] == created and not destroyed then
+							Flux.untrack(function()
+								syncRecord(created)
+								changed()
+							end)
+						end
+					end)
+				end)
+			end
+
+			if recordsByEntry[entry] == created and not destroyed then
+				changed()
+			end
+		end
+
 		if Flux.getOwner() ~= nil then
 			Flux.cleanup(unregister)
 		end
@@ -462,10 +713,10 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			depthsVersion = version
 			table.clear(depths)
 			local count = 0
-			for _, entry in order do
-				if not isOverlay(entry) then
+			for _, rec in order do
+				if not readOverlayNow(rec) then
 					count += 1
-					depths[entry.handle] = count
+					depths[rec.handle] = count
 				end
 			end
 		end
@@ -473,9 +724,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 	end
 
 	const function refresh()
-		for _, entry in table.clone(order) do
-			if entries[entry] then
-				syncEntry(entry)
+		for _, rec in table.clone(order) do
+			if recordsByEntry[rec.raw] == rec then
+				syncRecord(rec)
 			end
 		end
 		changed()
@@ -483,17 +734,17 @@ const function createManager(owned: boolean): (Manager, () -> ())
 
 	const function windows(): { unknown }
 		const list: { unknown } = {}
-		for _, entry in order do
-			table.insert(list, entry.handle)
+		for _, rec in order do
+			table.insert(list, rec.handle)
 		end
 		return list
 	end
 
 	const function others(handle: unknown): { GuiObject }
 		const list = {}
-		for _, entry in order do
-			const element = entry.element()
-			if entry.handle ~= handle and element and entry.visible() then
+		for _, rec in order do
+			const element = readElementNow(rec)
+			if rec.handle ~= handle and element and readVisibleNow(rec) then
 				table.insert(list, element)
 			end
 		end
@@ -504,11 +755,14 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		if destroyed then
 			return
 		end
-		for _, entry in table.clone(order) do
-			if entries[entry] and entry.visible() and not isOverlay(entry) then
-				const ok, problem = pcall(entry.close)
-				if not ok then
-					warnFn(`[FluxPrimitives] WindowManager couldn't close a window: {problem}`)
+		for _, rec in table.clone(order) do
+			if recordsByEntry[rec.raw] == rec and readVisibleNow(rec) and not readOverlayNow(rec) then
+				const closeFn = rec.raw.close
+				if closeFn ~= nil then
+					const ok, problem = pcall(closeFn)
+					if not ok then
+						warnFn(`[FluxPrimitives] WindowManager couldn't close a window: {problem}`)
+					end
 				end
 			end
 		end
@@ -516,9 +770,9 @@ const function createManager(owned: boolean): (Manager, () -> ())
 
 	const function overlays(): { GuiObject }
 		const list: { GuiObject } = {}
-		for _, entry in order do
-			const element = entry.element()
-			if element and isOverlay(entry) and entry.visible() then
+		for _, rec in order do
+			const element = readElementNow(rec)
+			if element and readOverlayNow(rec) and readVisibleNow(rec) then
 				table.insert(list, element)
 			end
 		end
@@ -527,8 +781,8 @@ const function createManager(owned: boolean): (Manager, () -> ())
 
 	const function ceiling(): number
 		local count = 0
-		for _, entry in order do
-			if not isOverlay(entry) then
+		for _, rec in order do
+			if not readOverlayNow(rec) then
 				count += 1
 			end
 		end
@@ -539,17 +793,21 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		if destroyed then
 			return function() end
 		end
-		const was: { { entry: Entry, setMinimized: (boolean, boolean?) -> () } } = {}
-		for _, entry in table.clone(order) do
-			if not entries[entry] or entry.handle == except or isOverlay(entry) or not entry.visible() then
+		const was: { { rec: Record, setMinimized: (boolean, boolean?) -> () } } = {}
+		for _, rec in table.clone(order) do
+			if
+				recordsByEntry[rec.raw] ~= rec
+				or rec.handle == except
+				or readOverlayNow(rec)
+				or not readVisibleNow(rec)
+			then
 				continue
 			end
-			const minimizedFn = entry.minimized
-			const setMinimized = entry.setMinimized
-			if minimizedFn == nil or setMinimized == nil or minimizedFn() then
+			const setMinimized = rec.raw.setMinimized
+			if rec.raw.minimized == nil or setMinimized == nil or readMinimizedNow(rec) then
 				continue
 			end
-			table.insert(was, { entry = entry, setMinimized = setMinimized })
+			table.insert(was, { rec = rec, setMinimized = setMinimized })
 			const ok, problem = pcall(setMinimized, true, true)
 			if not ok then
 				warnFn(`[FluxPrimitives] WindowManager couldn't minimize a window: {problem}`)
@@ -562,7 +820,7 @@ const function createManager(owned: boolean): (Manager, () -> ())
 			end
 			restored = true
 			for _, previous in was do
-				if not destroyed and entries[previous.entry] then
+				if not destroyed and recordsByEntry[previous.rec.raw] == previous.rec then
 					const ok, problem = pcall(previous.setMinimized, false, nil)
 					if not ok then
 						warnFn(`[FluxPrimitives] WindowManager couldn't restore a window: {problem}`)
@@ -611,21 +869,123 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		config = table.clone(options)
 	end
 
+	const function resolveFocusHandle(element: GuiObject, explicit: unknown?, id: string?): unknown
+		if explicit ~= nil then
+			return explicit
+		end
+		for i = #order, 1, -1 do
+			const rec = order[i]
+			if rec.currentElement == element or readElementNow(rec) == element then
+				return rec.handle
+			end
+		end
+		if id ~= nil and id ~= "" then
+			for i = #order, 1, -1 do
+				const rec = order[i]
+				if rec.handle == id then
+					return rec.handle
+				end
+			end
+		end
+		return element
+	end
+
+	const function measureUnscaledSize(element: GuiObject, fallback: Geometry?): (number, number)
+		const okSize, absSize = Internal.readProp(element, "AbsoluteSize")
+		if okSize and absSize ~= nil then
+			const scale = if typeof(element) == "Instance"
+					or (type(element) == "table" and type((element :: any).GetChildren) == "function")
+				then math.max(Geometry.scaleOf(element), 1e-6)
+				else 1
+			const w = absSize.X / scale
+			const h = absSize.Y / scale
+			if w > 0 or h > 0 or fallback == nil then
+				return w, h
+			end
+		end
+		if fallback ~= nil then
+			return fallback.width, fallback.height
+		end
+		return 0, 0
+	end
+
+	const function attachDrag(id: string?, element: GuiObject, options: DragOptions?): Drag.Drag
+		const opts: DragOptions = options or EMPTY_DRAG_OPTS
+		const saved = if id ~= nil and id ~= "" then geometry(id) else nil
+		const userOnPress = opts.onPress
+		const userOnDragEnd = opts.onDragEnd
+
+		const merged: Drag.Options = {
+			handle = opts.handle,
+			bounds = opts.bounds,
+			size = opts.size,
+			area = opts.area,
+			origin = opts.origin,
+			position = opts.position,
+			defaultPosition = if opts.defaultPosition ~= nil
+				then opts.defaultPosition
+				elseif saved ~= nil then Vector2.new(saved.x, saved.y)
+				else nil,
+			onPositionChange = opts.onPositionChange,
+			bind = opts.bind,
+			axis = opts.axis,
+			slop = opts.slop,
+			snap = opts.snap,
+			margin = opts.margin,
+			respectReserve = opts.respectReserve,
+			keepClear = if opts.keepClear ~= nil
+				then opts.keepClear
+				else (clearingSignal :: any) :: Flux.Reactive<{ Drag.KeepClear }>,
+			flush = opts.flush,
+			disabled = opts.disabled,
+			onDragStart = opts.onDragStart,
+			onPress = function()
+				if not destroyed then
+					focus(resolveFocusHandle(element, opts.windowHandle, id))
+				end
+				if userOnPress ~= nil then
+					userOnPress()
+				end
+			end,
+			onDragEnd = function(pos: Vector2, edge: Drag.Edge?)
+				if not destroyed and id ~= nil and id ~= "" then
+					const latest = geometry(id) or saved
+					const w, h = measureUnscaledSize(element, latest)
+					const maxFlag: boolean? = if opts.maximized ~= nil
+						then Flux.untrack(function(): boolean
+							return Flux.read(opts.maximized) == true
+						end)
+						elseif latest ~= nil then latest.maximized
+						else nil
+					remember(id, {
+						x = pos.X,
+						y = pos.Y,
+						width = w,
+						height = h,
+						maximized = maxFlag,
+					})
+				end
+				if userOnDragEnd ~= nil then
+					userOnDragEnd(pos, edge)
+				end
+			end,
+		}
+		return Drag.new(element, merged)
+	end
+
 	const function resetState()
 		for _, dispose in table.clone(clearDisposers) do
 			dispose()
 		end
 		table.clear(clearDisposers)
-		for entry in table.clone(entryWatches) do
-			unsyncEntry(entry)
+		for _, rec in table.clone(order) do
+			teardownRecord(rec)
 		end
-		table.clear(entryPlugins)
-		table.clear(entryElements)
 		if not destroyed then
 			clearingSignal:set({})
 		end
 		table.clear(order)
-		table.clear(entries)
+		table.clear(recordsByEntry)
 		table.clear(remembered)
 		table.clear(depths)
 		depthsVersion = -1
@@ -661,6 +1021,7 @@ const function createManager(owned: boolean): (Manager, () -> ())
 		clearing = clearingSignal :: Flux.Node<{ Clear }>,
 		keepClear = keepClear,
 		register = register,
+		attachDrag = attachDrag,
 		focus = focus,
 		depth = depth,
 		refresh = refresh,
@@ -734,6 +1095,16 @@ function WindowManager.register(entry: Entry): () -> ()
 end
 
 --[[
+Attaches a `Drag` controller to `element` on the current manager, focusing the window on press, avoiding `clearing`
+regions, restoring `defaultPosition` from `geometry(id)`, and persisting bounds via `remember(id, ...)` on drag end.
+
+[Open Documentation](https://flux.kohl.gg/api/WindowManager#attachdrag)
+]]
+function WindowManager.attachDrag(id: string?, element: GuiObject, options: DragOptions?): Drag.Drag
+	return ManagerContext:get().attachDrag(id, element, options)
+end
+
+--[[
 Brings the window matching `handle` to the front of the stacking order on the current manager and updates focus.
 
 [Open Documentation](https://flux.kohl.gg/api/WindowManager#focus)
@@ -752,7 +1123,7 @@ function WindowManager.depth(handle: unknown): number
 end
 
 --[[
-Re-syncs plugin host watchers for registered windows on the current manager and recomputes focus and version state.
+Re-syncs plugin host watchers for registered windows on the current manager and recomputes focus, `ZIndex`, and version.
 
 [Open Documentation](https://flux.kohl.gg/api/WindowManager#refresh)
 ]]
@@ -842,7 +1213,7 @@ function WindowManager.configure(options: Config)
 end
 
 --[[
-Handle of the frontmost visible non-overlay window on the current manager, or `nil` when none is visible.
+Handle of the frontmost visible un-minimized non-overlay window on the current manager, or `nil` when none is visible.
 
 [Open Documentation](https://flux.kohl.gg/api/WindowManager#focused)
 ]]

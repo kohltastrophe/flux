@@ -56,6 +56,30 @@ Keyboard/gamepad step options accepted by `Adjust.keys`.
 ]]
 export type AdjustKeyOptions = Adjust.KeyOptions
 --[[
+1D slider controller handle returned by `Adjust.slider`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustslider)
+]]
+export type AdjustSlider = Adjust.Slider
+--[[
+Options accepted by `Adjust.slider`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustslideroptions)
+]]
+export type AdjustSliderOptions = Adjust.SliderOptions
+--[[
+2D value-pad controller handle returned by `Adjust.pad`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustpad)
+]]
+export type AdjustPad = Adjust.Pad
+--[[
+Options accepted by `Adjust.pad`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjustpadoptions)
+]]
+export type AdjustPadOptions = Adjust.PadOptions
+--[[
 Reactive controllable state handle returned by `Controllable.value` and `Controllable.field`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#controllable)
@@ -80,7 +104,7 @@ Prop descriptor accepted by `Controllable.open`.
 ]]
 export type ControllableOpenProps = Controllable.OpenProps
 --[[
-Draft text controller handle returned by `Controllable.draft`.
+Draft text controller handle returned by `Controllable.draft` and `Controllable.textBox`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draft)
 ]]
@@ -92,17 +116,23 @@ Options accepted by `Controllable.draft`.
 ]]
 export type DraftOptions = Controllable.DraftOptions
 --[[
-Single or multi-selection value (`string | { string } | nil`) manipulated by `Controllable.list`.
+`TextBox` attachment options accepted by `Draft.attach` and `Controllable.textBox`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#draftattachoptions)
+]]
+export type DraftAttachOptions = Controllable.DraftAttachOptions
+--[[
+Single or multi-selection value (`T | { T } | nil`) manipulated by `Controllable.list`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#listvalue)
 ]]
-export type ListValue = Controllable.ListValue
+export type ListValue<T = string> = Controllable.ListValue<T>
 --[[
 Selection rules accepted by `Controllable.list` helpers.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#listoptions)
 ]]
-export type ListOptions = Controllable.ListOptions
+export type ListOptions<T = string> = Controllable.ListOptions<T>
 --[[
 CoreGui hide request descriptor accepted by `CoreGui.hide`.
 
@@ -157,6 +187,30 @@ Screen edge (`"left" | "right" | "top" | "bottom"`) a dragged element parks agai
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dragedge)
 ]]
 export type DragEdge = Drag.Edge
+--[[
+Axis constraint (`"x" | "y" | "both"`) accepted by `Drag.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dragaxis)
+]]
+export type DragAxis = Drag.Axis
+--[[
+Explicit parent-local clamping rectangle `{ x, y, width, height }` accepted by `Drag.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dragrect)
+]]
+export type DragRect = Drag.Rect
+--[[
+Clamping boundary descriptor (`"parent" | "viewport" | GuiBase2d | DragRect | false`) accepted by `Drag.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dragbounds)
+]]
+export type DragBounds = Drag.Bounds
+--[[
+Keep-clear region (`GuiObject` or `{ object?, position, size, visible? }`) avoided on settle by `Drag.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#dragkeepclear)
+]]
+export type DragKeepClear = Drag.KeepClear
 --[[
 Focus scope handle returned by `Focus.scope`.
 
@@ -326,11 +380,11 @@ Overlay group handle returned by `Overlay.group`.
 ]]
 export type OverlayGroup = Overlay.Group
 --[[
-Options accepted by `Overlay.holdModal`.
+Options accepted by `Overlay.modal`.
 
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlayholdmodaloptions)
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#overlaymodaloptions)
 ]]
-export type OverlayHoldModalOptions = Overlay.HoldModalOptions
+export type OverlayModalOptions = Overlay.ModalOptions
 --[[
 Options accepted by `Overlay.float`.
 
@@ -355,6 +409,24 @@ Options accepted by `Pointer.follow`.
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#pointerfollowoptions)
 ]]
 export type PointerFollowOptions = Pointer.FollowOptions
+--[[
+Reactive floating placement handle returned by `Popper.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popper)
+]]
+export type Popper = Popper.Popper
+--[[
+Reactive positioning options accepted by `Popper.new`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popperoptions)
+]]
+export type PopperOptions = Popper.Options
+--[[
+Stateless positioning options accepted by `Popper.compute`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#poppercomputeoptions)
+]]
+export type PopperComputeOptions = Popper.ComputeOptions
 --[[
 Computed floating element placement `{ x, y, side, align, arrow, fits }` returned by `Popper`.
 
@@ -386,24 +458,6 @@ Alignment along the anchor side (`"start" | "center" | "end"`) accepted by `Popp
 ]]
 export type PopperAlign = Popper.Align
 --[[
-Stateless positioning options accepted by `Popper.compute`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popperoptions)
-]]
-export type PopperOptions = Popper.Options
---[[
-Reactive positioning options accepted by `Popper.attach`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popperattachoptions)
-]]
-export type PopperAttachOptions = Popper.AttachOptions
---[[
-Reactive placement handle returned by `Popper.attach`.
-
-[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popperattached)
-]]
-export type PopperAttached = Popper.Attached
---[[
 Button interaction handle returned by `Pressable.new`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#pressable)
@@ -414,7 +468,7 @@ Options accepted by `Pressable.new`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#pressableoptions)
 ]]
-export type PressableOptions = Pressable.Options
+export type PressableOptions<T = GuiObject> = Pressable.Options<T>
 --[[
 Ambient configuration table accepted by `Pressable.provide`.
 
@@ -488,13 +542,19 @@ Disconnect callback returned by `Ticker.frame`, `Ticker.render`, and `Ticker.eve
 ]]
 export type TickerStop = Ticker.Stop
 --[[
+Anchor and activity options accepted by `Ticker.frame`, `Ticker.render`, and `Ticker.every`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#tickeroptions)
+]]
+export type TickerOptions = Ticker.Options
+--[[
 Screen-pixel bounding rectangle `{ left, top, right, bottom }` exposed by `TouchControls`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#toucharea)
 ]]
 export type TouchArea = TouchControls.Area
 --[[
-Virtualized list/grid handle returned by `Virtualizer.mount`.
+Virtualized list/grid handle returned by `Virtualizer.new` and `Virtualizer.each`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizer)
 ]]
@@ -518,11 +578,23 @@ Shared configuration shape parameterized by uniform `Size` or variable `RowSize`
 ]]
 export type VirtualizerMountOptions<Size, RowSize> = Virtualizer.MountOptions<Size, RowSize>
 --[[
-Reactive virtualizer options accepted by `Virtualizer.mount`.
+Reactive virtualizer options accepted by `Virtualizer.new`.
 
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizeroptions)
 ]]
 export type VirtualizerOptions = Virtualizer.Options
+--[[
+Shared configuration shape parameterized by item `T`, uniform `Size`, or variable `RowSize` for `VirtualizerEachOptions`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizereachmountoptions)
+]]
+export type VirtualizerEachMountOptions<T, Size, RowSize> = Virtualizer.EachMountOptions<T, Size, RowSize>
+--[[
+Reactive item-list virtualizer options accepted by `Virtualizer.each`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#virtualizereachoptions)
+]]
+export type VirtualizerEachOptions<T> = Virtualizer.EachOptions<T>
 --[[
 Computed list/grid layout metrics returned by `Virtualizer.layout`.
 
@@ -547,6 +619,12 @@ Registered window descriptor accepted by `WindowManager.register`.
 [Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#windowentry)
 ]]
 export type WindowEntry = WindowManager.Entry
+--[[
+Window drag attachment options accepted by `WindowManager.attachDrag`.
+
+[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#windowdragoptions)
+]]
+export type WindowDragOptions = WindowManager.DragOptions
 --[[
 Keep-clear region record exposed by `WindowManager.clearing`.
 
@@ -574,13 +652,13 @@ const FluxPrimitives = table.freeze({
 	]]
 	Flux = Flux,
 	--[[
-	Pointer drag and keyboard/gamepad step handlers for continuous value controls.
+	Pointer drag, 1D `slider`, 2D `pad`, and keyboard/gamepad step handlers for continuous value controls.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#adjust)
 	]]
 	Adjust = Adjust,
 	--[[
-	Controlled, uncontrolled, open-state, draft-text, and selection-list state helpers for component props.
+	Controlled, uncontrolled, open-state, draft-text, `TextBox`, and selection-list state helpers for component props.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#controllable-1)
 	]]
@@ -598,7 +676,7 @@ const FluxPrimitives = table.freeze({
 	]]
 	DismissableLayer = DismissableLayer,
 	--[[
-	Bounded pointer drag controller with screen-edge snapping.
+	Element-first bounded pointer drag controller with `UIScale`-aware coordinates and box-edge snapping.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#drag-1)
 	]]
@@ -622,7 +700,7 @@ const FluxPrimitives = table.freeze({
 	]]
 	Handles = Handles,
 	--[[
-	Scoped keyboard and gamepad shortcut registry with priority, typing guards, and `InputBinding` bridge helpers.
+	Scoped keyboard and gamepad shortcut registry with reactive combos, live `entries`, priority, and `InputBinding` bridge helpers.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#hotkeys)
 	]]
@@ -652,7 +730,7 @@ const FluxPrimitives = table.freeze({
 	]]
 	LayoutReady = LayoutReady,
 	--[[
-	Shared deduplicated reactive cache for asynchronous lookups.
+	Shared deduplicated reactive cache for synchronous and asynchronous lookups.
 
 	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#lookupcache-1)
 	]]
@@ -672,7 +750,7 @@ const FluxPrimitives = table.freeze({
 	--[[
 	Anchor-relative floating placement solver with flip, shift, and arrow positioning.
 
-	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popper)
+	[Open Documentation](https://flux.kohl.gg/api/FluxPrimitives#popper-1)
 	]]
 	Popper = Popper,
 	--[[

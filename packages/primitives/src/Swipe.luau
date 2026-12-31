@@ -15,6 +15,7 @@ const swipe = Swipe.new(panel, {
 ]]
 
 const Flux = require("./Flux")
+const Geometry = require("./Geometry")
 const Handles = require("./Handles")
 const Input = require("./Input")
 const Interact = require("./Interact")
@@ -49,23 +50,26 @@ Configuration for `Swipe.new`.
 export type Options = {
 	-- Callback invoked when a swipe completes along an allowed axis.
 	onSwipe: (direction: Direction) -> (),
-	-- Live pointer drag offset (`newPos - startPos`) emitted while tracking before a swipe commits.
+	-- Live pointer drag offset (`(newPos - startPos) / scale`) in unscaled pixels emitted while tracking.
 	onDrag: ((delta: Vector2) -> ())?,
-	-- Called on release with `(velocity, delta)`, or two zero vectors when canceled or disabled. Return `true` to suppress
-	-- threshold-based `onSwipe`. Also runs after Roblox's own swipe event has already called `onSwipe`.
-	onRelease: ((velocity: Vector2, delta: Vector2) -> boolean?)?,
+	-- Called on release with `(velocity, delta, swiped)` in unscaled pixels (or zero vectors when canceled/disabled).
+	-- Return `true` to suppress threshold-based `onSwipe`. `swiped` is `true` if `TouchSwipe` already triggered `onSwipe`.
+	onRelease: (
+		((velocity: Vector2, delta: Vector2, swiped: boolean) -> boolean?)
+		| ((velocity: Vector2, delta: Vector2, swiped: boolean) -> ())
+	)?,
 	-- Axis constraint (`"x"` by default).
 	axis: Axis?,
 	-- Blocks new gestures, `onDrag`, and `onSwipe` while `true`. A gesture held at release then counts as canceled.
 	disabled: Flux.Reactive<boolean>?,
-	-- Minimum pointer travel in pixels required to commit a swipe (`30` by default).
+	-- Minimum pointer travel in unscaled pixels required to commit a swipe (`30` by default).
 	minDistance: number?,
 	-- Maximum gesture duration in seconds allowed to trigger a threshold swipe (`0.6` by default).
 	maxDuration: number?,
 	-- Minimum cooldown in seconds between `onSwipe` triggers (`0.25` by default).
 	debounce: number?,
-	-- Allow left mouse button drags in addition to touch input (`false` by default).
-	allowMouse: boolean?,
+	-- Allow left mouse button drags in addition to touch input (`true` by default; pass `false` for touch-only).
+	allowMouse: Flux.Reactive<boolean>?,
 	-- Predicate returning `false` to ignore an input before tracking starts.
 	filter: ((input: InputObject, target: GuiObject) -> boolean)?,
 }
@@ -94,7 +98,7 @@ export type Swipe = {
 type Seams = {
 	swipe: (direction: Direction) -> (),
 	drag: (delta: Vector2) -> (),
-	release: (velocity: Vector2, delta: Vector2) -> (),
+	release: (velocity: Vector2, delta: Vector2, swiped: boolean?) -> (),
 }
 const seams: { [Swipe]: Seams } = setmetatable({}, { __mode = "k" }) :: any
 
@@ -113,13 +117,13 @@ const pluginGuiOf = PluginHost.of
 --- @ignore
 type StartEntry = {
 	object: GuiObject,
-	callback: (InputObject) -> (),
+	callback: (InputObject, boolean?) -> (),
 }
-const starts: { [GuiObject]: (InputObject) -> () } = {}
+const starts: { [GuiObject]: (InputObject, boolean?) -> () } = {}
 local startsSnapshot: { StartEntry }? = nil
 local inputStop: (() -> ())? = nil
 
-const function register(target: GuiObject, begin: (InputObject) -> ())
+const function register(target: GuiObject, begin: (InputObject, boolean?) -> ())
 	starts[target] = begin
 	startsSnapshot = nil
 	if inputStop ~= nil then
@@ -140,17 +144,19 @@ const function register(target: GuiObject, begin: (InputObject) -> ())
 				startsSnapshot = built
 			end
 			const pos = input.Position
-			const point = Vector2.new(pos.X, pos.Y)
+			const px, py = pos.X, pos.Y
+			const point = Vector2.new(px, py)
 			for _, entry in list :: { StartEntry } do
 				const object = entry.object
 				if
 					starts[object] == entry.callback
+					and InteractHit.pointIn(px, py, object)
 					and pluginGuiOf(object) == source
 					and Interact.isViewport2D(object)
 					and Visible.inClip(object, point)
 					and InteractHit.isInteractable(object)
 				then
-					entry.callback(input)
+					entry.callback(input, true)
 				end
 			end
 		end)
@@ -267,11 +273,11 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 	const minDistance = options.minDistance or MIN_DISTANCE
 	const maxDuration = options.maxDuration or MAX_DURATION
 	const debounceInterval = options.debounce or DEBOUNCE_INTERVAL
-	const allowMouse = options.allowMouse == true
 	const onSwipe = Flux.bindContext(options.onSwipe)
 	const onDrag = if options.onDrag then Flux.bindContext(options.onDrag) else nil
 	const onRelease = if options.onRelease then Flux.bindContext(options.onRelease) else nil
 	const filter = if options.filter then Flux.bindContext(options.filter) else nil
+	const judgeSlot = Flux.withOwner(nil, Flux.Clock.slot)
 
 	local destroyed = false
 	local lastTrigger = -math.huge
@@ -283,11 +289,15 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		startPos: Vector2,
 		lastPos: Vector2,
 		startTime: number,
+		scale: number,
 		swiped: boolean,
 		conns: { RBXScriptConnection },
 		stop: (() -> ())?,
 	}
 	local judged: InputObject? = nil
+	const clearJudged = function()
+		judged = nil
+	end
 	const trackingInputs: { [InputObject]: InputTracker } = {}
 
 	const function canTrigger(dir: Direction): boolean
@@ -318,6 +328,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		end
 		destroyed = true
 		activeDestroys.untrack(destroy)
+		judgeSlot:cancel()
+		judged = nil
 		unregister(target)
 		stopPlugin()
 		if stopDestroying ~= nil then
@@ -370,7 +382,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		end
 	end
 
-	const function trackInput(input: InputObject)
+	const function trackInput(input: InputObject, prechecked: boolean?)
 		if destroyed or Flux.read(options.disabled) == true then
 			return
 		end
@@ -379,7 +391,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 		end
 		const kind = input.UserInputType
 		const isTouch = kind == Enum.UserInputType.Touch
-		const isMouse = allowMouse and (kind == Enum.UserInputType.MouseButton1)
+		const mouseAllowed = if options.allowMouse ~= nil then Flux.read(options.allowMouse) ~= false else true
+		const isMouse = mouseAllowed and (kind == Enum.UserInputType.MouseButton1)
 		if not isTouch and not isMouse then
 			return
 		end
@@ -388,18 +401,19 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			return
 		end
 		judged = input
-		Flux.Clock.defer(function()
-			judged = nil
-		end)
+		judgeSlot:defer(clearJudged)
 		const startPos = Vector2.new(input.Position.X, input.Position.Y)
 		if IS_ROBLOX and typeof(target) == "Instance" then
-			if
-				not Interact.isViewport2D(target)
-				or not Visible.inClip(target, startPos)
-				or not InteractHit.isInteractable(target)
-				or Interact.covered(startPos.X, startPos.Y, target, input)
-				or descendantClaims(target, input, axis)
-			then
+			if not prechecked then
+				if
+					not Interact.isViewport2D(target)
+					or not Visible.inClip(target, startPos)
+					or not InteractHit.isInteractable(target)
+				then
+					return
+				end
+			end
+			if Interact.covered(startPos.X, startPos.Y, target, input) or descendantClaims(target, input, axis) then
 				return
 			end
 		end
@@ -407,6 +421,8 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			return
 		end
 
+		const rawScale = if target ~= nil then Geometry.scaleOf(target) else 1
+		const scale = if rawScale > 0 then rawScale else 1
 		const startTime = Flux.Clock.now()
 		local lastMovePos = startPos
 		local lastMoveTime = startTime
@@ -415,6 +431,7 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			startPos = startPos,
 			lastPos = startPos,
 			startTime = startTime,
+			scale = scale,
 			swiped = false,
 			conns = {},
 		}
@@ -442,43 +459,43 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 			end
 			const currentPos = Vector2.new(input.Position.X, input.Position.Y)
 			const endPos = if tracker.lastPos ~= tracker.startPos then tracker.lastPos else currentPos
-			const delta = endPos - startPos
+			const delta = (endPos - startPos) / tracker.scale
 
 			if canceled or Flux.read(options.disabled) == true then
 				if onRelease then
-					onRelease(Vector2.zero, Vector2.zero)
+					onRelease(Vector2.zero, Vector2.zero, tracker.swiped)
 				end
 				return
 			end
 
 			const timeSinceLastMove = Flux.Clock.now() - lastMoveTime
 			const releaseVelocity = if timeSinceLastMove > 0.08 then Vector2.zero else velocity
+			const dt = Flux.Clock.now() - startTime
+			local detected: Direction? = nil
+			if not tracker.swiped and dt <= maxDuration then
+				const dx = delta.X
+				const dy = delta.Y
+				const absX = math.abs(dx)
+				const absY = math.abs(dy)
+
+				if axis ~= "y" and absX >= minDistance and absX >= absY * 1.25 then
+					detected = if dx < 0 then "left" :: Direction else "right" :: Direction
+				elseif axis ~= "x" and absY >= minDistance and absY >= absX * 1.25 then
+					detected = if dy < 0 then "up" :: Direction else "down" :: Direction
+				end
+			end
+
+			const recognized = tracker.swiped or detected ~= nil
 			if onRelease then
-				const handled = onRelease(releaseVelocity, delta)
+				const handled = onRelease(releaseVelocity, delta, recognized)
 				if handled == true then
 					tracker.swiped = true
 					return
 				end
 			end
 
-			const dt = Flux.Clock.now() - startTime
-			if tracker.swiped or dt > maxDuration then
-				return
-			end
-			const dx = endPos.X - startPos.X
-			const dy = endPos.Y - startPos.Y
-			const absX = math.abs(dx)
-			const absY = math.abs(dy)
-
-			local detected: Direction? = nil
-			if axis ~= "y" and absX >= minDistance and absX >= absY * 1.25 then
-				detected = if dx < 0 then "left" :: Direction else "right" :: Direction
-			elseif axis ~= "x" and absY >= minDistance and absY >= absX * 1.25 then
-				detected = if dy < 0 then "up" :: Direction else "down" :: Direction
-			end
-
 			const direction = detected
-			if direction ~= nil then
+			if not tracker.swiped and direction ~= nil then
 				tracker.swiped = true
 				trigger(direction)
 			end
@@ -489,12 +506,12 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 				const now = Flux.Clock.now()
 				const dt = math.max(now - lastMoveTime, MIN_MOVE_DT)
 				const newPos = Vector2.new(changed.Position.X, changed.Position.Y)
-				velocity = (newPos - lastMovePos) / dt
+				velocity = ((newPos - lastMovePos) / tracker.scale) / dt
 				lastMovePos = newPos
 				lastMoveTime = now
 				tracker.lastPos = newPos
 				if onDrag and not tracker.swiped and Flux.read(options.disabled) ~= true then
-					onDrag(newPos - startPos)
+					onDrag((newPos - startPos) / tracker.scale)
 				end
 			end
 		end
@@ -520,7 +537,9 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 
 	const targetAny = target :: any
 	if target and (typeof(target) == "Instance" or typeof(target) == "table") and targetAny.InputBegan ~= nil then
-		const conn = InteractHit.tryConnect(targetAny, "InputBegan", trackInput)
+		const conn = InteractHit.tryConnect(targetAny, "InputBegan", function(input: InputObject)
+			trackInput(input, false)
+		end)
 		if conn ~= nil then
 			table.insert(connections, conn)
 		end
@@ -544,9 +563,9 @@ function Swipe.new(target: GuiObject, options: Options): Swipe
 				onDrag(delta)
 			end
 		end,
-		release = function(velocity: Vector2, delta: Vector2)
+		release = function(velocity: Vector2, delta: Vector2, swiped: boolean?)
 			if onRelease and Flux.read(options.disabled) ~= true then
-				onRelease(velocity, delta)
+				onRelease(velocity, delta, swiped == true)
 			end
 		end,
 	}
@@ -584,8 +603,8 @@ Testing.register("Swipe", {
 	drag = function(handle: Swipe, delta: Vector2)
 		seams[handle].drag(delta)
 	end,
-	release = function(handle: Swipe, velocity: Vector2, delta: Vector2)
-		seams[handle].release(velocity, delta)
+	release = function(handle: Swipe, velocity: Vector2, delta: Vector2, swiped: boolean?)
+		seams[handle].release(velocity, delta, swiped)
 	end,
 })
 

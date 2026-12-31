@@ -53,7 +53,7 @@ end, playerGui)
 - **Direct `Node`, inline 1-to-1, hoist 1-to-many:** Pass `Text = label` (not `function() return label() end`) so the property subscribes with no effect of its own. Inline 1-to-1 getters (`Bind.toFn`); hoist 2+ readers to `Flux.computed`.
 - **UI values & templates:** Use `Flux.signal`/`computed`/`effect` for UI (binding a node beats binding a getter). For large lists, build rows with `Flux.template(function(props: RowProps) return Flux.new "TextLabel" { Text = props.text } end)`: the builder runs once, so place props directly and never read, call, or combine them inside. Keep `createSignal`/`createMemo`/`createEffect` for large non-UI graphs. Group writes with `Flux.batch`.
 - **Zero-churn components:** Hoist `Flux.own`/`TweenConfig`; use `Flux.splitOwn`; forward `rest` in one pass (`{ { ... } :: Flux.Props<"Class">, rest }` / `{ ..., rest }`); prefer `Flux.tag("Active", cond)` over boolean `Flux.pick`.
-- **Graph & lists:** Keep read order consistent, cache `const v = sig()`, pass `equals` on table computeds, capture `const id = Flux.raw(row).id` in `forKey` with `O(1)` `Flux.selector`, virtualize lists far longer than the screen (`FluxPrimitives.Virtualizer.mount`).
+- **Graph & lists:** Keep read order consistent, cache `const v = sig()`, pass `equals` on table computeds, capture `const id = Flux.raw(row).id` in `forKey` with `O(1)` `Flux.selector`, virtualize lists far longer than the screen (`FluxPrimitives.Virtualizer.new`).
 
 ## `--!strict` Rules (Studio ≥ 713 / Luau ≥ 0.713 / New Solver)
 

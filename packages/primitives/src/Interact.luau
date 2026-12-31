@@ -222,6 +222,9 @@ type Tracker = Listener & {
 	pluginFocus: { [any]: { count: number, stop: CleanFn } }?,
 	x: number?,
 	y: number?,
+	dirty: boolean?,
+	elapsed: number?,
+	lastMenuOpen: boolean?,
 }
 
 --- @ignore
@@ -507,6 +510,7 @@ const function attachRoot(tracker: Tracker, entry: Entry, root: Instance)
 		return
 	end
 	entry.root = root
+	tracker.dirty = true
 	retainRoot(tracker, root)
 	if prevRoot == nil then
 		tracker.inside[entry] = true
@@ -563,6 +567,7 @@ const function stepTracker(tracker: Tracker)
 	clearMemo()
 	const curEnv: HoverServices? = tracker.envRef.env
 	const open = menuOpen(curEnv)
+	tracker.lastMenuOpen = open
 	if open then
 		forEachLive(tracker.touched, settleTouchUnder, tracker, nil)
 		forEachLive(tracker.world3d, leave3DViewport, tracker, nil)

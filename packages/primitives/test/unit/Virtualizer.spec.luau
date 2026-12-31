@@ -140,7 +140,7 @@ ctest("virtualizer · builds only the rows in view, reuses them, and holds the v
 			Size = UDim2.fromOffset(300, 200),
 			ScrollBarThickness = 0,
 		}
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = function()
 				return #rows:get()
 			end,
@@ -220,7 +220,7 @@ ctest("virtualizer · lays a grid out in columns and follows its size", function
 			Size = UDim2.fromOffset(400, 300),
 			ScrollBarThickness = 0,
 		}
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = 50,
 			size = 100,
 			gap = 8,
@@ -316,7 +316,7 @@ test(
 			-- (a1) scrollToIndex after append updates CanvasSize before CanvasPosition so ScrollingFrame does not clamp.
 			const scrollerA, logA = makeClampingScroller(300, 200)
 			const countA = Flux.signal(10)
-			const viewA = Virtualizer.mount(scrollerA, {
+			const viewA = Virtualizer.new(scrollerA, {
 				count = countA,
 				size = 20,
 				render = renderDummy,
@@ -348,7 +348,7 @@ test(
 			-- (a2) holdAnchor (anchorPrepend without key) updates CanvasSize before CanvasPosition on prepend.
 			const scrollerB, logB = makeClampingScroller(300, 200)
 			const countB = Flux.signal(20)
-			const viewB = Virtualizer.mount(scrollerB, {
+			const viewB = Virtualizer.new(scrollerB, {
 				count = countB,
 				size = 20,
 				anchorPrepend = true,
@@ -393,7 +393,7 @@ test(
 				19,
 				20,
 			})
-			const viewC = Virtualizer.mount(scrollerC, {
+			const viewC = Virtualizer.new(scrollerC, {
 				count = function()
 					return #itemsC:get()
 				end,
@@ -451,7 +451,7 @@ test(
 				heights[i] = 15 + (i % 4) * 5
 			end
 			const countD = Flux.signal(5)
-			const viewD = Virtualizer.mount(scrollerD, {
+			const viewD = Virtualizer.new(scrollerD, {
 				count = countD,
 				rowSize = function(row)
 					return heights[row]
@@ -484,7 +484,7 @@ test(
 			viewD:Destroy()
 
 			const items = Flux.signal({ { size = 5 }, { size = 7 }, { size = 11 } })
-			const shrinking = Virtualizer.mount(makeClampingScroller(300, 200), {
+			const shrinking = Virtualizer.new(makeClampingScroller(300, 200), {
 				count = function()
 					return #items()
 				end,
@@ -505,7 +505,7 @@ test(
 			const countP = Flux.signal(50)
 			local destroyedSlots = 0
 			local scopeCleanups = 0
-			const viewP = Virtualizer.mount(scrollerP, {
+			const viewP = Virtualizer.new(scrollerP, {
 				count = countP,
 				size = 20,
 				maxPool = 2,
@@ -580,7 +580,7 @@ ctest(
 			} :: ScrollingFrame
 			const count1 = Flux.signal(20)
 			local renders = 0
-			const view = Virtualizer.mount(scroller, {
+			const view = Virtualizer.new(scroller, {
 				count = count1,
 				size = 20,
 				render = function()
@@ -626,7 +626,7 @@ ctest(
 				Parent = gui,
 			} :: ScrollingFrame
 			const count2 = Flux.signal(20)
-			const view = Virtualizer.mount(scroller, {
+			const view = Virtualizer.new(scroller, {
 				count = count2,
 				size = 20,
 				anchorPrepend = true,
@@ -662,7 +662,7 @@ test("virtualizer · size getter runs O(1) while rowSize computes variable per-r
 		scroller1.Size = Compat.UDim2.fromOffset(200, 100)
 		const height = Flux.signal(25)
 		local getterCalls = 0
-		const uniformView = Virtualizer.mount(scroller1 :: any, {
+		const uniformView = Virtualizer.new(scroller1 :: any, {
 			count = 1000,
 			size = function()
 				getterCalls += 1
@@ -684,7 +684,7 @@ test("virtualizer · size getter runs O(1) while rowSize computes variable per-r
 
 		const scroller2 = simEnv.Instance.new("ScrollingFrame")
 		scroller2.Size = Compat.UDim2.fromOffset(200, 100)
-		const variableView = Virtualizer.mount(scroller2 :: any, {
+		const variableView = Virtualizer.new(scroller2 :: any, {
 			count = 4,
 			rowSize = function(row: number): number
 				return row * 10
@@ -724,7 +724,7 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		end
 
 		const okMissing, errMissing = pcall(
-			Virtualizer.mount,
+			Virtualizer.new,
 			scroller :: any,
 			{
 				count = 5,
@@ -735,7 +735,7 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		expect(
 			string.find(
 				tostring(errMissing),
-				"[FluxPrimitives] Virtualizer.mount: requires options.size or options.rowSize",
+				"[FluxPrimitives] Virtualizer.new: requires options.size or options.rowSize",
 				1,
 				true
 			) ~= nil,
@@ -743,7 +743,7 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		)
 
 		const okBoth, errBoth = pcall(
-			Virtualizer.mount,
+			Virtualizer.new,
 			scroller :: any,
 			{
 				count = 5,
@@ -758,7 +758,7 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		expect(
 			string.find(
 				tostring(errBoth),
-				"[FluxPrimitives] Virtualizer.mount: accepts either options.size or options.rowSize, not both",
+				"[FluxPrimitives] Virtualizer.new: accepts either options.size or options.rowSize, not both",
 				1,
 				true
 			) ~= nil,
@@ -766,7 +766,7 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		)
 
 		const okArity, errArity = pcall(
-			Virtualizer.mount,
+			Virtualizer.new,
 			scroller :: any,
 			{
 				count = 5,
@@ -780,14 +780,14 @@ test("virtualizer · mount validates size/rowSize runtime contract", function()
 		expect(
 			string.find(
 				tostring(errArity),
-				"[FluxPrimitives] Virtualizer.mount: per-row sizing requires options.rowSize",
+				"[FluxPrimitives] Virtualizer.new: per-row sizing requires options.rowSize",
 				1,
 				true
 			) ~= nil,
 			`unexpected arity error: {tostring(errArity)}`
 		)
 
-		const validView = Virtualizer.mount(scroller :: any, {
+		const validView = Virtualizer.new(scroller :: any, {
 			count = 5,
 			size = function()
 				return 32
@@ -872,7 +872,7 @@ test("virtualizer · holdAnchor and scrollToIndex guard re-entrant CanvasPositio
 		})
 
 		const count = Flux.signal(20)
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = count,
 			size = 20,
 			anchorPrepend = true,
@@ -1001,7 +1001,7 @@ test("virtualizer · horizontal axis, grid mount, incremental prev layout reuse,
 	const ok, err = pcall(function()
 		const horizScroller = simEnv.Instance.new("ScrollingFrame")
 		horizScroller.Size = Compat.UDim2.fromOffset(200, 80)
-		const hView = Virtualizer.mount(horizScroller :: any, {
+		const hView = Virtualizer.new(horizScroller :: any, {
 			count = 40,
 			size = 50,
 			gap = 5,
@@ -1020,7 +1020,7 @@ test("virtualizer · horizontal axis, grid mount, incremental prev layout reuse,
 
 		const gridScroller = simEnv.Instance.new("ScrollingFrame")
 		gridScroller.Size = Compat.UDim2.fromOffset(300, 120)
-		const gView = Virtualizer.mount(gridScroller :: any, {
+		const gView = Virtualizer.new(gridScroller :: any, {
 			count = 30,
 			size = 40,
 			gap = 6,
@@ -1061,7 +1061,7 @@ test("virtualizer · maxPool = 0 destroys evicted slots cleanly and preserves ca
 		local cleaned = 0
 		local destroyedElements = 0
 		const slotOwners: { any } = {}
-		const view = Virtualizer.mount(scroller :: any, {
+		const view = Virtualizer.new(scroller :: any, {
 			count = evictCount,
 			size = 50,
 			overscan = 0,
@@ -1109,7 +1109,7 @@ test("virtualizer · maxPool = 0 destroys evicted slots cleanly and preserves ca
 		expect.eq(destroyedElements, created, "Destroy destroys remaining live slot elements")
 		scroller:Destroy()
 
-		-- (b) Caller Flux contexts provided around Virtualizer.mount stay readable in render and reactive option getters.
+		-- (b) Caller Flux contexts provided around Virtualizer.new stay readable in render and reactive option getters.
 		const Theme = Flux.context("default")
 		const RowHeight = Flux.context(20)
 		const GapCtx = Flux.context(0)
@@ -1127,7 +1127,7 @@ test("virtualizer · maxPool = 0 destroys evicted slots cleanly and preserves ca
 			RowHeight:provide(44, function()
 				GapCtx:provide(6, function()
 					KeyPrefix:provide("k-", function()
-						ctxView = Virtualizer.mount(ctxScroller :: any, {
+						ctxView = Virtualizer.new(ctxScroller :: any, {
 							count = function()
 								return if Theme:get() == "dark" then countSig:get() else 0
 							end,
@@ -1211,7 +1211,7 @@ test("virtualizer · maxPool = 0 destroys evicted slots cleanly and preserves ca
 		local varView: any = nil
 		Theme:provide("dark", function()
 			RowHeight:provide(30, function()
-				varView = Virtualizer.mount(varScroller :: any, {
+				varView = Virtualizer.new(varScroller :: any, {
 					count = varCount,
 					rowSize = function(row: number)
 						return RowHeight:get() + row
@@ -1272,7 +1272,7 @@ test("virtualizer · watches ancestor/child UIScale signals and cleans up on des
 		scroller.Size = Compat.UDim2.fromOffset(200, 100)
 		scroller.Parent = ancestor
 
-		const view = Virtualizer.mount(scroller :: any, {
+		const view = Virtualizer.new(scroller :: any, {
 			count = 50,
 			size = 20,
 			overscan = 0,
@@ -1337,7 +1337,7 @@ ctest("virtualizer · reacts to ancestor and child UIScale changes without Geome
 	} :: ScrollingFrame
 	Helpers.frames(1)
 
-	const view = Virtualizer.mount(scroller, {
+	const view = Virtualizer.new(scroller, {
 		count = 100,
 		size = 20,
 		overscan = 0,
@@ -1392,7 +1392,7 @@ test("virtualizer · maxPool = math.huge preserves unbounded pooling instead of 
 			scroller.Parent = screen
 			const countSig = Flux.signal(20)
 			local renders = 0
-			const view = Virtualizer.mount(scroller :: any, {
+			const view = Virtualizer.new(scroller :: any, {
 				count = countSig,
 				size = 20,
 				overscan = 0,
@@ -1447,7 +1447,7 @@ test("virtualizer · a layout change writes only the rows it moves", function()
 			end,
 		}
 		const count, columns, paddingStart = Flux.signal(20), Flux.signal(1), Flux.signal(0)
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = count,
 			columns = columns,
 			gap = 4,
@@ -1556,7 +1556,7 @@ const function keyedList(scroller: any, list: any, options: { [string]: any }?):
 	for name, value in options or { size = 20 } do
 		all[name] = value
 	end
-	const view = Virtualizer.mount(scroller, all :: any)
+	const view = Virtualizer.new(scroller, all :: any)
 	Flux.flush()
 	return view
 end
@@ -1588,7 +1588,7 @@ test("virtualizer · scrollToIndex right after a prepend stays where it scrolled
 	end)
 	withScroller(function(scroller)
 		const count = Flux.signal(100)
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = count,
 			size = 20,
 			anchorPrepend = true,
@@ -1646,7 +1646,7 @@ test("virtualizer · a list that shrinks under the view shows its last rows at o
 	withScroller(function(scroller)
 		const count = Flux.signal(1000)
 		local builds, emptied = 0, 0
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = count,
 			size = 20,
 			overscan = 0,
@@ -1677,7 +1677,7 @@ test("virtualizer · one row's height change measures only the rows near it", fu
 	withScroller(function(scroller)
 		const tall = Flux.signal(20)
 		local measured = 0
-		const view = Virtualizer.mount(scroller, {
+		const view = Virtualizer.new(scroller, {
 			count = 10000,
 			rowSize = function(row: number)
 				measured += 1
@@ -1694,5 +1694,68 @@ test("virtualizer · one row's height change measures only the rows near it", fu
 		expect.eq(view.layout:peek().offsetOf(5001), 5000 * 20 + 30)
 		expect.eq(view.layout:peek().total, 10000 * 20 + 30)
 		view:Destroy()
+	end)
+end)
+
+test("virtualizer · Virtualizer.each, Virtualizer.of, and non-nil pooled index/item retention", function()
+	withScroller(function(scroller)
+		type Entry = { id: string, title: string }
+		const items = Flux.signal({
+			{ id = "a", title = "Alpha" },
+			{ id = "b", title = "Bravo" },
+			{ id = "c", title = "Charlie" },
+			{ id = "d", title = "Delta" },
+			{ id = "e", title = "Echo" },
+			{ id = "f", title = "Foxtrot" },
+			{ id = "g", title = "Golf" },
+			{ id = "h", title = "Hotel" },
+		} :: { Entry })
+
+		local nilSeen = 0
+		const observedIndices: { any } = {}
+		const observedItems: { any } = {}
+		const view = Virtualizer.each(scroller, items, {
+			size = 40,
+			overscan = 0,
+			key = function(item: Entry, _index: number)
+				return item.id
+			end,
+			render = function(item, index)
+				table.insert(observedItems, item)
+				table.insert(observedIndices, index)
+				const row = fakeRow()
+				Flux.effect(function()
+					const entry = item:get()
+					const idx = index:get()
+					if entry == nil or idx == nil then
+						nilSeen += 1
+					else
+						row.Text = `{idx}:{entry.title}`
+					end
+				end)
+				return row
+			end,
+		})
+		Flux.flush()
+
+		expect.eq(Virtualizer.of(scroller), view, "Virtualizer.of resolves active virtualizer on scroller")
+		expect.eq(view.layout:get().count, 8, "Virtualizer.each derives count from items list")
+		expect.eq((view.elementOf(1) :: any).Text, "1:Alpha")
+		expect.eq(nilSeen, 0)
+
+		-- Shrink list to 1 item so excess rendered slots move into hidden pool: pooled index & item stay non-nil!
+		items:set({ { id = "z", title = "Zulu" } })
+		Flux.flush()
+		expect.eq(nilSeen, 0, "pooled hidden slots retain last valid item and numeric index without emitting nil")
+		for _, idxNode in observedIndices do
+			expect(type(idxNode:peek()) == "number", "pooled index node retains a number")
+		end
+		for _, itemNode in observedItems do
+			expect(type(itemNode:peek()) == "table", "pooled item node retains last valid item")
+		end
+		expect.eq((view.elementOf(1) :: any).Text, "1:Zulu")
+
+		view:Destroy()
+		expect.eq(Virtualizer.of(scroller), nil, "Destroy clears Virtualizer.of registry entry")
 	end)
 end)

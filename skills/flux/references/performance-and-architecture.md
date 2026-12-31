@@ -89,7 +89,7 @@ Prefer named boolean `Flux.tag("Active", isActive)` (or `Flux.tag { Active = isA
   ```
 - **`Flux.template` for large lists:** Wrap the row component once: `const Row = Flux.template(function(props: RowProps) return Flux.new "Frame" { ... } end)`, then return `Row({ ... })` from `forValue`/`forKey`. List edits only touch the rows that changed, for plain lists and stores alike. Wrap multi-signal writes in `Flux.batch(fn)`.
 - **`Flux.selector(source)` is `O(1)` by default:** Supports both `Flux.signal` and `Flux.createSignal` getters; updates at most 2 keys per change (custom `equals` scans all live keys in `O(K)`).
-- **Virtualize large lists:** When a `ScrollingFrame` holds far more rows than fit on screen, use `FluxPrimitives.Virtualizer.mount(scroller, { size = 36, ... })` (`size` is `O(1)` vs `O(N)` `rowSize`).
+- **Virtualize large lists:** When a `ScrollingFrame` holds far more rows than fit on screen, use `FluxPrimitives.Virtualizer.new(scroller, { size = 36, ... })` or `Virtualizer.each(scroller, items, { size = 36, ... })` (`size` is `O(1)` vs lazy prefix-sum `rowSize`).
 
 ## 6. Stores, Motion, Sync, and Compiler Flags
 

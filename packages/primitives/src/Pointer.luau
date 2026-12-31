@@ -28,24 +28,32 @@ Preferred drag axis for touch disambiguation against ancestor `ScrollingFrame`s 
 export type Axis = "x" | "y"
 
 --[[
-Configuration passed to `Pointer.follow` for touch scrolling disambiguation and `PluginGui` scoping.
+Configuration passed to `Pointer.follow` for touch scrolling disambiguation, pointer movement slop, and `PluginGui`
+scoping.
 
 [Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
 ]]
 export type FollowOptions = {
 	--[[
-	Control a touch drags; after moving `Pointer.SLOP` along `axis`, holds ancestor `ScrollingFrame`s disabled until the
-	gesture ends. Also scopes `PluginGui` tracking and destruction cancellation.
+	Control being dragged; after moving past `slop` along `axis` on touch, holds ancestor `ScrollingFrame`s disabled until
+	the gesture ends. Also scopes `PluginGui` tracking, `UIScale` slop scaling, and destruction cancellation.
 
 	[Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
 	]]
 	target: GuiObject?,
 	--[[
-	Axis along which touch motion claims the gesture over ancestor scrolling frames (`"x"` or `"y"`).
+	Axis along which pointer motion claims the gesture over ancestor scrolling frames (`"x"` or `"y"`).
 
 	[Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
 	]]
 	axis: Flux.Reactive<Axis?>?,
+	--[[
+	Optional movement threshold in unscaled pixels (scaled by `target`'s `UIScale`) before `onMove` begins firing. When
+	provided explicitly, applies to both mouse and touch; when omitted, defaults to `Pointer.SLOP` on touch only.
+
+	[Open Documentation](https://flux.kohl.gg/api/Pointer#followoptions)
+	]]
+	slop: number?,
 }
 
 const function noop() end
@@ -125,10 +133,16 @@ function Pointer.follow(
 	end
 	const UserInputService = game:GetService("UserInputService")
 	const GuiService = game:GetService("GuiService")
+	const isTouch = input.UserInputType == Enum.UserInputType.Touch
 	const mouse = input.UserInputType == Enum.UserInputType.MouseButton1
 		or input.UserInputType == Enum.UserInputType.MouseButton2
 	const optionTarget = if options then options.target else nil
-	local target = if optionTarget and input.UserInputType == Enum.UserInputType.Touch then optionTarget else nil
+	const explicitSlop = if options then options.slop else nil
+	const baseSlop = if explicitSlop ~= nil then explicitSlop else (if isTouch then Pointer.SLOP else 0)
+	const targetScale = if optionTarget ~= nil then math.max(Internal.scaleOf(optionTarget), 1e-6) else 1
+	const scaledSlop = baseSlop * targetScale
+	local needsClaim = scaledSlop > 0 and (optionTarget ~= nil or explicitSlop ~= nil)
+	const scrollTarget = if optionTarget ~= nil and isTouch then optionTarget else nil
 	const pluginGui: PluginGui? = if optionTarget ~= nil then PluginHost.of(optionTarget) else nil
 	const axis: Flux.Reactive<Axis?>? = if options then options.axis else nil
 	const start = Vector2.new(input.Position.X, input.Position.Y)
@@ -200,32 +214,34 @@ function Pointer.follow(
 		const resolvedAxis = Flux.read(axis)
 		const dx, dy = math.abs(position.X - start.X), math.abs(position.Y - start.Y)
 		const along = if resolvedAxis == "x" then dx elseif resolvedAxis == "y" then dy else math.max(dx, dy)
-		const across = if resolvedAxis == "x" then dy elseif resolvedAxis == "y" then dx else 0
-		if across >= Pointer.SLOP and across > along then
+		const across = if isTouch then (if resolvedAxis == "x" then dy elseif resolvedAxis == "y" then dx else 0) else 0
+		if isTouch and across >= scaledSlop and across > along then
 			return false
-		elseif along < Pointer.SLOP then
+		elseif along < scaledSlop then
 			return nil
 		end
-		local current = (target :: GuiObject).Parent
-		while current ~= nil do
-			if current:IsA("ScrollingFrame") then
-				local lease = scrollLeases[current]
-				if lease ~= nil or current.ScrollingEnabled then
-					if lease == nil then
-						lease = { count = 0, enabled = current.ScrollingEnabled }
-						scrollLeases[current] = lease
-					end
-					lease.count += 1
-					table.insert(held, current)
-					current.ScrollingEnabled = false
-					if stopped then
-						return false
+		if scrollTarget ~= nil then
+			local current = scrollTarget.Parent
+			while current ~= nil do
+				if current:IsA("ScrollingFrame") then
+					local lease = scrollLeases[current]
+					if lease ~= nil or current.ScrollingEnabled then
+						if lease == nil then
+							lease = { count = 0, enabled = current.ScrollingEnabled }
+							scrollLeases[current] = lease
+						end
+						lease.count += 1
+						table.insert(held, current)
+						current.ScrollingEnabled = false
+						if stopped then
+							return false
+						end
 					end
 				end
+				current = current.Parent
 			end
-			current = current.Parent
 		end
-		target = nil
+		needsClaim = false
 		return true
 	end
 
@@ -248,7 +264,7 @@ function Pointer.follow(
 			Delta = Vector3.new(0, 0, 0),
 		}
 		stopRender = Flux.withOwner(nil, function()
-			return Ticker.render(nil, function()
+			return Ticker.render(function()
 				if stopped then
 					return
 				end
@@ -259,6 +275,17 @@ function Pointer.follow(
 				end
 				const curPos: Vector2 = pos
 				if curPos.X ~= lastPos.X or curPos.Y ~= lastPos.Y then
+					if needsClaim then
+						const claimed = claim(curPos)
+						if stopped then
+							return
+						elseif claimed == false then
+							cancel()
+							return
+						elseif claimed == nil then
+							return
+						end
+					end
 					const delta = Vector3.new(curPos.X - lastPos.X, curPos.Y - lastPos.Y, 0)
 					lastPos = curPos
 					synthetic.Position = Vector3.new(curPos.X, curPos.Y, 0)
@@ -274,7 +301,7 @@ function Pointer.follow(
 			end
 			if changed == input or (mouse and changed.UserInputType == Enum.UserInputType.MouseMovement) then
 				const position = Vector2.new(changed.Position.X, changed.Position.Y)
-				if target ~= nil then
+				if needsClaim then
 					const claimed = claim(position)
 					if stopped then
 						return

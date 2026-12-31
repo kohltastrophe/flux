@@ -68,6 +68,9 @@ function Internal.disconnectList(list: { any })
 end
 
 function Internal.tryConnectProp(instance: any, property: string, fn: () -> (), list: { any }?)
+	if instance == nil then
+		return
+	end
 	const getter = instance.GetPropertyChangedSignal
 	if type(getter) ~= "function" then
 		return
@@ -141,21 +144,241 @@ function Internal.provideWithArgs<T, R..., A...>(ctx: Flux.Context<T>, value: T,
 	end)
 end
 
-function Internal.watchScale(object: Instance, onScaleChange: () -> ()): () -> ()
-	const scaleConns: { RBXScriptConnection } = {}
-	local stopped = false
-	const function clearScaleConns()
-		Internal.disconnectList(scaleConns)
+const COLLECTOR_CLASSES: { [string]: boolean } = {
+	ScreenGui = true,
+	SurfaceGui = true,
+	BillboardGui = true,
+	DockWidgetPluginGui = true,
+	QWidgetPluginGui = true,
+}
+
+const function isScaleInstance(child: any): boolean
+	const okClass, cls = Internal.readProp(child, "ClassName")
+	if okClass and cls == "UIScale" then
+		return true
 	end
-	local rewatch: () -> ()
-	const function onChild(child: Instance)
-		if not stopped and child:IsA("UIScale") then
-			rewatch()
+	const okIsA, isAFn = Internal.readProp(child, "IsA")
+	if okIsA and type(isAFn) == "function" then
+		const okMatch, matched = pcall(isAFn, child, "UIScale")
+		return okMatch and matched == true
+	end
+	return false
+end
+
+const function isCollectorInstance(current: any): boolean
+	const okClass, cls = Internal.readProp(current, "ClassName")
+	if okClass and type(cls) == "string" and COLLECTOR_CLASSES[cls] then
+		return true
+	end
+	const okIsA, isAFn = Internal.readProp(current, "IsA")
+	if okIsA and type(isAFn) == "function" then
+		const okLC, isLC = pcall(isAFn, current, "LayerCollector")
+		if okLC and isLC == true then
+			return true
+		end
+		const okPG, isPG = pcall(isAFn, current, "PluginGui")
+		if okPG and isPG == true then
+			return true
+		end
+	end
+	return false
+end
+
+function Internal.scaleOf(object: Instance): number
+	if object == nil then
+		return 1
+	end
+	local scale = 1
+	local current: any = object
+	while current ~= nil do
+		const isCollector = isCollectorInstance(current)
+		const okGetChildren, getChildren = Internal.readProp(current, "GetChildren")
+		if okGetChildren and type(getChildren) == "function" then
+			const okChildren, children = pcall(getChildren, current)
+			if okChildren and type(children) == "table" then
+				for _, child in children :: { any } do
+					if isScaleInstance(child) then
+						const okScale, s = Internal.readProp(child, "Scale")
+						if okScale and type(s) == "number" then
+							scale *= s
+						end
+					end
+				end
+			end
+		else
+			const okFind, findChild = Internal.readProp(current, "FindFirstChildWhichIsA")
+			if okFind and type(findChild) == "function" then
+				const okFirst, first = pcall(findChild, current, "UIScale")
+				if okFirst and first ~= nil then
+					const okScale, s = Internal.readProp(first, "Scale")
+					if okScale and type(s) == "number" then
+						scale *= s
+					end
+				end
+			end
+		end
+		if isCollector then
+			break
+		end
+		const okParent, parent = Internal.readProp(current, "Parent")
+		current = if okParent then parent else nil
+	end
+	return scale
+end
+
+type ScaleHub = {
+	count: number,
+	listeners: { [() -> ()]: true },
+	conns: { RBXScriptConnection },
+	scaleConns: { [Instance]: RBXScriptConnection },
+	destroyingConn: RBXScriptConnection?,
+}
+
+const scaleHubs: { [Instance]: ScaleHub } = {}
+
+const function releaseScaleHub(ancestor: Instance, listener: () -> ())
+	const hub = scaleHubs[ancestor]
+	if hub == nil or not hub.listeners[listener] then
+		return
+	end
+	hub.listeners[listener] = nil
+	hub.count -= 1
+	if hub.count <= 0 then
+		scaleHubs[ancestor] = nil
+		Internal.disconnectList(hub.conns)
+		for child, conn in hub.scaleConns do
+			conn:Disconnect()
+			hub.scaleConns[child] = nil
+		end
+		if hub.destroyingConn ~= nil then
+			hub.destroyingConn:Disconnect()
+			hub.destroyingConn = nil
+		end
+	end
+end
+
+const function retainScaleHub(ancestor: Instance, listener: () -> ())
+	const hub = scaleHubs[ancestor]
+	if hub ~= nil then
+		if not hub.listeners[listener] then
+			hub.listeners[listener] = true
+			hub.count += 1
+		end
+		return
+	end
+	const created: ScaleHub = {
+		count = 1,
+		listeners = { [listener] = true },
+		conns = {},
+		scaleConns = {},
+		destroyingConn = nil,
+	}
+	scaleHubs[ancestor] = created
+
+	const function fireAll()
+		if scaleHubs[ancestor] ~= created then
+			return
+		end
+		for fn in table.clone(created.listeners) do
+			if created.listeners[fn] then
+				fn()
+			end
+		end
+	end
+
+	const function watchChildScale(child: Instance)
+		if created.scaleConns[child] ~= nil then
+			return
+		end
+		const isA = (child :: any).IsA
+		if type(isA) == "function" and child:IsA("UIScale") then
+			const getSig = (child :: any).GetPropertyChangedSignal
+			if type(getSig) == "function" then
+				const ok, sig = pcall(getSig, child, "Scale")
+				if ok and sig ~= nil then
+					created.scaleConns[child] = sig:Connect(fireAll)
+				end
+			end
+		end
+	end
+
+	const raw: any = ancestor
+	if raw.ChildAdded ~= nil then
+		table.insert(
+			created.conns,
+			ancestor.ChildAdded:Connect(function(child: Instance)
+				const isA = (child :: any).IsA
+				if type(isA) == "function" and child:IsA("UIScale") then
+					watchChildScale(child)
+					fireAll()
+				end
+			end)
+		)
+	end
+	if raw.ChildRemoved ~= nil then
+		table.insert(
+			created.conns,
+			ancestor.ChildRemoved:Connect(function(child: Instance)
+				const existing = created.scaleConns[child]
+				if existing ~= nil then
+					created.scaleConns[child] = nil
+					existing:Disconnect()
+					fireAll()
+				else
+					const isA = (child :: any).IsA
+					if type(isA) == "function" and child:IsA("UIScale") then
+						fireAll()
+					end
+				end
+			end)
+		)
+	end
+	const findChild = raw.FindFirstChildWhichIsA
+	const hasUiScale = if type(findChild) == "function"
+		then (findChild :: (any, string) -> any)(ancestor, "UIScale") ~= nil
+		else true
+	if hasUiScale and type(raw.GetChildren) == "function" then
+		for _, child in ancestor:GetChildren() do
+			watchChildScale(child)
+		end
+	end
+	if raw.Destroying ~= nil then
+		const onceFn = raw.Destroying.Once
+		const onDestroy = function()
+			if scaleHubs[ancestor] == created then
+				scaleHubs[ancestor] = nil
+			end
+			created.count = 0
+			table.clear(created.listeners)
+			Internal.disconnectList(created.conns)
+			for child, conn in created.scaleConns do
+				conn:Disconnect()
+				created.scaleConns[child] = nil
+			end
+			created.destroyingConn = nil
+		end
+		created.destroyingConn = if type(onceFn) == "function"
+			then (onceFn :: (any, () -> ()) -> any)(raw.Destroying, onDestroy)
+			else raw.Destroying:Connect(onDestroy)
+	end
+end
+
+function Internal.watchScale(object: Instance, onScaleChange: () -> ()): () -> ()
+	const heldAncestors: { Instance } = {}
+	local stopped = false
+	const function listener()
+		if not stopped then
 			onScaleChange()
 		end
 	end
-	rewatch = function()
-		clearScaleConns()
+	const function clearHeld()
+		for i = #heldAncestors, 1, -1 do
+			releaseScaleHub(heldAncestors[i], listener)
+			heldAncestors[i] = nil
+		end
+	end
+	const function rewatch()
+		clearHeld()
 		if stopped then
 			return
 		end
@@ -164,21 +387,13 @@ function Internal.watchScale(object: Instance, onScaleChange: () -> ()): () -> (
 			const ancestor: Instance = current
 			const raw: any = ancestor
 			const isA = raw.IsA
-			if type(isA) ~= "function" or (isA :: (any, string) -> boolean)(ancestor, "LayerCollector") then
+			if type(isA) ~= "function" then
 				break
 			end
-			if raw.ChildAdded ~= nil then
-				table.insert(scaleConns, ancestor.ChildAdded:Connect(onChild))
-			end
-			if raw.ChildRemoved ~= nil then
-				table.insert(scaleConns, ancestor.ChildRemoved:Connect(onChild))
-			end
-			if type(raw.GetChildren) == "function" then
-				for _, child in ancestor:GetChildren() do
-					if child:IsA("UIScale") then
-						table.insert(scaleConns, child:GetPropertyChangedSignal("Scale"):Connect(onScaleChange))
-					end
-				end
+			table.insert(heldAncestors, ancestor)
+			retainScaleHub(ancestor, listener)
+			if (isA :: (any, string) -> boolean)(ancestor, "LayerCollector") then
+				break
 			end
 			current = raw.Parent
 		end
@@ -205,7 +420,50 @@ function Internal.watchScale(object: Instance, onScaleChange: () -> ()): () -> (
 			ancestryConn:Disconnect()
 			ancestryConn = nil
 		end
-		clearScaleConns()
+		clearHeld()
+	end
+end
+
+const pointerBlockCounts: { [GuiObject]: number } = setmetatable({}, { __mode = "k" }) :: any
+
+const function noop() end
+
+function Internal.blockPointer(gui: GuiObject): () -> ()
+	if gui == nil then
+		return noop
+	end
+	const existing = pointerBlockCounts[gui]
+	if existing ~= nil then
+		pointerBlockCounts[gui] = existing + 1
+	else
+		const ok, prev = Internal.readProp(gui, "Active")
+		if not ok or prev == true then
+			return noop
+		end
+		if not Internal.tryWriteProp(gui, "Active", true) then
+			return noop
+		end
+		pointerBlockCounts[gui] = 1
+	end
+	local released = false
+	return function()
+		if released then
+			return
+		end
+		released = true
+		const count = pointerBlockCounts[gui]
+		if count == nil then
+			return
+		end
+		if count <= 1 then
+			pointerBlockCounts[gui] = nil
+			const ok, cur = Internal.readProp(gui, "Active")
+			if ok and cur == true then
+				Internal.tryWriteProp(gui, "Active", false)
+			end
+		else
+			pointerBlockCounts[gui] = count - 1
+		end
 	end
 end
 
@@ -240,6 +498,7 @@ function Internal.watchClipAncestors(
 				tryProp(gui, "Visible", update, list)
 			end
 			tryProp(gui, "ClipsDescendants", onClipToggle, list)
+			tryProp(gui, "Rotation", onClipToggle, list)
 			if gui:IsA("ScrollingFrame") then
 				tryProp(gui, "AbsolutePosition", update, list)
 				tryProp(gui, "AbsoluteWindowSize", update, list)
